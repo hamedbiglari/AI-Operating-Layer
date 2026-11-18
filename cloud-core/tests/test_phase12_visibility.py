@@ -10,6 +10,7 @@ something it does not know?** Three ways it could, each tested:
 """
 
 from datetime import datetime, timedelta, timezone
+import uuid
 
 from fastapi.testclient import TestClient
 
@@ -200,6 +201,31 @@ def test_spend_accumulates_and_then_blocks(client: TestClient, register_org) -> 
 
     budget = client.get("/api/v1/visibility/budget", headers=org["headers"]).json()
     assert abs(budget["period_spent"] - 0.08) < 0.0001
+
+
+def test_member_observations_hide_financial_cost_and_budget_error_values(client: TestClient, register_org) -> None:
+    org = register_org()
+    _budget(client, org["headers"], 0.05)
+    created = _obs(client, org["headers"], estimated_cost=0.04)
+    assert created.status_code == 201
+    observation_id = created.json()["id"]
+    email = f"editor-{uuid.uuid4().hex[:8]}@example.dev"
+    response = client.post("/api/v1/users", headers=org["headers"], json={
+        "email": email, "name": "Editor", "password": "editor-pass-12345", "role": "editor",
+    })
+    assert response.status_code == 201
+    token = client.post("/api/v1/auth/login", data={
+        "username": email, "password": "editor-pass-12345",
+    }).json()["access_token"]
+    editor = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/v1/visibility/budget", headers=editor).status_code == 403
+    assert client.put("/api/v1/visibility/budget", headers=editor,
+                      json={"period_limit": 100, "currency": "USD"}).status_code == 403
+    assert client.get(f"/api/v1/visibility/observations/{observation_id}", headers=editor).json()["estimated_cost"] is None
+    assert client.get("/api/v1/visibility/observations", headers=editor).json()["items"][0]["estimated_cost"] is None
+    refusal = _obs(client, editor, estimated_cost=0.04)
+    assert refusal.status_code == 402
+    assert "0.04" not in refusal.text and "0.05" not in refusal.text
 
 
 def test_budget_refusal_is_402_not_403(client: TestClient, register_org) -> None:

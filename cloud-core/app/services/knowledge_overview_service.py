@@ -21,6 +21,7 @@ from app.models.enums import ClaimEvidenceStrength, EvidenceStatus, GapStatus, K
 from app.models.evidence import Evidence
 from app.models.knowledge_gap import KnowledgeGap
 from app.models.knowledge_object import KnowledgeObject
+from app.security.chat_ownership import readable_knowledge_gap_clause
 from app.schemas.knowledge_overview import KnowledgeOverviewSort
 from app.services.knowledge_service import filtered_knowledge_objects
 
@@ -32,6 +33,7 @@ def get_overview(
     db: Session,
     *,
     organization_id: UUID,
+    user_id: UUID,
     limit: int,
     offset: int,
     search: str | None = None,
@@ -70,7 +72,9 @@ def get_overview(
     )
     gaps = (
         select(KnowledgeGap.knowledge_object_id.label("ko"), func.count().label("gaps_open"))
-        .where(KnowledgeGap.organization_id == organization_id, KnowledgeGap.status == GapStatus.OPEN)
+        .where(KnowledgeGap.organization_id == organization_id,
+               KnowledgeGap.status == GapStatus.OPEN,
+               readable_knowledge_gap_clause(user_id))
         .group_by(KnowledgeGap.knowledge_object_id)
         .subquery()
     )

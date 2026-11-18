@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.models.agent_network import AgentHandoff
 from app.models.ai_center import MEMORY_KINDS, AIWorkingMemory
+from app.security.chat_ownership import readable_memory_clause
 from app.models.background_policy import MemoryProfile
 
 EXPORT_FORMATS = ("json", "jsonl", "csv", "md", "zip")
@@ -41,14 +42,15 @@ def _row(m: AIWorkingMemory) -> dict:
             "content_hash": m.content_hash, "provenance": m.provenance, "content": m.content}
 
 
-def search(db: Session, *, organization_id: UUID, q: str | None, kind: str | None, job_key: str | None,
+def search(db: Session, *, organization_id: UUID, user_id: UUID, q: str | None, kind: str | None, job_key: str | None,
            knowledge_object_id: UUID | None, created_from: datetime | None, created_to: datetime | None,
            latest_only: bool, sort: str, direction: str, limit: int, offset: int) -> tuple[int, list[dict]]:
     if kind and kind not in MEMORY_KINDS:
         raise HTTPException(422, f"kind must be one of: {', '.join(MEMORY_KINDS)}")
     if sort not in ("created_at", "job_key", "kind", "version"):
         raise HTTPException(422, "sort must be created_at, job_key, kind or version")
-    stmt = select(AIWorkingMemory).where(AIWorkingMemory.organization_id == organization_id)
+    stmt = select(AIWorkingMemory).where(AIWorkingMemory.organization_id == organization_id,
+                                          readable_memory_clause(user_id))
     if kind:
         stmt = stmt.where(AIWorkingMemory.kind == kind)
     if job_key:
@@ -65,7 +67,7 @@ def search(db: Session, *, organization_id: UUID, q: str | None, kind: str | Non
                               func.lower(func.cast(AIWorkingMemory.content, __import__("sqlalchemy").Text)).like(needle)))
     if latest_only:
         newest = (select(AIWorkingMemory.job_key, AIWorkingMemory.kind, func.max(AIWorkingMemory.version).label("v"))
-                  .where(AIWorkingMemory.organization_id == organization_id)
+                  .where(AIWorkingMemory.organization_id == organization_id, readable_memory_clause(user_id))
                   .group_by(AIWorkingMemory.job_key, AIWorkingMemory.kind).subquery())
         stmt = stmt.join(newest, (AIWorkingMemory.job_key == newest.c.job_key) &
                          (AIWorkingMemory.kind == newest.c.kind) & (AIWorkingMemory.version == newest.c.v))
@@ -75,17 +77,17 @@ def search(db: Session, *, organization_id: UUID, q: str | None, kind: str | Non
     return total, [_row(m) for m in db.execute(stmt.limit(limit).offset(offset)).scalars().all()]
 
 
-def versions(db: Session, *, organization_id: UUID, job_key: str, kind: str) -> list[dict]:
+def versions(db: Session, *, organization_id: UUID, user_id: UUID, job_key: str, kind: str) -> list[dict]:
     rows = db.execute(select(AIWorkingMemory).where(
         AIWorkingMemory.organization_id == organization_id, AIWorkingMemory.job_key == job_key,
-        AIWorkingMemory.kind == kind).order_by(AIWorkingMemory.version)).scalars().all()
+        AIWorkingMemory.kind == kind, readable_memory_clause(user_id)).order_by(AIWorkingMemory.version)).scalars().all()
     if not rows:
         raise HTTPException(404, "No memory with that job key and kind.")
     return [_row(m) for m in rows]
 
 
-def compare(db: Session, *, organization_id: UUID, job_key: str, kind: str, left: int, right: int) -> dict:
-    rows = {m["version"]: m for m in versions(db, organization_id=organization_id, job_key=job_key, kind=kind)}
+def compare(db: Session, *, organization_id: UUID, user_id: UUID, job_key: str, kind: str, left: int, right: int) -> dict:
+    rows = {m["version"]: m for m in versions(db, organization_id=organization_id, user_id=user_id, job_key=job_key, kind=kind)}
     for v in (left, right):
         if v not in rows:
             raise HTTPException(404, f"Version {v} does not exist.")
@@ -101,8 +103,8 @@ def compare(db: Session, *, organization_id: UUID, job_key: str, kind: str, left
             "changed_keys": [d["key"] for d in diff if d["change"] != "unchanged"], "diff": diff}
 
 
-def _collect(db: Session, organization_id: UUID, scope: dict) -> dict:
-    total, items = search(db, organization_id=organization_id, q=None, kind=scope.get("kind"),
+def _collect(db: Session, organization_id: UUID, user_id: UUID, scope: dict) -> dict:
+    total, items = search(db, organization_id=organization_id, user_id=user_id, q=None, kind=scope.get("kind"),
                           job_key=scope.get("job_key"), knowledge_object_id=scope.get("knowledge_object_id"),
                           created_from=scope.get("created_from"), created_to=scope.get("created_to"),
                           latest_only=False, sort="created_at", direction="asc", limit=100_000, offset=0)
@@ -189,11 +191,11 @@ def _markdown(doc: dict) -> str:
     return "\n".join(L) + "\n"
 
 
-def export(db: Session, *, organization_id: UUID, fmt: str, scope: dict) -> tuple[bytes, str, str]:
+def export(db: Session, *, organization_id: UUID, user_id: UUID, fmt: str, scope: dict) -> tuple[bytes, str, str]:
     """Returns (body, media type, filename). No credential or secret is ever included."""
     if fmt not in EXPORT_FORMATS:
         raise HTTPException(422, f"format must be one of: {', '.join(EXPORT_FORMATS)}")
-    doc = _collect(db, organization_id, scope)
+    doc = _collect(db, organization_id, user_id, scope)
     stamp = _now().strftime("%Y%m%dT%H%M%SZ")
     base = f"memory-export-{stamp}"
     dumps = lambda o: json.dumps(o, default=str, ensure_ascii=False)  # noqa: E731
@@ -221,9 +223,9 @@ def export(db: Session, *, organization_id: UUID, fmt: str, scope: dict) -> tupl
         z.writestr("working_memory.json", dumps(doc["working_memory"]))
         z.writestr("memory_profiles.json", dumps(doc["memory_profiles"]))
         z.writestr("agent_handoffs.json", dumps(doc["agent_handoffs"]))
-        csv_body, _, _ = export(db, organization_id=organization_id, fmt="csv", scope=scope)
+        csv_body, _, _ = export(db, organization_id=organization_id, user_id=user_id, fmt="csv", scope=scope)
         z.writestr("working_memory.csv", csv_body)
-        md_body, _, _ = export(db, organization_id=organization_id, fmt="md", scope=scope)
+        md_body, _, _ = export(db, organization_id=organization_id, user_id=user_id, fmt="md", scope=scope)
         z.writestr("memory.md", md_body)
         z.writestr("README.txt", "AI Operating Layer memory export.\nCanonical store: PostgreSQL.\n"
                                  "memory.md is a readable representation; the JSON files are the lossless copy.\n"

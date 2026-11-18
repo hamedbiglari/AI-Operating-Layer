@@ -49,6 +49,7 @@ from app.schemas.research_project import (
 from app.schemas.research_task import ResearchTaskCreate, ResearchTaskRead, ResearchTaskUpdate
 from app.schemas.research_task_reference import ResearchTaskReferenceRead
 from app.security.dependencies import get_current_user, require_roles
+from app.security.chat_ownership import require_chat_project_owner
 from app.services import research_project_service, research_task_service
 
 router = APIRouter(prefix="/research", tags=["research"])
@@ -70,6 +71,7 @@ def list_research_projects(
     items, total = research_project_service.list_research_projects(
         db,
         organization_id=current_user.organization_id,
+        user_id=current_user.id,
         mode=mode,
         status=status_filter,
         knowledge_gap_id=knowledge_gap_id,
@@ -103,9 +105,12 @@ def get_research_project(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ResearchProject:
-    return research_project_service.get_research_project_or_404(
+    project = research_project_service.get_research_project_or_404(
         db, project_id=project_id, organization_id=current_user.organization_id
     )
+    require_chat_project_owner(db, organization_id=current_user.organization_id,
+                               project_id=project.id, user_id=current_user.id)
+    return project
 
 
 @router.patch("/projects/{project_id}", response_model=ResearchProjectRead)
@@ -118,6 +123,8 @@ def update_research_project(
     project = research_project_service.get_research_project_or_404(
         db, project_id=project_id, organization_id=current_user.organization_id
     )
+    require_chat_project_owner(db, organization_id=current_user.organization_id,
+                               project_id=project.id, user_id=current_user.id)
     return research_project_service.update_research_project(
         db, project=project, name=payload.name, objective=payload.objective, actor_user_id=current_user.id,
     )
@@ -133,6 +140,8 @@ def transition_research_project(
     project = research_project_service.get_research_project_or_404(
         db, project_id=project_id, organization_id=current_user.organization_id
     )
+    require_chat_project_owner(db, organization_id=current_user.organization_id,
+                               project_id=project.id, user_id=current_user.id)
     try:
         return research_project_service.transition_research_project(
             db, project=project, new_status=payload.status, actor_user_id=current_user.id,
@@ -157,6 +166,7 @@ def list_research_tasks(
         db,
         organization_id=current_user.organization_id,
         research_project_id=research_project_id,
+        user_id=current_user.id,
         status=status_filter,
         sort=sort,
         limit=pagination.limit,
@@ -171,6 +181,8 @@ def create_research_task(
     current_user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
     db: Session = Depends(get_db),
 ) -> ResearchTask:
+    require_chat_project_owner(db, organization_id=current_user.organization_id,
+                               project_id=payload.research_project_id, user_id=current_user.id)
     return research_task_service.create_research_task(
         db,
         organization_id=current_user.organization_id,
@@ -187,9 +199,12 @@ def get_research_task(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ResearchTask:
-    return research_task_service.get_research_task_or_404(
+    task = research_task_service.get_research_task_or_404(
         db, task_id=task_id, organization_id=current_user.organization_id
     )
+    require_chat_project_owner(db, organization_id=current_user.organization_id,
+                               project_id=task.research_project_id, user_id=current_user.id)
+    return task
 
 
 @router.patch("/tasks/{task_id}", response_model=ResearchTaskRead)
@@ -202,6 +217,8 @@ def update_research_task(
     task = research_task_service.get_research_task_or_404(
         db, task_id=task_id, organization_id=current_user.organization_id
     )
+    require_chat_project_owner(db, organization_id=current_user.organization_id,
+                               project_id=task.research_project_id, user_id=current_user.id)
     try:
         return research_task_service.update_research_task(
             db, task=task, task_type=payload.task_type, query=payload.query, actor_user_id=current_user.id,
@@ -228,6 +245,8 @@ def queue_research_task(
     task = research_task_service.get_research_task_or_404(
         db, task_id=task_id, organization_id=current_user.organization_id
     )
+    require_chat_project_owner(db, organization_id=current_user.organization_id,
+                               project_id=task.research_project_id, user_id=current_user.id)
     try:
         task = research_task_service.queue_research_task(db, task=task, actor_user_id=current_user.id)
     except research_task_service.InvalidResearchTaskTransitionError as exc:
@@ -249,6 +268,8 @@ def cancel_research_task(
     task = research_task_service.get_research_task_or_404(
         db, task_id=task_id, organization_id=current_user.organization_id
     )
+    require_chat_project_owner(db, organization_id=current_user.organization_id,
+                               project_id=task.research_project_id, user_id=current_user.id)
     try:
         return research_task_service.cancel_research_task(db, task=task, actor_user_id=current_user.id)
     except research_task_service.InvalidResearchTaskTransitionError as exc:
@@ -263,6 +284,11 @@ def list_research_task_references(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Page[ResearchTaskReferenceRead]:
+    task = research_task_service.get_research_task_or_404(
+        db, task_id=task_id, organization_id=current_user.organization_id
+    )
+    require_chat_project_owner(db, organization_id=current_user.organization_id,
+                               project_id=task.research_project_id, user_id=current_user.id)
     items, total = research_task_service.list_task_references(
         db,
         task_id=task_id,

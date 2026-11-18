@@ -30,6 +30,7 @@ from app.models.enums import (
     SearchDataSource,
     VisibilityPlatform,
     VisibilityRunStatus,
+    UserRole,
 )
 from app.models.user import User
 from app.models.visibility import VisibilityTest
@@ -81,6 +82,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/visibility", tags=["visibility"])
 
 
+def _observation_out(row: VisibilityTest, user: User) -> VisibilityObservationRead:
+    out = VisibilityObservationRead.model_validate(row)
+    if user.role not in (UserRole.OWNER, UserRole.ADMIN):
+        out.estimated_cost = None
+    return out
+
+
 @router.get("/observations", response_model=Page[VisibilityObservationRead])
 def list_observations(
     platform: VisibilityPlatform | None = Query(default=None),
@@ -96,7 +104,8 @@ def list_observations(
         query_id=query_id, product_id=product_id,
         sort=sort, limit=pagination.limit, offset=pagination.offset,
     )
-    return Page(items=items, total=total, limit=pagination.limit, offset=pagination.offset)
+    return Page(items=[_observation_out(row, current_user) for row in items],
+                total=total, limit=pagination.limit, offset=pagination.offset)
 
 
 @router.post("/observations", response_model=VisibilityObservationRead,
@@ -105,24 +114,26 @@ def record_observation(
     payload: VisibilityObservationCreate,
     current_user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
     db: Session = Depends(get_db),
-) -> VisibilityTest:
+) -> VisibilityObservationRead:
     """Records one observation. Returns 402 if the estimated cost would
     exceed this period's budget — and in that case nothing is recorded and
     no probe is billed."""
-    return visibility_service.record_observation(
+    row = visibility_service.record_observation(
         db, organization_id=current_user.organization_id,
         actor_user_id=current_user.id, **payload.model_dump(),
     )
+    return _observation_out(row, current_user)
 
 
 @router.get("/observations/{observation_id}", response_model=VisibilityObservationRead)
 def get_observation(
     observation_id: UUID, current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> VisibilityTest:
-    return visibility_service.get_observation_or_404(
+) -> VisibilityObservationRead:
+    row = visibility_service.get_observation_or_404(
         db, observation_id=observation_id, organization_id=current_user.organization_id
     )
+    return _observation_out(row, current_user)
 
 
 @router.get("/aggregates", response_model=VisibilityAggregates)
@@ -155,7 +166,7 @@ def summary(
 
 @router.get("/budget", response_model=VisibilityBudgetRead)
 def get_budget(
-    current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    current_user: User = Depends(require_roles(UserRole.OWNER, UserRole.ADMIN)), db: Session = Depends(get_db)
 ) -> VisibilityBudget:
     """A missing budget is created with a limit of ZERO — "not configured"
     and "unlimited" must never be the same state."""
@@ -167,7 +178,7 @@ def get_budget(
 @router.put("/budget", response_model=VisibilityBudgetRead)
 def set_budget(
     payload: VisibilityBudgetUpdate,
-    current_user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
+    current_user: User = Depends(require_roles(UserRole.OWNER, UserRole.ADMIN)),
     db: Session = Depends(get_db),
 ) -> VisibilityBudget:
     return visibility_service.set_budget(

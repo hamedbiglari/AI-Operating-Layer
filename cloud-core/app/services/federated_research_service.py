@@ -37,6 +37,7 @@ from app.models.knowledge_object import KnowledgeObject
 from app.models.research_dependency import NON_INDEPENDENT, ResearchIteration, SourceDependency
 from app.models.research_federation import ResearchHit, ResearchProviderRun, ResearchQuery, ResearchQuestion
 from app.models.research_task import ResearchTask
+from app.models.research_project import ResearchProject
 from app.models.source import Source
 from app.services import research_project_service, research_task_service
 
@@ -232,6 +233,21 @@ def discover(db: Session, *, organization_id: UUID, research_task: ResearchTask,
     callers own it differently: run_query() below sets it directly, while
     research_task_service.execute_research_task() moves it through its transition table.
     It does not commit either, for the same reason."""
+    project = db.execute(select(ResearchProject).where(
+        ResearchProject.id == research_task.research_project_id,
+        ResearchProject.organization_id == organization_id)).scalar_one()
+    private = project.privacy_state == "private"
+    if project.privacy_state == "quarantined":
+        raise HTTPException(404, "Research project not found")
+    if question_id is not None:
+        question = db.execute(select(ResearchQuestion).where(
+            ResearchQuestion.id == question_id,
+            ResearchQuestion.organization_id == organization_id,
+        )).scalar_one_or_none()
+        if (question is None or question.research_project_id != project.id or
+                question.privacy_state != project.privacy_state or
+                question.owner_user_id != project.owner_user_id):
+            raise HTTPException(404, "Research question not found")
     rq = ResearchQuery(organization_id=organization_id, research_task_id=research_task.id, research_question_id=question_id,
                        mode=mode, route=route, query_text=query_text,
                        keyword_ids=[str(k) for k in (keyword_ids or [])] or None)
@@ -239,6 +255,7 @@ def discover(db: Session, *, organization_id: UUID, research_task: ResearchTask,
     db.flush()
     runs, new_sources, merged = [], 0, 0
     source_ids: list[UUID] = []
+    private_results: list[dict] = []
     for prov in (providers if providers is not None else default_providers()):
         t0 = time.monotonic()
         run = ResearchProviderRun(organization_id=organization_id, research_query_id=rq.id, provider=prov.name, status="ok", result_count=0)
@@ -246,13 +263,34 @@ def discover(db: Session, *, organization_id: UUID, research_task: ResearchTask,
         try:
             records = prov.search(query_text, limit=limit)
         except NotImplementedError as exc:
-            run.status, run.error, records = "not_configured", str(exc), []
+            run.status, run.error, records = "not_configured", type(exc).__name__ if private else str(exc), []
         except Exception as exc:  # one provider's failure never removes the others' results
-            run.status, run.error, records = "failed", f"{type(exc).__name__}: {str(exc)[:300]}", []
+            run.status, run.error, records = "failed", (type(exc).__name__ if private else f"{type(exc).__name__}: {str(exc)[:300]}"), []
         run.duration_ms = int((time.monotonic() - t0) * 1000)
         run.result_count = len(records)
         db.flush()
         for rank, rec in enumerate(records, start=1):
+            if private:
+                # Keep unreviewed discovery output inside the private task tree.
+                # No shared Source, Evidence or keyword trace is created here.
+                title_key = canonical_title(rec.title)
+                private_results.append({"provider": prov.name, "rank": rank, "title": rec.title,
+                                        "abstract": rec.abstract, "doi": rec.doi, "pmid": rec.pmid,
+                                        "pmcid": rec.pmcid, "external_id": rec.external_id,
+                                        "publisher": rec.publisher, "journal": rec.journal,
+                                        "year": rec.year, "landing_url": rec.landing_url,
+                                        "oa_urls": rec.oa_urls, "open_access": rec.open_access,
+                                        "license": rec.license,
+                                        "dedup_key": (f"doi:{norm_doi(rec.doi)}" if rec.doi else
+                                                      f"pmid:{rec.pmid}" if rec.pmid else
+                                                      f"title:{title_key}" if title_key else
+                                                      f"external:{prov.name}:{rec.external_id}" if rec.external_id else None),
+                                        "retrieved_at": _now().isoformat()})
+                db.add(ResearchHit(organization_id=organization_id, provider_run_id=run.id,
+                                   source_id=None, rank=rank, external_id=rec.external_id,
+                                   doi=rec.doi, pmid=rec.pmid, title=rec.title,
+                                   merged_into_existing=False, matched_on="private"))
+                continue
             src, matched = upsert_source(db, organization_id, rec)
             db.add(ResearchHit(organization_id=organization_id, provider_run_id=run.id, source_id=src.id, rank=rank,
                                external_id=rec.external_id, doi=rec.doi, pmid=rec.pmid, title=rec.title,
@@ -264,7 +302,7 @@ def discover(db: Session, *, organization_id: UUID, research_task: ResearchTask,
             if src.id not in source_ids:
                 source_ids.append(src.id)
         runs.append({"provider": prov.name, "status": run.status, "error": run.error, "result_count": run.result_count})
-    for kid in keyword_ids or []:   # keyword -> task -> first source (summary trace; full chain via /trace)
+    for kid in ([] if private else keyword_ids or []):   # private queries never enter shared keyword traces
         if not db.execute(select(KeywordTrace).where(KeywordTrace.organization_id == organization_id, KeywordTrace.keyword_id == kid,
                                                      KeywordTrace.research_task_id == research_task.id)).scalar_one_or_none():
             db.add(KeywordTrace(organization_id=organization_id, keyword_id=kid, research_task_id=research_task.id,
@@ -279,6 +317,7 @@ def discover(db: Session, *, organization_id: UUID, research_task: ResearchTask,
                                  providers_ok=sum(1 for r in runs if r["status"] == "ok"),
                                  providers_failed=sum(1 for r in runs if r["status"] == "failed")))
     return {"research_query_id": str(rq.id), "research_task_id": str(research_task.id), "query": query_text,
+            "private_results": private_results if private else [],
             "providers": runs, "unique_sources": len(source_ids), "new_sources": new_sources,
             "merged_duplicates": merged, "source_ids": [str(s) for s in source_ids]}
 
@@ -294,6 +333,7 @@ def run_query(db: Session, *, organization_id: UUID, research_task: ResearchTask
     research_task.status = ResearchTaskStatus.COMPLETED if ok else ResearchTaskStatus.FAILED
     research_task.completed_at = _now()
     research_task.result = {"query_id": out["research_query_id"], "providers": out["providers"],
+                            "private_results": out["private_results"],
                             "unique_sources": out["unique_sources"], "new_sources": out["new_sources"],
                             "merged_duplicates": out["merged_duplicates"],
                             "note": "Discovery creates sources only; evidence requires human review."}
@@ -302,16 +342,22 @@ def run_query(db: Session, *, organization_id: UUID, research_task: ResearchTask
 
 
 def _project_and_task(db: Session, organization_id: UUID, actor: UUID, name: str, objective: str, query: str,
-                      project_id=None, mode: str = "user_driven", knowledge_gap_id: UUID | None = None):
+                      project_id=None, mode: str = "user_driven", knowledge_gap_id: UUID | None = None,
+                      owner_user_id: UUID | None = None):
     if project_id is None:
         if mode == "gap_driven" and knowledge_gap_id is None:
             raise HTTPException(422, "A gap-driven project must name the knowledge gap it came from.")
         project = research_project_service.create_research_project(
             db, organization_id=organization_id, name=name[:300], objective=objective[:2000], mode=_mode(mode),
-            knowledge_gap_id=knowledge_gap_id, actor_user_id=actor)
+            knowledge_gap_id=knowledge_gap_id, actor_user_id=actor, commit=False,
+            owner_user_id=owner_user_id)
         project_id = project.id
+    else:
+        from app.security.chat_ownership import require_chat_project_owner
+        require_chat_project_owner(db, organization_id=organization_id, project_id=project_id, user_id=actor)
     task = research_task_service.create_research_task(db, organization_id=organization_id, research_project_id=project_id,
-                                                      task_type="federated_search", query=query[:2000], actor_user_id=actor)
+                                                      task_type="federated_search", query=query[:2000],
+                                                      actor_user_id=actor, commit=False)
     return project_id, task
 
 
@@ -375,7 +421,22 @@ def create_question(db: Session, *, organization_id: UUID, actor: UUID, knowledg
                     compound: str | None = None, outcome: str | None = None, population: str | None = None,
                     question_text: str | None = None, compounds: list[str] | None = None,
                     related_species: list[str] | None = None, mode: str = "user_driven",
-                    knowledge_gap_id: UUID | None = None, providers: list | None = None) -> dict:
+                    knowledge_gap_id: UUID | None = None, providers: list | None = None,
+                    owner_user_id: UUID | None = None) -> dict:
+    if owner_user_id is not None and owner_user_id != actor:
+        raise HTTPException(404, "Research question not found")
+    if knowledge_gap_id is not None:
+        from app.models.knowledge_gap import KnowledgeGap
+        gap = db.execute(select(KnowledgeGap).where(
+            KnowledgeGap.id == knowledge_gap_id,
+            KnowledgeGap.organization_id == organization_id,
+        )).scalar_one_or_none()
+        if gap is None or gap.privacy_state == "quarantined":
+            raise HTTPException(404, "Knowledge gap not found")
+        if gap.privacy_state == "private":
+            if gap.owner_user_id != actor:
+                raise HTTPException(404, "Knowledge gap not found")
+            owner_user_id = actor
     ko = None
     if knowledge_object_id:
         ko = db.execute(select(KnowledgeObject).where(KnowledgeObject.id == knowledge_object_id,
@@ -400,18 +461,26 @@ def create_question(db: Session, *, organization_id: UUID, actor: UUID, knowledg
     queries = route_queries(subject_q, all_compounds, outcome, population, species)
     project_id, _ = None, None
     q = ResearchQuestion(organization_id=organization_id, knowledge_object_id=ko.id if ko else None, question_text=text,
+                         privacy_state="private" if owner_user_id is not None else "shared",
+                         owner_user_id=owner_user_id,
                          subject=subject, compound=all_compounds[0] if all_compounds else None,
                          compounds=all_compounds or None, related_species=species or None,
                          outcome=outcome, population=population)
-    db.add(q)
-    db.flush()
     results = {}
-    for route, query in queries.items():
-        project_id, task = _project_and_task(db, organization_id, actor, f"Research question: {text}", text, query,
-                                             project_id, mode=mode, knowledge_gap_id=knowledge_gap_id)
-        q.research_project_id = project_id
-        results[route] = run_query(db, organization_id=organization_id, research_task=task, query_text=query, mode="agent",
-                                   route=route, question_id=q.id, providers=providers)
+    try:
+        db.add(q)
+        db.flush()
+        for route, query in queries.items():
+            project_id, task = _project_and_task(db, organization_id, actor, f"Research question: {text}", text, query,
+                                                 project_id, mode=mode, knowledge_gap_id=knowledge_gap_id,
+                                                 owner_user_id=owner_user_id)
+            q.research_project_id = project_id
+            db.commit()  # ownership roots and links become visible together
+            results[route] = run_query(db, organization_id=organization_id, research_task=task, query_text=query, mode="agent",
+                                       route=route, question_id=q.id, providers=providers)
+    except Exception:
+        db.rollback()  # never leave an uncommitted question or task for a caller to publish later
+        raise
     return {"research_question_id": str(q.id), "research_project_id": str(project_id), "mode": _mode(mode).value,
             "question": text, "routes": results}
 
@@ -419,6 +488,13 @@ def create_question(db: Session, *, organization_id: UUID, actor: UUID, knowledg
 def find_more(db: Session, *, organization_id: UUID, actor: UUID, question_id: UUID, route: str, extra_terms: list[str] | None,
               providers: list | None = None) -> dict:
     q = _question(db, organization_id, question_id)
+    from app.security.chat_ownership import readable_research_question_clause
+    if not db.execute(select(ResearchQuestion.id).where(
+        ResearchQuestion.id == question_id, readable_research_question_clause(actor),
+    )).scalar_one_or_none():
+        raise HTTPException(404, "Research question not found")
+    if q.research_project_id is None:
+        raise HTTPException(409, "Research question has no active project")
     if route not in ROUTES:
         raise HTTPException(422, "Unknown route for this question.")
     ko = db.get(KnowledgeObject, q.knowledge_object_id) if q.knowledge_object_id else None
@@ -649,12 +725,20 @@ def source_detail(db: Session, *, organization_id: UUID, source_id: UUID) -> dic
     }
 
 
-def keyword_chain(db: Session, *, organization_id: UUID, keyword_id: UUID) -> dict:
+def keyword_chain(db: Session, *, organization_id: UUID, keyword_id: UUID, user_id: UUID) -> dict:
     kw = db.execute(select(KnowledgeKeyword).where(KnowledgeKeyword.id == keyword_id,
                                                    KnowledgeKeyword.organization_id == organization_id)).scalar_one_or_none()
     if kw is None:
         raise HTTPException(404, "Keyword not found.")
-    queries = db.execute(select(ResearchQuery).where(ResearchQuery.organization_id == organization_id)).scalars().all()
+    from app.security.chat_ownership import readable_research_project_clause
+    queries = db.execute(select(ResearchQuery).join(
+        ResearchTask, ResearchTask.id == ResearchQuery.research_task_id).join(
+        ResearchProject, ResearchProject.id == ResearchTask.research_project_id).where(
+        ResearchQuery.organization_id == organization_id,
+        ResearchTask.organization_id == organization_id,
+        ResearchProject.organization_id == organization_id,
+        readable_research_project_clause(user_id),
+    )).scalars().all()
     queries = [q for q in queries if str(kw.id) in (q.keyword_ids or [])]
     chain = []
     for rq in queries:
@@ -667,7 +751,8 @@ def keyword_chain(db: Session, *, organization_id: UUID, keyword_id: UUID) -> di
                 links = db.execute(select(ClaimEvidence).where(ClaimEvidence.evidence_id.in_([e.id for e in evs]))).scalars().all() if evs else []
                 claims = db.execute(select(Claim).where(Claim.id.in_([l.claim_id for l in links]))).scalars().all() if links else []
                 chain.append({"research_project_id": str(task.research_project_id), "research_task_id": str(task.id),
-                              "query": rq.query_text, "provider": run.provider, "source_id": str(h.source_id),
+                              "query": rq.query_text, "provider": run.provider,
+                              "source_id": str(h.source_id) if h.source_id else None,
                               "evidence": [{"id": str(e.id), "status": e.status.value, "directness": e.directness.value} for e in evs],
                               "claims": [{"id": str(c.id), "knowledge_object_id": str(c.knowledge_object_id)} for c in claims]})
         for run in runs:
@@ -685,13 +770,25 @@ def find_more_for_gap(db: Session, *, organization_id: UUID, actor: UUID, gap_id
     gap = db.execute(select(KnowledgeGap).where(KnowledgeGap.id == gap_id, KnowledgeGap.organization_id == organization_id)).scalar_one_or_none()
     if gap is None:
         raise HTTPException(404, "Knowledge gap not found.")
+    from app.models.conversation import ConversationResearchRequest
+    owners = set(db.execute(select(ConversationResearchRequest.user_id).where(
+        ConversationResearchRequest.organization_id == organization_id,
+        ConversationResearchRequest.knowledge_gap_id == gap_id,
+    )).scalars())
+    if (gap.privacy_state == "quarantined" or
+            (gap.privacy_state == "private" and gap.owner_user_id != actor) or
+            (owners and owners != {actor}) or
+            (owners and gap.privacy_state != "private") or
+            (gap.privacy_state == "private" and owners and owners != {gap.owner_user_id})):
+        raise HTTPException(404, "Knowledge gap not found.")
     ko = db.get(KnowledgeObject, gap.knowledge_object_id) if gap.knowledge_object_id else None
     subject = ko.canonical_name if ko else (gap.description or "")[:200]
     outcome = (gap.description or "")[:200] if ko else None
     return create_question(db, organization_id=organization_id, actor=actor, knowledge_object_id=ko.id if ko else None,
                            subject=subject, compound=None, outcome=outcome, population=None,
                            question_text=f"Knowledge gap: {gap.description}"[:2000], mode="gap_driven",
-                           knowledge_gap_id=gap.id, providers=providers)
+                           knowledge_gap_id=gap.id, providers=providers,
+                           owner_user_id=actor if gap.privacy_state == "private" else None)
 
 
 FULL_TEXT_MIN_BYTES = 4000     # converted text smaller than this is a landing / abstract page, not a full text

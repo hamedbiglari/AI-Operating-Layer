@@ -107,10 +107,41 @@ def task_out(t: EvidenceCompletionTask) -> dict:
 
 def create_task(db: Session, *, organization_id: UUID, knowledge_object_id: UUID, what_is_missing: str,
                 claim_id: UUID | None, knowledge_gap_id: UUID | None, research_question_id: UUID | None,
-                required_route: str | None, required_directness: str | None) -> dict:
+                required_route: str | None, required_directness: str | None,
+                actor_user_id: UUID) -> dict:
     from app.models.research_federation import EVIDENCE_ROUTES
+    from app.models.knowledge_gap import KnowledgeGap
+    from app.models.research_federation import ResearchQuestion
+    from app.models.claim import Claim
+    from app.security.chat_ownership import readable_knowledge_gap_clause, readable_research_question_clause
 
     _ko(db, organization_id, knowledge_object_id)
+    owners = set()
+    if claim_id is not None and db.execute(select(Claim.id).where(
+        Claim.id == claim_id, Claim.organization_id == organization_id,
+    )).scalar_one_or_none() is None:
+        raise HTTPException(404, "Claim not found")
+    if knowledge_gap_id is not None:
+        gap = db.execute(select(KnowledgeGap).where(
+            KnowledgeGap.id == knowledge_gap_id, KnowledgeGap.organization_id == organization_id,
+            readable_knowledge_gap_clause(actor_user_id),
+        )).scalar_one_or_none()
+        if gap is None:
+            raise HTTPException(404, "Knowledge gap not found")
+        if gap.privacy_state == "private":
+            owners.add(gap.owner_user_id)
+    if research_question_id is not None:
+        question = db.execute(select(ResearchQuestion).where(
+            ResearchQuestion.id == research_question_id,
+            ResearchQuestion.organization_id == organization_id,
+            readable_research_question_clause(actor_user_id),
+        )).scalar_one_or_none()
+        if question is None:
+            raise HTTPException(404, "Research question not found")
+        if question.privacy_state == "private":
+            owners.add(question.owner_user_id)
+    if len(owners) > 1 or (owners and owners != {actor_user_id}):
+        raise HTTPException(404, "Research reference not found")
     if required_route and required_route not in EVIDENCE_ROUTES:
         raise HTTPException(422, f"required_route must be one of: {', '.join(EVIDENCE_ROUTES)}")
     if required_directness and required_directness not in ("direct", "indirect"):
@@ -118,6 +149,8 @@ def create_task(db: Session, *, organization_id: UUID, knowledge_object_id: UUID
     row = EvidenceCompletionTask(organization_id=organization_id, knowledge_object_id=knowledge_object_id,
                                  what_is_missing=what_is_missing.strip(), claim_id=claim_id,
                                  knowledge_gap_id=knowledge_gap_id, research_question_id=research_question_id,
+                                 privacy_state="private" if owners else "shared",
+                                 owner_user_id=actor_user_id if owners else None,
                                  required_route=required_route, required_directness=required_directness, status="open")
     db.add(row)
     db.commit()
@@ -128,11 +161,13 @@ def create_task(db: Session, *, organization_id: UUID, knowledge_object_id: UUID
 def update_task(db: Session, *, organization_id: UUID, task_id: UUID, status: str,
                 satisfied_by_evidence_id: UUID | None, outcome_note: str | None, actor_user_id: UUID) -> dict:
     from app.services.audit import record_audit_log
+    from app.security.chat_ownership import readable_completion_task_clause
 
     if status not in COMPLETION_STATES:
         raise HTTPException(422, f"status must be one of: {', '.join(COMPLETION_STATES)}")
     row = db.execute(select(EvidenceCompletionTask).where(
-        EvidenceCompletionTask.id == task_id, EvidenceCompletionTask.organization_id == organization_id)).scalar_one_or_none()
+        EvidenceCompletionTask.id == task_id, EvidenceCompletionTask.organization_id == organization_id,
+        readable_completion_task_clause(actor_user_id))).scalar_one_or_none()
     if row is None:
         raise HTTPException(404, "Completion task not found.")
     if status == "satisfied":

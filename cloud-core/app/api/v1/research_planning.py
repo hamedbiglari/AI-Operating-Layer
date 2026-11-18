@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.models.enums import KNOWLEDGE_EDITOR_ROLES
 from app.models.research_planning import EvidenceCompletionTask, ResearchQuerySet
+from app.security.chat_ownership import readable_completion_task_clause
 from app.models.user import User
 from app.schemas.common import Page, PaginationParams, SortDirection, SortParams, apply_sort
 from app.security.dependencies import get_current_user, require_roles
@@ -87,7 +88,8 @@ def run_set(set_id: UUID, user: User = Editor, db: Session = Depends(get_db)) ->
 @router.get("/evidence-completion-tasks", response_model=Page[dict])
 def list_tasks(p: PaginationParams = Depends(), sort: SortParams = Depends(), status: str | None = None,
                knowledge_object_id: UUID | None = None, user: User = Reader, db: Session = Depends(get_db)):
-    stmt = select(EvidenceCompletionTask).where(EvidenceCompletionTask.organization_id == user.organization_id)
+    stmt = select(EvidenceCompletionTask).where(EvidenceCompletionTask.organization_id == user.organization_id,
+                                                readable_completion_task_clause(user.id))
     if status:
         stmt = stmt.where(EvidenceCompletionTask.status == status)
     if knowledge_object_id:
@@ -100,7 +102,7 @@ def list_tasks(p: PaginationParams = Depends(), sort: SortParams = Depends(), st
 
 @router.post("/evidence-completion-tasks", status_code=201)
 def create_task(body: CompletionIn, user: User = Editor, db: Session = Depends(get_db)) -> dict:
-    return svc.create_task(db, organization_id=user.organization_id, **body.model_dump())
+    return svc.create_task(db, organization_id=user.organization_id, actor_user_id=user.id, **body.model_dump())
 
 
 @router.patch("/evidence-completion-tasks/{task_id}")

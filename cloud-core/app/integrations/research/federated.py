@@ -98,6 +98,13 @@ class FederatedResearchProvider:
                 raw=out,
             )
 
+        if out["private_results"]:
+            return ResearchOutcome(
+                status=ResearchOutcomeStatus.RESULT_FOUND,
+                summary=f"{len(out['private_results'])} private result(s) from {len(reached)} provider(s). Review is required before publication.",
+                raw=out,
+            )
+
         if not out["source_ids"]:
             return ResearchOutcome(
                 status=ResearchOutcomeStatus.NO_RESULT_FOUND,

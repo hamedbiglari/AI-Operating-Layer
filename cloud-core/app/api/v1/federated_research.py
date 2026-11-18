@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, exists
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -16,9 +16,21 @@ from app.models.source import Source
 from app.models.user import User
 from app.schemas.common import Page, PaginationParams, SortDirection, SortParams, apply_sort
 from app.security.dependencies import get_current_user, require_roles
+from app.security.chat_ownership import readable_research_question_clause, readable_research_project_clause
+from app.models.research_task import ResearchTask
+from app.models.research_project import ResearchProject
+from app.security.chat_ownership import require_chat_gap_owner
 from app.services import federated_research_service as svc
 
 router = APIRouter(prefix="/research", tags=["federated-research"])
+
+
+def _owned_question(db: Session, organization_id: UUID, user_id: UUID, question_id: UUID) -> None:
+    if db.execute(select(ResearchQuestion.id).where(
+        ResearchQuestion.id == question_id, ResearchQuestion.organization_id == organization_id,
+        readable_research_question_clause(user_id),
+    )).scalar_one_or_none() is None:
+        raise HTTPException(404, "Research question not found.")
 Editor = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES))
 Reader = Depends(get_current_user)
 
@@ -68,7 +80,8 @@ def create_question(body: QuestionIn, user: User = Editor, db: Session = Depends
 
 @router.get("/questions", response_model=Page[dict])
 def list_questions(p: PaginationParams = Depends(), sort: SortParams = Depends(), user: User = Reader, db: Session = Depends(get_db)):
-    stmt = select(ResearchQuestion).where(ResearchQuestion.organization_id == user.organization_id)
+    stmt = select(ResearchQuestion).where(ResearchQuestion.organization_id == user.organization_id,
+                                           readable_research_question_clause(user.id))
     total = db.execute(select(func.count()).select_from(stmt.subquery())).scalar_one()
     stmt = apply_sort(stmt, ResearchQuestion, sort, default_field="created_at", default_dir=SortDirection.DESC)
     rows = db.execute(stmt.limit(p.limit).offset(p.offset)).scalars().all()
@@ -79,22 +92,29 @@ def list_questions(p: PaginationParams = Depends(), sort: SortParams = Depends()
 
 @router.get("/questions/{question_id}/evidence-map")
 def evidence_map(question_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> dict:
+    _owned_question(db, user.organization_id, user.id, question_id)
     return svc.evidence_map(db, organization_id=user.organization_id, question_id=question_id)
 
 
 @router.get("/questions/{question_id}/evidence-graph")
 def evidence_graph(question_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> dict:
+    _owned_question(db, user.organization_id, user.id, question_id)
     return svc.evidence_graph(db, organization_id=user.organization_id, question_id=question_id)
 
 
 @router.post("/questions/{question_id}/find-more", status_code=201)
 def find_more(question_id: UUID, body: FindMoreIn, user: User = Editor, db: Session = Depends(get_db)) -> dict:
+    _owned_question(db, user.organization_id, user.id, question_id)
     return svc.find_more(db, organization_id=user.organization_id, actor=user.id, question_id=question_id, route=body.route,
                          extra_terms=body.extra_terms)
 
 
 @router.post("/questions/{question_id}/extract-candidates")
 def extract(question_id: UUID, user: User = Editor, db: Session = Depends(get_db)) -> dict:
+    _owned_question(db, user.organization_id, user.id, question_id)
+    question = db.get(ResearchQuestion, question_id)
+    if question.privacy_state == "private":
+        raise HTTPException(409, "Private results require explicit publication review")
     return svc.extract_candidates(db, organization_id=user.organization_id, question_id=question_id)
 
 
@@ -132,12 +152,20 @@ def source_detail(source_id: UUID, user: User = Reader, db: Session = Depends(ge
 
 @router.get("/keywords/{keyword_id}/chain")
 def keyword_chain(keyword_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> dict:
-    return svc.keyword_chain(db, organization_id=user.organization_id, keyword_id=keyword_id)
+    return svc.keyword_chain(db, organization_id=user.organization_id, keyword_id=keyword_id, user_id=user.id)
 
 
 @router.get("/queries/{query_id}")
 def query_detail(query_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> dict:
-    rq = db.execute(select(ResearchQuery).where(ResearchQuery.id == query_id, ResearchQuery.organization_id == user.organization_id)).scalar_one_or_none()
+    project_visible = exists(select(1).select_from(ResearchTask).join(
+        ResearchProject, ResearchProject.id == ResearchTask.research_project_id).where(
+        ResearchTask.id == ResearchQuery.research_task_id,
+        ResearchTask.organization_id == user.organization_id,
+        ResearchProject.organization_id == user.organization_id,
+        readable_research_project_clause(user.id),
+    ))
+    rq = db.execute(select(ResearchQuery).where(ResearchQuery.id == query_id,
+        ResearchQuery.organization_id == user.organization_id, project_visible)).scalar_one_or_none()
     if rq is None:
         from fastapi import HTTPException
         raise HTTPException(404, "Query not found.")
@@ -154,6 +182,7 @@ def query_detail(query_id: UUID, user: User = Reader, db: Session = Depends(get_
 
 @router.post("/knowledge-gaps/{gap_id}/find-more", status_code=201)
 def gap_find_more(gap_id: UUID, user: User = Editor, db: Session = Depends(get_db)) -> dict:
+    require_chat_gap_owner(db, organization_id=user.organization_id, gap_id=gap_id, user_id=user.id)
     return svc.find_more_for_gap(db, organization_id=user.organization_id, actor=user.id, gap_id=gap_id)
 
 
@@ -207,14 +236,17 @@ def add_dependency(source_id: UUID, body: DependencyIn, user: User = Editor, db:
 
 @router.get("/questions/{question_id}/dependency-graph")
 def dependency_graph(question_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> dict:
+    _owned_question(db, user.organization_id, user.id, question_id)
     return svc.dependency_graph(db, organization_id=user.organization_id, question_id=question_id)
 
 
 @router.get("/questions/{question_id}/saturation")
 def saturation(question_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> dict:
+    _owned_question(db, user.organization_id, user.id, question_id)
     return svc.saturation(db, organization_id=user.organization_id, question_id=question_id)
 
 
 @router.post("/questions/{question_id}/saturation")
 def declare_saturation(question_id: UUID, body: SaturationIn, user: User = Editor, db: Session = Depends(get_db)) -> dict:
+    _owned_question(db, user.organization_id, user.id, question_id)
     return svc.declare_saturation(db, organization_id=user.organization_id, question_id=question_id, reason=body.reason)

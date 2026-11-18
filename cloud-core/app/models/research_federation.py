@@ -15,7 +15,7 @@ import uuid
 
 from datetime import datetime
 
-from sqlalchemy import JSON, TIMESTAMP, Boolean, CheckConstraint, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, TIMESTAMP, Boolean, CheckConstraint, ForeignKey, Integer, String, Text, Index
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -43,6 +43,14 @@ def _in(v):  # noqa: ANN001, ANN202
 
 class ResearchQuestion(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "research_questions"
+    __table_args__ = (
+        CheckConstraint("(privacy_state = 'private' AND owner_user_id IS NOT NULL) OR "
+                        "(privacy_state IN ('shared', 'quarantined') AND owner_user_id IS NULL)",
+                        name="ck_research_questions_privacy_owner"),
+        Index("ix_research_questions_privacy_owner", "organization_id", "privacy_state", "owner_user_id"),
+    )
+    privacy_state: Mapped[str] = mapped_column(String(20), nullable=False, default="shared", server_default="shared")
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     knowledge_object_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("knowledge_objects.id", ondelete="SET NULL"))
     research_project_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("research_projects.id", ondelete="SET NULL"))
