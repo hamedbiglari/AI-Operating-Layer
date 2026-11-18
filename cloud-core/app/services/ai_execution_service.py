@@ -19,7 +19,6 @@ from sqlalchemy.orm import Session
 
 from app.ai.pricing import ModelPrice, estimate_from_usage
 from app.models.ai_execution import PARENT_COLUMN_FOR_TYPE, AIExecution
-from app.security.chat_ownership import readable_execution_clause
 from app.models.enums import (
     AI_EXECUTION_TERMINAL_STATUSES,
     AIAttemptReason,
@@ -160,18 +159,17 @@ def finalize_failure(db: Session, execution: AIExecution, *, status: AIExecution
                      error_code=error_code, error_message=error_message, stop_reason=stop_reason)
 
 
-def get_execution(db: Session, *, execution_id: UUID, organization_id: UUID, user_id: UUID) -> AIExecution | None:
+def get_execution(db: Session, *, execution_id: UUID, organization_id: UUID) -> AIExecution | None:
     return db.execute(select(AIExecution).where(
         AIExecution.id == execution_id, AIExecution.organization_id == organization_id,
-        readable_execution_clause(user_id),
     )).scalar_one_or_none()
 
 
-def list_executions(db: Session, *, organization_id: UUID, user_id: UUID, limit: int, offset: int,
+def list_executions(db: Session, *, organization_id: UUID, limit: int, offset: int,
                     status: str | None = None, provider: str | None = None, model: str | None = None,
                     parent_type: str | None = None, visibility_run_id: UUID | None = None,
                     sort=None) -> tuple[list[AIExecution], int]:
-    conditions = [AIExecution.organization_id == organization_id, readable_execution_clause(user_id)]
+    conditions = [AIExecution.organization_id == organization_id]
     if status:
         conditions.append(AIExecution.status == status)
     if provider:
@@ -190,12 +188,12 @@ def list_executions(db: Session, *, organization_id: UUID, user_id: UUID, limit:
     return list(items), total
 
 
-def counts_by_status(db: Session, *, organization_id: UUID, user_id: UUID, provider: str | None = None, model: str | None = None,
+def counts_by_status(db: Session, *, organization_id: UUID, provider: str | None = None, model: str | None = None,
                      parent_type: str | None = None, visibility_run_id: UUID | None = None) -> dict[str, int]:
     """Executions per status in one grouped query (Rule 17), with the list's
     other filters but NOT its status filter, so the header can show every
     status while the table shows one. Every status is present, 0 if none."""
-    conditions = [AIExecution.organization_id == organization_id, readable_execution_clause(user_id)]
+    conditions = [AIExecution.organization_id == organization_id]
     if provider:
         conditions.append(AIExecution.provider == provider)
     if model:
@@ -210,11 +208,9 @@ def counts_by_status(db: Session, *, organization_id: UUID, user_id: UUID, provi
     return {s.value: found.get(s.value, 0) for s in AIExecutionStatus}
 
 
-def execution_chain(db: Session, *, execution_id: UUID, organization_id: UUID, user_id: UUID) -> list[AIExecution]:
+def execution_chain(db: Session, *, execution_id: UUID, organization_id: UUID) -> list[AIExecution]:
     """Every attempt leading to `execution_id`, oldest first (recursive,
     tenant-scoped at every step)."""
-    if get_execution(db, execution_id=execution_id, organization_id=organization_id, user_id=user_id) is None:
-        return []
     rows = db.execute(text("""
         WITH RECURSIVE chain AS (
             SELECT id, previous_execution_id, 0 AS depth FROM ai_executions
@@ -228,11 +224,8 @@ def execution_chain(db: Session, *, execution_id: UUID, organization_id: UUID, u
     """), {"eid": execution_id, "org": organization_id}).scalars().all()
     if not rows:
         return []
-    by_id = {e.id: e for e in db.execute(select(AIExecution).where(
-        AIExecution.id.in_(rows), AIExecution.organization_id == organization_id,
-        readable_execution_clause(user_id),
-    )).scalars()}
-    return [by_id[i] for i in rows if i in by_id]
+    by_id = {e.id: e for e in db.execute(select(AIExecution).where(AIExecution.id.in_(rows))).scalars()}
+    return [by_id[i] for i in rows]
 
 
 def reclaim_stale_executions(db: Session, *, older_than_seconds: int) -> int:

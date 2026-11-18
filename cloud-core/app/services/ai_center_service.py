@@ -117,12 +117,10 @@ def test_connection(db: Session, account: AIProviderAccount) -> dict:
     return {"result": result, "message": message, "http_status": http_status}
 
 
-def usage(db: Session, account: AIProviderAccount, *, since: datetime | None, user_id: UUID) -> dict:
+def usage(db: Session, account: AIProviderAccount, *, since: datetime | None) -> dict:
     """Aggregated from canonical AIExecution rows. Unknown stays unknown: sums
     only over rows that reported a value, plus a count of rows that did not."""
     q = [AIExecution.organization_id == account.organization_id, AIExecution.provider_account_id == account.id]
-    from app.security.chat_ownership import readable_execution_clause
-    q.append(readable_execution_clause(user_id))
     if since:
         q.append(AIExecution.started_at >= since)
     row = db.execute(select(

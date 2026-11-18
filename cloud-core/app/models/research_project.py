@@ -15,7 +15,7 @@ without one.
 
 import uuid
 
-from sqlalchemy import CheckConstraint, Enum as SAEnum, ForeignKey, String, Text, Index
+from sqlalchemy import CheckConstraint, Enum as SAEnum, ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -30,13 +30,7 @@ class ResearchProject(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "mode <> 'gap_driven' OR knowledge_gap_id IS NOT NULL",
             name="ck_research_projects_gap_driven_requires_gap",
         ),
-        CheckConstraint("(privacy_state = 'private' AND owner_user_id IS NOT NULL) OR "
-                        "(privacy_state IN ('shared', 'quarantined') AND owner_user_id IS NULL)",
-                        name="ck_research_projects_privacy_owner"),
-        Index("ix_research_projects_privacy_owner", "organization_id", "privacy_state", "owner_user_id"),
     )
-    privacy_state: Mapped[str] = mapped_column(String(20), nullable=False, default="shared", server_default="shared")
-    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

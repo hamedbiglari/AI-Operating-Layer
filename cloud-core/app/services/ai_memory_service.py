@@ -12,7 +12,6 @@ from sqlalchemy.orm import Session
 
 from app.integrations.memory import walrus
 from app.models.ai_center import MEMORY_KINDS, MEMORY_TRANSITIONS, SINGLETON_MEMORY_KINDS, AIWorkingMemory
-from app.security.chat_ownership import readable_memory_clause
 
 
 class InvalidMemoryTransition(ValueError):
@@ -69,12 +68,10 @@ def latest(db: Session, *, organization_id: UUID, job_key: str, kind: str) -> AI
 
 
 def list_items(db: Session, *, organization_id: UUID, job_key: str, kind: str | None = None,
-               limit: int = 100, offset: int = 0, sort=None, user_id: UUID | None = None) -> tuple[list[AIWorkingMemory], int]:
+               limit: int = 100, offset: int = 0, sort=None) -> tuple[list[AIWorkingMemory], int]:
     q = [AIWorkingMemory.organization_id == organization_id, AIWorkingMemory.job_key == job_key]
     if kind:
         q.append(AIWorkingMemory.kind == kind)
-    if user_id is not None:
-        q.append(readable_memory_clause(user_id))
     total = db.execute(select(func.count()).select_from(AIWorkingMemory).where(*q)).scalar_one()
     from app.schemas.common import SortDirection, apply_sort
 

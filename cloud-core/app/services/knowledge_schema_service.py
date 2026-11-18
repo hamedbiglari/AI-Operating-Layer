@@ -29,7 +29,6 @@ from app.models.knowledge_object import KnowledgeObject
 from app.models.knowledge_schema import (
     SECTION_STATUSES, Category, KnowledgeSection, SectionDefinition, SectionPropagation,
 )
-from app.security.chat_ownership import readable_knowledge_gap_clause, shared_knowledge_gap_clause
 
 # A starting schema per category kind. These are proposals the owner edits — not a fixed template (§11).
 STARTER_SCHEMAS: dict[str, list[tuple[str, str]]] = {
@@ -255,8 +254,7 @@ def apply_schema(db: Session, *, organization_id: UUID, knowledge_object_id: UUI
 MANUAL_STATUSES = ("not_applicable", "field_research", "experiment_required", "user_input", "outdated")
 
 
-def _section_counts(db: Session, *, organization_id: UUID, topic_id: UUID, section_key: str,
-                    user_id: UUID) -> dict:
+def _section_counts(db: Session, *, organization_id: UUID, topic_id: UUID, section_key: str) -> dict:
     """What the knowledge base actually holds for this cell.
 
     A claim belongs to a section through `claims.section_key`; evidence is counted through the claim it
@@ -282,19 +280,11 @@ def _section_counts(db: Session, *, organization_id: UUID, topic_id: UUID, secti
         EvidenceConflict.status.in_(("unreviewed", "under_review", "partially_resolved")))).scalar_one() if ids else 0
     gaps = db.execute(select(func.count()).select_from(KnowledgeGap).where(
         KnowledgeGap.organization_id == organization_id,
-        KnowledgeGap.knowledge_object_id == topic_id,
-        readable_knowledge_gap_clause(user_id),
-    )).scalar_one()
-    shared_gaps = db.execute(select(func.count()).select_from(KnowledgeGap).where(
-        KnowledgeGap.organization_id == organization_id,
-        KnowledgeGap.knowledge_object_id == topic_id,
-        shared_knowledge_gap_clause(),
-    )).scalar_one()
+        KnowledgeGap.knowledge_object_id == topic_id)).scalar_one()
     approved = sum(1 for c in mine if str(getattr(c.status, "value", c.status)) == "approved")
     reviewed = sum(1 for c in mine if c.human_reviewed)
     return {"claims": len(mine), "approved": approved, "reviewed": reviewed, "evidence": len(evidence_ids),
-            "direct": direct, "conflicts": int(conflicts), "gaps": int(gaps),
-            "shared_gaps": int(shared_gaps)}
+            "direct": direct, "conflicts": int(conflicts), "gaps": int(gaps)}
 
 
 def _derive_status(counts: dict, current: str) -> str:
@@ -315,11 +305,10 @@ def _derive_status(counts: dict, current: str) -> str:
 
 
 def recalculate_section(db: Session, *, organization_id: UUID, section: KnowledgeSection,
-                        user_id: UUID, commit: bool = True) -> KnowledgeSection:
+                        commit: bool = True) -> KnowledgeSection:
     try:
         counts = _section_counts(db, organization_id=organization_id,
-                                 topic_id=section.knowledge_object_id, section_key=section.section_key,
-                                 user_id=user_id)
+                                 topic_id=section.knowledge_object_id, section_key=section.section_key)
     except Exception as exc:                      # §78 — keep the last good state, never fall back to zero
         if section.status != "error":
             section.last_good_status = section.status
@@ -333,9 +322,7 @@ def recalculate_section(db: Session, *, organization_id: UUID, section: Knowledg
     section.evidence_count = counts["evidence"]
     section.direct_evidence_count = counts["direct"]
     section.conflict_count = counts["conflicts"]
-    # This column is an organization-shared cache. Keep only non-chat gaps in
-    # it; API reads calculate the caller-visible count from provenance.
-    section.gap_count = counts["shared_gaps"]
+    section.gap_count = counts["gaps"]
     section.status = _derive_status(counts, section.status)
     section.last_good_status = section.status
     section.last_audited_at = _now()
@@ -344,13 +331,12 @@ def recalculate_section(db: Session, *, organization_id: UUID, section: Knowledg
     return section
 
 
-def recalculate_topic(db: Session, *, organization_id: UUID, knowledge_object_id: UUID,
-                      user_id: UUID) -> dict:
+def recalculate_topic(db: Session, *, organization_id: UUID, knowledge_object_id: UUID) -> dict:
     rows = db.execute(select(KnowledgeSection).where(
         KnowledgeSection.organization_id == organization_id,
         KnowledgeSection.knowledge_object_id == knowledge_object_id)).scalars().all()
     for r in rows:
-        recalculate_section(db, organization_id=organization_id, section=r, user_id=user_id, commit=False)
+        recalculate_section(db, organization_id=organization_id, section=r, commit=False)
     db.commit()
     return {"knowledge_object_id": str(knowledge_object_id), "sections": len(rows),
             "by_status": _tally(rows), "audited_at": _now()}
@@ -363,17 +349,17 @@ def _tally(rows) -> dict:  # noqa: ANN001
     return out
 
 
-def section_out(s: KnowledgeSection, *, gaps: int) -> dict:
+def section_out(s: KnowledgeSection) -> dict:
     return {"id": str(s.id), "knowledge_object_id": str(s.knowledge_object_id), "section_key": s.section_key,
             "title": s.title, "status": s.status, "last_good_status": s.last_good_status,
             "rationale": s.rationale, "origin": s.origin, "claims": s.claim_count, "evidence": s.evidence_count,
-            "direct_evidence": s.direct_evidence_count, "conflicts": s.conflict_count, "gaps": gaps,
+            "direct_evidence": s.direct_evidence_count, "conflicts": s.conflict_count, "gaps": s.gap_count,
             "research_question_id": str(s.research_question_id) if s.research_question_id else None,
             "last_research_at": s.last_research_at, "last_audited_at": s.last_audited_at}
 
 
 def set_section_status(db: Session, *, organization_id: UUID, section_id: UUID, status: str,
-                       rationale: str | None, user_id: UUID) -> dict:
+                       rationale: str | None) -> dict:
     """A person closes or escalates a cell. The two closing states require a reason — so does the database."""
     if status not in SECTION_STATUSES:
         raise HTTPException(422, f"status must be one of: {', '.join(SECTION_STATUSES)}")
@@ -392,13 +378,11 @@ def set_section_status(db: Session, *, organization_id: UUID, section_id: UUID, 
     row.last_audited_at = _now()
     db.commit()
     db.refresh(row)
-    gaps = visible_gap_count(db, organization_id=organization_id,
-                             knowledge_object_id=row.knowledge_object_id, user_id=user_id)
-    return section_out(row, gaps=gaps)
+    return section_out(row)
 
 
 # ---------------------------------------------------------------- the Master Topic Matrix (§13)
-def matrix(db: Session, *, organization_id: UUID, category_id: UUID, user_id: UUID) -> dict:
+def matrix(db: Session, *, organization_id: UUID, category_id: UUID) -> dict:
     """Rows are sections, columns are topics, and every cell is live data — never a static table."""
     cat = category_or_404(db, organization_id, category_id)
     topics = _topics(db, organization_id, category_id)
@@ -409,21 +393,17 @@ def matrix(db: Session, *, organization_id: UUID, category_id: UUID, user_id: UU
     cells = db.execute(select(KnowledgeSection).where(
         KnowledgeSection.organization_id == organization_id,
         KnowledgeSection.knowledge_object_id.in_(topic_ids))).scalars().all() if topic_ids else []
-    gap_counts = visible_gap_counts_by_topic(
-        db, organization_id=organization_id, knowledge_object_ids=topic_ids, user_id=user_id
-    )
     by = {(c.knowledge_object_id, c.section_key): c for c in cells}
     # a section a topic has but the schema does not: keep it visible rather than hiding it
     extra = sorted({c.section_key for c in cells} - {d.key for d in defs})
     rows = []
     for d in defs:
         rows.append({"section_key": d.key, "title": d.title, "required": d.required, "origin": d.origin,
-                     "cells": [_cell(by.get((t.id, d.key)), t, gaps=gap_counts.get(t.id, 0)) for t in topics]})
+                     "cells": [_cell(by.get((t.id, d.key)), t) for t in topics]})
     for key in extra:
         sample = next(c for c in cells if c.section_key == key)
         rows.append({"section_key": key, "title": sample.title, "required": False, "origin": sample.origin,
-                     "in_schema": False,
-                     "cells": [_cell(by.get((t.id, key)), t, gaps=gap_counts.get(t.id, 0)) for t in topics]})
+                     "in_schema": False, "cells": [_cell(by.get((t.id, key)), t) for t in topics]})
     pending = db.execute(select(func.count()).select_from(SectionPropagation).where(
         SectionPropagation.organization_id == organization_id,
         SectionPropagation.state == "pending",
@@ -436,32 +416,12 @@ def matrix(db: Session, *, organization_id: UUID, category_id: UUID, user_id: UU
                      "researched for that topic — not that the section does not apply.")}
 
 
-def visible_gap_counts_by_topic(db: Session, *, organization_id: UUID,
-                                knowledge_object_ids: list[UUID], user_id: UUID) -> dict[UUID, int]:
-    if not knowledge_object_ids:
-        return {}
-    rows = db.execute(select(KnowledgeGap.knowledge_object_id, func.count()).where(
-        KnowledgeGap.organization_id == organization_id,
-        KnowledgeGap.knowledge_object_id.in_(knowledge_object_ids),
-        readable_knowledge_gap_clause(user_id),
-    ).group_by(KnowledgeGap.knowledge_object_id)).all()
-    return {topic_id: int(count) for topic_id, count in rows}
-
-
-def visible_gap_count(db: Session, *, organization_id: UUID, knowledge_object_id: UUID,
-                      user_id: UUID) -> int:
-    return visible_gap_counts_by_topic(
-        db, organization_id=organization_id, knowledge_object_ids=[knowledge_object_id], user_id=user_id
-    ).get(knowledge_object_id, 0)
-
-
-def _cell(section: KnowledgeSection | None, topic: KnowledgeObject, *, gaps: int) -> dict:
+def _cell(section: KnowledgeSection | None, topic: KnowledgeObject) -> dict:
     if section is None:
         return {"knowledge_object_id": str(topic.id), "status": None, "exists": False,
-                "label": "not yet in this topic", "gaps": gaps}
+                "label": "not yet in this topic"}
     return {"knowledge_object_id": str(topic.id), "section_id": str(section.id), "exists": True,
             "status": section.status, "label": section.status.replace("_", " "),
             "claims": section.claim_count, "evidence": section.evidence_count,
             "direct_evidence": section.direct_evidence_count, "conflicts": section.conflict_count,
-            "gaps": gaps,
             "rationale": section.rationale, "last_audited_at": section.last_audited_at}

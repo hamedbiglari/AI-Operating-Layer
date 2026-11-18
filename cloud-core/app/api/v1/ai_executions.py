@@ -42,12 +42,12 @@ def list_ai_executions(
     db: Session = Depends(get_db),
 ) -> AIExecutionPage:
     items, total = service.list_executions(
-        db, organization_id=current_user.organization_id, user_id=current_user.id, limit=pagination.limit,
+        db, organization_id=current_user.organization_id, limit=pagination.limit,
         offset=pagination.offset, status=status_filter, provider=provider, model=model,
         parent_type=parent_type, visibility_run_id=visibility_run_id, sort=sort,
     )
     counts = service.counts_by_status(
-        db, organization_id=current_user.organization_id, user_id=current_user.id, provider=provider, model=model,
+        db, organization_id=current_user.organization_id, provider=provider, model=model,
         parent_type=parent_type, visibility_run_id=visibility_run_id,
     )
     return AIExecutionPage(items=[to_read(i, can_see_cost=_can_see_cost(current_user)) for i in items],
@@ -59,7 +59,7 @@ def get_ai_execution(
     execution_id: UUID, current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
 ) -> AIExecutionRead:
     execution = service.get_execution(db, execution_id=execution_id,
-                                      organization_id=current_user.organization_id, user_id=current_user.id)
+                                      organization_id=current_user.organization_id)
     if execution is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="AI execution not found")
     return to_read(execution, can_see_cost=_can_see_cost(current_user))
@@ -70,7 +70,7 @@ def get_ai_execution_chain(
     execution_id: UUID, current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
 ) -> list[AIExecutionRead]:
     chain = service.execution_chain(db, execution_id=execution_id,
-                                    organization_id=current_user.organization_id, user_id=current_user.id)
+                                    organization_id=current_user.organization_id)
     if not chain:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="AI execution not found")
     return [to_read(e, can_see_cost=_can_see_cost(current_user)) for e in chain]

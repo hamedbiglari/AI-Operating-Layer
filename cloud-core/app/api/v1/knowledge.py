@@ -156,7 +156,6 @@ def knowledge_overview(
     rows, total = knowledge_overview_service.get_overview(
         db,
         organization_id=current_user.organization_id,
-        user_id=current_user.id,
         limit=limit,
         offset=offset,
         search=search,
@@ -374,7 +373,6 @@ def list_gaps_for_knowledge_object(
     items, total = knowledge_gap_service.list_knowledge_gaps(
         db,
         organization_id=current_user.organization_id,
-        user_id=current_user.id,
         knowledge_object_id=object_id,
         status=None,
         sort=sort,

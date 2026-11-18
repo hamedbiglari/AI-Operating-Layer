@@ -150,9 +150,14 @@ def reserve_budget(
 
     if result.rowcount == 0:
         db.rollback()
+        current = _load_budget(db, organization_id=organization_id, period_key=period_key)
         raise HTTPException(
             status_code=http_status.HTTP_402_PAYMENT_REQUIRED,
-            detail="Visibility budget exhausted. No probe was performed or charged.",
+            detail=(
+                f"Visibility budget for {period_key} would be exceeded "
+                f"({current.period_spent} + {estimated_cost} > {current.period_limit} "
+                f"{current.currency}). No probe was performed and nothing was reserved."
+            ),
         )
 
     db.flush()

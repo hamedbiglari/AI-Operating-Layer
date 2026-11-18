@@ -6,7 +6,7 @@ from __future__ import annotations
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
-from sqlalchemy import select, exists, or_, and_
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -18,19 +18,6 @@ from app.models.enums import UserRole
 router = APIRouter(prefix="/keyword-traces", tags=["keyword-traces"])
 Editor = Depends(require_roles(UserRole.OWNER, UserRole.ADMIN))
 Reader = Depends(get_current_user)
-
-
-def _shared_task(task_id, organization_id):
-    from app.models.research_task import ResearchTask
-    from app.models.research_project import ResearchProject
-    from app.security.chat_ownership import readable_research_project_clause
-    return exists(select(1).select_from(ResearchTask).join(
-        ResearchProject, ResearchProject.id == ResearchTask.research_project_id).where(
-        ResearchTask.id == task_id, ResearchTask.organization_id == organization_id,
-        ResearchProject.organization_id == organization_id,
-        ResearchProject.privacy_state == "shared",
-        readable_research_project_clause(ResearchProject.owner_user_id),
-    ))
 
 
 class TraceRecord(BaseModel):
@@ -94,9 +81,6 @@ def _contiguous(values: dict) -> None:
 
 @router.post("", status_code=201)
 def record_trace(body: TraceRecord, user: User = Editor, db: Session = Depends(get_db)):
-    if body.research_task_id is not None and not db.scalar(select(_shared_task(
-            body.research_task_id, user.organization_id))):
-        raise HTTPException(404, "Research task not found.")
     _owned(db, user.organization_id, body)
     # Update existing trace for same keyword+task, or create new
     existing = db.execute(
@@ -107,8 +91,6 @@ def record_trace(body: TraceRecord, user: User = Editor, db: Session = Depends(g
         )
     ).scalar_one_or_none()
     if existing:
-        if existing.research_task_id is None and existing.stage != "keyword":
-            raise HTTPException(404, "Trace not found.")
         # Validate the MERGED state before touching the row (no partial write on 422).
         fields = ("source_id","evidence_id","claim_id","knowledge_object_id",
                   "knowledge_version_id","published_target","notes")
@@ -137,11 +119,6 @@ def get_traces_for_keyword(keyword_id: UUID, user: User = Reader, db: Session = 
         select(KeywordTrace).where(
             KeywordTrace.organization_id == user.organization_id,
             KeywordTrace.keyword_id == keyword_id,
-            or_(and_(KeywordTrace.research_task_id.is_(None), KeywordTrace.stage == "keyword",
-                     KeywordTrace.source_id.is_(None), KeywordTrace.evidence_id.is_(None),
-                     KeywordTrace.claim_id.is_(None), KeywordTrace.knowledge_object_id.is_(None),
-                     KeywordTrace.knowledge_version_id.is_(None), KeywordTrace.published_target.is_(None)),
-                _shared_task(KeywordTrace.research_task_id, user.organization_id)),
         ).order_by(KeywordTrace.created_at.desc())
     ).scalars().all()
     return {"keyword_id": str(keyword_id), "traces": [_fmt(r) for r in rows],

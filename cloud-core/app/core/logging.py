@@ -34,6 +34,3 @@ def configure_logging() -> None:
 
     # Quiet down noisy third-party loggers by default.
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
-    # Scholarly provider URLs carry private research terms as query parameters.
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    logging.getLogger("httpcore").setLevel(logging.WARNING)

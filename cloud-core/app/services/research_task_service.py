@@ -29,7 +29,6 @@ document_chunk_service.process_document).
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -38,17 +37,14 @@ from app.schemas.common import SortDirection, SortParams, apply_sort
 from app.integrations.research.base import ResearchOutcomeStatus, ResearchProvider
 from app.integrations.research.base import get_research_provider as _default_get_research_provider
 from app.models.claim import Claim
-from app.models.conversation import ConversationResearchRequest
 from app.models.document import Document
 from app.models.enums import ResearchReferenceRole, ResearchReferenceType, ResearchTaskStatus
 from app.models.evidence import Evidence
 from app.models.knowledge_gap import KnowledgeGap
 from app.models.knowledge_object import KnowledgeObject
 from app.models.research_task import ResearchTask
-from app.models.research_project import ResearchProject
 from app.models.research_task_reference import ResearchTaskReference
 from app.models.source import Source
-from app.security.chat_ownership import no_other_chat_owner_clause, readable_research_project_clause
 from app.security.tenant import get_tenant_scoped_or_404
 from app.services.audit import record_audit_log
 from app.services.research_project_service import get_research_project_or_404
@@ -115,26 +111,12 @@ def list_research_tasks(
     *,
     organization_id: UUID,
     research_project_id: UUID | None,
-    user_id: UUID | None = None,
     status: ResearchTaskStatus | None,
     sort: SortParams | None = None,
     limit: int,
     offset: int,
 ) -> tuple[list[ResearchTask], int]:
     base = select(ResearchTask).where(ResearchTask.organization_id == organization_id)
-    if user_id is not None:
-        from sqlalchemy import exists
-        base = base.where(exists(select(1).where(
-            ResearchProject.id == ResearchTask.research_project_id,
-            ResearchProject.organization_id == ResearchTask.organization_id,
-            readable_research_project_clause(user_id),
-        )))
-        base = base.where(no_other_chat_owner_clause(
-            organization_column=ResearchTask.organization_id,
-            related_column=ResearchTask.research_project_id,
-            link_column=ConversationResearchRequest.research_project_id,
-            user_id=user_id,
-        ))
     if research_project_id:
         base = base.where(ResearchTask.research_project_id == research_project_id)
     if status:
@@ -163,14 +145,11 @@ def create_research_task(
     task_type: str,
     query: str,
     actor_user_id: UUID,
-    commit: bool = True,
 ) -> ResearchTask:
     # Raises 404 if the project doesn't exist or belongs to another
     # organization — this IS the tenant-isolation check for task
     # creation (mirrors entity_service.create_entity's own comment).
-    project = get_research_project_or_404(db, project_id=research_project_id, organization_id=organization_id)
-    if project.privacy_state == "quarantined" or (project.privacy_state == "private" and project.owner_user_id != actor_user_id):
-        raise HTTPException(404, "Research project not found")
+    get_research_project_or_404(db, project_id=research_project_id, organization_id=organization_id)
 
     task = ResearchTask(
         organization_id=organization_id,
@@ -191,9 +170,8 @@ def create_research_task(
         resource_id=task.id,
         new_value={"task_type": task.task_type, "research_project_id": str(research_project_id)},
     )
-    if commit:
-        db.commit()
-        db.refresh(task)
+    db.commit()
+    db.refresh(task)
     return task
 
 
@@ -210,9 +188,7 @@ def update_research_task(
             f"Cannot edit a research task once it is past PENDING (current status: '{task.status.value}')."
         )
 
-    project = get_research_project_or_404(db, project_id=task.research_project_id, organization_id=task.organization_id)
-    private = project.privacy_state == "private"
-    old_value = {"task_type": task.task_type, "query": "[private]" if private else task.query}
+    old_value = {"task_type": task.task_type, "query": task.query}
 
     if task_type is not None:
         task.task_type = task_type
@@ -228,7 +204,7 @@ def update_research_task(
         resource_type="research_task",
         resource_id=task.id,
         old_value=old_value,
-        new_value={"task_type": task.task_type, "query": "[private]" if private else task.query},
+        new_value={"task_type": task.task_type, "query": task.query},
     )
     db.commit()
     db.refresh(task)
@@ -324,13 +300,6 @@ def execute_research_task(
         db, ResearchTask, task_id, organization_id=organization_id, not_found_message="Research task not found"
     )
 
-    # Workers may execute assigned private work, but must validate its durable
-    # provenance before committing any lifecycle change or invoking a provider.
-    from app.security.chat_ownership import require_chat_project_owner
-    project = get_research_project_or_404(db, project_id=task.research_project_id,
-                                        organization_id=organization_id)
-    require_chat_project_owner(db, organization_id=organization_id, project_id=project.id,
-                               user_id=actor_user_id if actor_user_id is not None else project.owner_user_id)
     task.started_at = _utcnow()
     task = _transition(
         db, task=task, new_status=ResearchTaskStatus.RUNNING, actor_user_id=actor_user_id,

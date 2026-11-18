@@ -55,7 +55,7 @@ file from scratch (do not diff). Output only the file content.
 
 ## 1. Project identity
 
-- Repo: C:\Users\Hamed\Downloads\AI-Operating-Layer-RESTORED
+- Repo: C:\Users\Hamed\Downloads\1- AI-Operating-Layer\graphify-src\02-core-tool-full-repo
 - Branch: v5-implementation
 - Stack: FastAPI backend (cloud-core/app) + single-page HTML harness
   (visual-harness/index.html, 13,377 lines, edited directly)
@@ -140,23 +140,23 @@ file from scratch (do not diff). Output only the file content.
 
 ## 3. Repository state (verifiable)
 
-- sha (last non-docs commit): 2243583 (current HEAD; implementation remains uncommitted)
+- sha (last non-docs commit): 0b90da1
 - branch: v5-implementation
-- working_tree: F-1 code and tests plus this memory/debt update are modified; no changes were staged.
-  Tests are authored but unexecuted: cloud-core/.venv is absent and system Python has no pytest or SQLAlchemy.
+- working_tree: clean except cloud-core/tests/test_chat_privacy.py (untracked; Phase 4 tests, kept out of
+  every commit until Phase 4)
 - last_ci (GitHub API, actual):
   - 4226539 green: Backend CI (test, Deployment stack) and Client suite CI (7 jobs, incl. the live
     emailed-code sign-in). 11cbde0 and 2160dc9 have no runs; ancestors of 4226539, covered by its run.
   - 8e99e67 green: Backend CI only ran (no other workflow triggered; the PHP tests had no CI job yet).
   - 78d2d11 green: WordPress plugin CI (first CI run of the plugin tests) and Backend CI.
-  - d4e8970 .. 2243583: see the v37 report and commit history; no CI was run for this working-tree change.
+  - d4e8970 .. 0b90da1: see the v37 report (polled after the push).
 - last merge commit: "merge: native apps and Device Intelligence into
   v5-implementation" @ 6965956
-- last code commit: "fix(chat): keep the question out of the AI job goal" @ 2243583
+- last code commit: "test(wordpress): & in a product name round-trips through the JSON-LD block" @ 0b90da1
 - last fix commit: "fix(auth): archiving a site disconnects its WordPress installation" @ d4e8970
-- last committed docs (before this uncommitted session): "docs(memory): Rule 22, feature review questions" @ 731ff73
+- last docs commit (before v37): "docs(memory): Rule 22, feature review questions" @ 731ff73
 - OPEN count rule: a row is OPEN when its Status cell starts with OPEN (bold-insensitive; whatever follows
-  is commentary). Do not re-litigate. Count at 2243583: 59.
+  is commentary). Do not re-litigate. Count at 0b90da1: 59.
 
 ## 4. Completed steps (compact)
 
@@ -753,27 +753,23 @@ file from scratch (do not diff). Output only the file content.
 - Audited at 624aa78; fixes landed at 11cbde0 .. d4e8970 (and 8e99e67 for the plugin).
 - Retroactive four-question answers for 8e99e67 and 78d2d11 are in the session report, not in commit
   bodies (pushed history not rewritten).
-- SEC-chat-memory-org-read remains OPEN and Medium. F-1 code is present, using AIJob.stage plus
-  created_by_user_id rather than job-key prefixes; linked research projects/tasks/gaps use their
-  ConversationResearchRequest provenance. Tests were expanded in cloud-core/tests/test_chat_privacy.py
-  but could not run: the project .venv is absent and system Python lacks pytest/SQLAlchemy. Maturity:
-  CODE_PRESENT, TEST_CODE_EXISTS; not TESTED or RUNTIME_VERIFIED.
-- Important F-2 boundary: conversation deletion cascades ConversationResearchRequest, so project/gap
-  ownership links disappear while research projects/tasks and AIJobs/items/working memory remain.
-  Research project/gap access may become organization-wide after deletion. Deletion policy is unchanged;
-  F-2 is audit/design only and needs durable provenance and owner decisions.
-- F-2 proposed boundary (not implemented): revoke access first, then perform an idempotent retryable
-  cleanup of conversation-owned prompts, results, and memory; preserve or anonymize execution/audit
-  facts only under an owner-approved legal/retention rule; cancel dispatched research where possible;
-  decide separately whether canonical sources/evidence remain organization knowledge. Durable ownership
-  provenance must survive request deletion. No chat retention sweep was found; define its age anchor,
-  null semantics, legal holds, and treatment of in-flight work before implementing `retention_days`.
-- This workspace is the restored clone at C:\Users\Hamed\Downloads\AI-Operating-Layer-RESTORED;
-  current HEAD/anchor remains committed 2243583 while remediation is uncommitted.
+- SEC-chat-memory-org-read: severity reviewed, kept Medium — do not re-rate without new evidence. The
+  row still needs that clause (with the audit's rationale quoted) when Phase 4 closes it.
 - Next, in order:
-  1. Finish F-1 verification when the project test environment is available; only then assess closure.
-  2. Obtain owner decisions and implement/verify F-2 as a separately approved phase.
-  3. Other existing debt and audit findings remain open as listed below.
+  1. Phase 4: SEC-chat-memory-org-read (tests drafted in the untracked test_chat_privacy.py; plan: owner-
+     only reads of chat-* jobs/memory, no question in job.goal, rows deleted with the conversation).
+  2. Phase 5: SEC-job-key-precreate + the two CSV injection rows (SEC-subscriber-csv-injection,
+     SEC-memory-export-csv-injection).
+  3. Phase 6 (as briefed by the owner).
+  4. CAPTCHA/PoW/email work, email sign-in link FIRST (it closes SEC-login-code-lockout), then PoW
+     (single-use seeds in Postgres: used_pow_seeds, owner-approved schema), then Turnstile behind the
+     provider interface (TurnstileVerifier / NullVerifier; kill switch CAPTCHA_PROVIDER, restart-only).
+     Tier 0 = fewer than 2 requests from this IP in the last minute AND fewer than 2 for this address in
+     the last hour; Tier 1 = CAPTCHA token or PoW D=25; 428 on missing proof; per-IP 5/min (2/min in
+     fallback); per-user 5/hour (not tightened in fallback). Persian strings: docs/captcha-pow-fa-review.md
+     (owner review pending).
+- Debt row to add after the current fixes: V5-native-i18n-gate-gap (native i18n.js not covered by
+  check-persian.js; pre-existing; OPEN, Apps / i18n).
 - Audit areas still open as findings (not rows yet): uncapped query import (queries.py:82, Medium), URL
   fetch with no total deadline (url_source.py:216, Low/Medium), blank-page PDF OCR (local_pdf.py, Low,
   only with tesseract).
@@ -1241,5 +1237,3 @@ Session / memory:
 - e2e/seed.py seeds one org. e2e/seed-edge-cases.py seeds 5 edge states.
   Cleanup = SQL DELETE FROM organizations (no org-deletion API; cascade
   verified across 121 tables).
-
-- v38 (uncommitted session): F-1 owner filters added for chat AIJobs, working memory, executions, and currently linked research/gap records; privacy regression tests expanded but not run (pytest/dependencies unavailable). F-2 deletion lifecycle audited; finding remains OPEN because request cascade removes research ownership provenance and derived data still persists.
