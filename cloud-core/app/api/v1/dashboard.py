@@ -19,4 +19,6 @@ def summary(
 ) -> DashboardSummary:
     """Counts behind the Dashboard cards, each using the same filter as the
     list it links to. No score, by design."""
-    return DashboardSummary(**dashboard_service.get_summary(db, organization_id=current_user.organization_id))
+    return DashboardSummary(**dashboard_service.get_summary(
+        db, organization_id=current_user.organization_id, user_id=current_user.id
+    ))

@@ -1,0 +1,60 @@
+"""Run explicitly on a fresh disposable database at 0059; never downgrades data."""
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import MetaData, Table, create_engine, select, text
+from sqlalchemy.engine import make_url
+from app.core.config import settings
+
+
+def test_corrected_0060_chain_backfill_through_0061():
+    url = make_url(settings.DATABASE_URL)
+    assert url.host == "127.0.0.1" and url.port == 55432 and url.database.startswith("f1gate_"), "Requires verified dedicated F-1 test infrastructure"
+    engine = create_engine(settings.DATABASE_URL)
+    with engine.connect() as c:
+        assert c.scalar(text("select version_num from alembic_version")) == "0059", "Requires fresh 0059 test DB"
+    metadata = MetaData()
+    tables = {n: Table(n, metadata, autoload_with=engine) for n in (
+        "organizations", "users", "knowledge_objects", "conversations",
+        "knowledge_gaps", "research_projects", "research_questions", "conversation_research_requests")}
+    now = datetime.now(timezone.utc)
+    with engine.begin() as c:
+        def add(table_name, **values):
+            values = dict(id=uuid4(), created_at=now, updated_at=now, **values)
+            c.execute(tables[table_name].insert().values(**values))
+            return values["id"]
+        org = add("organizations", name="migration synthetic", slug=uuid4().hex)
+        other_org = add("organizations", name="other synthetic", slug=uuid4().hex)
+        users = [add("users", organization_id=org, email=f"{uuid4().hex}@example.dev", name="synthetic", role="owner") for _ in range(2)]
+        conv = [add("conversations", organization_id=org, user_id=u) for u in users]
+        ko = add("knowledge_objects", organization_id=org, canonical_name="synthetic", slug=uuid4().hex, object_type="ingredient")
+        cases = []
+        for mode in ("consistent", "conflict", "multiple", "missing", "cross_tenant", "orphan_question"):
+            g = add("knowledge_gaps", organization_id=org, knowledge_object_id=ko, gap_type="retrieval_gap", description="PRIVATE")
+            p = add("research_projects", organization_id=other_org if mode == "cross_tenant" else org,
+                    knowledge_gap_id=g, name="PRIVATE", objective="PRIVATE", mode="gap_driven")
+            q = add("research_questions", organization_id=org,
+                    research_project_id=None if mode == "orphan_question" else p, subject="PRIVATE", question_text="PRIVATE")
+            if mode not in ("missing", "orphan_question"):
+                add("conversation_research_requests", organization_id=org, user_id=users[0], conversation_id=conv[0], question="PRIVATE", knowledge_gap_id=g)
+                i = 1 if mode == "conflict" else 0
+                add("conversation_research_requests", organization_id=org, user_id=users[i], conversation_id=conv[i], question="PRIVATE", research_project_id=p)
+                if mode == "multiple":
+                    add("conversation_research_requests", organization_id=org, user_id=users[1], conversation_id=conv[1], question="PRIVATE", knowledge_gap_id=g)
+            cases.append((mode, g, p, q))
+    command.upgrade(Config("alembic.ini"), "head")
+    with engine.connect() as c:
+        assert c.scalar(text("select version_num from alembic_version")) == "0061"
+        for mode, *ids in cases:
+            for name, ident in zip(("knowledge_gaps", "research_projects", "research_questions"), ids):
+                row = c.execute(text(f"select privacy_state, owner_user_id from {name} where id=:id"), {"id": ident}).one()
+                assert row == (("private", users[0]) if mode == "consistent" else ("quarantined", None))
+        from app.models.research_project import ResearchProject
+        from app.security.chat_ownership import readable_research_project_clause
+        for actor in users:
+            visible = set(c.scalars(select(ResearchProject.id).where(
+                ResearchProject.organization_id == org, readable_research_project_clause(actor))))
+            assert visible == ({cases[0][2]} if actor == users[0] else set())
+    engine.dispose()

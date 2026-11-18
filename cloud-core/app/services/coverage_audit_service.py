@@ -159,8 +159,10 @@ def _evidence_dimension(db: Session, org: UUID, topic_id: UUID) -> dict:
     open_conflicts = db.execute(select(func.count()).select_from(EvidenceConflict).where(
         EvidenceConflict.organization_id == org, EvidenceConflict.claim_id.in_(claims),
         EvidenceConflict.status.in_(("unreviewed", "under_review", "partially_resolved")))).scalar_one()
+    from app.security.chat_ownership import shared_knowledge_gap_clause
     gaps = db.execute(select(func.count()).select_from(KnowledgeGap).where(
-        KnowledgeGap.organization_id == org, KnowledgeGap.knowledge_object_id == topic_id)).scalar_one()
+        KnowledgeGap.organization_id == org, KnowledgeGap.knowledge_object_id == topic_id,
+        shared_knowledge_gap_clause())).scalar_one()
     return {"claims": len(claims), "supported_claims": len(supported),
             "unsupported_claims": len(claims) - len(supported),
             "contradicted_claims": len(contradicted), "evidence_rows": len(ev_ids), "verified_evidence": verified,
@@ -343,12 +345,17 @@ def latest_audit(db: Session, *, organization_id: UUID, scope: str, knowledge_ob
 
 
 def audit_out(a: CoverageAudit) -> dict:
+    # Historical snapshots may contain an organization-wide gap count. They
+    # cannot be distinguished from safe counts without rewriting history.
+    dimensions = dict(a.dimensions) if a.dimensions else a.dimensions
+    if dimensions and isinstance(dimensions.get("evidence"), dict):
+        dimensions["evidence"] = {k: v for k, v in dimensions["evidence"].items() if k != "gaps"}
     return {"id": str(a.id), "scope": a.scope, "audit_version": a.audit_version, "status": a.status,
             "failure_reason": a.failure_reason, "knowledge_object_id": str(a.knowledge_object_id) if a.knowledge_object_id else None,
             "category_id": str(a.category_id) if a.category_id else None,
             "knowledge_version": a.knowledge_version, "schema_version": a.schema_version, "trigger": a.trigger,
             "started_at": a.started_at, "finished_at": a.finished_at, "duration_ms": a.duration_ms,
-            "dimensions": a.dimensions, "cross_topic": a.cross_topic}
+            "dimensions": dimensions, "cross_topic": a.cross_topic}
 
 
 def current_view(db: Session, *, organization_id: UUID, scope: str, knowledge_object_id: UUID | None = None,

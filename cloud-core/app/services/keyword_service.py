@@ -125,17 +125,25 @@ def search_new_sources(db: Session, *, organization_id: UUID, ko_id: UUID, keywo
             objective=f"Find new sources for {ko.canonical_name} from selected keywords.", mode=ResearchMode.USER_DRIVEN,
             knowledge_gap_id=None, actor_user_id=actor_user_id)
         research_project_id = project.id
+    else:
+        from app.security.chat_ownership import require_chat_project_owner
+        require_chat_project_owner(db, organization_id=organization_id,
+                                   project_id=research_project_id, user_id=actor_user_id)
+        project = research_project_service.get_research_project_or_404(
+            db, project_id=research_project_id, organization_id=organization_id)
     created = []
     for kw in kws:
         task = research_task_service.create_research_task(
             db, organization_id=organization_id, research_project_id=research_project_id, task_type="source_discovery",
             query=f"{kw.keyword} {ko.canonical_name}" if normalize(ko.canonical_name) not in kw.normalized else kw.keyword,
             actor_user_id=actor_user_id)
-        kw.research_task_ids = list(kw.research_task_ids or []) + [str(task.id)]
+        if project.privacy_state == "shared":
+            kw.research_task_ids = list(kw.research_task_ids or []) + [str(task.id)]
         # REQ-KW-004: first link of the canonical traceability chain.
         from app.models.keyword_trace import STAGE_RESEARCH, KeywordTrace
-        db.add(KeywordTrace(organization_id=organization_id, keyword_id=kw.id, stage=STAGE_RESEARCH,
-                            research_task_id=task.id))
+        if project.privacy_state == "shared":
+            db.add(KeywordTrace(organization_id=organization_id, keyword_id=kw.id, stage=STAGE_RESEARCH,
+                                research_task_id=task.id))
         created.append({"keyword_id": str(kw.id), "research_task_id": str(task.id), "query": task.query})
     db.commit()
     return {"research_project_id": str(research_project_id), "tasks": created}

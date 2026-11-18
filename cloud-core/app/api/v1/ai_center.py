@@ -10,7 +10,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, or_, exists
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -23,6 +23,12 @@ from app.models.ai_center import (
 from app.models.enums import ADMIN_ROLES, KNOWLEDGE_EDITOR_ROLES
 from app.models.user import User
 from app.schemas.common import Page, PaginationParams, SortDirection, SortParams, apply_sort
+from app.security.chat_ownership import (
+    readable_memory_clause,
+    readable_execution_clause,
+    require_chat_job_owner,
+    require_memory_job_owner,
+)
 from app.security.dependencies import get_current_user, require_roles
 from app.services import ai_center_service as svc
 from app.services import ai_job_service, ai_memory_service, keyword_service
@@ -134,9 +140,7 @@ class AccountPatch(BaseModel):
 class AccountOut(_Out):
     id: UUID; provider_id: UUID; label: str; plan_name: str | None; enabled: bool
     credential_set: bool = False; credential_last4: str | None; credential_set_at: datetime | None
-    credential_last_tested_at: datetime | None; health_status: str; health_checked_at: datetime | None
-    unavailable_until: datetime | None; failure_count: int; last_used_at: datetime | None
-    remaining_requests: int | None; remaining_tokens: int | None; quota_reset_at: datetime | None
+    credential_last_tested_at: datetime | None
     spend_limit: float | None; spend_limit_currency: str | None; created_at: datetime
 
 
@@ -147,7 +151,7 @@ def _account_out(a: AIProviderAccount) -> AccountOut:
 
 
 @router.get("/accounts", response_model=Page[AccountOut])
-def list_accounts(p: PaginationParams = Depends(), sort: SortParams = Depends(), provider_id: UUID | None = None, user: User = Depends(get_current_user),
+def list_accounts(p: PaginationParams = Depends(), sort: SortParams = Depends(), provider_id: UUID | None = None, user: User = Admin,
                   db: Session = Depends(get_db)):
     q = select(AIProviderAccount).where(AIProviderAccount.organization_id == user.organization_id)
     if provider_id:
@@ -171,7 +175,7 @@ def create_account(body: AccountIn, user: User = Admin, db: Session = Depends(ge
 
 
 @router.get("/accounts/{account_id}", response_model=AccountOut)
-def get_account(account_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def get_account(account_id: UUID, user: User = Admin, db: Session = Depends(get_db)):
     return _account_out(svc.get_or_404(db, AIProviderAccount, account_id, user.organization_id))
 
 
@@ -222,7 +226,7 @@ def delete_account(account_id: UUID, user: User = Admin, db: Session = Depends(g
                                                 AIJob.status.in_(ACTIVE_JOB_STATUSES)))
     if n_jobs:
         raise HTTPException(status.HTTP_409_CONFLICT,
-                            f"Cannot delete account: {n_jobs} active jobs. Wait or cancel them first.")
+                            "Cannot delete account while jobs are active. Wait or cancel them first.")
     record_audit_log(db, organization_id=org, user_id=user.id, action="ai_provider_account.deleted",
                      resource_type="ai_provider_account", resource_id=a.id, old_value={"label": a.label})
     db.delete(a)
@@ -243,7 +247,15 @@ class HealthOut(_Out):
 @router.get("/accounts/{account_id}/health-events", response_model=Page[HealthOut])
 def health_events(account_id: UUID, p: PaginationParams = Depends(), sort: SortParams = Depends(), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     svc.get_or_404(db, AIProviderAccount, account_id, user.organization_id)
-    q = select(AIHealthEvent).where(AIHealthEvent.organization_id == user.organization_id, AIHealthEvent.account_id == account_id)
+    from app.models.ai_execution import AIExecution
+    readable_event = or_(
+        AIHealthEvent.execution_id.is_(None),
+        exists(select(1).where(AIExecution.id == AIHealthEvent.execution_id,
+                               AIExecution.organization_id == user.organization_id,
+                               readable_execution_clause(user.id))),
+    )
+    q = select(AIHealthEvent).where(AIHealthEvent.organization_id == user.organization_id,
+                                    AIHealthEvent.account_id == account_id, readable_event)
     total = db.execute(select(func.count()).select_from(q.subquery())).scalar_one()
     rows = db.execute(apply_sort(q, AIHealthEvent, sort, default_field="observed_at", default_dir=SortDirection.DESC).limit(p.limit).offset(p.offset)).scalars().all()
     return Page[HealthOut](items=[HealthOut.model_validate(r) for r in rows], total=total, limit=p.limit, offset=p.offset)
@@ -256,7 +268,7 @@ def account_usage(account_id: UUID, period: Literal["today", "7d", "30d", "all"]
     now = datetime.now(timezone.utc)
     since = {"today": now.replace(hour=0, minute=0, second=0, microsecond=0), "7d": now - timedelta(days=7),
              "30d": now - timedelta(days=30), "all": None}[period]
-    u = svc.usage(db, a, since=since)
+    u = svc.usage(db, a, since=since, user_id=user.id)
     if user.role not in ADMIN_ROLES:
         u["estimated_cost"] = None
         u["cost_visible"] = False
@@ -497,7 +509,7 @@ def delete_policy(policy_id: UUID, user: User = Admin, db: Session = Depends(get
     pol = svc.get_or_404(db, AIRoutingPolicy, policy_id, user.organization_id)
     used = db.execute(select(func.count()).select_from(AIJob).where(AIJob.policy_id == pol.id)).scalar_one()
     if used:
-        raise HTTPException(status_code=409, detail=f"This policy has run {used} job(s); it is kept so their history stays readable")
+        raise HTTPException(status_code=409, detail="This policy has jobs; it is kept so their history stays readable")
     for s in _steps_of(db, pol.id):
         db.delete(s)
     db.delete(pol)
@@ -568,7 +580,7 @@ def delete_step(policy_id: UUID, position: int, user: User = Admin, db: Session 
 
 @router.get("/routing-policies/{policy_id}/preview")
 def preview(policy_id: UUID, stage: str | None = None, capability: str | None = None,
-            user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+            user: User = Admin, db: Session = Depends(get_db)) -> dict:
     """Why would this policy pick what it picks right now? (not persisted)"""
     pol = svc.get_or_404(db, AIRoutingPolicy, policy_id, user.organization_id)
     d = decide(db, organization_id=user.organization_id, policy=pol, stage=stage, capability=capability, persist=False)
@@ -578,6 +590,7 @@ def preview(policy_id: UUID, stage: str | None = None, capability: str | None = 
 
 @router.get("/routing-decisions")
 def routing_decisions(job_key: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[dict]:
+    _job(db, user, job_key)
     rows = db.execute(select(AIRoutingDecision).where(AIRoutingDecision.organization_id == user.organization_id,
                                                       AIRoutingDecision.job_key == job_key).order_by(AIRoutingDecision.created_at)).scalars()
     return [{"id": str(r.id), "trigger": r.trigger, "mode": r.mode, "stage": r.stage, "chosen_account_id": str(r.chosen_account_id) if r.chosen_account_id else None,
@@ -637,6 +650,7 @@ def create_job(body: JobIn, background: BackgroundTasks, user: User = Depends(re
                                                  items=[i.model_dump() for i in body.items])
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    require_chat_job_owner(job, user.id)
     if created:
         background.add_task(_run_in_background, job.id)
     return {"created": created, **_job_view(db, job)}
@@ -646,6 +660,7 @@ def _job(db: Session, user: User, job_key: str) -> AIJob:
     job = db.execute(select(AIJob).where(AIJob.organization_id == user.organization_id, AIJob.job_key == job_key)).scalar_one_or_none()
     if job is None:
         raise HTTPException(status_code=404, detail="AI job not found")
+    require_chat_job_owner(job, user.id)
     return job
 
 
@@ -705,6 +720,10 @@ def memory_transition(memory_id: UUID, body: MemoryTransitionIn, user: User = De
                       db: Session = Depends(get_db)):
     """ADR-133: a person validates, activates or archives a memory record. It never becomes a claim."""
     row = svc.get_or_404(db, AIWorkingMemory, memory_id, user.organization_id)
+    require_memory_job_owner(
+        db, organization_id=user.organization_id, job_key=row.job_key,
+        user_id=user.id, memory_stage=row.stage,
+    )
     try:
         ai_memory_service.transition(db, row, body.status, actor=f"user:{user.id}", reason=body.reason)
     except ai_memory_service.InvalidMemoryTransition as exc:
@@ -715,8 +734,9 @@ def memory_transition(memory_id: UUID, body: MemoryTransitionIn, user: User = De
 @router.get("/memory", response_model=Page[MemoryOut])
 def memory_items(job_key: str, kind: str | None = None, p: PaginationParams = Depends(), sort: SortParams = Depends(),
                  user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_memory_job_owner(db, organization_id=user.organization_id, job_key=job_key, user_id=user.id)
     rows, total = ai_memory_service.list_items(db, organization_id=user.organization_id, job_key=job_key, kind=kind,
-                                               limit=p.limit, offset=p.offset, sort=sort)
+                                               limit=p.limit, offset=p.offset, sort=sort, user_id=user.id)
     return Page[MemoryOut](items=[MemoryOut.model_validate(r) for r in rows], total=total, limit=p.limit, offset=p.offset)
 
 
@@ -815,7 +835,27 @@ def list_keywords(knowledge_object_id: UUID, p: PaginationParams = Depends(), so
         q = q.where(KnowledgeKeyword.kind == kind)
     total = db.execute(select(func.count()).select_from(q.subquery())).scalar_one()
     rows = db.execute(apply_sort(q, KnowledgeKeyword, sort, default_field="created_at", default_dir=SortDirection.ASC).limit(p.limit).offset(p.offset)).scalars().all()
-    return Page[KeywordOut](items=[KeywordOut.model_validate(r) for r in rows], total=total, limit=p.limit, offset=p.offset)
+    from app.models.research_task import ResearchTask
+    from app.models.research_project import ResearchProject
+    from app.security.chat_ownership import readable_research_project_clause
+    ids = set()
+    for row in rows:
+        for value in row.research_task_ids or []:
+            try:
+                ids.add(UUID(value))
+            except (ValueError, TypeError):
+                pass  # malformed legacy references have no readable provenance
+    shared = set(str(i) for i in db.scalars(select(ResearchTask.id).join(
+        ResearchProject, ResearchProject.id == ResearchTask.research_project_id).where(
+        ResearchTask.id.in_(ids), ResearchTask.organization_id == user.organization_id,
+        ResearchProject.organization_id == user.organization_id,
+        ResearchProject.privacy_state == "shared",
+        readable_research_project_clause(user.id),
+    ))) if ids else set()
+    items = [KeywordOut.model_validate(r) for r in rows]
+    for item in items:
+        item.research_task_ids = [i for i in item.research_task_ids if i in shared]
+    return Page[KeywordOut](items=items, total=total, limit=p.limit, offset=p.offset)
 
 
 @kw_router.post("/{knowledge_object_id}/keywords", status_code=201)
@@ -869,6 +909,7 @@ def job_events(job_key: str, user: User = Depends(get_current_user), db: Session
 
     _job(db, user, job_key)                           # 404 for unknown / other-tenant jobs before streaming
     org_id = user.organization_id
+    user_id = user.id
 
     def stream():
         last, started, beat = None, _time.monotonic(), _time.monotonic()
@@ -878,6 +919,9 @@ def job_events(job_key: str, user: User = Depends(get_current_user), db: Session
                 job = s.execute(select(AIJob).where(AIJob.organization_id == org_id, AIJob.job_key == job_key)).scalar_one_or_none()
                 if job is None:
                     yield "event: error\ndata: {\"detail\": \"job no longer exists\"}\n\n"
+                    return
+                if job.stage == "chat" and job.created_by_user_id != user_id:
+                    yield "event: error\ndata: {\"detail\": \"AI job not found\"}\n\n"
                     return
                 view = _job_view(s, job)
             finally:
@@ -914,7 +958,8 @@ def export_memory(job_key: str | None = None, user: User = Depends(require_roles
     from app.services.audit import record_audit_log
 
     org = user.organization_id
-    mem_q = select(AIWorkingMemory).where(AIWorkingMemory.organization_id == org)
+    mem_q = select(AIWorkingMemory).where(AIWorkingMemory.organization_id == org,
+                                             readable_memory_clause(user.id))
     if job_key:
         mem_q = mem_q.where(AIWorkingMemory.job_key == job_key)
     memory = db.execute(mem_q.order_by(AIWorkingMemory.job_key, AIWorkingMemory.kind, AIWorkingMemory.version)).scalars().all()

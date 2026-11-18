@@ -145,7 +145,9 @@ def test_connection_test_pass_fail_and_blocked(client, db_session, org, monkeypa
     r1 = client.post(f"{B}/accounts/{a['id']}/test", headers=h).json()
     r2 = client.post(f"{B}/accounts/{a['id']}/test", headers=h).json()
     assert (r1["result"], r2["result"]) == ("PASS", "FAIL") and "2 models" in r1["message"]
-    assert client.get(f"{B}/accounts/{a['id']}", headers=h).json()["health_status"] == "auth_failed"
+    assert "health_status" not in client.get(f"{B}/accounts/{a['id']}", headers=h).json()
+    assert any(e["status"] == "auth_failed" for e in client.get(
+        f"{B}/accounts/{a['id']}/health-events", headers=h).json()["items"])
     assert client.get(f"{B}/accounts/{a['id']}/health-events", headers=h).json()["total"] == 2
     assert db_session.execute(select(func.count()).select_from(AIExecution)).scalar_one() == 0
     noadapter = mk_account(client, h, mk_provider(client, h, "Mistral", adapter_key=None)["id"], "M")
@@ -646,7 +648,7 @@ def test_delete_account_refused_while_routed_or_forced_by_an_active_job(client, 
     job.forced_account_id, job.status = uuid.UUID(b["id"]), "running"
     db_session.commit()
     r = client.delete(f"{B}/accounts/{b['id']}", headers=h)
-    assert r.status_code == 409 and r.json()["error"]["message"] == "Cannot delete account: 1 active jobs. Wait or cancel them first."
+    assert r.status_code == 409 and r.json()["error"]["message"] == "Cannot delete account while jobs are active. Wait or cancel them first."
     job.status = "completed"
     db_session.commit()
     assert client.delete(f"{B}/accounts/{b['id']}", headers=h).status_code == 204

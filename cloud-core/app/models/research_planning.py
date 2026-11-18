@@ -13,7 +13,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, TIMESTAMP, CheckConstraint, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, TIMESTAMP, CheckConstraint, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -48,7 +48,13 @@ class EvidenceCompletionTask(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint("required_directness IS NULL OR required_directness IN ('direct', 'indirect')", name="required_directness"),
         CheckConstraint("status <> 'satisfied' OR satisfied_by_evidence_id IS NOT NULL", name="satisfied_needs_evidence"),
         CheckConstraint("status NOT IN ('blocked', 'abandoned') OR outcome_note IS NOT NULL", name="a_dead_end_needs_a_reason"),
+        CheckConstraint("(privacy_state = 'private' AND owner_user_id IS NOT NULL) OR "
+                        "(privacy_state IN ('shared', 'quarantined') AND owner_user_id IS NULL)",
+                        name="privacy_owner"),
+        Index("ix_evidence_completion_tasks_privacy_owner", "organization_id", "privacy_state", "owner_user_id"),
     )
+    privacy_state: Mapped[str] = mapped_column(String(20), nullable=False, default="shared", server_default="shared")
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     knowledge_object_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("knowledge_objects.id", ondelete="CASCADE"), nullable=False, index=True)
     claim_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("claims.id", ondelete="SET NULL"))

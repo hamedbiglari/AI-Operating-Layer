@@ -17,6 +17,7 @@ from app.models.enums import ClaimEvidenceStrength, EvidenceStatus, GapStatus
 from app.models.evidence import Evidence
 from app.models.knowledge_gap import KnowledgeGap
 from app.models.source import Source
+from app.security.chat_ownership import readable_knowledge_gap_clause
 
 # processing_state (ADR-122) split into disjoint groups. A partial or flagged
 # extraction is never a success: it is counted under review only.
@@ -28,7 +29,7 @@ REVIEW_STATES = ("partially_processed", "needs_review")
 RECENT_SOURCES_DAYS = 30
 
 
-def get_summary(db: Session, *, organization_id: UUID) -> dict:
+def get_summary(db: Session, *, organization_id: UUID, user_id: UUID) -> dict:
     now = datetime.now(timezone.utc)
 
     sources_total, sources_recent = db.execute(
@@ -56,6 +57,12 @@ def get_summary(db: Session, *, organization_id: UUID) -> dict:
             select(func.count()).select_from(model).where(model.organization_id == organization_id, *criteria)
         ).scalar_one()
 
+    gaps_open = db.execute(select(func.count()).select_from(KnowledgeGap).where(
+        KnowledgeGap.organization_id == organization_id,
+        KnowledgeGap.status == GapStatus.OPEN,
+        readable_knowledge_gap_clause(user_id),
+    )).scalar_one()
+
     return {
         "sources": {"total": sources_total, "added_last_30d": sources_recent},
         "conversions": {
@@ -68,7 +75,7 @@ def get_summary(db: Session, *, organization_id: UUID) -> dict:
             "conversions": to_review,
             "evidence_pending": count(Evidence, Evidence.status == EvidenceStatus.PENDING_REVIEW),
             "claims_conflicting": count(Claim, Claim.evidence_strength == ClaimEvidenceStrength.CONFLICTING),
-            "gaps_open": count(KnowledgeGap, KnowledgeGap.status == GapStatus.OPEN),
+            "gaps_open": gaps_open,
         },
         # Not tracked anywhere yet. null means "no data", never zero.
         "duplicate_decisions": None,

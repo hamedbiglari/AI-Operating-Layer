@@ -96,7 +96,7 @@ def add_section_definition(category_id: UUID, body: SectionDefinitionIn, user: U
 
 @router.get("/categories/{category_id}/matrix")
 def matrix(category_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> dict:
-    return svc.matrix(db, organization_id=user.organization_id, category_id=category_id)
+    return svc.matrix(db, organization_id=user.organization_id, category_id=category_id, user_id=user.id)
 
 
 # ---------------------------------------------------------------- a topic's sections
@@ -106,7 +106,9 @@ def list_sections(knowledge_object_id: UUID, user: User = Reader, db: Session = 
         KnowledgeSection.organization_id == user.organization_id,
         KnowledgeSection.knowledge_object_id == knowledge_object_id)
         .order_by(KnowledgeSection.section_key)).scalars().all()
-    return [svc.section_out(s) for s in rows]
+    gaps = svc.visible_gap_count(db, organization_id=user.organization_id,
+                                 knowledge_object_id=knowledge_object_id, user_id=user.id)
+    return [svc.section_out(s, gaps=gaps) for s in rows]
 
 
 @router.post("/knowledge/{knowledge_object_id}/sections/apply-schema", status_code=201)
@@ -117,14 +119,14 @@ def apply_schema(knowledge_object_id: UUID, user: User = Editor, db: Session = D
 @router.post("/knowledge/{knowledge_object_id}/sections/recalculate")
 def recalculate(knowledge_object_id: UUID, user: User = Editor, db: Session = Depends(get_db)) -> dict:
     return svc.recalculate_topic(db, organization_id=user.organization_id,
-                                 knowledge_object_id=knowledge_object_id)
+                                 knowledge_object_id=knowledge_object_id, user_id=user.id)
 
 
 @router.patch("/knowledge-sections/{section_id}")
 def set_status(section_id: UUID, body: SectionStatusIn, user: User = Editor,
                db: Session = Depends(get_db)) -> dict:
     return svc.set_section_status(db, organization_id=user.organization_id, section_id=section_id,
-                                  status=body.status, rationale=body.rationale)
+                                  status=body.status, rationale=body.rationale, user_id=user.id)
 
 
 # ---------------------------------------------------------------- cross-topic proposals

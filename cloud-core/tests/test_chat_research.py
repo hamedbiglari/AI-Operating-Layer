@@ -93,6 +93,31 @@ def _source(db_session, org) -> Source:
 
 # --- the normal case in this repository: no provider -----------------------------------------
 
+
+def test_failure_after_private_project_flush_rolls_back_unlinked_project(
+    client, org, db_session, monkeypatch,
+):
+    from app.services import research_project_service
+
+    _enable(db_session, org)
+    req = _request(db_session, org, question="private rollback sentinel")
+    original = research_project_service.create_research_project
+
+    def fail_after_flush(*args, **kwargs):
+        project = original(*args, **kwargs)
+        assert kwargs["commit"] is False
+        assert project.id is not None
+        raise RuntimeError("injected interruption before ownership link commit")
+
+    monkeypatch.setattr(research_project_service, "create_research_project", fail_after_flush)
+    result = chat_research_service.run(db_session, req=req)
+    assert result.state == "failed"
+    assert result.research_project_id is None
+    assert not db_session.execute(select(ResearchProject).where(
+        ResearchProject.organization_id == result.organization_id,
+        ResearchProject.objective.contains("private rollback sentinel"),
+    )).scalars().all()
+
 def test_with_no_provider_configured_the_request_fails_and_says_so(client, org, db_session):
     _enable(db_session, org)
     req = _request(db_session, org)

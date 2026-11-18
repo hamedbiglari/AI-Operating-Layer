@@ -2,6 +2,7 @@
 
 from uuid import UUID
 
+from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
@@ -9,6 +10,7 @@ from app.schemas.common import SortDirection, SortParams, apply_sort
 
 from app.models.enums import GapPriority, GapRecommendedAction, GapStatus, GapType
 from app.models.knowledge_gap import KnowledgeGap
+from app.security.chat_ownership import readable_knowledge_gap_clause
 from app.security.tenant import get_tenant_scoped_or_404
 from app.services.audit import record_audit_log
 from app.services.knowledge_service import get_knowledge_object_or_404
@@ -18,6 +20,7 @@ def list_knowledge_gaps(
     db: Session,
     *,
     organization_id: UUID,
+    user_id: UUID,
     knowledge_object_id: UUID | None,
     status: GapStatus | None,
     sort: SortParams | None = None,
@@ -25,6 +28,7 @@ def list_knowledge_gaps(
     offset: int,
 ) -> tuple[list[KnowledgeGap], int]:
     base = select(KnowledgeGap).where(KnowledgeGap.organization_id == organization_id)
+    base = base.where(readable_knowledge_gap_clause(user_id))
     if knowledge_object_id:
         base = base.where(KnowledgeGap.knowledge_object_id == knowledge_object_id)
     if status:
@@ -60,11 +64,17 @@ def create_knowledge_gap(
     priority: GapPriority,
     recommended_action: GapRecommendedAction | None,
     actor_user_id: UUID,
+    commit: bool = True,
+    owner_user_id: UUID | None = None,
 ) -> KnowledgeGap:
     get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=organization_id)
+    if owner_user_id is not None and owner_user_id != actor_user_id:
+        raise HTTPException(404, "Knowledge object not found")
 
     gap = KnowledgeGap(
         organization_id=organization_id,
+        privacy_state="private" if owner_user_id is not None else "shared",
+        owner_user_id=owner_user_id,
         knowledge_object_id=knowledge_object_id,
         gap_type=gap_type,
         description=description,
@@ -84,8 +94,9 @@ def create_knowledge_gap(
         resource_id=gap.id,
         new_value={"gap_type": gap.gap_type.value, "priority": gap.priority.value},
     )
-    db.commit()
-    db.refresh(gap)
+    if commit:
+        db.commit()
+        db.refresh(gap)
     return gap
 
 

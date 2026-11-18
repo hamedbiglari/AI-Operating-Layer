@@ -423,7 +423,8 @@ def _open_research_request(db: Session, convo: Conversation, user_msg: Conversat
                 gap_type=GapType.RETRIEVAL_GAP, priority=GapPriority.MEDIUM,
                 description=f"Chat question with no supporting evidence in scope: "
                             f"{' '.join(question.split())[:400]}",
-                recommended_action=GapRecommendedAction.SEARCH_MORE, actor_user_id=convo.user_id)
+                recommended_action=GapRecommendedAction.SEARCH_MORE, actor_user_id=convo.user_id,
+                commit=False, owner_user_id=convo.user_id)
             req.knowledge_gap_id = gap.id
         except HTTPException:                 # the topic vanished between scope and write
             logger.warning("chat: could not record a knowledge gap for conversation %s", convo.id)

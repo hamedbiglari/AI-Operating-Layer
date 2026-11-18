@@ -9,7 +9,7 @@ manual lifecycle (open -> in_progress -> resolved/dismissed).
 
 import uuid
 
-from sqlalchemy import Enum as SAEnum, ForeignKey, Text
+from sqlalchemy import CheckConstraint, Enum as SAEnum, ForeignKey, Index, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -19,6 +19,14 @@ from app.models.enums import GapPriority, GapRecommendedAction, GapStatus, GapTy
 
 class KnowledgeGap(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "knowledge_gaps"
+    __table_args__ = (
+        CheckConstraint("(privacy_state = 'private' AND owner_user_id IS NOT NULL) OR "
+                        "(privacy_state IN ('shared', 'quarantined') AND owner_user_id IS NULL)",
+                        name="ck_knowledge_gaps_privacy_owner"),
+        Index("ix_knowledge_gaps_privacy_owner", "organization_id", "privacy_state", "owner_user_id"),
+    )
+    privacy_state: Mapped[str] = mapped_column(String(20), nullable=False, default="shared", server_default="shared")
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

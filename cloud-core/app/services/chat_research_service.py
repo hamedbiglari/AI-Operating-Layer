@@ -61,7 +61,7 @@ def _fail(db: Session, req: ConversationResearchRequest, reason: str) -> Convers
     req.error = reason
     record_audit_log(db, organization_id=req.organization_id, user_id=req.user_id,
                      action="chat.research_failed", resource_type="conversation_research_request",
-                     resource_id=req.id, new_value={"state": req.state, "error": reason[:500]})
+                     resource_id=req.id, new_value={"state": req.state, "error": "[private]"})
     db.commit()
     db.refresh(req)
     return req
@@ -108,7 +108,8 @@ def run(db: Session, *, req: ConversationResearchRequest, actor: User | None = N
             # otherwise. A question with no topic pinned produced no gap row, and the reason the
             # investigation exists is then the user's own question.
             mode=ResearchMode.GAP_DRIVEN if req.knowledge_gap_id else ResearchMode.USER_DRIVEN,
-            knowledge_gap_id=req.knowledge_gap_id, actor_user_id=actor_user_id)
+            knowledge_gap_id=req.knowledge_gap_id, actor_user_id=actor_user_id, commit=False,
+            owner_user_id=req.user_id)
         req.research_project_id = project.id
         db.commit()
 
@@ -127,7 +128,11 @@ def run(db: Session, *, req: ConversationResearchRequest, actor: User | None = N
             db, task_id=task.id, organization_id=req.organization_id,
             actor_user_id=actor_user_id, provider=provider)
     except Exception as exc:                       # noqa: BLE001 - the reason is reported, not swallowed
-        logger.exception("chat research %s could not be executed", req.id)
+        logger.warning("chat research %s could not be executed (%s)", req.id, type(exc).__name__)
+        # An error before the project/provenance commit must not be followed by
+        # _fail's commit, which would publish an unlinked private project.
+        db.rollback()
+        db.refresh(req)
         return _fail(db, req, f"Research could not be started: {exc}")
 
     if task.status != ResearchTaskStatus.COMPLETED:
@@ -159,7 +164,7 @@ def run(db: Session, *, req: ConversationResearchRequest, actor: User | None = N
     try:
         answer = chat_service.ask(db, convo=convo, user=user, question=req.question)
     except Exception as exc:                       # noqa: BLE001
-        logger.exception("chat research %s: re-answer failed", req.id)
+        logger.warning("chat research %s: re-answer failed (%s)", req.id, type(exc).__name__)
         # The research itself succeeded; only the re-answer did not. Both facts are recorded.
         return _fail(db, req, f"Research added {req.sources_added} source(s), but the question could "
                               f"not be answered again: {exc}")
