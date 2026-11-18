@@ -1,0 +1,26 @@
+# AIOL Codex guidance
+
+## Context and preservation
+- Load only task-relevant skills and governance; preserve owner decisions, ADRs, working-tree changes, and generated-file rules.
+- Consult `docs/ai-context/AIOL_MEMORY.md`, `docs/ai-context/DEBT_REGISTER.md`, and `docs/DECISIONS.md` when relevant. Do not assume an absent document exists.
+
+## Command output hygiene
+- Byte-cap any command with unknown or large output before it enters the conversation.
+- Default: `COMMAND 2>&1 | head -c 4000`. Use summary flags first (`--quiet`, `-q`). Use `rg -l`/`grep -l` over content.
+
+## Graphify usage
+- For complex repository tasks, use `aiol-context-navigator` (passes the unified graph automatically) or call `graphify` directly with `--graph graphify-repository-wide/graphify-out/graph.json`.
+- Order: `graphify explain "<Symbol>"` → `graphify path "<A>" "<B>"` → `graphify query "<question>"` only when the first two don't answer.
+- Verify against source and tests. Graph presence is not currency. Never auto-rebuild. On failure, fall back to targeted `rg` with the byte cap above.
+
+## Skill and model routing
+- Installed skills (`aiol-code-review`, `aiol-security-regression`, `aiol-systematic-debugging`, `aiol-session-handoff`) auto-trigger from their descriptions; do not pre-empt with a substitute workflow.
+- Every new user message: run `agent-auto-router/skills/agent-auto-router/scripts/aar.ps1 run "<task>" -Profile standard` first. `safe` = read-only, `standard` = adaptive. Preview only: add `-DryRun`.
+
+## Security and evidence
+- F-1 invariant: chat-derived data stays owner-private. Preserve tenant isolation and shared non-chat visibility.
+- Distinguish FACT, INFERENCE, UNKNOWN. Implementation is not runtime verification.
+
+## Git and database safety
+- No commit, push, reset, stash, revert, or discard without explicit owner authorization. Narrow exception: `git stash` is permitted only for the fail-before proof in `AIOL_MEMORY.md` rule 5, on the working tree only, never on pushed commits.
+- Verify the database is disposable before database-mutating tests; `aiol_postgres` is NOT disposable — use a throwaway container.
