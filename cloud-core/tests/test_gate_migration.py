@@ -1,4 +1,5 @@
 """Run explicitly on a fresh disposable database at 0059; never downgrades data."""
+import os
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -9,10 +10,20 @@ from sqlalchemy.engine import make_url
 from app.core.config import settings
 
 
-def test_corrected_0060_chain_backfill_through_0061():
-    url = make_url(settings.DATABASE_URL)
-    assert url.host == "127.0.0.1" and url.port == 55432 and url.database.startswith("f1gate_"), "Requires verified dedicated F-1 test infrastructure"
-    engine = create_engine(settings.DATABASE_URL)
+def test_corrected_0060_chain_backfill_through_0061(monkeypatch):
+    f1_url = os.environ.get("F1GATE_DATABASE_URL") or os.environ.get("DATABASE_URL")
+    assert f1_url, "F1GATE_DATABASE_URL or DATABASE_URL must be set"
+    parsed = make_url(f1_url)
+    assert parsed.database and parsed.database.startswith("f1gate_"), (
+        f"Refusing to run migration test against {parsed.database!r}. "
+        "Create a database starting with f1gate_ and set F1GATE_DATABASE_URL."
+    )
+    # Port and host are intentionally not checked: the CI service may
+    # expose postgres at postgres:5432 while local dev uses 127.0.0.1:55432.
+    # The database name is the guard that prevents running against aiol.
+    monkeypatch.setattr(settings, "DATABASE_URL", f1_url)
+    engine = create_engine(f1_url)
+    command.upgrade(Config("alembic.ini"), "0059")
     with engine.connect() as c:
         assert c.scalar(text("select version_num from alembic_version")) == "0059", "Requires fresh 0059 test DB"
     metadata = MetaData()
