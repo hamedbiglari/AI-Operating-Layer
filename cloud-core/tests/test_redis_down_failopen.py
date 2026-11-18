@@ -261,16 +261,26 @@ def test_scope_still_enforced_when_redis_is_down(
 # --- 5. The limiter failure is observable -----------------------------------------
 
 
-def test_limiter_failure_is_logged(caplog, redis_broken) -> None:
+def test_limiter_failure_is_logged(monkeypatch, redis_broken) -> None:
     """Called directly: a silent fail-open would be the dangerous kind,
     because an operator would never learn the limiter had stopped
     working."""
-    caplog.set_level(logging.WARNING, logger="app.security.rate_limit")
-    with caplog.at_level(logging.WARNING, logger="app.security.rate_limit"):
-        result = rate_limit.check_rate_limit(installation_id="abc", limit=5)
+    from app.security import rate_limit
+    import logging
+
+    # Capture calls to logger.warning without relying on caplog
+    logged_messages = []
+
+    def mock_warning(msg, *args, **kwargs):
+        logged_messages.append(msg % args if args else msg)
+
+    monkeypatch.setattr(rate_limit.logger, "warning", mock_warning)
+
+    result = rate_limit.check_rate_limit(installation_id="abc", limit=5)
 
     assert result.allowed is True
-    assert any("Rate limiter unavailable" in r.message for r in caplog.records)
+    assert any("Rate limiter unavailable" in msg for msg in logged_messages), \
+        f"Expected warning not found. Got: {logged_messages}"
 
 
 def test_missing_client_path_allows_without_crashing(redis_unavailable) -> None:
