@@ -265,6 +265,7 @@ def test_limiter_failure_is_logged(caplog, redis_broken) -> None:
     """Called directly: a silent fail-open would be the dangerous kind,
     because an operator would never learn the limiter had stopped
     working."""
+    caplog.set_level(logging.WARNING, logger="app.security.rate_limit")
     with caplog.at_level(logging.WARNING, logger="app.security.rate_limit"):
         result = rate_limit.check_rate_limit(installation_id="abc", limit=5)
 
