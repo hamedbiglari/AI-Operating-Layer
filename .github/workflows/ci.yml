@@ -99,17 +99,10 @@ jobs:
           cd cloud-core
           alembic upgrade head
 
-      - name: Create F-1 test database
-        env:
-          PGPASSWORD: aiol_dev_password
-        run: |
-          psql -h localhost -U aiol -d postgres -c "CREATE DATABASE f1gate_test;"
-
       - name: Run tests
         env:
           AIOL_SOURCE_STORE: ${{ runner.temp }}/aiol-sources
           AIOL_EMIT_STAGE_EVENTS: "false"
-          F1GATE_DATABASE_URL: postgresql+psycopg://aiol:aiol_dev_password@localhost:5432/f1gate_test
         run: |
           cd cloud-core
           pytest -q --durations=20 --cov=app --cov-report=term-missing --cov-report=xml --cov-fail-under=92
