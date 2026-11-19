@@ -736,7 +736,170 @@ file from scratch (do not diff). Output only the file content.
 
 ## 5. In progress — next step
 
-### CURRENT (v37) — audit remediation in progress
+### 2026-11-19 — F-1 local verification and F-2 decisions
+
+- The owner's Codex CLI transcript reports 25 passed, 0 failed, 0 skipped
+  on `5fa8e4cf592f5118c6a5aa5882c63407b24b072a`. The durable F-1
+  read-privacy fix is committed in `fe3eba8`. See the Debt Register for
+  exact test counts and the separate GitHub Actions failure.
+- The current conversation DELETE endpoint checks ownership, records
+  `chat.conversation_deleted`, deletes the conversation, and commits.
+  The conversation FK cascades its research-request links. F-1 persists
+  privacy on research/gap roots independently of those links. F-2 still
+  needs a durable way to identify every derivative of a particular
+  conversation for deletion and retries.
+- Owner decisions recorded for F-2:
+  1. When a conversation is deleted, keep generated knowledge for its
+     owner in the database. Delete the other conversation data, including
+     uploaded sources belonging to that conversation, subject to the
+     separate rule for operational records below.
+  2. Preserve generated knowledge selected as public or already published.
+     Keep its publication state and normal visibility rules.
+  3. Retain audit, execution, and accounting records indefinitely by default.
+     If a senior administrator deletes such a record, retain it in the
+     background for one year from that deletion, then permanently purge it.
+  4. Calculate automatic retention from last activity. Cancel and remove
+     in-flight work associated with the deleted conversation.
+- Design details to confirm before rollout: treatment of private knowledge
+  on account deletion, the senior administrator role and restore permissions,
+  the fallback for conversations with no activity, and how to keep citations
+  meaningful after deleting an uploaded source. Execution metadata retained
+  under item 3 needs a defined boundary with private prompts and outputs
+  covered by item 1.
+- Proposed invariant for F-2: revoke access to deleted data at deletion, prevent queued
+  or active workers from publishing late results, and make targeted
+  cleanup safe to retry. Acceptance should cover repeat deletion, worker
+  races, cleanup failure and retry, shared-data preservation, and tenant
+  isolation. See the first implementation step below.
+
+#### F-2 first delivery — conversation deletion
+
+- Source review at `5fa8e4c`: the delete endpoint removes the conversation;
+  chat attachments are stored as IDs on messages and the attachment list
+  alone does not establish exclusive ownership of a file. Chat answer jobs
+  use a message-derived job key, and research runs in an independent worker
+  session with intermediate commits. The knowledge object has organization
+  scope and public visibility, which do not establish private user ownership.
+- Proposed implementation: record durable, tenant-scoped conversation
+  provenance for exclusively owned uploads, jobs, and research artifacts.
+  In the deletion transaction, revoke conversation access and persist a
+  cleanup request before cascading message and research-request links.
+  Guard writes from both the synchronous answer path and research worker
+  using the same deletion state at the point of persistence. Cleanup must
+  be retryable and must confirm ownership before removing any file or row.
+- Acceptance: the owner retains completed knowledge in a user-scoped
+  record; public/published knowledge and independently shared sources
+  survive; verified exclusive uploads and transient artifacts are removed;
+  an unverified historical attachment is not purged automatically; a late
+  worker cannot restore content; cleanup can be replayed without collateral
+  effects. When a retained assertion loses its sole source, indicate that
+  the source is unavailable. Exercise these cases on disposable PostgreSQL.
+- Working interpretation for this delivery: retain completed research
+  results recorded as knowledge and outputs explicitly saved as knowledge.
+  Ordinary chat answers are conversation data. Account deletion and
+  retention sweeps are outside this first delivery.
+- First implementation step: message persistence now locks and reloads
+  the conversation row before appending a turn. An already deleted
+  conversation returns 404 even when held in the session identity map.
+  A focused regression covers that stale-session case. Python parsing
+  and `git diff --check` passed. The PostgreSQL regression has not run
+  because Docker Engine access was denied from this session.
+- Research worker step: the chat research path now checks and locks the
+  conversation at lifecycle writes, including after a provider returns
+  and before saving the task outcome and references. If deletion wins,
+  the worker stops without reporting a completed result. A regression
+  simulates deletion during the provider call. Syntax and diff checks
+  passed; the PostgreSQL test still awaits Docker access.
+- Conversation DELETE now locks the owner-scoped conversation and
+  cancels pending, queued and running tasks in its exclusively linked
+  private research projects, in the same transaction as deletion.
+  Projects must match the tenant and owner, and a link to another
+  conversation excludes the project. The deletion audit records a
+  cancellation count. The task executor also checks the persisted task
+  state around provider execution so a cancelled task cannot publish
+  its returned outcome through that executor. This does not interrupt
+  an external request already sent to a provider.
+- Migration `0062` adds durable conversation provenance and a deletion
+  marker to AI jobs created by chat. Conversation DELETE cancels those jobs
+  and removes their prompts, item failure details, and working memory in
+  the same transaction. Completed job statuses and execution/accounting
+  rows are retained. The worker refuses a new lease or late result writes
+  after deletion, and AI Center control cannot restart a deleted job.
+  Migration backfills historical jobs only when the persisted user turn,
+  assistant turn, execution, exact job key, owner and tenant agree.
+  Historical jobs without that evidence remain outside bulk cleanup.
+  The guarded migration test now checks both a valid historical link
+  and a mismatched-owner case through revision `0062`.
+- Cancelled research tasks also have their transient query and result
+  cleared. Independently linked projects, published knowledge, and shared
+  sources are outside these deletes.
+- Migration `0063` adds independent, owner-scoped snapshots of eligible
+  completed answers. `POST /chat/messages/{id}/save-knowledge` is
+  idempotent and `GET /chat/saved-knowledge` lists the caller's snapshots.
+  The origin message ID has no cascade, so deleting a conversation keeps
+  its saved answer. Snapshots keep numbered citation metadata, omit
+  bibliographic fields for user uploads, and identify deleted or archived
+  source records as unavailable. A source record's availability is not
+  proof that its full text is accessible. Snapshots are not published or
+  included in organizational retrieval. The shared client offers Save as
+  knowledge on eligible answers and a paginated Saved knowledge account
+  menu. Windows, macOS, Android and iOS are generated from that client.
+  A completed chat research request also saves its eligible re-answer
+  when at least one citation still points to an active source in the
+  same tenant. The snapshot and request completion commit together.
+  No-result requests and raw discovery output create no saved knowledge.
+  This behavior has regression coverage awaiting PostgreSQL execution.
+- Migration `0064` and the chat API add a private upload path. File bytes
+  are stored under the conversation with a cascading FK. Uploads are
+  limited to 5 MiB each and 10 per conversation, and only its owner can
+  upload, list or download. Clients offer this separately from the
+  existing shared library upload. Private files are not indexed or read
+  by the answer pipeline. A backend regression covers owner access,
+  cross-tenant denial and cascading deletion.
+- Migration `0065` records the originating chat request on new research
+  tasks. Conversation deletion clears proven task queries and result
+  payloads, redacts persisted discovery query text, and removes raw
+  hits and task-reference links. Task status, provider run metadata,
+  referenced sources and saved knowledge are retained. The deletion
+  marker guards later edits and task state transitions. Existing tasks
+  without explicit provenance are not retroactively scrubbed.
+- Conversation deletion now also redacts the generated title and
+  objective of exclusively linked private projects when the stored
+  field exactly matches the value derived from the request. Edited
+  fields and projects linked elsewhere are preserved. The deletion
+  audit records a count without copying those fields. Older task audit
+  events name the project and task type but omit the originating
+  request ID, so ambiguous historical task payloads remain excluded.
+- Existing library files and historical attachment UUIDs do not
+  establish exclusive ownership and are excluded from this cleanup.
+- Manual deletion and the retention worker now use one transactional
+  deletion service. Automatic retention is off for an unset
+  `retention_days`. Otherwise the clock uses the latest of conversation
+  creation, update, message activity and private upload. The hourly
+  Celery Beat task handles up to 100 conversations per pass, skips rows
+  locked elsewhere, and rechecks activity and policy before deleting.
+  Saved knowledge remains independent of the conversation. The audit
+  distinguishes automatic deletion from an owner's explicit request.
+  The regression covers the exact cutoff, batching, recent activity,
+  disabled retention, and preservation of saved knowledge.
+- On Windows, use `scripts/verify-chat-postgres.ps1` from host PowerShell
+  with Docker Desktop running. It creates its own loopback-only pgvector
+  and Redis containers, separate app and migration databases, and a
+  temporary Python environment. It verifies both database identities,
+  migrates the app database, and runs the five chat/privacy/migration
+  test files. The Windows PowerShell 5.1 parser and denied-Docker
+  preflight were checked from Work. The owner-provided Windows run verified
+  both disposable database identities and migrated the app database to
+  `0065`. Four suites passed (52 chat, 22 research, 14 privacy, 10 F-1
+  gate). The migration-backfill suite failed before assertions because a
+  synthetic assistant message omitted its required answer state. The
+  test fixture was corrected. The owner reran the runner with
+  `-MigrationOnly` against a fresh disposable database: 1 passed, exit 0.
+  Across those runs, all 99 focused PostgreSQL tests passed.
+  Docker access was confirmed from host PowerShell. The Work session's
+  Docker named pipe still denied access.
+
+### Historical snapshot (v37) — audit remediation before local F-1 verification
 
 - Rule 22 (feature review questions) applies to every feature: answer the four questions before each
   commit (see §2).
@@ -847,7 +1010,10 @@ file from scratch (do not diff). Output only the file content.
 
 ## 6. Next action
 
-State in sync → ask the user which comes next: the SEC-* fixes (§5 CURRENT,
+For F-1/F-2, use the 2026-11-19 entry in §5. The focused F-1 results and
+the owner's F-2 deletion and retention decisions are recorded there.
+
+For other work, state in sync → ask the user which comes next: the SEC-* fixes (§5,
 Medium [AUTH] first) or Phase B-5.
 
 Case A — anchor mismatch (STATE DRIFT): stop, report, wait.

@@ -322,6 +322,16 @@ TRIGGER_STATEMENTS: list[str] = [
     """
     CREATE OR REPLACE FUNCTION ai_executions_immutable_terminal() RETURNS trigger AS $$
     BEGIN
+        IF OLD.status <> 'running' AND OLD.error_message IS NOT NULL AND NEW.error_message IS NULL
+           AND (to_jsonb(NEW) - 'error_message') = (to_jsonb(OLD) - 'error_message')
+           AND EXISTS (
+               SELECT 1 FROM archived_audit_logs AS archive
+               WHERE archive.id = OLD.id AND archive.organization_id = OLD.organization_id
+                 AND archive.record_kind = 'execution_error'
+                 AND archive.snapshot = jsonb_build_object('error_message', OLD.error_message)
+           ) THEN
+            RETURN NEW;
+        END IF;
         IF """ + " OR ".join(f"NEW.{c} IS DISTINCT FROM OLD.{c}" for c in CREATION_FACT_COLUMNS) + """ THEN
             RAISE EXCEPTION 'ai_executions: creation facts are immutable'
                 USING ERRCODE = 'check_violation';
@@ -363,9 +373,8 @@ TRIGGER_STATEMENTS: list[str] = [
 
 
 def _after_create(target, connection, **kw):  # noqa: ANN001
-    """create_all() path (test fixtures). No-op unless the canonical table
-    is part of this metadata; every statement is idempotent."""
-    if "ai_executions" not in target.tables:
+    """Install guards for new schemas without replacing Alembic-managed guards."""
+    if not any(table.name == "ai_executions" for table in kw.get("tables", ())):
         return
     for stmt in composite_fk_statements() + TRIGGER_STATEMENTS:
         connection.exec_driver_sql(stmt)

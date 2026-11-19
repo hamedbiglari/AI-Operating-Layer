@@ -30,7 +30,7 @@ between QUEUED and a worker picking the task up).
 import uuid
 from datetime import datetime
 
-from sqlalchemy import TIMESTAMP, Enum as SAEnum, ForeignKey, String, Text
+from sqlalchemy import TIMESTAMP, Enum as SAEnum, ForeignKey, Index, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -40,6 +40,7 @@ from app.models.enums import ResearchTaskStatus
 
 class ResearchTask(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "research_tasks"
+    __table_args__ = (Index("ix_research_tasks_chat_request", "organization_id", "origin_chat_request_id"),)
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -68,6 +69,9 @@ class ResearchTask(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         index=True,
     )
     result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # Durable provenance only. The chat request itself is cascade-deleted.
+    origin_chat_request_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    chat_deleted_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
 
     started_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)

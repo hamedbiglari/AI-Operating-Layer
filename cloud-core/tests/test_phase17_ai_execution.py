@@ -143,6 +143,43 @@ def test_arc_valid_parent_accepted(db_session, run):
     assert e.visibility_run_id == run.id and e.status == "running"
 
 
+def test_archive_terminal_execution_error_preserves_usage(client, db_session, run, org):
+    from uuid import UUID
+
+    from app.models.audit_log import ArchivedAuditLog
+    from app.models.platform_admin import PlatformAdmin
+
+    execution = svc.start_execution(
+        db_session, organization_id=run.organization_id,
+        parent_type=AIParentType.VISIBILITY_RUN, parent_id=run.id,
+        operation_type=AIOperationType.CHAT, provider="anthropic", model=MODEL,
+    )
+    path = f"/api/v1/admin/ai-executions/{execution.id}/error-message"
+    headers = org["headers"]
+    assert client.delete(path, headers=headers).status_code == 403
+    db_session.add(PlatformAdmin(
+        user_id=UUID(org["user"]["id"]), organization_id=run.organization_id,
+    ))
+    db_session.flush()
+    assert client.delete(path, headers=headers).status_code == 409
+
+    svc.finalize_failure(
+        db_session, execution, status=AIExecutionStatus.FAILED, error_code="provider_error",
+        error_message="detail to archive", input_tokens=11, output_tokens=3,
+    )
+    assert client.delete(path, headers=headers).status_code == 204
+    db_session.refresh(execution)
+    assert execution.error_message is None
+    assert execution.error_code == "provider_error"
+    assert execution.status == AIExecutionStatus.FAILED.value
+    assert (execution.input_tokens, execution.output_tokens) == (11, 3)
+    assert execution.visibility_run_id == run.id
+    archived = db_session.get(ArchivedAuditLog, execution.id)
+    assert archived.record_kind == "execution_error"
+    assert archived.snapshot == {"error_message": "detail to archive"}
+    assert client.delete(path, headers=headers).status_code == 204
+
+
 def test_arc_no_parent_rejected_by_database(db_session, run):
     with pytest.raises(exc.DBAPIError, match="exactly one parent"):
         raw_insert(db_session, organization_id=run.organization_id)

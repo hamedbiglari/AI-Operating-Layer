@@ -11,7 +11,9 @@ mutations using the same table and `record_audit_log` helper.
 
 import uuid
 
-from sqlalchemy import ForeignKey, String
+from datetime import datetime
+
+from sqlalchemy import DateTime, ForeignKey, String
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -45,3 +47,17 @@ class AuditLog(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<AuditLog action={self.action!r} resource={self.resource_type}:{self.resource_id}>"
+
+
+class ArchivedAuditLog(Base):
+    """Private snapshot retained independently of the source user and organization."""
+
+    __tablename__ = "archived_audit_logs"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    record_kind: Mapped[str] = mapped_column(String(24), nullable=False, server_default="audit_log")
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    archived_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    archived_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    purge_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False)

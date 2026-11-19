@@ -216,6 +216,30 @@ def run_chat_research_request(request_id: str, organization_id: str) -> dict:
         db.close()
 
 
+@celery_app.task(name="chat.purge_expired_conversations")
+def purge_expired_chat_conversations() -> dict[str, int]:
+    from app.services.chat_deletion_service import purge_expired_conversations
+
+    with SessionLocal() as db:
+        return purge_expired_conversations(db)
+
+
+@celery_app.task(name="audit_logs.purge_archive")
+def purge_expired_audit_archive() -> int:
+    from sqlalchemy import delete, func, select
+
+    from app.models.audit_log import ArchivedAuditLog
+
+    with SessionLocal.begin() as db:
+        expired = select(ArchivedAuditLog.id).where(
+            ArchivedAuditLog.purge_at <= func.now(),
+        ).order_by(ArchivedAuditLog.purge_at, ArchivedAuditLog.id).limit(1000).with_for_update(skip_locked=True)
+        removed = db.scalars(delete(ArchivedAuditLog).where(
+            ArchivedAuditLog.id.in_(expired),
+        ).returning(ArchivedAuditLog.id)).all()
+        return len(removed)
+
+
 @celery_app.task(name="devices.purge_expired")
 def purge_expired_device_data() -> dict:
     """ADR-138 retention: delete Device Intelligence observations older than DEVICE_OBSERVATION_RETENTION_DAYS

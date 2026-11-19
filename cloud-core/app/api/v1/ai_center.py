@@ -678,6 +678,10 @@ class ControlIn(BaseModel):
 def control_job(job_key: str, body: ControlIn, background: BackgroundTasks,
                 user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)), db: Session = Depends(get_db)) -> dict:
     job = _job(db, user, job_key)
+    if job.chat_conversation_id is not None:
+        db.refresh(job, with_for_update=True)
+        if job.chat_deleted_at is not None:
+            raise HTTPException(status_code=404, detail="Job not found")
     if body.action == "resume":
         if job.status not in ("paused", "blocked"):
             raise HTTPException(status_code=409, detail=f"Job is {job.status}; only a paused or blocked job can be resumed")

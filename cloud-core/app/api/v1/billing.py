@@ -1,9 +1,13 @@
 """Wallet / payments API (ADR-104). Tenant-scoped; money-moving writes need OWNER or ADMIN."""
 from __future__ import annotations
 
+from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -34,6 +38,26 @@ class SettleIn(BaseModel):
 class PaymentIn(BaseModel):
     amount_cents: int = Field(gt=0)
     idempotency_key: str = Field(min_length=8, max_length=200)
+
+
+class LedgerExportEntry(BaseModel):
+    id: UUID
+    entry_type: str = Field(max_length=30)
+    amount_cents: int
+    reservation_id: UUID | None
+    payment_id: UUID | None
+    reference: str | None = Field(max_length=300)
+    note: str | None
+    created_at: datetime
+
+
+class LedgerExportPage(BaseModel):
+    schema_version: Literal[1]
+    organization_id: UUID
+    limit: int = Field(gt=0)
+    offset: int = Field(ge=0)
+    total: int = Field(ge=0)
+    entries: list[LedgerExportEntry] = Field(max_length=200)
 
 
 def _res(r: WalletReservation) -> dict:
@@ -78,6 +102,34 @@ def ledger(p: PaginationParams = Depends(), sort: SortParams = Depends(), user: 
                         WalletLedgerEntry, p, sort, "created_at")
     return Page(items=[{k: getattr(e, k) for k in ("id", "entry_type", "amount_cents", "reservation_id", "payment_id", "reference", "created_at")} for e in rows],
                 total=total, limit=p.limit, offset=p.offset)
+
+
+@router.get("/wallet/ledger/export.json")
+def export_ledger(p: PaginationParams = Depends(), user: User = Admin,
+                  db: Session = Depends(get_db)) -> JSONResponse:
+    """Download one page of the organization's ledger for offline review."""
+    ledger = WalletLedgerEntry
+    stmt = select(ledger).where(ledger.organization_id == user.organization_id)
+    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
+    rows = db.scalars(stmt.order_by(ledger.created_at, ledger.id).limit(p.limit).offset(p.offset))
+    fields = ("id", "entry_type", "amount_cents", "reservation_id", "payment_id",
+              "reference", "note", "created_at")
+    return JSONResponse(jsonable_encoder({
+        "schema_version": 1, "organization_id": user.organization_id,
+        "limit": p.limit, "offset": p.offset, "total": total,
+        "entries": [{field: getattr(row, field) for field in fields} for row in rows],
+    }), headers={
+        "Content-Disposition": f'attachment; filename="wallet-ledger-{p.offset}.json"',
+        "Cache-Control": "no-store",
+    })
+
+
+@router.post("/wallet/ledger/export/preview", response_model=LedgerExportPage)
+def preview_ledger_export(body: LedgerExportPage, user: User = Admin) -> JSONResponse:
+    """Validate a saved ledger page for review without writing any records."""
+    if body.organization_id != user.organization_id:
+        raise HTTPException(status_code=403, detail="Export belongs to another organization")
+    return JSONResponse(body.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
 
 
 @router.get("/wallet/reservations", response_model=Page[dict])

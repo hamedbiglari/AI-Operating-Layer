@@ -27,9 +27,10 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
+from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -37,16 +38,18 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.models.conversation import (
     CONVERSATION_STATES, FEEDBACK_RATINGS, RESEARCH_MODES, Conversation, ConversationMessage,
-    ConversationResearchRequest,
+    ConversationResearchRequest, ConversationUpload, SavedChatKnowledge,
 )
 from app.models.enums import ADMIN_ROLES
 from app.models.user import User
 from app.schemas.common import Page, PaginationParams, SortDirection, SortParams, apply_sort
 from app.security.dependencies import get_current_user, require_roles
 from app.services import chat_service as svc
-from app.services.audit import record_audit_log
+from app.services import chat_deletion_service
 
 logger = logging.getLogger(__name__)
+MAX_PRIVATE_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_PRIVATE_UPLOADS_PER_CONVERSATION = 10
 router = APIRouter(prefix="/chat", tags=["chat"])
 Reader = Depends(get_current_user)
 Admin = Depends(require_roles(*ADMIN_ROLES))
@@ -169,13 +172,66 @@ def unarchive_conversation(conversation_id: UUID, user: User = Reader,
 @router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_conversation(conversation_id: UUID, user: User = Reader,
                         db: Session = Depends(get_db)) -> Response:
-    convo = _mine(db, user, conversation_id)
-    record_audit_log(db, organization_id=user.organization_id, user_id=user.id,
-                     action="chat.conversation_deleted", resource_type="conversation",
-                     resource_id=convo.id, old_value={"message_count": convo.message_count})
-    db.delete(convo)
+    convo = svc.get_conversation(db, organization_id=user.organization_id, user_id=user.id,
+                                 conversation_id=conversation_id, for_update=True)
+    chat_deletion_service.delete_locked_conversation(db, convo, actor_id=user.id)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# -------------------------------------------------------------- private files
+@router.post("/conversations/{conversation_id}/uploads", status_code=status.HTTP_201_CREATED)
+async def upload_private_file(conversation_id: UUID, file: UploadFile = File(...),
+                              user: User = Reader, db: Session = Depends(get_db)) -> dict:
+    _mine(db, user, conversation_id)
+    data = await file.read(MAX_PRIVATE_UPLOAD_BYTES + 1)
+    if not data:
+        raise HTTPException(status_code=422, detail="The upload is empty.")
+    if len(data) > MAX_PRIVATE_UPLOAD_BYTES:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Private files may be up to 5 MiB.")
+
+    svc.get_conversation(db, organization_id=user.organization_id, user_id=user.id,
+                         conversation_id=conversation_id, for_update=True)
+    count = db.scalar(select(func.count()).select_from(ConversationUpload).where(
+        ConversationUpload.conversation_id == conversation_id,
+    ))
+    if count >= MAX_PRIVATE_UPLOADS_PER_CONVERSATION:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This conversation already has 10 private files.")
+
+    original_name = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+    filename = "".join(c for c in original_name if c.isprintable()).strip()[:255] or "upload"
+    upload = ConversationUpload(conversation_id=conversation_id, filename=filename, content=data)
+    db.add(upload)
+    db.commit()
+    return {"id": upload.id, "filename": upload.filename, "byte_size": len(data), "created_at": upload.created_at}
+
+
+@router.get("/conversations/{conversation_id}/uploads")
+def list_private_files(conversation_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> list[dict]:
+    _mine(db, user, conversation_id)
+    rows = db.execute(select(
+        ConversationUpload.id, ConversationUpload.filename, ConversationUpload.created_at,
+        func.octet_length(ConversationUpload.content).label("byte_size"),
+    ).where(ConversationUpload.conversation_id == conversation_id).order_by(
+        ConversationUpload.created_at.desc(), ConversationUpload.id.desc(),
+    ))
+    return [dict(row._mapping) for row in rows]
+
+
+@router.get("/conversations/{conversation_id}/uploads/{upload_id}")
+def download_private_file(conversation_id: UUID, upload_id: UUID, user: User = Reader,
+                          db: Session = Depends(get_db)) -> Response:
+    _mine(db, user, conversation_id)
+    upload = db.scalar(select(ConversationUpload).where(
+        ConversationUpload.conversation_id == conversation_id, ConversationUpload.id == upload_id,
+    ))
+    if upload is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "File not found.")
+    return Response(upload.content, media_type="application/octet-stream", headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(upload.filename, safe='')}",
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 # -------------------------------------------------------------------- messages
@@ -302,6 +358,28 @@ def feedback(message_id: UUID, body: FeedbackIn, user: User = Reader,
     row = svc.give_feedback(db, convo=convo, user=user, message=msg, rating=body.rating, note=body.note)
     return {"message_id": str(msg.id), "rating": row.rating, "note": row.note,
             "created_at": row.created_at}
+
+
+@router.post("/messages/{message_id}/save-knowledge")
+def save_knowledge(message_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> dict:
+    saved = svc.save_chat_knowledge(db, message=_my_message(db, user, message_id), user=user)
+    db.commit()
+    return svc.saved_chat_knowledge_out(db, [saved], organization_id=user.organization_id)[0]
+
+
+@router.get("/saved-knowledge", response_model=Page[dict])
+def list_saved_knowledge(p: PaginationParams = Depends(), user: User = Reader,
+                         db: Session = Depends(get_db)) -> Page[dict]:
+    scope = (
+        SavedChatKnowledge.organization_id == user.organization_id,
+        SavedChatKnowledge.user_id == user.id,
+    )
+    total = db.scalar(select(func.count()).select_from(SavedChatKnowledge).where(*scope))
+    rows = list(db.scalars(select(SavedChatKnowledge).where(*scope).order_by(
+        SavedChatKnowledge.created_at.desc(), SavedChatKnowledge.id.desc(),
+    ).offset(p.offset).limit(p.limit)))
+    return Page(items=svc.saved_chat_knowledge_out(db, rows, organization_id=user.organization_id),
+                total=total, limit=p.limit, offset=p.offset)
 
 
 # ----------------------------------------------------------- research requests

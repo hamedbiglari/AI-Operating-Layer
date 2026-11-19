@@ -35,7 +35,7 @@ from app.models.workspace import WorkspaceCommand, WorkspaceCommandVersion
 from app.models.knowledge_transfer import KnowledgeTransferRecord
 from app.models.conversation import (
     ChatSettings, Conversation, ConversationCitation, ConversationFeedback,
-    ConversationMessage, ConversationResearchRequest,
+    ConversationMessage, ConversationResearchRequest, ConversationUpload, SavedChatKnowledge,
 )
 from app.models.document_chunk import DocumentChunk
 from app.models.entity import Entity

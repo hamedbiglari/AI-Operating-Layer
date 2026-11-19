@@ -46,11 +46,12 @@ from app.ai.pricing import ConfiguredPricing, reservation_upper_bound
 from app.models.ai_center import AIJobItem, AIProvider, AIRoutingPolicy
 from app.models.conversation import (
     ChatSettings, Conversation, ConversationCitation, ConversationFeedback, ConversationMessage,
-    ConversationResearchRequest,
+    ConversationResearchRequest, SavedChatKnowledge,
 )
 from app.models.enums import GapPriority, GapRecommendedAction, GapType
 from app.models.evidence import Evidence
 from app.models.knowledge_object import KnowledgeObject
+from app.models.source import Source
 from app.models.user import User
 from app.services import ai_job_service, ai_memory_service as memory, ai_routing_service
 from app.services import synthesis_service
@@ -221,12 +222,16 @@ def create_conversation(db: Session, *, organization_id: UUID, user: User, title
     return convo
 
 
-def get_conversation(db: Session, *, organization_id: UUID, user_id: UUID, conversation_id: UUID) -> Conversation:
+def get_conversation(db: Session, *, organization_id: UUID, user_id: UUID, conversation_id: UUID,
+                     for_update: bool = False) -> Conversation:
     """Another user's conversation answers 404, not 403 — the same rule the command workspace uses, so an
     id cannot be probed for existence (§13.3)."""
-    convo = db.execute(select(Conversation).where(
+    query = select(Conversation).where(
         Conversation.id == conversation_id, Conversation.organization_id == organization_id,
-        Conversation.user_id == user_id)).scalar_one_or_none()
+        Conversation.user_id == user_id)
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    convo = db.execute(query).scalar_one_or_none()
     if convo is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found.")
     return convo
@@ -256,6 +261,75 @@ def message_out(db: Session, msg: ConversationMessage, *, with_citations: bool =
             ConversationCitation.message_id == msg.id).order_by(ConversationCitation.ordinal)).scalars().all()
         out["citations"] = [citation_out(c) for c in rows]
     return out
+
+
+def can_save_chat_knowledge(message: ConversationMessage) -> bool:
+    return (message.role == "assistant" and bool(message.text.strip())
+            and message.answer_state in ("ANSWERED_FROM_KNOWLEDGE", "PARTIAL_ANSWER", "CONFLICTED"))
+
+
+def save_chat_knowledge(db: Session, *, message: ConversationMessage, user: User) -> SavedChatKnowledge:
+    """Stage a private snapshot in the caller's transaction."""
+    get_conversation(db, organization_id=user.organization_id, user_id=user.id,
+                     conversation_id=message.conversation_id, for_update=True)
+    if not can_save_chat_knowledge(message):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only a completed answer can be saved as knowledge.")
+
+    existing = db.execute(select(SavedChatKnowledge).where(
+        SavedChatKnowledge.organization_id == user.organization_id,
+        SavedChatKnowledge.user_id == user.id,
+        SavedChatKnowledge.origin_message_id == message.id,
+    )).scalar_one_or_none()
+    if existing is not None:
+        return existing
+
+    references = db.execute(
+        select(ConversationCitation, Source).outerjoin(Source, (
+            (Source.id == ConversationCitation.source_id)
+            & (Source.organization_id == user.organization_id)
+        )).where(
+            ConversationCitation.message_id == message.id,
+            ConversationCitation.organization_id == user.organization_id,
+        ).order_by(ConversationCitation.ordinal)
+    ).all()
+    citations = []
+    for citation, source in references:
+        bibliographic = {}
+        if source is not None and source.source_type != "user_upload" and source.full_text_origin != "user_upload":
+            bibliographic = {key: value for key, value in {
+                "title": source.title, "doi": source.doi, "pmid": source.pmid, "isbn": source.isbn,
+            }.items() if value}
+        citations.append({
+            "ordinal": citation.ordinal,
+            "source_id": str(source.id) if source is not None else None,
+            "page_number": citation.page_number,
+            "directness": citation.directness,
+            "contested": citation.contested,
+            "bibliographic": bibliographic,
+        })
+    saved = SavedChatKnowledge(
+        organization_id=user.organization_id, user_id=user.id, origin_message_id=message.id,
+        answer_text=message.text, answer_state=message.answer_state,
+        limitation=message.limitation, citations=citations,
+    )
+    db.add(saved)
+    return saved
+
+
+def saved_chat_knowledge_out(db: Session, rows: list[SavedChatKnowledge], *, organization_id: UUID) -> list[dict]:
+    source_ids = {UUID(c["source_id"]) for row in rows for c in row.citations if c["source_id"]}
+    available = set(db.execute(select(Source.id).where(
+        Source.organization_id == organization_id, Source.id.in_(source_ids), Source.archived_at.is_(None),
+    )).scalars()) if source_ids else set()
+    return [{
+        "id": str(row.id), "origin_message_id": str(row.origin_message_id), "text": row.answer_text,
+        "answer_state": row.answer_state, "limitation": row.limitation, "created_at": row.created_at,
+        "citations": [{
+            **citation,
+            "source_state": ("available" if citation["source_id"] and UUID(citation["source_id"]) in available
+                             else "unavailable"),
+        } for citation in row.citations],
+    } for row in rows]
 
 
 def citation_out(c: ConversationCitation) -> dict:
@@ -374,6 +448,17 @@ def build_prompt(question: str, pack: ca.Pack, *, history: str, total_packs: int
 
 # ============================================================ answering
 def _add_message(db: Session, convo: Conversation, *, role: str, text: str, **kw) -> ConversationMessage:
+    # Lock only while persisting the turn, never during the provider call.
+    # A delete that already won the race must leave no new message behind.
+    convo = db.execute(
+        select(Conversation).where(
+            Conversation.id == convo.id,
+            Conversation.organization_id == convo.organization_id,
+        ).with_for_update().execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if convo is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found.")
+
     convo.message_count += 1
     convo.last_message_at = _now()
     msg = ConversationMessage(organization_id=convo.organization_id, conversation_id=convo.id,
@@ -591,11 +676,15 @@ def ask(db: Session, *, convo: Conversation, user: User, question: str,
     emit("generating", {"units_consulted": len(offered), "units_not_consulted": len(not_consulted)})
     # ---- one ai_job, one item: the project's single AI execution path
     job_key = f"chat-{user_msg.id}"
+    get_conversation(db, organization_id=org, user_id=user.id, conversation_id=convo.id, for_update=True)
     # SEC-chat-memory-org-read: the goal (and the job_state row that copies it) never repeats the question.
     job, _created = ai_job_service.create_job(
         db, organization_id=org, job_key=job_key, goal="chat answer",
         policy_id=policy.id, items=[{"key": "answer", "prompt": prompt}], stage="chat", user_id=user.id,
-        knowledge_object_id=convo.knowledge_object_id, max_output_tokens=row.max_output_tokens)
+        knowledge_object_id=convo.knowledge_object_id, max_output_tokens=row.max_output_tokens,
+        chat_conversation_id=convo.id)
+    if job.chat_conversation_id != convo.id or job.created_by_user_id != user.id:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Chat job key already in use.")
     result = ai_job_service.run_job(db, job, adapters=adapters, pricing=pricing)
 
     item = db.execute(select(AIJobItem).where(

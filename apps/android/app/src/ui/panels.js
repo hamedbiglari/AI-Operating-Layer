@@ -19,6 +19,51 @@ function dialogShell(title, t) {
 
 function loading(t) { return h('p', { class: 'muted', role: 'status', text: t('common.loading') }); }
 
+export function openSavedKnowledge({ t, store }) {
+  const { dlg, body } = dialogShell(t('knowledge.title'), t);
+  const list = h('div', {});
+  const notice = h('p', { class: 'muted', role: 'status' });
+  const more = h('button', { class: 'btn btn--ghost', type: 'button', onclick: load }, t('knowledge.more'));
+  body.append(list, notice, more);
+  const limit = 20;
+  let offset = 0;
+
+  async function load() {
+    more.disabled = true;
+    notice.textContent = t('common.loading');
+    try {
+      const page = await store.listSavedKnowledge(offset, limit);
+      if (!dlg.open) return;
+      for (const item of page.items) {
+        const citations = item.citations.map((citation) => {
+          const { title, doi, pmid, isbn } = citation.bibliographic;
+          const details = [title, doi && `DOI ${doi}`, pmid && `PMID ${pmid}`, isbn && `ISBN ${isbn}`]
+            .filter(Boolean).join(' · ');
+          return h('li', { dir: 'auto', text: [`[${citation.ordinal}]`, details,
+            citation.source_state === 'unavailable' ? t('knowledge.source_unavailable') : '',
+          ].filter(Boolean).join(' ') });
+        });
+        list.append(h('article', { class: 'section' },
+          h('div', { class: 'msg__body', dir: 'auto', text: item.text }),
+          item.limitation ? h('p', { class: 'limitation', dir: 'auto', text: item.limitation }) : null,
+          citations.length ? h('ul', { class: 'cites' }, citations) : null));
+      }
+      offset += page.items.length;
+      more.textContent = t('knowledge.more');
+      more.hidden = !page.items.length || offset >= page.total;
+      notice.textContent = offset ? '' : t('knowledge.empty');
+    } catch (error) {
+      if (!dlg.open) return;
+      notice.textContent = error.message;
+      more.textContent = t('chat.retry');
+    } finally {
+      more.disabled = false;
+    }
+  }
+
+  load();
+}
+
 export async function openUsage(ctx) {
   const { t, http, i18n } = ctx;
   const { body } = dialogShell(t('usage.title'), t);
@@ -168,9 +213,53 @@ export function openUpgrade(ctx) {
  * it belongs to; AI Core accepts it (202) and processes it in the background. The dialog says what is true:
  * the document is not read by the next answer — it becomes answerable once processing has produced evidence.
  */
+function openPrivateUploads({ t, http, chat }) {
+  const { dlg, body } = dialogShell(t('upload.private_title'), t);
+  const file = h('input', { type: 'file', id: 'private-upload-file' });
+  const list = h('ul', { class: 'cites' });
+  const status = h('p', { role: 'status', class: 'subtle' });
+  const uploadPath = (id) => `/chat/conversations/${id}/uploads`;
+  const go = h('button', { class: 'btn btn--primary', type: 'button', onclick: async () => {
+    if (!file.files?.length) { status.textContent = t('upload.pick_file'); return; }
+    const selected = file.files[0];
+    if (selected.size > 5 * 1024 * 1024) { status.textContent = t('upload.private_size'); return; }
+    go.disabled = true;
+    status.textContent = t('common.loading');
+    try {
+      const conversationId = await chat.ensureConversation();
+      const form = new FormData();
+      form.append('file', selected);
+      const uploaded = await http.upload(uploadPath(conversationId), form);
+      if (!dlg.open) return;
+      list.prepend(h('li', { dir: 'auto', text: uploaded.filename }));
+      status.textContent = t('upload.private_saved');
+      file.value = '';
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      go.disabled = false;
+    }
+  } }, t('upload.go'));
+  body.append(h('p', { class: 'muted', text: t('upload.private_explain') }),
+              h('label', { for: 'private-upload-file', text: t('upload.file') }), file,
+              h('div', { class: 'row' }, go), status, list);
+  if (chat.conversationId) {
+    go.disabled = true;
+    http.get(uploadPath(chat.conversationId)).then((uploads) => {
+      if (dlg.open) list.append(...uploads.map((upload) => h('li', { dir: 'auto', text: upload.filename })));
+    }).catch((error) => { status.textContent = error.message; })
+      .finally(() => { go.disabled = false; });
+  }
+}
+
 export async function openUpload(ctx) {
   const { t, http } = ctx;
-  const { dlg, body } = dialogShell(t('upload.title'), t);
+  const { dlg, body: content } = dialogShell(t('upload.title'), t);
+  const body = h('div', {});
+  content.append(h('button', { class: 'btn btn--ghost', type: 'button', onclick: () => {
+    dlg.close();
+    openPrivateUploads(ctx);
+  } }, t('upload.private_title')), body);
   if (!['owner', 'admin', 'researcher', 'editor'].includes(ctx.session?.user?.role)) {
     body.append(h('p', { class: 'muted', text: t('upload.no_permission') }));
     return dlg;

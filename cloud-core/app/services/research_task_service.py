@@ -26,11 +26,12 @@ assume synchronous execution" principle Phase 3 established for
 document_chunk_service.process_document).
 """
 
+from collections.abc import Callable
 from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, null, select, update
 from sqlalchemy.orm import Session
 
 from app.schemas.common import SortDirection, SortParams, apply_sort
@@ -47,6 +48,7 @@ from app.models.knowledge_object import KnowledgeObject
 from app.models.research_task import ResearchTask
 from app.models.research_project import ResearchProject
 from app.models.research_task_reference import ResearchTaskReference
+from app.models.research_federation import ResearchHit, ResearchProviderRun, ResearchQuery
 from app.models.source import Source
 from app.security.chat_ownership import no_other_chat_owner_clause, readable_research_project_clause
 from app.security.tenant import get_tenant_scoped_or_404
@@ -164,6 +166,7 @@ def create_research_task(
     query: str,
     actor_user_id: UUID,
     commit: bool = True,
+    origin_chat_request_id: UUID | None = None,
 ) -> ResearchTask:
     # Raises 404 if the project doesn't exist or belongs to another
     # organization — this IS the tenant-isolation check for task
@@ -177,6 +180,7 @@ def create_research_task(
         research_project_id=research_project_id,
         task_type=task_type,
         query=query,
+        origin_chat_request_id=origin_chat_request_id,
         status=ResearchTaskStatus.PENDING,
     )
     db.add(task)
@@ -205,7 +209,8 @@ def update_research_task(
     query: str | None,
     actor_user_id: UUID,
 ) -> ResearchTask:
-    if task.status != ResearchTaskStatus.PENDING:
+    db.refresh(task, with_for_update=True)
+    if task.chat_deleted_at is not None or task.status != ResearchTaskStatus.PENDING:
         raise ResearchTaskNotEditableError(
             f"Cannot edit a research task once it is past PENDING (current status: '{task.status.value}')."
         )
@@ -236,15 +241,18 @@ def update_research_task(
 
 
 def _transition(db: Session, *, task: ResearchTask, new_status: ResearchTaskStatus, actor_user_id: UUID | None, action: str) -> ResearchTask:
-    allowed = _VALID_TRANSITIONS.get(task.status, frozenset())
-    if new_status not in allowed:
+    with db.no_autoflush:
+        old_status, chat_deleted_at = db.execute(select(ResearchTask.status, ResearchTask.chat_deleted_at).where(
+            ResearchTask.id == task.id, ResearchTask.organization_id == task.organization_id,
+        ).with_for_update()).one()
+    allowed = _VALID_TRANSITIONS.get(old_status, frozenset())
+    if chat_deleted_at is not None or new_status not in allowed:
         raise InvalidResearchTaskTransitionError(
-            f"Cannot transition research task from '{task.status.value}' to '{new_status.value}'. "
+            f"Cannot transition research task from '{old_status.value}' to '{new_status.value}'. "
             f"Valid transitions from '{task.status.value}': "
             f"{sorted(s.value for s in allowed) or 'none (terminal state)'}."
         )
 
-    old_status = task.status
     task.status = new_status
 
     db.flush()
@@ -275,6 +283,84 @@ def cancel_research_task(db: Session, *, task: ResearchTask, actor_user_id: UUID
     return _transition(db, task=task, new_status=ResearchTaskStatus.CANCELLED, actor_user_id=actor_user_id, action="research_task.cancelled")
 
 
+def exclusive_conversation_projects(*, organization_id: UUID, user_id: UUID, conversation_id: UUID):
+    """Select private project IDs dedicated to this conversation and owner."""
+    request = ConversationResearchRequest
+    linked_projects = select(request.research_project_id).where(
+        request.organization_id == organization_id,
+        request.user_id == user_id,
+        request.conversation_id == conversation_id,
+        request.research_project_id.is_not(None),
+    )
+    conflicting_link = select(request.id).where(
+        request.research_project_id == ResearchProject.id,
+        (request.organization_id != organization_id)
+        | (request.user_id != user_id)
+        | (request.conversation_id != conversation_id),
+    ).correlate(ResearchProject).exists()
+    return select(ResearchProject.id).where(
+        ResearchProject.id.in_(linked_projects),
+        ResearchProject.organization_id == organization_id,
+        ResearchProject.owner_user_id == user_id,
+        ResearchProject.privacy_state == "private",
+        ~conflicting_link,
+    )
+
+
+def clean_conversation_tasks(db: Session, *, organization_id: UUID, user_id: UUID,
+                             conversation_id: UUID) -> tuple[int, int]:
+    """Cancel linked tasks and remove payloads with explicit chat provenance."""
+    request = ConversationResearchRequest
+    exclusive_projects = exclusive_conversation_projects(
+        organization_id=organization_id, user_id=user_id, conversation_id=conversation_id,
+    )
+    cancelled_ids = db.execute(
+        update(ResearchTask).where(
+            ResearchTask.organization_id == organization_id,
+            ResearchTask.research_project_id.in_(exclusive_projects),
+            ResearchTask.status.in_((ResearchTaskStatus.PENDING, ResearchTaskStatus.QUEUED,
+                                     ResearchTaskStatus.RUNNING)),
+        ).values(status=ResearchTaskStatus.CANCELLED).returning(ResearchTask.id)
+    ).scalars().all()
+    origin_matches = select(request.id).where(
+        request.id == ResearchTask.origin_chat_request_id,
+        request.organization_id == organization_id,
+        request.user_id == user_id,
+        request.conversation_id == conversation_id,
+        request.research_project_id == ResearchTask.research_project_id,
+    ).correlate(ResearchTask).exists()
+    purged_ids = db.execute(
+        update(ResearchTask).where(
+            ResearchTask.organization_id == organization_id,
+            ResearchTask.research_project_id.in_(exclusive_projects),
+            ResearchTask.chat_deleted_at.is_(None),
+            origin_matches,
+        ).values(query="", result=null(), chat_deleted_at=_utcnow()).returning(ResearchTask.id)
+    ).scalars().all()
+    if not purged_ids:
+        return len(cancelled_ids), 0
+
+    query_ids = select(ResearchQuery.id).where(
+        ResearchQuery.organization_id == organization_id,
+        ResearchQuery.research_task_id.in_(purged_ids),
+    )
+    provider_run_ids = select(ResearchProviderRun.id).where(
+        ResearchProviderRun.organization_id == organization_id,
+        ResearchProviderRun.research_query_id.in_(query_ids),
+    )
+    db.execute(delete(ResearchHit).where(
+        ResearchHit.organization_id == organization_id, ResearchHit.provider_run_id.in_(provider_run_ids),
+    ))
+    db.execute(delete(ResearchTaskReference).where(
+        ResearchTaskReference.organization_id == organization_id,
+        ResearchTaskReference.research_task_id.in_(purged_ids),
+    ))
+    db.execute(update(ResearchQuery).where(
+        ResearchQuery.organization_id == organization_id, ResearchQuery.research_task_id.in_(purged_ids),
+    ).values(query_text="", keyword_ids=null()))
+    return len(cancelled_ids), len(purged_ids)
+
+
 def list_task_references(
     db: Session, *, task_id: UUID, organization_id: UUID, limit: int, offset: int, sort: SortParams | None = None
 ) -> tuple[list[ResearchTaskReference], int]:
@@ -299,6 +385,7 @@ def execute_research_task(
     organization_id: UUID,
     actor_user_id: UUID | None,
     provider: ResearchProvider | None = None,
+    check_write_allowed: Callable[[], None] | None = None,
 ) -> ResearchTask:
     """Run the configured ResearchProvider for one task and persist the
     outcome. Callable directly (used by the tests below) or via the
@@ -331,6 +418,8 @@ def execute_research_task(
                                         organization_id=organization_id)
     require_chat_project_owner(db, organization_id=organization_id, project_id=project.id,
                                user_id=actor_user_id if actor_user_id is not None else project.owner_user_id)
+    if check_write_allowed is not None:
+        check_write_allowed()
     task.started_at = _utcnow()
     task = _transition(
         db, task=task, new_status=ResearchTaskStatus.RUNNING, actor_user_id=actor_user_id,
@@ -341,6 +430,12 @@ def execute_research_task(
         db=db, organization_id=organization_id, task=task)
     outcome = active_provider.run(task_type=task.task_type, query=task.query)
 
+    if check_write_allowed is not None:
+        check_write_allowed()
+    db.refresh(task, with_for_update=True)
+    if task.chat_deleted_at is not None or task.status == ResearchTaskStatus.CANCELLED:
+        db.rollback()
+        return task
     for ref in outcome.references:
         ref_type = ResearchReferenceType(ref.reference_type)
         ref_role = ResearchReferenceRole(ref.role)

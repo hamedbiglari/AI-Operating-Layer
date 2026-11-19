@@ -20,6 +20,7 @@ export function createChatView(ctx) {
   let inflight = null;            // AbortController of the question being answered
   let research = new Map();       // message_id -> research request
   let stickToBottom = true;
+  const savedKnowledge = new Set();
 
   const inner = h('div', { class: 'thread__inner' });
   const thread = h('div', { class: 'thread', id: 'thread', tabindex: '-1', role: 'log', 'aria-live': 'polite',
@@ -208,12 +209,30 @@ export function createChatView(ctx) {
                       icon('action-copy'));
     const body = m.text ? h('div', { class: 'msg__body', dir: 'auto' }) : null;
     if (body) reveal(body, m);
+    const canSave = m.id && m.text?.trim()
+      && ['ANSWERED_FROM_KNOWLEDGE', 'PARTIAL_ANSWER', 'CONFLICTED'].includes(m.answer_state);
+    const saveBtn = canSave ? h('button', {
+      class: 'btn btn--ghost', type: 'button', disabled: savedKnowledge.has(m.id),
+      onclick: async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+          await store.saveKnowledge(m.id);
+          savedKnowledge.add(m.id);
+          render();
+          toast(t('knowledge.saved'));
+        } catch (error) {
+          button.disabled = false;
+          toast(error.message);
+        }
+      },
+    }, t(savedKnowledge.has(m.id) ? 'knowledge.saved' : 'knowledge.save')) : null;
     return h('article', { class: 'msg msg--assistant', dataset: { id: m.id, state: m.answer_state } },
       h('div', { class: 'msg__meta' }, statePill(m.answer_state)),
       body,
       m.limitation ? h('p', { class: 'limitation', dir: 'auto', text: m.limitation }) : null,
       citations(m), researchCard(m),
-      h('div', { class: 'msg__actions' }, m.text ? copyBtn : null, ...feedbackButtons(m),
+      h('div', { class: 'msg__actions' }, m.text ? copyBtn : null, saveBtn, ...feedbackButtons(m),
         m.answers_message_id ? h('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => {
           try { await store.regenerate(conversationId, m.answers_message_id); render(); }
           catch (err) { toast(err.message); }
@@ -289,6 +308,6 @@ export function createChatView(ctx) {
 
   function setHint(text) { hint.textContent = text || ''; }
 
-  return { thread, form, open, render, setHint, get conversationId() { return conversationId; },
+  return { thread, form, open, render, setHint, ensureConversation, get conversationId() { return conversationId; },
            focus: () => input.focus(), setEnabled: (on) => { input.disabled = !on; syncSend(); } };
 }

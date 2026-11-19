@@ -11,7 +11,7 @@ import { h, clear } from './ui/dom.js';
 import { signInView } from './ui/signin.js';
 import { createShell } from './ui/shell.js';
 import { createChatView } from './ui/chat.js';
-import { openApps, openSettings, openUpgrade, openUpload, openUsage } from './ui/panels.js';
+import { openApps, openSavedKnowledge, openSettings, openUpgrade, openUpload, openUsage } from './ui/panels.js';
 
 const app = document.getElementById('app');
 
@@ -92,6 +92,7 @@ async function boot() {
     };
     ctx.onEmpty = (empty) => { shell.root.dataset.empty = String(empty); };
     ctx.openUpload = () => openUpload(ctx);
+    ctx.openSavedKnowledge = () => openSavedKnowledge(ctx);
     ctx.openSettings = () => openSettings(ctx);
     ctx.openUsage = () => openUsage(ctx);
     ctx.openApps = () => openApps(ctx);

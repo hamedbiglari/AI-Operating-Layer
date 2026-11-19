@@ -29,6 +29,10 @@ celery_app.conf.update(
     # Periodic jobs. They require a `celery beat` process
     # alongside the worker (see docs/phase17/PHASE17_EXCEPTION_REGISTER.md).
     beat_schedule={
+        "audit-logs-purge-archive": {
+            "task": "audit_logs.purge_archive",
+            "schedule": 3600.0,
+        },
         "ai-executions-reclaim-stale": {
             "task": "ai_executions.reclaim_stale",
             "schedule": float(settings.AI_EXECUTION_RECLAIM_INTERVAL_SECONDS),
@@ -48,6 +52,10 @@ celery_app.conf.update(
         "devices-purge-expired": {
             "task": "devices.purge_expired",
             "schedule": float(settings.DEVICE_PURGE_INTERVAL_SECONDS),
+        },
+        "chat-purge-expired-conversations": {
+            "task": "chat.purge_expired_conversations",
+            "schedule": 3600.0,
         },
     },
 )

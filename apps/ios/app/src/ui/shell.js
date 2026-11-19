@@ -140,6 +140,7 @@ export function createShell(ctx) {
     const links = ctx.clientConfig.links;
     const items = [
       { label: t('menu.settings'), icon: 'settings', run: ctx.openSettings, id: 'menu-settings' },
+      { label: t('knowledge.title'), icon: 'research', run: ctx.openSavedKnowledge, id: 'menu-saved-knowledge' },
       { label: t('menu.usage'), icon: 'analytics', run: ctx.openUsage, id: 'menu-usage' },
       links.help && { label: t('menu.help'), icon: 'help', run: () => ctx.openLink(links.help), external: true },
       'sep',

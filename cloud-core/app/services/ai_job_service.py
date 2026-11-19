@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.ai import prompt_safety
@@ -27,7 +27,7 @@ from app.services.audit import record_audit_log
 from app.ai.invocation import InvocationContext, ModelTarget, invoke_once
 from app.ai.pricing import ConfiguredPricing, reservation_upper_bound
 from app.integrations.llm.base import ModelRequest
-from app.models.ai_center import AIJob, AIJobItem, AIProvider, AIProviderAccount, AIRoutingPolicy, AIRoutingStep
+from app.models.ai_center import AIJob, AIJobItem, AIProvider, AIProviderAccount, AIRoutingPolicy, AIRoutingStep, AIWorkingMemory
 from app.models.ai_execution import AIExecution
 from app.models.enums import AIAttemptReason, AIParentType
 from app.services import ai_center_service, ai_memory_service as memory
@@ -47,7 +47,7 @@ def _now() -> datetime:
 def create_job(db: Session, *, organization_id: UUID, job_key: str, goal: str, policy_id: UUID, items: list[dict],
                stage: str | None = None, user_id: UUID | None = None, knowledge_object_id: UUID | None = None,
                max_output_tokens: int = 400, task_type: str | None = None,
-               output_contract: str | None = None) -> tuple[AIJob, bool]:
+               output_contract: str | None = None, chat_conversation_id: UUID | None = None) -> tuple[AIJob, bool]:
     """Idempotent on (organization, job_key)."""
     existing = db.execute(select(AIJob).where(AIJob.organization_id == organization_id, AIJob.job_key == job_key)).scalar_one_or_none()
     if existing is not None:
@@ -59,7 +59,7 @@ def create_job(db: Session, *, organization_id: UUID, job_key: str, goal: str, p
     job = AIJob(organization_id=organization_id, job_key=job_key, goal=goal, stage=stage, policy_id=policy_id,
                 task_type=task_type, output_contract=output_contract,
                 status="queued", created_by_user_id=user_id, knowledge_object_id=knowledge_object_id,
-                max_output_tokens=max_output_tokens)
+                max_output_tokens=max_output_tokens, chat_conversation_id=chat_conversation_id)
     db.add(job)
     db.flush()
     for i, it in enumerate(items):
@@ -70,6 +70,38 @@ def create_job(db: Session, *, organization_id: UUID, job_key: str, goal: str, p
                  stage=stage, commit=False, content={"status": "queued", "goal": goal, "total_items": len(items)})
     db.commit()
     return job, True
+
+
+def purge_conversation_job_content(db: Session, *, organization_id: UUID, user_id: UUID,
+                                   conversation_id: UUID) -> int:
+    """Tombstone known chat jobs and erase their payloads in the deletion transaction."""
+    finished = AIJob.status.in_(("completed", "completed_with_failures", "cancelled"))
+    jobs = db.execute(
+        update(AIJob).where(
+            AIJob.organization_id == organization_id,
+            AIJob.created_by_user_id == user_id,
+            AIJob.chat_conversation_id == conversation_id,
+            AIJob.stage == "chat",
+            AIJob.chat_deleted_at.is_(None),
+        ).values(
+            chat_deleted_at=_now(),
+            status=case((finished, AIJob.status), else_="cancelled"),
+            stop_reason=case((finished, AIJob.stop_reason), else_="CONVERSATION_DELETED"),
+            resume_after=None, lease_owner=None, lease_expires_at=None, forced_account_id=None,
+        ).returning(AIJob.id, AIJob.job_key)
+    ).all()
+    if not jobs:
+        return 0
+
+    db.execute(update(AIJobItem).where(
+        AIJobItem.organization_id == organization_id,
+        AIJobItem.job_id.in_([job.id for job in jobs]),
+    ).values(prompt="", failure_reason=None))
+    db.execute(delete(AIWorkingMemory).where(
+        AIWorkingMemory.organization_id == organization_id,
+        AIWorkingMemory.job_key.in_([job.job_key for job in jobs]),
+    ))
+    return len(jobs)
 
 
 def validate_dependencies(items: list[dict]) -> None:
@@ -210,6 +242,7 @@ def _claim_lease(db: Session, job: AIJob, owner: str) -> bool:
     """Atomic: succeeds only if no other worker holds a live lease on this job (ADR-131)."""
     got = db.execute(update(AIJob).where(
         AIJob.id == job.id,
+        AIJob.chat_deleted_at.is_(None),
         or_(AIJob.lease_owner.is_(None), AIJob.lease_expires_at < _now(), AIJob.lease_owner == owner),
     ).values(lease_owner=owner, lease_expires_at=_lease_until()).returning(AIJob.id)
         .execution_options(synchronize_session=False)).first()
@@ -245,6 +278,8 @@ def run_job(db: Session, job: AIJob, *, adapters: dict | None = None, pricing=No
     processing items twice; a worker that dies leaves a lease that expires and `recover_jobs` re-queues."""
     owner = f"{socket.gethostname()}:{os.getpid()}:{_uuid.uuid4().hex[:8]}"
     if not _claim_lease(db, job, owner):
+        if job.chat_deleted_at is not None:
+            return _deleted_conversation_result(db, job)
         return {"status": job.status, "stop_reason": "LEASED_BY_ANOTHER_WORKER", "lease_owner": job.lease_owner,
                 **_counts(db, job)}
     try:
@@ -252,6 +287,11 @@ def run_job(db: Session, job: AIJob, *, adapters: dict | None = None, pricing=No
                              restrict_to_accounts=restrict_to_accounts)
     except BaseException as exc:
         db.rollback()   # never commit a crashed item's half-done work along with the release
+        if job.chat_conversation_id is not None:
+            db.refresh(job, with_for_update=True)
+            if job.chat_deleted_at is not None:
+                _release_lease(db, job, owner)
+                return _deleted_conversation_result(db, job)
         # A code error is not a provider limit: retrying it automatically would loop, so a person decides.
         db.execute(update(AIJob).where(AIJob.id == job.id, AIJob.lease_owner == owner).values(
             status="blocked", stop_reason="WORKER_ERROR", resume_after=None).execution_options(synchronize_session=False))
@@ -265,8 +305,17 @@ def run_job(db: Session, job: AIJob, *, adapters: dict | None = None, pricing=No
     return result
 
 
+def _deleted_conversation_result(db: Session, job: AIJob) -> dict:
+    return {"status": "cancelled", "stop_reason": "CONVERSATION_DELETED", **_counts(db, job)}
+
+
 def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, pricing,  # noqa: ANN001
                 restrict_to_accounts: set | None) -> dict:
+    linked_chat = job.chat_conversation_id is not None
+    if linked_chat:
+        db.refresh(job, with_for_update=True)
+        if job.chat_deleted_at is not None:
+            return _deleted_conversation_result(db, job)
     org = job.organization_id
     policy = db.get(AIRoutingPolicy, job.policy_id)
     ckpt = memory.latest(db, organization_id=org, job_key=job.job_key, kind="processing_checkpoint")
@@ -322,7 +371,9 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
 
     decision = route(trigger)
     while True:
-        db.refresh(job)
+        db.refresh(job, with_for_update=linked_chat)
+        if job.chat_deleted_at is not None:
+            return _deleted_conversation_result(db, job)
         job.lease_expires_at = _lease_until()   # renewed before every item; the owner is unchanged
         if job.status in ("pause_requested", "cancel_requested"):
             job.status = "paused" if job.status == "pause_requested" else "cancelled"
@@ -407,6 +458,10 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
                           ModelRequest(prompt=item.prompt, max_output_tokens=job.max_output_tokens, system=system),
                           adapter=adapter, pricing=pricing or ConfiguredPricing(), previous=prev, attempt_reason=reason,
                           provider_account_id=c.account.id)
+        if linked_chat:
+            db.refresh(job, with_for_update=True)
+            if job.chat_deleted_at is not None:
+                return _deleted_conversation_result(db, job)
         ex = out.execution
         last = ex
         item.last_execution_id = ex.id

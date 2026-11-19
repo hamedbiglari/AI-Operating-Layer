@@ -199,14 +199,23 @@ def test_chat_derived_reads_are_private_but_shared_memory_is_not(
 
     # Same-organization members, including viewer and organization admin, receive
     # a concealed 404 for identifier-based routes and no results from search.
+    original_job_status = job.status
+    original_memory_status = handoff.status
     for headers in (editor, viewer, admin):
         assert client.get(f"{base}/jobs/{a['key']}", headers=headers).status_code == 404
+        control = client.post(f"{base}/jobs/{a['key']}/control", headers=headers,
+                              json={"action": "cancel"})
+        assert control.status_code == (403 if headers == viewer else 404)
+        db_session.refresh(job)
+        assert job.status == original_job_status
         assert client.get(f"{base}/jobs/{a['key']}/handoff", headers=headers).status_code == 404
         assert client.get(f"{base}/jobs/{a['key']}/events", headers=headers).status_code == 404
         assert client.get(f"{base}/memory?job_key={a['key']}", headers=headers).status_code == 404
         transition = client.post(f"{base}/memory/{handoff.id}/status", headers=headers,
                                  json={"status": "archived", "reason": "authorization test"})
         assert transition.status_code == (403 if headers == viewer else 404)
+        db_session.refresh(handoff)
+        assert handoff.status == original_memory_status
         assert client.get(f"{base}/routing-decisions?job_key={a['key']}", headers=headers).status_code == 404
         assert all(row["id"] != str(project.id) for row in client.get(
             "/api/v1/research/projects", headers=headers).json()["items"])

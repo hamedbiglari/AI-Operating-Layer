@@ -175,6 +175,14 @@ export class Conversations {
     return this.http.post(`/chat/messages/${messageId}/feedback`, { rating }, { retries: 0 });
   }
 
+  saveKnowledge(messageId) {
+    return this.http.post(`/chat/messages/${messageId}/save-knowledge`, {}, { retries: 0 });
+  }
+
+  listSavedKnowledge(offset, limit) {
+    return this.http.get(`/chat/saved-knowledge?offset=${offset}&limit=${limit}`);
+  }
+
   #touch(id) {
     const c = this.items.find((x) => x.id === id);
     if (c && !c.title) this.loadList().catch(() => {});

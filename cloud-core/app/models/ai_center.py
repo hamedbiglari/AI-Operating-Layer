@@ -304,6 +304,7 @@ class AIJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint("(lease_owner IS NULL) = (lease_expires_at IS NULL)", name="lease_pair"),
         CheckConstraint("output_contract IS NULL OR output_contract IN ('ktp_v1')", name="output_contract"),
         Index("ix_ai_jobs_recovery", "status", "lease_expires_at", "resume_after"),
+        Index("ix_ai_jobs_chat_conversation", "organization_id", "chat_conversation_id"),
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     job_key: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -323,6 +324,9 @@ class AIJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     knowledge_object_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     max_output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=400)
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # Preserve provenance after conversation deletion. Only the chat service sets this link.
+    chat_conversation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    chat_deleted_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
     # ADR-131: the worker running the job holds a lease it renews per item. A lease that expires means the
     # worker died; the recovery sweep re-queues the job (at-least-once; finished items are never redone).
     lease_owner: Mapped[str | None] = mapped_column(String(120))

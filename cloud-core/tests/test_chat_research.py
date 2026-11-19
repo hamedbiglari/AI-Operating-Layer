@@ -13,11 +13,13 @@ from app.integrations.research.base import (
     ResearchOutcome, ResearchOutcomeStatus, ResearchReference,
 )
 from app.models.conversation import (
-    ChatSettings, Conversation, ConversationMessage, ConversationResearchRequest,
+    ChatSettings, Conversation, ConversationCitation, ConversationMessage, ConversationResearchRequest,
 )
 from app.models.enums import ResearchMode, ResearchTaskStatus
 from app.models.research_project import ResearchProject
+from app.models.research_federation import ResearchHit, ResearchProviderRun, ResearchQuery
 from app.models.research_task import ResearchTask
+from app.models.research_task_reference import ResearchTaskReference
 from app.models.source import Source
 from app.models.user import User
 from app.services import chat_research_service
@@ -166,11 +168,13 @@ def test_nothing_found_completes_without_spending_a_model_call(client, org, db_s
     assert out.sources_added == 0
     assert out.reanswer_message_id is None, "re-answering an unchanged knowledge base is not progress"
     assert out.state in ("completed", "failed")
+    assert client.get("/api/v1/chat/saved-knowledge", headers=org["headers"]).json()["total"] == 0
 
 
 # --- research ran and registered sources ----------------------------------------------------------
 
-def test_sources_are_counted_from_the_research_layer(client, org, db_session, monkeypatch):
+@pytest.mark.parametrize("edited_objective", [False, True])
+def test_sources_are_counted_from_the_research_layer(client, org, db_session, monkeypatch, edited_objective):
     _enable(db_session, org)
     req = _request(db_session, org)
     sources = [_source(db_session, org).id, _source(db_session, org).id]
@@ -186,6 +190,9 @@ def test_sources_are_counted_from_the_research_layer(client, org, db_session, mo
                                   answer_state="ANSWERED_FROM_KNOWLEDGE")
         db.add(msg)
         db.flush()
+        db.add(ConversationCitation(
+            organization_id=convo.organization_id, message_id=msg.id, ordinal=1, source_id=sources[0],
+        ))
         return msg
 
     monkeypatch.setattr(chat_research_service.chat_service, "ask", fake_ask)
@@ -198,6 +205,46 @@ def test_sources_are_counted_from_the_research_layer(client, org, db_session, mo
     assert out.state == "completed"
     assert out.reanswer_message_id is not None, "new sources must lead to a new answer"
     assert answered["question"] == req.question, "the re-answer must ask the original question"
+    task = db_session.scalar(select(ResearchTask).where(ResearchTask.origin_chat_request_id == req.id))
+    task_id = task.id
+    organization_id = task.organization_id
+    project = db_session.get(ResearchProject, task.research_project_id)
+    if edited_objective:
+        project.objective = "Independent project notes."
+    query = ResearchQuery(organization_id=organization_id, research_task_id=task_id,
+                          query_text=req.question, mode="single", route="general")
+    db_session.add(query)
+    db_session.flush()
+    run = ResearchProviderRun(organization_id=organization_id, research_query_id=query.id,
+                              provider="synthetic", status="ok", result_count=1)
+    db_session.add(run)
+    db_session.flush()
+    db_session.add(ResearchHit(organization_id=organization_id, provider_run_id=run.id,
+                               source_id=sources[0], rank=1, title="Raw result"))
+    db_session.commit()
+
+    assert client.delete(f"/api/v1/chat/conversations/{req.conversation_id}", headers=org["headers"]).status_code == 204
+    db_session.refresh(task)
+    db_session.refresh(query)
+    db_session.refresh(project)
+    assert project.name == "Deleted conversation research"
+    assert project.objective == (
+        "Independent project notes." if edited_objective else "Conversation research content removed."
+    )
+    assert task.status == ResearchTaskStatus.COMPLETED
+    assert task.chat_deleted_at is not None
+    assert task.query == query.query_text == ""
+    assert task.result is None
+    assert db_session.scalar(select(ResearchTaskReference.id).where(
+        ResearchTaskReference.research_task_id == task_id,
+    )) is None
+    assert db_session.scalar(select(ResearchHit.id).where(ResearchHit.provider_run_id == run.id)) is None
+    assert db_session.get(Source, sources[0]) is not None
+    assert db_session.get(ResearchProviderRun, run.id) is not None
+    retained = client.get("/api/v1/chat/saved-knowledge", headers=org["headers"]).json()
+    assert retained["total"] == 1
+    assert retained["items"][0]["text"] == "now answerable"
+    assert retained["items"][0]["citations"][0]["source_id"] == str(sources[0])
 
 
 def test_the_research_runs_through_the_existing_research_layer(client, org, db_session, monkeypatch):
@@ -244,6 +291,57 @@ def test_a_request_that_is_not_approved_is_left_alone(client, org, db_session, s
     assert out.state == state, "running an unapproved request would bypass the authorisation"
     assert not provider.calls
     assert out.research_project_id is None
+
+
+def test_provider_result_is_not_saved_after_conversation_deletion(client, org, db_session):
+    _enable(db_session, org)
+    req = _request(db_session, org)
+    conversation_id = req.conversation_id
+    organization_id = req.organization_id
+    source = _source(db_session, org)
+
+    class DeleteDuringResearch(Provider):
+        def run(self, *, task_type, query):
+            outcome = super().run(task_type=task_type, query=query)
+            response = client.delete(f"/api/v1/chat/conversations/{conversation_id}", headers=org["headers"])
+            assert response.status_code == 204
+            return outcome
+
+    provider = DeleteDuringResearch(ResearchOutcomeStatus.RESULT_FOUND, sources=[source.id])
+    assert chat_research_service.run(db_session, req=req, provider=provider) is None
+    assert len(provider.calls) == 1
+    task = db_session.execute(
+        select(ResearchTask).where(ResearchTask.organization_id == organization_id)
+    ).scalar_one()
+    assert task.status == ResearchTaskStatus.CANCELLED
+    assert task.query == ""
+    assert task.result is None
+    assert task.completed_at is None
+
+
+def test_conversation_deletion_preserves_task_linked_to_another_conversation(client, org, db_session):
+    _enable(db_session, org)
+    req = _request(db_session, org)
+    other = _request(db_session, org)
+    conversation_id = req.conversation_id
+    organization_id = req.organization_id
+
+    class DeleteDuringResearch(Provider):
+        def run(self, *, task_type, query):
+            other.research_project_id = req.research_project_id
+            db_session.flush()
+            response = client.delete(f"/api/v1/chat/conversations/{conversation_id}", headers=org["headers"])
+            assert response.status_code == 204
+            return super().run(task_type=task_type, query=query)
+
+    provider = DeleteDuringResearch(ResearchOutcomeStatus.NO_RESULT_FOUND)
+    assert chat_research_service.run(db_session, req=req, provider=provider) is None
+    task = db_session.execute(
+        select(ResearchTask).where(ResearchTask.organization_id == organization_id)
+    ).scalar_one()
+    assert task.status == ResearchTaskStatus.RUNNING
+    project = db_session.get(ResearchProject, task.research_project_id)
+    assert project.name.startswith("Chat question:")
 
 
 def test_running_the_same_request_twice_does_not_research_twice(client, org, db_session):

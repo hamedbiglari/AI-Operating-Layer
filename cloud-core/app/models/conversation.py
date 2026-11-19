@@ -33,7 +33,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
-    JSON, TIMESTAMP, Boolean, CheckConstraint, ForeignKey, Index, Integer, Numeric, SmallInteger,
+    JSON, TIMESTAMP, Boolean, CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, Integer, LargeBinary, Numeric, SmallInteger,
     String, Text, UniqueConstraint, text,
 )
 from sqlalchemy.dialects.postgresql import UUID
@@ -110,6 +110,20 @@ class Conversation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     message_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
+class ConversationUpload(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Private file bytes with the same lifetime as their conversation."""
+
+    __tablename__ = "conversation_uploads"
+    __table_args__ = (
+        CheckConstraint("octet_length(content) BETWEEN 1 AND 5242880", name="content_size"),
+        Index("ix_conversation_uploads_thread", "conversation_id", "created_at"),
+    )
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
 class ConversationMessage(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "conversation_messages"
     __table_args__ = (
@@ -180,6 +194,28 @@ class ConversationCitation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     location: Mapped[dict | None] = mapped_column(JSON)
     contested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     claim_text: Mapped[str | None] = mapped_column(Text)
+
+
+class SavedChatKnowledge(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """An owner's explicit snapshot of a completed answer, independent of the chat."""
+
+    __tablename__ = "saved_chat_knowledge"
+    __table_args__ = (
+        ForeignKeyConstraint(["user_id", "organization_id"], ["users.id", "users.organization_id"],
+                             name="fk_saved_chat_knowledge_owner", ondelete="CASCADE"),
+        UniqueConstraint("organization_id", "user_id", "origin_message_id",
+                         name="uq_saved_chat_knowledge_origin"),
+        Index("ix_saved_chat_knowledge_owner", "organization_id", "user_id", "created_at"),
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    # IDs are provenance only. Deleting the conversation must not cascade the snapshot.
+    origin_message_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    answer_text: Mapped[str] = mapped_column(Text, nullable=False)
+    answer_state: Mapped[str] = mapped_column(String(30), nullable=False)
+    limitation: Mapped[str | None] = mapped_column(Text)
+    citations: Mapped[list] = mapped_column(JSON, nullable=False)
 
 
 class ConversationFeedback(UUIDPrimaryKeyMixin, TimestampMixin, Base):

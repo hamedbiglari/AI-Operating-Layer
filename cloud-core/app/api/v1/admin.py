@@ -4,19 +4,21 @@ Platform admin API (Step 14B): read-only views across organizations, for platfor
 Every route depends on `require_platform_admin` (a platform_admins row, read from the database on each
 request). These are the only routes that do not filter by the caller's organization; each names what it reads.
 Tenant routes are unchanged, so organization isolation everywhere else still holds. Each list is one query
-(user counts come from one grouped subquery, never a call per row). The only writes grant and revoke the platform-admin role itself, each audit-logged.
+(user counts come from one grouped subquery, never a call per row). Administrative writes are audited.
 """
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, EmailStr, model_validator
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.ai_center import AIJob
-from app.models.audit_log import AuditLog
+from app.models.ai_execution import AIExecution
+from app.models.audit_log import ArchivedAuditLog, AuditLog
+from app.models.billing_wallet import SETTLEMENT_RELEASE_NOTE, WalletLedgerEntry
 from app.models.enums import OrganizationStatus, SyncJobStatus, UserStatus
 from app.models.organization import Organization
 from app.models.platform_admin import PlatformAdmin as PlatformAdminGrant
@@ -30,6 +32,101 @@ from app.services.audit import record_audit_log
 
 router = APIRouter(prefix="/admin", tags=["platform-admin"])
 PlatformAdmin = Depends(require_platform_admin)
+
+
+def _archive_deadline(now: datetime) -> datetime:
+    day = 28 if (now.month, now.day) == (2, 29) else now.day
+    return now.replace(year=now.year + 1, day=day)
+
+
+@router.delete("/ai-executions/{record_id}/error-message", status_code=204)
+def archive_execution_error(record_id: UUID, actor: User = PlatformAdmin,
+                            db: Session = Depends(get_db)) -> Response:
+    execution = db.get(AIExecution, record_id, with_for_update=True)
+    if execution is None:
+        raise HTTPException(status_code=404, detail="AI execution not found")
+    if execution.status == "running":
+        raise HTTPException(status_code=409, detail="AI execution is still running")
+    if execution.error_message is None:
+        return Response(status_code=204)
+
+    now = datetime.now(timezone.utc)
+    purge_at = _archive_deadline(now)
+    db.add(ArchivedAuditLog(
+        id=execution.id, organization_id=execution.organization_id,
+        record_kind="execution_error", archived_by=actor.id, archived_at=now, purge_at=purge_at,
+        snapshot={"error_message": execution.error_message},
+    ))
+    db.flush()
+    db.execute(update(AIExecution).where(AIExecution.id == execution.id).values(
+        error_message=None, updated_at=AIExecution.updated_at,
+    ))
+    record_audit_log(db, organization_id=execution.organization_id, user_id=actor.id,
+                     action="execution_error.archived", resource_type="ai_execution",
+                     resource_id=execution.id, new_value={"purge_at": purge_at.isoformat()})
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.delete("/wallet-ledger/{record_id}/note", status_code=204)
+def archive_wallet_note(record_id: UUID, actor: User = PlatformAdmin,
+                        db: Session = Depends(get_db)) -> Response:
+    entry = db.get(WalletLedgerEntry, record_id, with_for_update=True)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Ledger entry not found")
+    if entry.note is None:
+        return Response(status_code=204)
+    if entry.entry_type == "release" and entry.note == SETTLEMENT_RELEASE_NOTE:
+        raise HTTPException(status_code=409, detail="System ledger notes are retained")
+
+    now = datetime.now(timezone.utc)
+    purge_at = _archive_deadline(now)
+    db.add(ArchivedAuditLog(
+        id=entry.id, organization_id=entry.organization_id, record_kind="wallet_note",
+        archived_by=actor.id, archived_at=now, purge_at=purge_at,
+        snapshot={"note": entry.note},
+    ))
+    db.flush()
+    db.execute(update(WalletLedgerEntry).where(WalletLedgerEntry.id == entry.id).values(
+        note=None, updated_at=WalletLedgerEntry.updated_at,
+    ))
+    record_audit_log(db, organization_id=entry.organization_id, user_id=actor.id,
+                     action="wallet_note.archived", resource_type="wallet_ledger", resource_id=entry.id,
+                     new_value={"purge_at": purge_at.isoformat()})
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.delete("/audit-logs/{record_id}", status_code=204)
+def archive_audit_log(record_id: UUID, actor: User = PlatformAdmin,
+                      db: Session = Depends(get_db)) -> Response:
+    record = db.get(AuditLog, record_id, with_for_update=True)
+    if record is None:
+        archive = db.get(ArchivedAuditLog, record_id)
+        if archive is None or archive.record_kind != "audit_log":
+            raise HTTPException(status_code=404, detail="Audit log not found")
+        return Response(status_code=204)
+
+    now = datetime.now(timezone.utc)
+    # A leap-day request expires on February 28 in the following year.
+    purge_at = _archive_deadline(now)
+    db.add(ArchivedAuditLog(
+        id=record.id, organization_id=record.organization_id,
+        archived_by=actor.id, archived_at=now, purge_at=purge_at,
+        snapshot={
+            "user_id": str(record.user_id) if record.user_id else None,
+            "action": record.action, "resource_type": record.resource_type,
+            "resource_id": str(record.resource_id) if record.resource_id else None,
+            "old_value": record.old_value, "new_value": record.new_value,
+            "created_at": record.created_at.isoformat(), "updated_at": record.updated_at.isoformat(),
+        },
+    ))
+    record_audit_log(db, organization_id=record.organization_id, user_id=actor.id,
+                     action="audit_log.archived", resource_type="audit_log", resource_id=record.id,
+                     new_value={"purge_at": purge_at.isoformat()})
+    db.delete(record)
+    db.commit()
+    return Response(status_code=204)
 
 
 class OverviewCount(BaseModel):

@@ -10,21 +10,26 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
 from cryptography.fernet import Fernet
+from fastapi import HTTPException
 from pydantic import SecretStr
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 
 from app.core.config import settings
 from app.integrations.llm.anthropic import AnthropicAdapter
-from app.models.ai_center import AIProviderAccount
+from app.models.ai_center import AIJobItem, AIProviderAccount, AIWorkingMemory
+from app.models.audit_log import AuditLog
 from app.models.conversation import (
     ChatSettings, Conversation, ConversationCitation, ConversationMessage, ConversationResearchRequest,
+    ConversationUpload, SavedChatKnowledge,
 )
+from app.models.source import Source
 from app.models.user import User
-from app.services import chat_service as svc
+from app.services import ai_job_service, chat_deletion_service, chat_service as svc
 
 C = "/api/v1/chat"
 AIC = "/api/v1/ai-center"
@@ -628,6 +633,21 @@ def test_messages_are_listed_in_reading_order_by_default(client, register_org, d
     assert [m["position"] for m in desc] == [3, 2, 1]
 
 
+def test_stale_conversation_cannot_persist_a_late_answer(client, register_org, db_session) -> None:
+    org = register_org()
+    _enable(client, org["headers"])
+    convo = _convo(db_session, client, org["headers"])
+    db_session.execute(
+        delete(Conversation).where(Conversation.id == convo.id),
+        execution_options={"synchronize_session": False},
+    )
+
+    with pytest.raises(HTTPException) as error:
+        svc._add_message(db_session, convo, role="assistant", text="Late answer")
+
+    assert error.value.status_code == 404
+
+
 def test_deleting_a_conversation_removes_its_turns(client, register_org, db_session) -> None:
     org = register_org()
     _enable(client, org["headers"])
@@ -639,6 +659,177 @@ def test_deleting_a_conversation_removes_its_turns(client, register_org, db_sess
     assert client.delete(f"{C}/conversations/{cid}", headers=org["headers"]).status_code == 204
     assert db_session.execute(select(ConversationMessage).where(
         ConversationMessage.conversation_id == cid)).scalars().all() == []
+
+
+def test_deletion_purges_linked_ai_job_payload_and_prevents_rerun(client, register_org, db_session):
+    org = register_org()
+    headers = org["headers"]
+    _enable(client, headers)
+    convo = _convo(db_session, client, headers)
+    policy, _ = _policy(client, headers)
+    scope = dict(organization_id=convo.organization_id, user_id=convo.user_id,
+                 policy_id=uuid.UUID(policy["id"]), goal="chat answer", stage="chat",
+                 items=[{"key": "answer", "prompt": "Private prompt"}])
+    job, _ = ai_job_service.create_job(db_session, job_key="linked-chat",
+                                       chat_conversation_id=convo.id, **scope)
+    unlinked, _ = ai_job_service.create_job(db_session, job_key="unlinked-chat", **scope)
+
+    assert client.delete(f"{C}/conversations/{convo.id}", headers=headers).status_code == 204
+    db_session.refresh(job)
+    assert job.chat_deleted_at is not None
+    assert job.status == "cancelled"
+    assert ai_job_service.run_job(db_session, job)["stop_reason"] == "CONVERSATION_DELETED"
+    prompts = dict(db_session.execute(
+        select(AIJobItem.job_id, AIJobItem.prompt).where(AIJobItem.job_id.in_([job.id, unlinked.id]))
+    ).all())
+    assert prompts == {job.id: "", unlinked.id: "Private prompt"}
+    keys = db_session.execute(select(AIWorkingMemory.job_key).where(
+        AIWorkingMemory.organization_id == job.organization_id,
+        AIWorkingMemory.job_key.in_([job.job_key, unlinked.job_key]),
+    )).scalars().all()
+    assert keys == [unlinked.job_key]
+
+
+def test_chat_retention_uses_latest_activity_and_preserves_saved_knowledge(
+    register_org, db_session, monkeypatch,
+):
+    from sqlalchemy.exc import SQLAlchemyError
+
+    enabled, disabled = register_org(), register_org()
+    now = datetime(2026, 11, 19, 12, tzinfo=timezone.utc)
+    old = now - timedelta(days=8)
+    recent = now - timedelta(days=1)
+    enabled_id = uuid.UUID(enabled["organization"]["id"])
+    disabled_id = uuid.UUID(disabled["organization"]["id"])
+    db_session.add_all([ChatSettings(organization_id=enabled_id, retention_days=7),
+                        ChatSettings(organization_id=disabled_id, retention_days=None)])
+
+    def conversation(org, *, created=old, last_message_at=None):
+        row = Conversation(
+            organization_id=uuid.UUID(org["organization"]["id"]),
+            user_id=uuid.UUID(org["user"]["id"]),
+            created_at=created, updated_at=created, last_message_at=last_message_at,
+        )
+        db_session.add(row)
+        db_session.flush()
+        return row
+
+    expired = conversation(enabled)
+    boundary = conversation(enabled, created=now - timedelta(days=7))
+    recent_message = conversation(enabled, last_message_at=recent)
+    recent_upload = conversation(enabled)
+    no_retention = conversation(disabled)
+    db_session.add_all([
+        ConversationUpload(conversation_id=expired.id, filename="old.txt", content=b"old",
+                           created_at=old, updated_at=old),
+        ConversationUpload(conversation_id=recent_upload.id, filename="recent.txt", content=b"new",
+                           created_at=recent, updated_at=recent),
+    ])
+    saved = SavedChatKnowledge(
+        organization_id=enabled_id, user_id=expired.user_id, origin_message_id=uuid.uuid4(),
+        answer_text="Keep me", answer_state="ANSWERED_FROM_KNOWLEDGE", citations=[],
+    )
+    db_session.add(saved)
+    db_session.commit()
+    expired_id, boundary_id = expired.id, boundary.id
+    retained_ids = {recent_message.id, recent_upload.id, no_retention.id}
+
+    delete = chat_deletion_service.delete_locked_conversation
+
+    def fail_after_staging(db, conversation, *, actor_id):
+        delete(db, conversation, actor_id=actor_id)
+        db.flush()
+        raise SQLAlchemyError("simulated retention failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(chat_deletion_service, "delete_locked_conversation", fail_after_staging)
+        assert chat_deletion_service.purge_expired_conversations(db_session, now=now, limit=1) == {
+            "deleted": 0, "failed": 1,
+        }
+    assert db_session.get(Conversation, expired_id) is not None
+    assert db_session.scalar(select(ConversationUpload.id).where(
+        ConversationUpload.conversation_id == expired_id,
+    )) is not None
+
+    assert chat_deletion_service.purge_expired_conversations(db_session, now=now, limit=1) == {
+        "deleted": 1, "failed": 0,
+    }
+    assert chat_deletion_service.purge_expired_conversations(db_session, now=now) == {"deleted": 1, "failed": 0}
+    assert chat_deletion_service.purge_expired_conversations(db_session, now=now) == {"deleted": 0, "failed": 0}
+    assert set(db_session.scalars(select(Conversation.id).where(
+        Conversation.organization_id.in_([enabled_id, disabled_id]),
+    ))) == retained_ids
+    assert db_session.scalar(select(ConversationUpload.id).where(
+        ConversationUpload.conversation_id == expired_id,
+    )) is None
+    assert db_session.get(SavedChatKnowledge, saved.id).answer_text == "Keep me"
+    audits = db_session.scalars(select(AuditLog).where(
+        AuditLog.resource_id.in_([expired_id, boundary_id]), AuditLog.action == "chat.conversation_deleted",
+    )).all()
+    assert len(audits) == 2
+    assert all(entry.user_id is None and entry.new_value["reason"] == "retention" for entry in audits)
+
+
+def test_private_upload_is_owner_scoped_and_cascades_with_conversation(client, register_org, db_session):
+    org, other = register_org(), register_org()
+    headers = org["headers"]
+    _enable(client, headers)
+    cid = _convo(db_session, client, headers).id
+    endpoint = f"{C}/conversations/{cid}/uploads"
+    files = {"file": ("notes.txt", b"private bytes", "text/plain")}
+
+    assert client.post(endpoint, headers=other["headers"], files=files).status_code == 404
+    response = client.post(endpoint, headers=headers, files=files)
+    assert response.status_code == 201, response.text
+    upload = response.json()
+    download = f"{endpoint}/{upload['id']}"
+    assert client.get(endpoint, headers=headers).json() == [upload]
+    assert client.get(download, headers=other["headers"]).status_code == 404
+    downloaded = client.get(download, headers=headers)
+    assert downloaded.content == b"private bytes"
+    assert downloaded.headers["content-disposition"].startswith("attachment;")
+    assert downloaded.headers["cache-control"] == "private, no-store"
+
+    assert client.delete(f"{C}/conversations/{cid}", headers=headers).status_code == 204
+    assert db_session.get(ConversationUpload, uuid.UUID(upload["id"])) is None
+    assert client.get(download, headers=headers).status_code == 404
+
+
+def test_saved_knowledge_survives_chat_and_source_deletion(client, register_org, db_session):
+    org, other = register_org(), register_org()
+    headers = org["headers"]
+    _enable(client, headers)
+    convo = _convo(db_session, client, headers)
+    question = svc._add_message(db_session, convo, role="user", text="Private question")
+    msg = svc._add_message(db_session, convo, role="assistant", text="A supported answer [1]",
+                           answer_state="ANSWERED_FROM_KNOWLEDGE")
+    source = Source(organization_id=convo.organization_id, title="Published paper",
+                    doi="10.1000/test", source_type="scientific_paper")
+    db_session.add(source)
+    db_session.flush()
+    db_session.add(ConversationCitation(organization_id=convo.organization_id, message_id=msg.id,
+                                        ordinal=1, source_id=source.id, page_number=3))
+    db_session.commit()
+
+    save = f"{C}/messages/{msg.id}/save-knowledge"
+    assert client.post(f"{C}/messages/{question.id}/save-knowledge", headers=headers).status_code == 409
+    assert client.post(save, headers=other["headers"]).status_code == 404
+    first = client.post(save, headers=headers)
+    assert first.status_code == 200, first.text
+    assert first.json()["citations"][0]["source_state"] == "available"
+    assert client.post(save, headers=headers).json()["id"] == first.json()["id"]
+    assert client.delete(f"{C}/conversations/{convo.id}", headers=headers).status_code == 204
+    db_session.delete(source)
+    db_session.commit()
+
+    saved = client.get(f"{C}/saved-knowledge", headers=headers).json()
+    assert saved["total"] == 1
+    assert saved["items"][0]["id"] == first.json()["id"]
+    assert saved["items"][0]["text"] == "A supported answer [1]"
+    citation = saved["items"][0]["citations"][0]
+    assert citation["source_state"] == "unavailable"
+    assert citation["bibliographic"]["doi"] == "10.1000/test"
+    assert client.get(f"{C}/saved-knowledge", headers=other["headers"]).json()["total"] == 0
 
 
 # ============================================================ feedback & research

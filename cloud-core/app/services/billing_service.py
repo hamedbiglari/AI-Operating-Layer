@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.billing_wallet import Payment, PaymentWebhookEvent, Wallet, WalletLedgerEntry, WalletReservation
+from app.models.billing_wallet import SETTLEMENT_RELEASE_NOTE
 
 MAX_AMOUNT_CENTS = 10_000_000   # 100 000.00 per operation
 
@@ -118,7 +119,8 @@ def settle(db: Session, *, organization_id: UUID, reservation_id: UUID, actual_c
         db.rollback()
         raise HTTPException(422, "Actual cost exceeds the reserved amount.")
     w = db.get(Wallet, r.wallet_id)
-    _entry(db, w, "release", r.amount_cents, f"rel:{r.id}", reservation_id=r.id, reference=r.reference, note="hold closed at settlement")
+    _entry(db, w, "release", r.amount_cents, f"rel:{r.id}", reservation_id=r.id,
+           reference=r.reference, note=SETTLEMENT_RELEASE_NOTE)
     if actual_cents:
         _entry(db, w, "ai_usage_charge", -actual_cents, f"chg:{r.id}", reservation_id=r.id, reference=r.reference)
     r.status, r.settled_cents, r.closed_at = "settled", actual_cents, _now()

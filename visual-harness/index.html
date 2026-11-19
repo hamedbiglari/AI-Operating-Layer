@@ -1391,6 +1391,10 @@ a.stat--link.stat--attention:hover { border-color: var(--warning); }
   .kv__pending:hover .kv__pending-tooltip { opacity: 1; visibility: visible; transition-delay: 300ms; }
 }
 .kv__pending:focus-visible .kv__pending-tooltip { opacity: 1; visibility: visible; transition-delay: 0ms; }
+.kv__pending:not(:focus-visible) .kv__pending-tooltip { display: none; }
+@media (hover: hover) {
+  .kv__pending:hover .kv__pending-tooltip { display: block; }
+}
 @media (prefers-reduced-motion: reduce) {
   .kv__pending-tooltip { transition: none; }
 }
@@ -2213,6 +2217,9 @@ th[data-no-sort] { text-align: start; }
      2) Taller via more vertical padding, specific to this variant so the
         34 existing data-caveat callouts elsewhere are untouched. */
 .page-header > div:first-child { flex: 1 1 0%; min-inline-size: 0; }
+@media (max-width: 480px) {
+  #screen-knowledge .page-header > div:first-child { flex-basis: 100%; }
+}
 .page-intro {
   margin-block-start: var(--space-3);
   margin-block-end: var(--space-5);
@@ -2868,6 +2875,10 @@ tr.is-paged-out { display: none; }
 /* Sample Knowledge rows at phone width: the cell is a flex row that squeezed the
    name and its version tag until they broke mid-word. Keep each one whole. */
 #know-view-table td > a:not(.know-name), #know-view-table .version-tag { white-space: nowrap; }
+@media (max-width: 900px) {
+  #know-view-table tbody td:first-child { flex-wrap: wrap; }
+  #know-view-table td > a:not(.know-name) { white-space: normal; overflow-wrap: anywhere; }
+}
 .know-none { color: var(--text-muted); }
 .know-card { display: flex; flex-direction: column; gap: var(--space-2); }
 .know-card__top { display: flex; flex-direction: column; gap: var(--space-1); }
@@ -3349,6 +3360,17 @@ button.card { color: inherit; font: inherit; }
 .data-state[data-state="demo"] { color: var(--warning); }
 .data-state[data-state="blocked"] { color: var(--danger); }
 .wallet-panel h3 { margin: var(--space-4) 0 var(--space-2); font-size: var(--text-md, 1rem); }
+#wallet-ledger-file {
+  display: block;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  font: inherit;
+}
+#wallet-ledger-file::file-selector-button {
+  min-block-size: 44px;
+  font: inherit;
+}
 .aic-live-progress { margin: var(--space-2) 0; font-size: var(--text-sm); color: var(--text-muted); }
 </style>
 <style>
@@ -6764,6 +6786,11 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       <p id="wallet-msg" role="status" aria-live="polite"></p>
       <h3>Reservations</h3><div id="wallet-reservations"></div>
       <h3>Ledger</h3><div id="wallet-ledger"></div>
+      <h3>Review a saved ledger export</h3>
+      <label for="wallet-ledger-file">Choose a ledger JSON file</label>
+      <input id="wallet-ledger-file" type="file" accept=".json,application/json">
+      <p id="wallet-ledger-review-status" role="status"></p>
+      <div id="wallet-ledger-review"></div>
     </div>
   </div>
 
@@ -13614,6 +13641,49 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       var lg = $('wallet-ledger'); lg.textContent = ''; lg.appendChild(r[2].items.length ? table([['When', function (x) { return new Date(x.created_at).toLocaleString(); }], ['Entry', function (x) { return x.entry_type.replace(/_/g, ' '); }],
         ['Amount', function (x) { return money(x.amount_cents); }], ['Reference', function (x) { return x.reference || '—'; }]], r[2].items) : el('p', 'aic-empty', 'No ledger entries yet.'));
     }).catch(function (e) { $('wallet-msg').textContent = 'Could not load the wallet: ' + e.message; });
+  }
+  var ledgerFile = $('wallet-ledger-file'), reviewRequest = 0;
+  if (ledgerFile) {
+    var review = $('wallet-ledger-review'), reviewStatus = $('wallet-ledger-review-status');
+    function clearLedgerReview() {
+      reviewRequest += 1;
+      ledgerFile.value = '';
+      review.textContent = '';
+      reviewStatus.textContent = '';
+    }
+    document.addEventListener('aiol:live', clearLedgerReview);
+    window.addEventListener('hashchange', clearLedgerReview);
+    ledgerFile.addEventListener('change', async function () {
+      var file = ledgerFile.files[0], session = live();
+      clearLedgerReview();
+      var request = reviewRequest;
+      if (!file) return;
+      if (!session) { reviewStatus.textContent = 'Connect to review a ledger export.'; return; }
+      if (file.size > 2 * 1024 * 1024) {
+        reviewStatus.textContent = 'Choose a ledger export smaller than 2 MB.';
+        return;
+      }
+      reviewStatus.textContent = 'Checking the saved file…';
+      try {
+        var saved = JSON.parse(await file.text());
+        if (!saved || saved.schema_version !== 1 || !Array.isArray(saved.entries)) throw new Error('Invalid ledger export');
+        if (request !== reviewRequest || live() !== session) return;
+        var page = await api('/billing/wallet/ledger/export/preview', 'POST', saved);
+        if (request !== reviewRequest || live() !== session) return;
+        reviewStatus.textContent = 'Saved file, read only. Showing ' + page.entries.length + ' entries of ' + page.total + '.';
+        if (page.entries.length) review.appendChild(table([
+          ['When', function (x) { return new Date(x.created_at).toLocaleString(); }],
+          ['Entry', function (x) { return x.entry_type.replace(/_/g, ' '); }],
+          ['Amount (cents)', function (x) { return String(x.amount_cents); }],
+          ['Reference', function (x) { return x.reference || '—'; }],
+          ['Note', function (x) { return x.note || '—'; }]
+        ], page.entries));
+      } catch (error) {
+        if (request !== reviewRequest || live() !== session) return;
+        reviewStatus.textContent = error.status === 403 ?
+          'Your account cannot review this export.' : 'Could not open this ledger export.';
+      }
+    });
   }
   if ($('wallet-topup')) $('wallet-topup').addEventListener('submit', function (e) {
     e.preventDefault(); var dollars = parseInt($('wallet-amount').value, 10); var m = $('wallet-msg');

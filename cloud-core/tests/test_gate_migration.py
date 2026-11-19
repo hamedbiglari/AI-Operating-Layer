@@ -5,12 +5,13 @@ from uuid import uuid4
 
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import MetaData, Table, create_engine, select, text
 from sqlalchemy.engine import make_url
 from app.core.config import settings
 
 
-def test_corrected_0060_chain_backfill_through_0061(monkeypatch):
+def test_chat_privacy_and_job_provenance_backfills(monkeypatch):
     f1_url = os.environ.get("F1GATE_DATABASE_URL") or os.environ.get("DATABASE_URL")
     assert f1_url, "F1GATE_DATABASE_URL or DATABASE_URL must be set"
     parsed = make_url(f1_url)
@@ -29,7 +30,8 @@ def test_corrected_0060_chain_backfill_through_0061(monkeypatch):
     metadata = MetaData()
     tables = {n: Table(n, metadata, autoload_with=engine) for n in (
         "organizations", "users", "knowledge_objects", "conversations",
-        "knowledge_gaps", "research_projects", "research_questions", "conversation_research_requests")}
+        "knowledge_gaps", "research_projects", "research_questions", "conversation_research_requests",
+        "conversation_messages", "ai_routing_policies", "ai_jobs", "ai_executions")}
     now = datetime.now(timezone.utc)
     with engine.begin() as c:
         def add(table_name, **values):
@@ -40,6 +42,21 @@ def test_corrected_0060_chain_backfill_through_0061(monkeypatch):
         other_org = add("organizations", name="other synthetic", slug=uuid4().hex)
         users = [add("users", organization_id=org, email=f"{uuid4().hex}@example.dev", name="synthetic", role="owner") for _ in range(2)]
         conv = [add("conversations", organization_id=org, user_id=u) for u in users]
+        policy = add("ai_routing_policies", organization_id=org, name="migration synthetic", mode="manual_single")
+        jobs = []
+        for i, conversation_id in enumerate(conv):
+            question = add("conversation_messages", organization_id=org, conversation_id=conversation_id,
+                           position=1, role="user", text="Synthetic question")
+            key = f"chat-{question}"
+            job = add("ai_jobs", organization_id=org, policy_id=policy, job_key=key, goal="chat answer",
+                      stage="chat", status="completed", max_output_tokens=400, created_by_user_id=users[0])
+            execution = add("ai_executions", organization_id=org, ai_job_id=job, parent_type="ai_job",
+                            operation_type="chat", provider="synthetic", model="synthetic",
+                            started_at=now, completed_at=now, status="succeeded")
+            add("conversation_messages", organization_id=org, conversation_id=conversation_id,
+                position=2, role="assistant", text="Synthetic answer", answers_message_id=question,
+                answer_state="ANSWERED_FROM_KNOWLEDGE", ai_execution_id=execution, grounding={"ai_job_key": key})
+            jobs.append((job, conversation_id if i == 0 else None))
         ko = add("knowledge_objects", organization_id=org, canonical_name="synthetic", slug=uuid4().hex, object_type="ingredient")
         cases = []
         for mode in ("consistent", "conflict", "multiple", "missing", "cross_tenant", "orphan_question"):
@@ -55,9 +72,16 @@ def test_corrected_0060_chain_backfill_through_0061(monkeypatch):
                 if mode == "multiple":
                     add("conversation_research_requests", organization_id=org, user_id=users[1], conversation_id=conv[1], question="PRIVATE", knowledge_gap_id=g)
             cases.append((mode, g, p, q))
-    command.upgrade(Config("alembic.ini"), "head")
+    config = Config("alembic.ini")
+    head = ScriptDirectory.from_config(config).get_current_head()
+    assert head is not None
+    command.upgrade(config, "head")
     with engine.connect() as c:
-        assert c.scalar(text("select version_num from alembic_version")) == "0061"
+        assert c.scalar(text("select version_num from alembic_version")) == head
+        for job, conversation_id in jobs:
+            assert c.execute(text(
+                "select chat_conversation_id, chat_deleted_at from ai_jobs where id=:id"
+            ), {"id": job}).one() == (conversation_id, None)
         for mode, *ids in cases:
             for name, ident in zip(("knowledge_gaps", "research_projects", "research_questions"), ids):
                 row = c.execute(text(f"select privacy_state, owner_user_id from {name} where id=:id"), {"id": ident}).one()
