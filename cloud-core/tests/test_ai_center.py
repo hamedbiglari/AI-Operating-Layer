@@ -375,6 +375,22 @@ def test_job_creation_is_idempotent_and_tenant_scoped(client, db_session, regist
     assert client.get(f"{B}/memory?job_key=same", headers=hb).json()["total"] == 0
 
 
+def test_public_job_creation_rejects_reserved_prefixes(client, db_session, org, no_background):
+    headers = org["headers"]
+    provider = mk_provider(client, headers)
+    account = mk_account(client, headers, provider["id"], "A")
+    policy = mk_policy(client, headers, "manual_single", [{"account_id": account["id"], "model": "m"}])
+    body = {"goal": "Fixture job", "policy_id": policy["id"], "items": [{"key": "x", "prompt": "p"}]}
+    keys = ["synthesis-fixture", "agent-task-fixture", "chat-fixture"]
+
+    for key in keys:
+        response = client.post(f"{B}/jobs", headers=headers, json={**body, "job_key": key})
+        assert response.status_code == 422, response.text
+        assert "reserved" in response.json()["error"]["message"]
+
+    assert not db_session.scalars(select(AIJob.id).where(AIJob.job_key.in_(keys))).all()
+
+
 # ---------------- memory, arc, walrus ----------------
 
 def test_memory_write_is_idempotent_and_versioned(db_session, org):

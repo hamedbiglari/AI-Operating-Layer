@@ -635,6 +635,8 @@ def _run_in_background(job_id: UUID) -> None:
 @router.post("/jobs", status_code=202)
 def create_job(body: JobIn, background: BackgroundTasks, user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
                db: Session = Depends(get_db)) -> dict:
+    if body.job_key.startswith(("synthesis-", "agent-task-", "chat-")):
+        raise HTTPException(status_code=422, detail="This job key prefix is reserved for internal jobs")
     if body.output_contract is not None:
         if body.knowledge_object_id is None:
             raise HTTPException(status_code=422, detail="output_contract needs knowledge_object_id")

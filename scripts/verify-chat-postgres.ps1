@@ -2,11 +2,12 @@
 param(
     [string]$Python = 'python',
     [switch]$MigrationOnly,
-    [switch]$ResearchPrivacyOnly
+    [switch]$ResearchPrivacyOnly,
+    [switch]$JobKeyOnly
 )
 
-if ($MigrationOnly -and $ResearchPrivacyOnly) {
-    Write-Error 'Choose either -MigrationOnly or -ResearchPrivacyOnly.'
+if (@($MigrationOnly, $ResearchPrivacyOnly, $JobKeyOnly).Where({ $_.IsPresent }).Count -gt 1) {
+    Write-Error 'Choose only one of -MigrationOnly, -ResearchPrivacyOnly, or -JobKeyOnly.'
     exit 2
 }
 
@@ -108,6 +109,12 @@ for key, database in (("DATABASE_URL", app_database), ("F1GATE_DATABASE_URL", ga
     } else {
         if ($ResearchPrivacyOnly) {
             $testFiles = @('tests/test_research_privacy_schema.py')
+        } elseif ($JobKeyOnly) {
+            $testFiles = @(
+                'tests/test_ai_center.py::test_public_job_creation_rejects_reserved_prefixes',
+                'tests/test_ai_center.py::test_job_creation_is_idempotent_and_tenant_scoped',
+                'tests/test_v4_context_synthesis.py::test_full_run_map_reduce_audit_everything_accounted_for'
+            )
         }
         & $venvPython -m alembic upgrade head
         if ($LASTEXITCODE -ne 0) { throw 'Application database migration failed.' }
