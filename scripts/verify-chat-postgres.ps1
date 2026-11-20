@@ -113,6 +113,7 @@ for key, database in (("DATABASE_URL", app_database), ("F1GATE_DATABASE_URL", ga
             $testFiles = @(
                 'tests/test_ai_center.py::test_public_job_creation_rejects_reserved_prefixes',
                 'tests/test_ai_center.py::test_job_creation_is_idempotent_and_tenant_scoped',
+                'tests/test_chat_privacy.py::test_existing_chat_job_creation_does_not_return_private_metadata',
                 'tests/test_v4_context_synthesis.py::test_full_run_map_reduce_audit_everything_accounted_for'
             )
         }

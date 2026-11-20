@@ -629,9 +629,11 @@ def test_existing_chat_job_creation_does_not_return_private_metadata(client, reg
     body = {"job_key": a["key"], "goal": "replay", "policy_id": str(job.policy_id),
             "stage": "chat", "items": [{"key": "answer", "prompt": "replay"}]}
     owner = client.post("/api/v1/ai-center/jobs", headers=a["org"]["headers"], json=body)
-    assert owner.status_code == 202 and owner.json()["created"] is False
     denied = client.post("/api/v1/ai-center/jobs", headers=admin, json=body)
-    assert denied.status_code == 404 and a["key"] not in denied.text
+    missing = client.post("/api/v1/ai-center/jobs", headers=admin, json={**body, "job_key": f"chat-{uuid.uuid4()}"})
+    assert owner.status_code == denied.status_code == missing.status_code == 422
+    assert owner.json()["error"] == denied.json()["error"] == missing.json()["error"]
+    assert a["key"] not in denied.text
 
 
 def test_private_gap_find_more_keeps_derived_research_private(client, register_org, db_session, monkeypatch):
