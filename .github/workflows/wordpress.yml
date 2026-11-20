@@ -2,9 +2,9 @@ name: WordPress plugin CI
 
 on:
   push:
-    branches: [ main, v5-implementation ]
+    branches: [ main, ChatGPT ]
   pull_request:
-    branches: [ main, v5-implementation ]
+    branches: [ main, ChatGPT ]
 
 jobs:
   plugin-tests:
