@@ -127,9 +127,11 @@ def test_a_sign_in_cancels_the_other_live_codes(client, register_org, outbox, db
     assert _verify(client, email, first, first_code).status_code == 401
 
 
-def test_at_most_five_codes_per_address_per_hour(client, register_org, outbox, db_session):
+def test_at_most_five_codes_per_address_per_hour(client, register_org, outbox, db_session, monkeypatch):
     # Replaces "resend is blocked for five minutes": no per-address wait between codes, but the sixth code within
     # an hour is refused (429 with Retry-After) and no email is sent for it.
+    # Keep the per-IP limiter from preempting the per-address limit in this test.
+    monkeypatch.setattr(settings, "LOGIN_CODE_REQUEST_IP_LIMIT_PER_MINUTE", 7)
     _, email = _user(register_org)
     for _ in range(5):
         db_session.execute(text("UPDATE login_code_throttles SET resend_available_at = NULL")); db_session.flush()

@@ -800,7 +800,7 @@ def test_private_upload_is_owner_scoped_and_cascades_with_conversation(client, r
     assert error.value.orig.diag.constraint_name == "fk_conversation_uploads_conversation_id_conversations"
 
     assert client.delete(f"{C}/conversations/{cid}", headers=headers).status_code == 204
-    assert db_session.get(ConversationUpload, uuid.UUID(upload["id"])) is None
+    assert db_session.scalar(select(ConversationUpload.id).where(ConversationUpload.id == stored.id)) is None
     assert client.get(download, headers=headers).status_code == 404
 
 
