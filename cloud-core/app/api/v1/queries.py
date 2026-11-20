@@ -99,12 +99,12 @@ async def import_queries(
             raw_rows = json.loads(rows_json)
         except json.JSONDecodeError as exc:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="rows_json must be valid JSON."
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="rows_json must be valid JSON."
             ) from exc
         rows = [QueryImportRow(**row) for row in raw_rows]
     else:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Provide either 'file' or 'rows_json'."
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Provide either 'file' or 'rows_json'."
         )
 
     results = query_service.import_queries(

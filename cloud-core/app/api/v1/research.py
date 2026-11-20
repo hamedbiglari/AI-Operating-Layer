@@ -147,7 +147,7 @@ def transition_research_project(
             db, project=project, new_status=payload.status, actor_user_id=current_user.id,
         )
     except research_project_service.InvalidResearchProjectTransitionError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
 
 
 # --- Research Tasks -----------------------------------------------------
@@ -250,7 +250,7 @@ def queue_research_task(
     try:
         task = research_task_service.queue_research_task(db, task=task, actor_user_id=current_user.id)
     except research_task_service.InvalidResearchTaskTransitionError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
 
     from app.workers.tasks import execute_research_task_job
 
@@ -273,7 +273,7 @@ def cancel_research_task(
     try:
         return research_task_service.cancel_research_task(db, task=task, actor_user_id=current_user.id)
     except research_task_service.InvalidResearchTaskTransitionError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
 
 
 @router.get("/tasks/{task_id}/references", response_model=Page[ResearchTaskReferenceRead])

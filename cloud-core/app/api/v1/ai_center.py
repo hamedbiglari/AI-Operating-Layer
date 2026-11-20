@@ -510,8 +510,6 @@ def delete_policy(policy_id: UUID, user: User = Admin, db: Session = Depends(get
     used = db.execute(select(func.count()).select_from(AIJob).where(AIJob.policy_id == pol.id)).scalar_one()
     if used:
         raise HTTPException(status_code=409, detail="This policy has jobs; it is kept so their history stays readable")
-    for s in _steps_of(db, pol.id):
-        db.delete(s)
     db.delete(pol)
     db.commit()
     return Response(status_code=204)

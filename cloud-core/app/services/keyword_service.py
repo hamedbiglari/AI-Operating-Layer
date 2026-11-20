@@ -46,7 +46,7 @@ def _int_or_none(v):  # noqa: ANN001, ANN202
 
 def rows_from_upload(filename: str, data: bytes) -> list[dict]:
     if len(data) > MAX_IMPORT_BYTES:
-        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="File larger than 2 MB")
+        raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail="File larger than 2 MB")
     name = (filename or "").lower()
     if name.endswith(".xlsx"):
         from openpyxl import load_workbook

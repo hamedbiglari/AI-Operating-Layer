@@ -76,7 +76,7 @@ def set_installation_status(
     saying. Suspension is the reversible option."""
     if installation.status == InstallationStatus.REVOKED:
         raise HTTPException(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="A revoked installation cannot be reactivated. Create a new installation.",
         )
     old = installation.status
@@ -131,7 +131,7 @@ def rotate_credential(
     it still resolve."""
     if credential.status != CredentialStatus.ACTIVE:
         raise HTTPException(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Only an active credential can be rotated (this one is '{credential.status.value}').",
         )
     installation = db.get(Installation, credential.installation_id)

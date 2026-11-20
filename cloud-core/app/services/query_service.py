@@ -89,13 +89,13 @@ def parse_csv_rows(file_bytes: bytes) -> list[QueryImportRow]:
         text = file_bytes.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise HTTPException(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY, detail="CSV file must be UTF-8 encoded."
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT, detail="CSV file must be UTF-8 encoded."
         ) from exc
 
     reader = csv.DictReader(io.StringIO(text))
     if reader.fieldnames is None or "query" not in {f.strip().lower() for f in reader.fieldnames}:
         raise HTTPException(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="CSV must have a 'query' column header.",
         )
 
@@ -116,7 +116,7 @@ def parse_csv_rows(file_bytes: bytes) -> list[QueryImportRow]:
 
     if not rows:
         raise HTTPException(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY, detail="CSV contained no usable query rows."
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT, detail="CSV contained no usable query rows."
         )
     return rows
 
@@ -137,7 +137,7 @@ def parse_excel_rows(file_bytes: bytes) -> list[QueryImportRow]:
         workbook = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True, data_only=True)
     except Exception as exc:  # openpyxl raises several different exception types for a corrupt/non-xlsx file
         raise HTTPException(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="File is not a valid .xlsx workbook.",
         ) from exc
 
@@ -147,12 +147,12 @@ def parse_excel_rows(file_bytes: bytes) -> list[QueryImportRow]:
         try:
             header_row = next(rows_iter)
         except StopIteration:
-            raise HTTPException(status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Excel file is empty.")
+            raise HTTPException(status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Excel file is empty.")
 
         headers = [str(h).strip().lower() if h is not None else "" for h in header_row]
         if "query" not in headers:
             raise HTTPException(
-                status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Excel file must have a 'query' column header (in its first sheet's first row).",
             )
         column_index = {header: i for i, header in enumerate(headers) if header}
@@ -177,7 +177,7 @@ def parse_excel_rows(file_bytes: bytes) -> list[QueryImportRow]:
 
     if not rows:
         raise HTTPException(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Excel file contained no usable query rows."
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Excel file contained no usable query rows."
         )
     return rows
 
@@ -329,7 +329,7 @@ def update_query(
 
 def archive_query(db: Session, *, query: Query, actor_user_id: UUID) -> Query:
     if query.status == QueryStatus.ARCHIVED:
-        raise HTTPException(status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Query is already archived.")
+        raise HTTPException(status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Query is already archived.")
 
     old_status = query.status
     query.status = QueryStatus.ARCHIVED

@@ -242,7 +242,7 @@ def upsert_mapping(
 
     if identity.site_id is None:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="This installation is not bound to a site; mappings require a site-scoped installation.",
         )
     if not identity.has_scope(AdapterScope.MAPPINGS_WRITE):
@@ -383,7 +383,7 @@ def upsert_commerce_mapping(
         )
     if identity.site_id is None:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="This installation is not bound to a site; commerce mappings require a site-scoped installation.",
         )
 

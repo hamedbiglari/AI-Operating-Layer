@@ -24,9 +24,19 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
 
     env:
       DATABASE_URL: postgresql+psycopg://aiol:aiol_dev_password@localhost:5432/aiol
+      REDIS_URL: redis://localhost:6379/0
 
     steps:
       - name: Checkout code

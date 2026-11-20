@@ -110,7 +110,7 @@ def list_conversations(p: PaginationParams = Depends(), sort: SortParams = Depen
                        state: str | None = Query(default=None), q: str | None = Query(default=None, max_length=200),
                        user: User = Reader, db: Session = Depends(get_db)) -> Page[dict]:
     if state is not None and state not in CONVERSATION_STATES:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
                             f"state must be one of: {', '.join(CONVERSATION_STATES)}")
     where = [Conversation.organization_id == user.organization_id, Conversation.user_id == user.id]
     if state:
@@ -188,19 +188,21 @@ async def upload_private_file(conversation_id: UUID, file: UploadFile = File(...
     if not data:
         raise HTTPException(status_code=422, detail="The upload is empty.")
     if len(data) > MAX_PRIVATE_UPLOAD_BYTES:
-        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Private files may be up to 5 MiB.")
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "Private files may be up to 5 MiB.")
 
-    svc.get_conversation(db, organization_id=user.organization_id, user_id=user.id,
-                         conversation_id=conversation_id, for_update=True)
+    convo = svc.get_conversation(db, organization_id=user.organization_id, user_id=user.id,
+                                 conversation_id=conversation_id, for_update=True)
     count = db.scalar(select(func.count()).select_from(ConversationUpload).where(
         ConversationUpload.conversation_id == conversation_id,
+        ConversationUpload.organization_id == convo.organization_id,
     ))
     if count >= MAX_PRIVATE_UPLOADS_PER_CONVERSATION:
         raise HTTPException(status.HTTP_409_CONFLICT, "This conversation already has 10 private files.")
 
     original_name = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
     filename = "".join(c for c in original_name if c.isprintable()).strip()[:255] or "upload"
-    upload = ConversationUpload(conversation_id=conversation_id, filename=filename, content=data)
+    upload = ConversationUpload(conversation_id=convo.id, organization_id=convo.organization_id,
+                                filename=filename, content=data)
     db.add(upload)
     db.commit()
     return {"id": upload.id, "filename": upload.filename, "byte_size": len(data), "created_at": upload.created_at}
@@ -208,11 +210,12 @@ async def upload_private_file(conversation_id: UUID, file: UploadFile = File(...
 
 @router.get("/conversations/{conversation_id}/uploads")
 def list_private_files(conversation_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> list[dict]:
-    _mine(db, user, conversation_id)
+    convo = _mine(db, user, conversation_id)
     rows = db.execute(select(
         ConversationUpload.id, ConversationUpload.filename, ConversationUpload.created_at,
         func.octet_length(ConversationUpload.content).label("byte_size"),
-    ).where(ConversationUpload.conversation_id == conversation_id).order_by(
+    ).where(ConversationUpload.conversation_id == conversation_id,
+            ConversationUpload.organization_id == convo.organization_id).order_by(
         ConversationUpload.created_at.desc(), ConversationUpload.id.desc(),
     ))
     return [dict(row._mapping) for row in rows]
@@ -221,9 +224,10 @@ def list_private_files(conversation_id: UUID, user: User = Reader, db: Session =
 @router.get("/conversations/{conversation_id}/uploads/{upload_id}")
 def download_private_file(conversation_id: UUID, upload_id: UUID, user: User = Reader,
                           db: Session = Depends(get_db)) -> Response:
-    _mine(db, user, conversation_id)
+    convo = _mine(db, user, conversation_id)
     upload = db.scalar(select(ConversationUpload).where(
-        ConversationUpload.conversation_id == conversation_id, ConversationUpload.id == upload_id,
+        ConversationUpload.conversation_id == conversation_id,
+        ConversationUpload.organization_id == convo.organization_id, ConversationUpload.id == upload_id,
     ))
     if upload is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "File not found.")
@@ -368,16 +372,16 @@ def save_knowledge(message_id: UUID, user: User = Reader, db: Session = Depends(
 
 
 @router.get("/saved-knowledge", response_model=Page[dict])
-def list_saved_knowledge(p: PaginationParams = Depends(), user: User = Reader,
+def list_saved_knowledge(p: PaginationParams = Depends(), sort: SortParams = Depends(), user: User = Reader,
                          db: Session = Depends(get_db)) -> Page[dict]:
     scope = (
         SavedChatKnowledge.organization_id == user.organization_id,
         SavedChatKnowledge.user_id == user.id,
     )
     total = db.scalar(select(func.count()).select_from(SavedChatKnowledge).where(*scope))
-    rows = list(db.scalars(select(SavedChatKnowledge).where(*scope).order_by(
-        SavedChatKnowledge.created_at.desc(), SavedChatKnowledge.id.desc(),
-    ).offset(p.offset).limit(p.limit)))
+    stmt = apply_sort(select(SavedChatKnowledge).where(*scope), SavedChatKnowledge, sort, "created_at",
+                      tie_breaker_dir=SortDirection.DESC)
+    rows = list(db.scalars(stmt.offset(p.offset).limit(p.limit)))
     return Page(items=svc.saved_chat_knowledge_out(db, rows, organization_id=user.organization_id),
                 total=total, limit=p.limit, offset=p.offset)
 
@@ -430,7 +434,7 @@ def get_chat_settings(user: User = Admin, db: Session = Depends(get_db)) -> dict
 def put_chat_settings(body: SettingsIn, user: User = Admin, db: Session = Depends(get_db)) -> dict:
     fields = body.model_dump(exclude_unset=True)
     if not fields:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "No settings were supplied.")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "No settings were supplied.")
     row = svc.save_settings(db, organization_id=user.organization_id, actor=user, fields=fields)
     return svc.settings_out(row)
 

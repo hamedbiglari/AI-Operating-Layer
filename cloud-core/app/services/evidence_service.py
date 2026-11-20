@@ -44,20 +44,20 @@ def _validate_provenance_chain(
         document = get_document_or_404(db, document_id=document_id, organization_id=organization_id)
         if document.source_id != source_id:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="document_id does not belong to the given source_id",
             )
 
     if document_chunk_id is not None:
         if document_id is None:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="document_chunk_id requires document_id to also be provided",
             )
         chunk = get_chunk_or_404(db, chunk_id=document_chunk_id, organization_id=organization_id)
         if chunk.document_id != document_id:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="document_chunk_id does not belong to the given document_id",
             )
 
@@ -72,7 +72,7 @@ def _element_location(db: Session, *, organization_id: UUID, document_id: UUID |
     from app.models.document_element import DocumentElement
 
     if document_id is None:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                             detail="document_element_id requires document_id to also be provided")
     el = db.execute(select(DocumentElement).where(
         DocumentElement.id == document_element_id,
@@ -80,7 +80,7 @@ def _element_location(db: Session, *, organization_id: UUID, document_id: UUID |
     if el is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document element not found")
     if el.document_id != document_id:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                             detail="document_element_id does not belong to the given document_id")
     conv = db.get(DocumentConversion, el.conversion_id)
     return {"page": el.page, "bbox": el.bbox, "block_id": el.block_id, "element_type": el.element_type,

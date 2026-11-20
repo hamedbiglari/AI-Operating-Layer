@@ -106,7 +106,7 @@ def update_claim(
             actor_user_id=current_user.id,
         )
     except claim_service.InvalidClaimObjectError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
 
 
 @router.post("/{claim_id}/review", response_model=ClaimRead)

@@ -18,6 +18,7 @@ from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from pydantic import SecretStr
 from sqlalchemy import delete, select, text
+from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
 from app.integrations.llm.anthropic import AnthropicAdapter
@@ -720,9 +721,9 @@ def test_chat_retention_uses_latest_activity_and_preserves_saved_knowledge(
     recent_upload = conversation(enabled)
     no_retention = conversation(disabled)
     db_session.add_all([
-        ConversationUpload(conversation_id=expired.id, filename="old.txt", content=b"old",
+        ConversationUpload(conversation_id=expired.id, organization_id=enabled_id, filename="old.txt", content=b"old",
                            created_at=old, updated_at=old),
-        ConversationUpload(conversation_id=recent_upload.id, filename="recent.txt", content=b"new",
+        ConversationUpload(conversation_id=recent_upload.id, organization_id=enabled_id, filename="recent.txt", content=b"new",
                            created_at=recent, updated_at=recent),
     ])
     saved = SavedChatKnowledge(
@@ -790,6 +791,14 @@ def test_private_upload_is_owner_scoped_and_cascades_with_conversation(client, r
     assert downloaded.headers["content-disposition"].startswith("attachment;")
     assert downloaded.headers["cache-control"] == "private, no-store"
 
+    stored = db_session.get(ConversationUpload, uuid.UUID(upload["id"]))
+    assert stored.organization_id == uuid.UUID(org["organization"]["id"])
+    with pytest.raises(IntegrityError) as error, db_session.begin_nested():
+        db_session.add(ConversationUpload(conversation_id=cid, organization_id=uuid.UUID(other["organization"]["id"]),
+                                          filename="mismatch.txt", content=b"private bytes"))
+        db_session.flush()
+    assert error.value.orig.diag.constraint_name == "fk_conversation_uploads_conversation_id_conversations"
+
     assert client.delete(f"{C}/conversations/{cid}", headers=headers).status_code == 204
     assert db_session.get(ConversationUpload, uuid.UUID(upload["id"])) is None
     assert client.get(download, headers=headers).status_code == 404
@@ -830,6 +839,31 @@ def test_saved_knowledge_survives_chat_and_source_deletion(client, register_org,
     assert citation["source_state"] == "unavailable"
     assert citation["bibliographic"]["doi"] == "10.1000/test"
     assert client.get(f"{C}/saved-knowledge", headers=other["headers"]).json()["total"] == 0
+
+
+def test_saved_knowledge_sorting_applies_before_pagination(client, register_org, db_session):
+    org = register_org()
+    now = datetime.now(timezone.utc)
+    older_id, lower_id, higher_id = sorted(uuid.uuid4() for _ in range(3))
+    for item_id, created_at in ((lower_id, now), (older_id, now - timedelta(days=1)), (higher_id, now)):
+        db_session.add(SavedChatKnowledge(
+            id=item_id, organization_id=uuid.UUID(org["organization"]["id"]),
+            user_id=uuid.UUID(org["user"]["id"]), origin_message_id=uuid.uuid4(),
+            answer_text="Saved answer", answer_state="ANSWERED_FROM_KNOWLEDGE", citations=[], created_at=created_at,
+        ))
+    db_session.commit()
+
+    url = f"{C}/saved-knowledge"
+    headers = org["headers"]
+    default = client.get(url, headers=headers)
+    assert default.status_code == 200, default.text
+    assert [row["id"] for row in default.json()["items"]] == list(map(str, (higher_id, lower_id, older_id)))
+    ascending = client.get(url, params={"sort_by": "created_at", "sort_dir": "asc", "offset": 1, "limit": 1},
+                           headers=headers)
+    assert ascending.status_code == 200, ascending.text
+    assert ascending.json()["total"] == 3
+    assert [row["id"] for row in ascending.json()["items"]] == [str(higher_id)]
+    assert client.get(url, params={"sort_by": "answer_text"}, headers=headers).status_code == 422
 
 
 # ============================================================ feedback & research

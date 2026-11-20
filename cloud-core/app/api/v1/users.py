@@ -91,7 +91,7 @@ def update_me(
     """Any signed-in user may change their own name (V5-settings-self-profile); nothing else. An `email` in the body
     is refused (422): the sign-in address changes only through the confirmed flow below."""
     if payload.name is not None and not payload.name.strip():
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Name cannot be blank")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Name cannot be blank")
     return user_service.update_self(db, user=current_user, name=payload.name)
 
 
@@ -112,7 +112,7 @@ def request_email_change(
         return {"sent_to": str(payload.new_email).strip().lower(), "expires_in_seconds": settings.LOGIN_CODE_TTL_SECONDS,
                 "resend_after_seconds": out.retry_after_seconds}
     if out.kind == "same":
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="That is already your sign-in email")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="That is already your sign-in email")
     if out.kind == "taken":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered")
     if out.kind in ("cooldown", "too_many_requests"):

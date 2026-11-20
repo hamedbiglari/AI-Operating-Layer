@@ -572,7 +572,7 @@ def ingest_url(
         validate_url(payload.url)
     except UrlRejected as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from None
 
     job, created = url_ingestion_service.create_url_ingestion_job(

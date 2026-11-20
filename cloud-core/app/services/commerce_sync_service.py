@@ -226,7 +226,7 @@ def apply_offer_sync(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Offer rejected by a database constraint: {exc.__class__.__name__}",
         ) from None
 

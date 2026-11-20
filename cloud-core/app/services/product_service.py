@@ -171,7 +171,7 @@ def update_product(db: Session, *, product: Product, actor_user_id: UUID, **fiel
     for field_name, value in fields.items():
         if value is None and field_name in _NON_NULLABLE_UPDATABLE_FIELDS:
             raise HTTPException(
-                status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"'{field_name}' cannot be set to null.",
             )
 

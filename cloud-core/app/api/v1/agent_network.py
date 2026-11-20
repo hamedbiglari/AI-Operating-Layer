@@ -66,7 +66,7 @@ def _safe_endpoint(url: str | None) -> None:
         host, port, _ = validate_url(url)
         resolve_and_validate(host, port)
     except UrlRejected as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Agent endpoint rejected: {exc}") from None
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Agent endpoint rejected: {exc}") from None
 
 
 def _own_accounts(db: Session, org, ids) -> list[str] | None:
@@ -77,7 +77,7 @@ def _own_accounts(db: Session, org, ids) -> list[str] | None:
                 AIProviderAccount.id.in_(list(ids)))).scalars())
     missing = [str(i) for i in ids if i not in found]
     if missing:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Unknown AI accounts: {', '.join(missing)}")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Unknown AI accounts: {', '.join(missing)}")
     return [str(i) for i in ids]
 
 

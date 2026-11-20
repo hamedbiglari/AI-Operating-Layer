@@ -18,7 +18,7 @@ from sqlalchemy import exc, func, select, text
 from app.ai.pricing import ConfiguredPricing
 from app.core.config import settings
 from app.integrations.llm.anthropic import AnthropicAdapter
-from app.models.ai_center import (AIJob, AIJobItem, AIProviderAccount, AIRoutingDecision, AIRoutingPolicy,
+from app.models.ai_center import (AIJob, AIJobItem, AIProviderAccount, AIRoutingDecision, AIRoutingPolicy, AIRoutingStep,
                                   AIWorkingMemory, KnowledgeKeyword)
 from app.models.ai_execution import AIExecution
 from app.services import ai_center_service, ai_job_service, ai_memory_service
@@ -585,6 +585,7 @@ def test_a_policy_that_has_run_jobs_is_kept(client, db_session, org):
     unused = mk_policy(client, h, "manual_single", [{"account_id": a["id"], "model": "m"}])
     assert client.delete(f"{B}/routing-policies/{unused['id']}", headers=h).status_code == 204
     assert client.get(f"{B}/routing-policies/{unused['id']}", headers=h).status_code == 404
+    assert db_session.scalar(select(AIRoutingStep.id).where(AIRoutingStep.policy_id == uuid.UUID(unused["id"]))) is None
     r = client.post(f"{B}/jobs", headers=h, json={"job_key": f"j-{uuid.uuid4().hex[:6]}", "goal": "g", "policy_id": pol["id"],
                                                "items": [{"key": "i-1", "prompt": "hello"}]})
     assert r.status_code == 202, r.text

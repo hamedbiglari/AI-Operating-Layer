@@ -73,7 +73,7 @@ def _b64decode(value: str, field: str) -> bytes:
         raise _bad(f"{field} is not valid base64.", "malformed") from None
 
 
-def _bad(message: str, code: str, http: int = status.HTTP_422_UNPROCESSABLE_ENTITY) -> HTTPException:
+def _bad(message: str, code: str, http: int = status.HTTP_422_UNPROCESSABLE_CONTENT) -> HTTPException:
     return HTTPException(http, {"code": code, "message": message})
 
 

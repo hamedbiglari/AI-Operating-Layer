@@ -94,12 +94,12 @@ def validate_rule(*, agent_id: UUID | None, actor_type: ActorType | None) -> Non
     place. Tested directly, including both failure directions."""
     if agent_id is None and actor_type is None:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="A policy must name either an agent_id or an actor_type.",
         )
     if agent_id is not None and actor_type is not None:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
                 "A policy names either a specific agent or a whole actor type, "
                 "never both. Two subjects on one rule makes precedence ambiguous."

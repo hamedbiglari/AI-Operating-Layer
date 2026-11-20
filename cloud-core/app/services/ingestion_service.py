@@ -128,7 +128,7 @@ def validate_upload(filename: str, data: bytes) -> None:
     extension = safe_extension(filename)
     if not extension:
         raise HTTPException(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="File has no extension; cannot determine a converter.",
         )
     if extension not in ALLOWED_EXTENSIONS:
@@ -141,12 +141,12 @@ def validate_upload(filename: str, data: bytes) -> None:
         )
     if len(data) == 0:
         raise HTTPException(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="File is empty.",
         )
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(
-            status_code=http_status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=http_status.HTTP_413_CONTENT_TOO_LARGE,
             detail=f"File exceeds the {MAX_UPLOAD_BYTES} byte limit.",
         )
 
@@ -156,7 +156,7 @@ def validate_upload(filename: str, data: bytes) -> None:
         # disagree, refuse rather than guess - handing a mislabelled file to
         # a parser is how parser exploits get reached.
         raise HTTPException(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
                 f"File content does not match its {extension!r} extension. "
                 "Refusing to process a mislabelled file."

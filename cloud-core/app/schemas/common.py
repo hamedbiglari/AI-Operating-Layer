@@ -233,7 +233,8 @@ def sortable_fields(model) -> dict[str, str]:
     return SORTABLE_FIELDS.get(model.__name__, dict(_CREATED_ONLY))
 
 
-def apply_sort(stmt, model, params, default_field: str, default_dir: SortDirection = SortDirection.DESC):
+def apply_sort(stmt, model, params, default_field: str, default_dir: SortDirection = SortDirection.DESC,
+               *, tie_breaker_dir: SortDirection = SortDirection.ASC):
     """THE canonical sort implementation. Every list endpoint routes through
     this; no service builds its own ordering logic.
 
@@ -256,7 +257,7 @@ def apply_sort(stmt, model, params, default_field: str, default_dir: SortDirecti
 
     if field not in allowed:
         raise HTTPException(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=(
                 f"Cannot sort by '{field}'. Allowed values: "
                 f"{', '.join(sorted(allowed))}."
@@ -267,4 +268,5 @@ def apply_sort(stmt, model, params, default_field: str, default_dir: SortDirecti
     ordered = column.asc() if direction == SortDirection.ASC else column.desc()
     # nullslast so rows with a NULL in the sort column do not dominate the
     # first page; stable tiebreak on id.
-    return stmt.order_by(ordered.nullslast(), model.id.asc())
+    tie_breaker = model.id.desc() if tie_breaker_dir == SortDirection.DESC else model.id.asc()
+    return stmt.order_by(ordered.nullslast(), tie_breaker)

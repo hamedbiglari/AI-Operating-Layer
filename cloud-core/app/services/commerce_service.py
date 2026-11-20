@@ -121,7 +121,7 @@ def create_offer(db: Session, *, product: Product, actor_user_id: UUID, **fields
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=_offer_constraint_message(exc),
         ) from None
 
@@ -166,7 +166,7 @@ def update_offer(db: Session, *, offer: Offer, actor_user_id: UUID, **fields) ->
     for field_name, value in fields.items():
         if value is None and field_name in _NON_NULLABLE_OFFER_FIELDS:
             raise HTTPException(
-                status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"'{field_name}' cannot be set to null.",
             )
 
@@ -178,7 +178,7 @@ def update_offer(db: Session, *, offer: Offer, actor_user_id: UUID, **fields) ->
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=_offer_constraint_message(exc),
         ) from None
 
@@ -302,7 +302,7 @@ def verify_product_evidence(
         if evidence is None or evidence.status != EvidenceStatus.VERIFIED:
             current = evidence.status.value if evidence else "missing"
             raise HTTPException(
-                status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=(
                     "Cannot mark this product-evidence link verified while the underlying "
                     f"Evidence record is '{current}' rather than 'verified'. Verify the "
@@ -373,7 +373,7 @@ def create_product_relation(
 
     if related_product_id == product.id:
         raise HTTPException(
-            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="A product cannot be related to itself.",
         )
 
@@ -538,7 +538,7 @@ def verify_trust_record(
         if evidence is None or evidence.status != EvidenceStatus.VERIFIED:
             current = evidence.status.value if evidence else "missing"
             raise HTTPException(
-                status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=(
                     "Cannot mark this trust record verified while the underlying Evidence "
                     f"record is '{current}' rather than 'verified'. Verify the Evidence first."

@@ -93,6 +93,7 @@ class ChatSettings(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 class Conversation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "conversations"
     __table_args__ = (
+        UniqueConstraint("id", "organization_id", name="uq_conversations_id_organization_id"),
         CheckConstraint(f"state IN ({_q(CONVERSATION_STATES)})", name="state"),
         CheckConstraint("message_count >= 0", name="message_count_not_negative"),
         # the listing is always "this user's threads, newest activity first"
@@ -115,11 +116,15 @@ class ConversationUpload(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     __tablename__ = "conversation_uploads"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ("conversation_id", "organization_id"), ("conversations.id", "conversations.organization_id"),
+            name="fk_conversation_uploads_conversation_id_conversations", ondelete="CASCADE",
+        ),
         CheckConstraint("octet_length(content) BETWEEN 1 AND 5242880", name="content_size"),
         Index("ix_conversation_uploads_thread", "conversation_id", "created_at"),
     )
-    conversation_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
 

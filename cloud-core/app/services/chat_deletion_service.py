@@ -38,6 +38,7 @@ def purge_expired_conversations(db: Session, *, now: datetime | None = None, lim
     now = now or datetime.now(timezone.utc)
     latest_upload = select(func.max(ConversationUpload.created_at)).where(
         ConversationUpload.conversation_id == Conversation.id,
+        ConversationUpload.organization_id == Conversation.organization_id,
     ).correlate(Conversation).scalar_subquery()
     activity = func.greatest(Conversation.created_at, Conversation.updated_at,
                              Conversation.last_message_at, latest_upload)

@@ -80,17 +80,17 @@ def import_gsc_export(db: Session, *, organization_id: UUID, content: bytes, per
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "The file must be UTF-8 CSV.") from None
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The file must be UTF-8 CSV.") from None
     reader = csv.DictReader(io.StringIO(text))
     cols = {c.strip().lower(): c for c in (reader.fieldnames or [])}
     qcol = cols.get("query") or cols.get("top queries") or cols.get("queries")
     if not qcol:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "No 'Query' / 'Top queries' column found.")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "No 'Query' / 'Top queries' column found.")
     created = updated = skipped = 0
     ctr_is_percent = True
     for i, row in enumerate(reader):
         if i >= MAX_IMPORT_ROWS:
-            raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"More than {MAX_IMPORT_ROWS} rows.")
+            raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"More than {MAX_IMPORT_ROWS} rows.")
         q = (row.get(qcol) or "").strip()
         if not q:
             skipped += 1

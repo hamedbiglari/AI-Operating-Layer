@@ -27,7 +27,7 @@ _STATUS_CODE_TO_ERROR_CODE = {
     status.HTTP_403_FORBIDDEN: "FORBIDDEN",
     status.HTTP_404_NOT_FOUND: "NOT_FOUND",
     status.HTTP_409_CONFLICT: "CONFLICT",
-    status.HTTP_422_UNPROCESSABLE_ENTITY: "VALIDATION_ERROR",
+    status.HTTP_422_UNPROCESSABLE_CONTENT: "VALIDATION_ERROR",
     status.HTTP_429_TOO_MANY_REQUESTS: "RATE_LIMITED",
 }
 
@@ -66,7 +66,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         # when a @model_validator raises ValueError) — jsonable_encoder
         # converts those to strings instead of crashing json.dumps.
         return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content=_envelope("VALIDATION_ERROR", "Request validation failed", request)
             | {"details": jsonable_encoder(exc.errors())},
         )

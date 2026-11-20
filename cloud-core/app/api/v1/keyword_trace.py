@@ -88,7 +88,7 @@ def _contiguous(values: dict) -> None:
         if values.get(f) is None:
             seen_gap = seen_gap or f
         elif seen_gap:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
                                 f"{f} cannot be recorded before {seen_gap}.")
 
 

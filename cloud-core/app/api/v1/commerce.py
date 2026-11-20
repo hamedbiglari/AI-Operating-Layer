@@ -157,7 +157,7 @@ def change_product_status(
             db, product=product, new_status=payload.status, actor_user_id=current_user.id
         )
     except product_service.InvalidProductStatusTransitionError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
 
 
 # --- Offers ----------------------------------------------------------------

@@ -107,7 +107,7 @@ def _run_concurrently(Session, organization_id, amount: float, workers: int) -> 
     return outcomes
 
 
-@pytest.mark.timeout(60) if hasattr(pytest.mark, "timeout") else (lambda f: f)
+@pytest.mark.timeout(60)
 def test_two_concurrent_reservations_cannot_both_win(committed_org) -> None:
     """THE race test.
 
