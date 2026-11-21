@@ -140,8 +140,8 @@ file from scratch (do not diff). Output only the file content.
 
 ## 3. Repository state (verifiable)
 
-- sha (last non-docs commit): 2243583 (current HEAD; implementation remains uncommitted)
-- branch: v5-implementation
+- sha (last non-docs commit): 6ad03cc (verified integration merge; source-code verification is tracked separately)
+- branch: Claude (integration base: 6ad03cc)
 - working_tree: F-1 code and tests plus this memory/debt update are modified; no changes were staged.
   Tests are authored but unexecuted: cloud-core/.venv is absent and system Python has no pytest or SQLAlchemy.
 - last_ci (GitHub API, actual):
