@@ -1,57 +1,25 @@
 # AIOL MEMORY — single source of truth
 
-<!-- This file is the only memory. Any other handoff is stale.
-     AUTHORITATIVE ONLY IF `sha:` below equals the last commit whose
-     subject does NOT start with "docs". Any commit starting with "docs"
-     (docs:, docs(i18n):, docs(debt):, docs: AIOL_MEMORY, ...) does NOT
-     move `sha:`. All other commits do.
-     Anchor command (subjects only: --grep also matched body lines such as
-     docs/e2e-real-keys.md and skipped that commit):
-       git log --format='%h %s' | awk '$2 !~ /^docs/' | head -1 | cut -c1-7
--->
+<!-- Sole authoritative narrative memory. §3 SHA is a branch-specific
+     integration snapshot, not a universal cross-branch equality gate.
+     Validate real code state by Git ancestry and §3.1; an older SHA or
+     a different branch alone is not drift. -->
 
 ## 0. How to use this file (read first)
 
-You are the planning/review assistant. You do NOT see the code. You have
-zero memory between sessions. This file IS your memory.
+Before work: verify the intended agent branch, Git root, known/clean
+worktree, upstream and relevant handoff commit ancestry. Read only
+relevant changes and memory sections. Do not block solely because the
+branch HEAD differs from the §3 checkpoint or because a merge commit
+is newer. Block on missing expected commits, unknown local edits,
+unsafe divergence or conflicting evidence; never reset/force-push.
+Reuse validated findings and avoid repeated drift investigations.
 
-On load:
-1. Trust this file. Do NOT ask the user for git output directly.
-2. Your FIRST reply is a short drift-check prompt for the user to paste
-   into Claude Code. Output ONLY this text, nothing else:
-
-       Run and report exactly these four commands, in order, with their
-       raw output, no commentary:
-         git rev-parse HEAD
-         git log --format='%h %s' | awk '$2 !~ /^docs/' | head -1 | cut -c1-7
-         git status --short
-         git log --oneline -5
-
-       Label the second output "ANCHOR:".
-
-3. When the user pastes Claude Code's reply back, extract the line
-   labeled "ANCHOR:" and compare it to the `sha:` value in §3.
-   - ANCHOR equals `sha:` → say "state in sync", give a 2–3 sentence
-     summary, wait for "go".
-   - ANCHOR differs from `sha:` → say "STATE DRIFT", list:
-     (a) the anchor value the repo reports,
-     (b) the sha: value in §3,
-     (c) any unexpected entries in `git status --short`,
-     then wait for the user's decision. Do not guess, do not proceed.
-   Note: HEAD may be a docs commit (docs: AIOL_MEMORY vN ...). That is
-   normal and is NOT drift. Only the ANCHOR matters for the comparison.
-
-4. Only after "go", proceed per §6.
-5. Never say "I remember". Never propose work before drift check completes.
-
-Drift anchor rule (this is what §3's `sha:` refers to):
-  Any commit whose subject starts with "docs" does NOT move the anchor.
-  Every other commit DOES move the anchor.
-  Anchor is computed with:
-    git log --format='%h %s' | awk '$2 !~ /^docs/' | head -1 | cut -c1-7
-
-End of session: the user invokes the end ritual. Regenerate this ENTIRE
-file from scratch (do not diff). Output only the file content.
+Historical audit command (includes merge commits even if code is unchanged):
+`git log --format='%h %s' | awk '$2 !~ /^docs/' | head -1 | cut -c1-7`
+It is NOT a global handoff gate or a last-substantive-code detector.
+At session end, update only relevant state and handoff fields; do not
+regenerate the whole file or overwrite historical decisions.
 
 ## 1. Project identity
 
@@ -140,23 +108,42 @@ file from scratch (do not diff). Output only the file content.
 
 ## 3. Repository state (verifiable)
 
-- sha (last non-docs commit): 6ad03cc (verified integration merge; source-code verification is tracked separately)
-- branch: Claude (integration base: 6ad03cc)
-- working_tree: F-1 code and tests plus this memory/debt update are modified; no changes were staged.
-  Tests are authored but unexecuted: cloud-core/.venv is absent and system Python has no pytest or SQLAlchemy.
-- last_ci (GitHub API, actual):
-  - 4226539 green: Backend CI (test, Deployment stack) and Client suite CI (7 jobs, incl. the live
-    emailed-code sign-in). 11cbde0 and 2160dc9 have no runs; ancestors of 4226539, covered by its run.
-  - 8e99e67 green: Backend CI only ran (no other workflow triggered; the PHP tests had no CI job yet).
-  - 78d2d11 green: WordPress plugin CI (first CI run of the plugin tests) and Backend CI.
-  - d4e8970 .. 2243583: see the v37 report and commit history; no CI was run for this working-tree change.
-- last merge commit: "merge: native apps and Device Intelligence into
-  v5-implementation" @ 6965956
-- last code commit: "fix(chat): keep the question out of the AI job goal" @ 2243583
-- last fix commit: "fix(auth): archiving a site disconnects its WordPress installation" @ d4e8970
-- last committed docs (before this uncommitted session): "docs(memory): Rule 22, feature review questions" @ 731ff73
-- OPEN count rule: a row is OPEN when its Status cell starts with OPEN (bold-insensitive; whatever follows
-  is commentary). Do not re-litigate. Count at 2243583: 59.
+- sha (integration snapshot; not global branch anchor): 6ad03cc
+- branch: Claude; integration baseline main@6ad03cc
+- working_tree: clean at 6ad03cc per owner's PowerShell verification;
+  check it again before editing. No current test result is implied.
+- historical §3 CI and commit claims are snapshots of earlier phases;
+  see Git history and DEBT_REGISTER.md for newer evidence.
+- F-1: code committed; local focused tests reported, but final CI and
+  outstanding regressions unverified. F-2: design/decisions recorded,
+  implementation not verified.
+
+## 3.1 Claude ↔ Codex continuity contract
+
+- This file alone owns narrative memory; DEBT_REGISTER.md owns technical
+  debt. Git commits, ancestry and verified test evidence own code truth.
+- Integration checkpoint: main@6ad03cc, present in Claude ancestry.
+  Snapshot only; verify fresh HEAD before each transfer.
+- Claude delivered SHA (previous checkpoint): 9312415, docs-only.
+- ChatGPT delivered code checkpoint: a90d7cc, ancestral to main;
+  current ChatGPT branch tip must be verified before a future handoff.
+- Current lane: Claude. Next: verify remaining F-1 regressions before
+  claiming closure; F-2 implementation is not verified.
+- Handoff out: commit/push only reviewed task changes in the owning
+  branch; record source SHA, changed paths, focused test result,
+  blockers, next action and expected receiver in this section.
+- Integration: review/CI and explicit approval for PR to main, or
+  explicitly approve transfer of a specific commit. A push alone
+  does not deliver code to the other agent.
+- Handoff in: fetch; verify expected source SHA ancestry, target
+  branch, worktree and unpublished commits before merging. If unsafe
+  or divergent, stop and request a decision. Never reset/force-push
+  or modify the other agent's branch.
+- Track separately: current branch HEAD, integration SHA, substantive
+  code SHA and test/CI status. Merge/docs commits imply no code tests.
+- Minimize tokens: targeted Git diffs and memory sections; avoid
+  repeated whole-repo scans, subagents and index rebuilds. Compact or
+  clear context only after durable state is saved.
 
 ## 4. Completed steps (compact)
 
@@ -1016,9 +1003,11 @@ the owner's F-2 deletion and retention decisions are recorded there.
 For other work, state in sync → ask the user which comes next: the SEC-* fixes (§5,
 Medium [AUTH] first) or Phase B-5.
 
-Case A — anchor mismatch (STATE DRIFT): stop, report, wait.
-Case B — user says "go": ask which comes next (SEC-* fixes or Phase B-5).
-Case C — anything CI-red: paste log, fix before any new work.
+Case A — changed HEAD or branch: validate §3.1 ancestry and expected
+handoff; SHA inequality alone is not a blocker.
+Case B — unknown edits, missing commits, divergence: stop safely.
+Case C — relevant CI failure: report as unverified and resolve before
+claiming that task complete.
 
 ## 7. Open decisions (blocking)
 
