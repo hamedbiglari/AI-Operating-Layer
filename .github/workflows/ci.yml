@@ -151,6 +151,7 @@ jobs:
           curl -fsS -o /dev/null http://127.0.0.1:8080/index.html
           test "$(docker inspect -f '{{.State.ExitCode}}' aiol_migrate)" = 0
           test "$(docker inspect -f '{{.State.Running}}' aiol_worker)" = true
+          test "$(docker inspect -f '{{.State.Running}}' aiol_beat)" = true
           docker compose ps -a
       - name: Logs
         if: failure()
