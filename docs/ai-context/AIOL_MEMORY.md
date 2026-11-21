@@ -112,8 +112,20 @@ regenerate the whole file or overwrite historical decisions.
 - branch: Claude; integration baseline main@6ad03cc
 - working_tree: clean at 6ad03cc per owner's PowerShell verification;
   check it again before editing. No current test result is implied.
-- historical §3 CI and commit claims are snapshots of earlier phases;
-  see Git history and DEBT_REGISTER.md for newer evidence.
+- Historical CI and commit evidence (snapshot from earlier phases; not current CI):
+- last_ci (GitHub API, actual):
+  - 4226539 green: Backend CI (test, Deployment stack) and Client suite CI (7 jobs, incl. the live
+    emailed-code sign-in). 11cbde0 and 2160dc9 have no runs; ancestors of 4226539, covered by its run.
+  - 8e99e67 green: Backend CI only ran (no other workflow triggered; the PHP tests had no CI job yet).
+  - 78d2d11 green: WordPress plugin CI (first CI run of the plugin tests) and Backend CI.
+  - d4e8970 .. 2243583: see the v37 report and commit history; no CI was run for this working-tree change.
+- last merge commit: "merge: native apps and Device Intelligence into
+  v5-implementation" @ 6965956
+- last code commit: "fix(chat): keep the question out of the AI job goal" @ 2243583
+- last fix commit: "fix(auth): archiving a site disconnects its WordPress installation" @ d4e8970
+- last committed docs (before this uncommitted session): "docs(memory): Rule 22, feature review questions" @ 731ff73
+- OPEN count rule: a row is OPEN when its Status cell starts with OPEN (bold-insensitive; whatever follows
+  is commentary). Do not re-litigate. Count at 2243583: 59.
 - F-1: code committed; local focused tests reported, but final CI and
   outstanding regressions unverified. F-2: design/decisions recorded,
   implementation not verified.
