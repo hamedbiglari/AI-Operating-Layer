@@ -126,9 +126,17 @@ regenerate the whole file or overwrite historical decisions.
 - last committed docs (before this uncommitted session): "docs(memory): Rule 22, feature review questions" @ 731ff73
 - OPEN count rule: a row is OPEN when its Status cell starts with OPEN (bold-insensitive; whatever follows
   is commentary). Do not re-litigate. Count at 2243583: 59.
-- F-1: code committed; local focused tests reported, but final CI and
-  outstanding regressions unverified. F-2: design/decisions recorded,
-  implementation not verified.
+- F-1: IMPLEMENTED in fe3eba8 (reapplied durable owner-read privacy);
+  targeted local tests reported 25 passing at 5fa8e4c. Follow-up security
+  regression work in 6829261 and 4bf1b36. Full independent security
+  audit/production rollout not verified by this memory.
+- F-2: IMPLEMENTED IN CODE in be691cf (2026-11-19), including chat
+  deletion/retention, saved knowledge, upload and research provenance,
+  archived audit/financial/execution records, migrations 0062–0068,
+  and tests. Follow-up fixes 3a76d69, 85d489c and migration 0069.
+  Do not equate presence of code/tests with complete independent audit,
+  full F-specific test execution or production deployment. No new
+  F-1/F-2 implementation should be started without an evidence-based gap.
 
 ## 3.1 Claude ↔ Codex continuity contract
 
@@ -139,8 +147,10 @@ regenerate the whole file or overwrite historical decisions.
 - Claude delivered SHA (previous checkpoint): 9312415, docs-only.
 - ChatGPT delivered code checkpoint: a90d7cc, ancestral to main;
   current ChatGPT branch tip must be verified before a future handoff.
-- Current lane: Claude. Next: verify remaining F-1 regressions before
-  claiming closure; F-2 implementation is not verified.
+- Current lane: Claude. F-1 and F-2 have committed implementations
+  inherited via main; next is targeted evidence-only verification of
+  any unclosed security/test/deployment requirements, NOT reimplementation.
+  Historical notes in §5 describe pre-be691cf state unless superseded.
 - Handoff out: commit/push only reviewed task changes in the owning
   branch; record source SHA, changed paths, focused test result,
   blockers, next action and expected receiver in this section.
@@ -735,6 +745,27 @@ regenerate the whole file or overwrite historical decisions.
 
 ## 5. In progress — next step
 
+### 2026-11-21 — verified Git-history correction (supersedes old F statuses)
+
+- F-1 read-privacy code: fe3eba8 (reapplied); 25 focused tests were
+  reported passing in the earlier Codex session at 5fa8e4c. Additional
+  reserved job-key safeguard 6829261 and security regression 4bf1b36
+  are ancestors of the current integration branch.
+- F-2 implemented: be691cf, "Complete phase F chat retention and audit
+  archives"; service `chat_deletion_service.py`, scheduled retention
+  worker, archives, migrations 0062–0068 and related tests exist in
+  Git. 3a76d69 and 85d489c subsequently fixed backend CI/tests;
+  migration 0069 addressed conversation upload tenancy.
+- Backend and WordPress CI on PR #3 completed successfully at head
+  554038a. That is integration CI evidence, not proof of an independent
+  F-1/F-2 security audit or production migrations.
+- Previously written 2026-11-19 F-2 "proposed/unimplemented" statements
+  below are historical snapshots, NOT present-day implementation status.
+  Preserve them as decision and design history.
+- Remaining: confirm any task-specific regression and independent
+  security audit/rollout evidence before marking these phases fully
+  verified. Do not recreate already committed features.
+
 ### 2026-11-19 — F-1 local verification and F-2 decisions
 
 - The owner's Codex CLI transcript reports 25 passed, 0 failed, 0 skipped
@@ -1009,8 +1040,9 @@ regenerate the whole file or overwrite historical decisions.
 
 ## 6. Next action
 
-For F-1/F-2, use the 2026-11-19 entry in §5. The focused F-1 results and
-the owner's F-2 deletion and retention decisions are recorded there.
+For F-1/F-2 use the 2026-11-21 correction at the start of §5,
+then older design notes only for history. Both have committed code;
+only targeted verification or evidence-based gaps remain.
 
 For other work, state in sync → ask the user which comes next: the SEC-* fixes (§5,
 Medium [AUTH] first) or Phase B-5.
