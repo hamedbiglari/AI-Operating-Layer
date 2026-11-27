@@ -191,6 +191,12 @@ def _markdown(doc: dict) -> str:
     return "\n".join(L) + "\n"
 
 
+def _csv_cell(value) -> str:
+    """Prevent spreadsheet formula execution in memory CSV exports."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
 def export(db: Session, *, organization_id: UUID, user_id: UUID, fmt: str, scope: dict) -> tuple[bytes, str, str]:
     """Returns (body, media type, filename). No credential or secret is ever included."""
     if fmt not in EXPORT_FORMATS:
@@ -214,7 +220,8 @@ def export(db: Session, *, organization_id: UUID, user_id: UUID, fmt: str, scope
         w = csv.DictWriter(buf, fieldnames=CSV_COLUMNS, extrasaction="ignore")
         w.writeheader()
         for m in doc["working_memory"]:
-            w.writerow({**{k: m.get(k) for k in CSV_COLUMNS}, "content": dumps(m.get("content"))})
+            row = {**{k: m.get(k) for k in CSV_COLUMNS}, "content": dumps(m.get("content"))}
+            w.writerow({k: _csv_cell(v) for k, v in row.items()})
         return buf.getvalue().encode("utf-8-sig"), "text/csv", f"{base}.csv"
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
