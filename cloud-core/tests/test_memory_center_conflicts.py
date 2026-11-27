@@ -93,14 +93,14 @@ def test_export_csv_neutralizes_formula_cells(client: TestClient, db_session, re
         db_session, organization_id=_org_id(org),
         job_key='=HYPERLINK("https://example.invalid","click")',
         kind="open_question", content={"question": "formula export test"}, created_by="@cmd",
-        stage="+2+2", item_key="\\t2+2", commit=False,
+        stage="+2+2", item_key="\t2+2", commit=False,
     )
     response = client.get(f"{M}/export.csv", headers=org["headers"])
-    rows = list(csv.DictReader(io.StringIO(response.text.lstrip("\\ufeff"))))
+    rows = list(csv.DictReader(io.StringIO(response.text.lstrip("\ufeff"))))
     exported = next(row for row in rows if row["id"] == str(memory.id))
     assert exported["job_key"].startswith("'=")
     assert exported["stage"] == "'+2+2"
-    assert exported["item_key"] == "'\\t2+2"
+    assert exported["item_key"] == "'\t2+2"
     assert exported["created_by"] == "'@cmd"
 
 
