@@ -248,6 +248,12 @@ def _sub_out(s: NewsletterSubscriber) -> dict:
             "consented_at": s.consented_at, "unsubscribed_at": s.unsubscribed_at, "created_at": s.created_at}
 
 
+
+def _csv_cell(value) -> str:
+    """Prevent spreadsheet formula execution in subscriber exports."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
 @router.get("/website/subscribers", response_model=Page[dict])
 def list_subscribers(p: PaginationParams = Depends(), sort: SortParams = Depends(), status: str | None = None,
                      q: str | None = None, user: User = Admin, db: Session = Depends(get_db)):
@@ -270,10 +276,9 @@ def export_subscribers(user: User = Admin, db: Session = Depends(get_db)) -> Str
     w = csv.writer(buf)
     w.writerow(["email", "status", "language", "source", "consented_at", "unsubscribed_at"])
     for s in rows:
-        # a cell starting with = + - @ would be run as a formula by a spreadsheet: neutralise it
-        email = ("'" + s.email) if s.email[:1] in "=+-@" else s.email
-        w.writerow([email, s.status, s.lang, s.source or "", s.consented_at.isoformat(),
-                    s.unsubscribed_at.isoformat() if s.unsubscribed_at else ""])
+        w.writerow([_csv_cell(v) for v in (s.email, s.status, s.lang, s.source,
+                                            s.consented_at.isoformat(),
+                                            s.unsubscribed_at.isoformat() if s.unsubscribed_at else "")])
     return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
                              headers={"Content-Disposition": 'attachment; filename="newsletter-subscribers.csv"'})
 
