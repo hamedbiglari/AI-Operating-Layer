@@ -3451,7 +3451,7 @@ button.card { color: inherit; font: inherit; }
 #ws-state[data-s="completed"] { color: var(--success); }
 #ws-state[data-s="completed_with_gaps"], #ws-state[data-s="running"], #ws-state[data-s="queued"] { color: var(--warning); }
 .kx-banner { border-radius: var(--radius-md); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); margin-block: var(--space-3); }
-.kx-banner[data-s="stale"] { border-color: var(--warning); background: color-mix(in srgb, var(--warning) 8%, transparent); }
+.kx-banner[data-s="stale"], .kx-banner[data-s="outdated"] { border-color: var(--warning); background: color-mix(in srgb, var(--warning) 8%, transparent); }
 .kx-banner[data-s="current"] { border-color: var(--success); background: color-mix(in srgb, var(--success) 7%, transparent); }
 .kx-doc { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-4) var(--space-5); margin-block: var(--space-4); line-height: 1.7; }
 .kx-doc h4 { margin: var(--space-4) 0 var(--space-2); }
@@ -4788,7 +4788,7 @@ button.card { color: inherit; font: inherit; }
     <p class="profile-missing ws-note">Not connected to AI Core. Connect on the Dashboard or AI Center screen.</p>
     <div class="ws-body" hidden>
       <div class="live-toolbar">
-        <label class="field"><span class="field__label">Page</span><select id="ws-page"><option value="home">Home</option></select></label>
+        <label class="field"><span class="field__label">Page</span><select id="ws-website-page"><option value="home">Home</option></select></label>
         <label class="field"><span class="field__label">Language</span><select id="ws-lang"><option value="en">English</option><option value="fa">Persian</option></select></label>
         <button type="button" class="btn" id="ws-refresh">Refresh</button>
       </div>
@@ -6393,10 +6393,10 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
               <label class="field"><span class="field__label">Page</span><input id="ws-page" type="number" min="1" inputmode="numeric"></label>
               <label class="field"><span class="field__label">Claim id</span><input id="ws-claim" autocomplete="off"></label>
               <label class="field"><span class="field__label">Routing policy</span><select id="ws-policy"></select></label>
-              <label class="field"><span class="field__label">Context per call (tokens)</span><input id="ws-ctx" type="number" min="1000" step="1000" value="24000"></label>
-              <label class="field"><span class="field__label">Output per call (tokens)</span><input id="ws-out" type="number" min="100" step="100" value="2000"></label>
+              <label class="field"><span class="field__label">Context per call (tokens)</span><input id="ws-ctx" type="number" min="1000" max="2000000" value="24000"></label>
+              <label class="field"><span class="field__label">Output per call (tokens)</span><input id="ws-out" type="number" min="100" max="64000" value="2000"></label>
               <label class="field"><span class="field__label">Most model calls</span><input id="ws-calls" type="number" min="1" placeholder="no limit"></label>
-              <label class="field"><span class="field__label">Most it may cost</span><input id="ws-cost" type="number" min="0" step="0.01" placeholder="no limit"></label>
+              <label class="field"><span class="field__label">Most it may cost</span><input id="ws-cost" type="number" min="0" step="any" placeholder="no limit"></label>
               <label class="field kx-wide ws-check"><input type="checkbox" id="ws-partial"> <span>If the budget is too small, process the most important parts and leave the rest visibly pending</span></label>
             </div>
           </details>
@@ -7174,7 +7174,21 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   function arg(v, l) {
     if (v === null || v === undefined || v === '') return '—';
     if (typeof v === 'number') return isFinite(v) ? num(v, l) : '—';
-    if (typeof v === 'object') return v.region ? region(v.region, l) : date(v.date, v.style, l);
+    if (typeof v === 'object') {
+      if (v.language) {
+        try { return new Intl.DisplayNames([locale(l)], { type: 'language' }).of(v.language) || v.language; }
+        catch (e) { return v.language; }
+      }
+      if (v.message) return '\u2068' + format(v.message, {}, l) + '\u2069';
+      if (v.labels) {
+        var values = v.labels.map(function (label) {
+          var text = format(label.key, {}, l);
+          return label.value === undefined ? text : text + ' = ' + String(label.value);
+        });
+        return '\u2068' + values.join(v.separator || (l === 'fa' ? '، ' : ', ')) + '\u2069';
+      }
+      return v.literal === '' ? '' : v.region ? region(v.region, l) : date(v.date, v.style, l);
+    }
     return '\u2068' + String(v) + '\u2069';
   }
   function format(tpl, args, l) {
@@ -7188,8 +7202,22 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       return one === undefined ? s : s + ' ' + (new Intl.PluralRules('en').select(args[k]) === 'one' ? one : other);
     });
   }
-  function render(node) { node.textContent = format(node.__i18n.tpl, node.__i18n.args, lang()); }
-  function set(node, tpl, args) { node.__i18n = { tpl: tpl, args: args || {} }; node.setAttribute('data-i18n', ''); render(node); return node; }
+  function render(node) {
+    var entry = node.__i18n;
+    if (entry.tpl !== undefined) node.textContent = format(entry.tpl, entry.args, lang());
+    Object.keys(entry.attributes).forEach(function (key) {
+      var label = entry.attributes[key];
+      node.setAttribute(key, format(label.tpl, label.args, lang()));
+    });
+  }
+  function set(node, tpl, args, attribute) {
+    var entry = node.__i18n || (node.__i18n = { attributes: {} });
+    if (attribute) entry.attributes[attribute] = { tpl: tpl, args: args || {} };
+    else { entry.tpl = tpl; entry.args = args || {}; }
+    node.setAttribute('data-i18n', '');
+    render(node);
+    return node;
+  }
   function refresh() { document.querySelectorAll('[data-i18n]').forEach(function (n) { if (n.__i18n) render(n); }); }
   function register(entries) { Object.keys(entries).forEach(function (k) { catalog[k] = entries[k]; }); }
   window.AIOL_I18N = { lang: lang, num: num, date: date, format: format, set: set, refresh: refresh, register: register };
@@ -13901,12 +13929,12 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         return b; }); });
   }
   function say(id, m) { var n = $(id); if (n) n.textContent = m || ''; }
-  function table(cols, rows) {
+  function table(cols, rows, localized) {
     var w = el('div', 'table-wrap'), t = el('table', 'table'), h = el('thead'), hr = el('tr');
-    cols.forEach(function (c) { var th = el('th', null, c[0]); th.scope = 'col'; hr.appendChild(th); });
+    cols.forEach(function (c) { var th = localized ? localizedText('th', null, c[0]) : el('th', null, c[0]); th.scope = 'col'; hr.appendChild(th); });
     h.appendChild(hr); t.appendChild(h);
     var b = el('tbody');
-    rows.forEach(function (r) { var tr = el('tr'); cols.forEach(function (c) { var td = el('td'); td.setAttribute('data-label', c[0]);
+    rows.forEach(function (r) { var tr = el('tr'); cols.forEach(function (c) { var td = el('td'); if (localized) AIOL_I18N.set(td, c[0], {}, 'data-label'); else td.setAttribute('data-label', c[0]);
       var v = c[1](r); if (v instanceof Node) td.appendChild(v); else { var bd = el('bdi'); bd.textContent = (v === null || v === undefined || v === '') ? '—' : String(v); td.appendChild(bd); }
       tr.appendChild(td); }); b.appendChild(tr); });
     t.appendChild(b); w.appendChild(t); return w;
@@ -13918,161 +13946,551 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     'user_input', 'new', 'conflicting', 'outdated', 'no_evidence_found', 'not_applicable'];
 
   /* ============================================================ Categories & matrix */
-  var cats = [];
+  var cats = [], matrixRequest = 0, categoryRequest = 0, creatingCategory = false;
+  function localizedText(tag, cls, template, args) {
+    return AIOL_I18N.set(el(tag, cls), template, args);
+  }
+  var MATRIX_STATUS = {"documented":"Documented","verified":"Verified","partial":"Partial","needs_research":"Needs research","field_research":"Field research","experiment_required":"Experiment required","user_input":"User input","new":"New","conflicting":"Conflicting","outdated":"Outdated","processing":"Processing","no_evidence_found":"No evidence found","not_applicable":"Not applicable","error":"Error"};
+  function matrixStatus(node, key, fallback) {
+    if (Object.prototype.hasOwnProperty.call(MATRIX_STATUS, key)) AIOL_I18N.set(node, MATRIX_STATUS[key]);
+    else node.textContent = fallback;
+    return node;
+  }
+  function matrixMessage(template, args) {
+    AIOL_I18N.set($('mx-msg'), template, args);
+  }
   function loadCategories(keep) {
+    var request = ++categoryRequest;
     return api('/categories?limit=100').then(function (r) {
+      if (request !== categoryRequest) return;
       cats = r.items; var sel = $('mx-cat'), prev = keep || sel.value; sel.textContent = '';
-      var o0 = el('option', null, cats.length ? 'Choose a category' : 'No categories yet — create one below'); o0.value = ''; sel.appendChild(o0);
-      cats.forEach(function (c) { var o = el('option', null, c.name + ' (schema v' + c.schema_version + ')'); o.value = c.id; sel.appendChild(o); });
+      var o0 = localizedText('option', null, cats.length ? 'Choose a category' : 'No categories yet — create one below'); o0.value = ''; sel.appendChild(o0);
+      cats.forEach(function (c) { var o = localizedText('option', null, '{category} (schema v{version})', { category: c.name, version: c.schema_version }); o.value = c.id; sel.appendChild(o); });
       if (prev && cats.some(function (c) { return c.id === prev; })) sel.value = prev;
       else if (cats.length) sel.value = cats[0].id;
       fillCoverageTargets();
+      if (coverageShownPath && coverageShownPath !== coveragePath()) loadCoverage();
       return loadMatrix();
+    }).catch(function (error) {
+      if (request === categoryRequest) matrixMessage('Could not load categories: {error}', { error: error.message });
+    });
+  }
+  function matrixOperation(buttons, path, method, data, template, args) {
+    if (buttons.some(function (button) { return button.disabled; })) return;
+    buttons.forEach(function (button) { button.disabled = true; });
+    function stillVisible() { return buttons[0].isConnected; }
+    return api(path, method, data).then(function (result) {
+      if (!stillVisible()) return;
+      matrixMessage(template, typeof args === 'function' ? args(result) : args);
+      return loadMatrix();
+    }).catch(function (error) {
+      if (stillVisible()) matrixMessage('{message}', { message: error.message });
+    }).finally(function () {
+      buttons.forEach(function (button) { button.disabled = false; });
     });
   }
   function loadMatrix() {
-    var id = $('mx-cat').value, grid = $('mx-grid'); grid.textContent = ''; $('mx-props').textContent = '';
-    if (!id) { $('mx-summary').textContent = ''; return Promise.resolve(); }
+    var id = $('mx-cat').value, grid = $('mx-grid'), request = ++matrixRequest;
+    function isCurrent() { return request === matrixRequest && $('mx-cat').value === id; }
+    grid.textContent = '';
+    $('mx-props').textContent = '';
+    AIOL_I18N.set($('mx-summary'), id ? 'Loading matrix…' : '');
+    grid.setAttribute('aria-busy', String(!!id));
+    if (!id) return Promise.resolve();
     return api('/categories/' + id + '/matrix').then(function (m) {
-      $('mx-summary').textContent = m.topics.length + ' topic(s) \u00D7 ' + m.sections + ' section(s) \u00B7 '
-        + m.pending_cross_topic_evaluations + ' proposal(s) waiting';
-      if (!m.topics.length) { grid.appendChild(el('p', 'aic-empty', 'No topic belongs to this category yet. Assign one from a knowledge object, then apply the schema.')); return; }
+      if (!isCurrent()) return;
+      AIOL_I18N.set($('mx-summary'), '{topics} topic(s) × {sections} section(s) · {proposals} proposal(s) waiting',
+        { topics: m.topics.length, sections: m.sections, proposals: m.pending_cross_topic_evaluations });
+      if (!m.topics.length) { grid.appendChild(localizedText('p', 'aic-empty', 'No topic belongs to this category yet. Assign one from a knowledge object, then apply the schema.')); return; }
       var wrap = el('div', 'kx-matrix'), t = el('table'), th = el('thead'), hr = el('tr');
-      var corner = el('th', null, 'Section'); corner.scope = 'col'; hr.appendChild(corner);
+      var corner = localizedText('th', null, 'Section'); corner.scope = 'col'; hr.appendChild(corner);
       m.topics.forEach(function (tp) { var c = el('th'); c.scope = 'col'; var b = el('bdi'); b.textContent = tp.name; c.appendChild(b);
-        var ap = el('button', 'btn btn--quiet', 'Apply schema'); ap.type = 'button'; ap.style.marginInlineStart = '6px';
-        ap.onclick = function () { api('/knowledge/' + tp.id + '/sections/apply-schema', 'POST').then(function (r) {
-          say('mx-msg', r.created + ' section(s) added to ' + tp.name + '.'); loadMatrix(); }).catch(function (e) { say('mx-msg', e.message); }); };
-        var rc = el('button', 'btn btn--quiet', 'Recalculate'); rc.type = 'button';
-        rc.onclick = function () { api('/knowledge/' + tp.id + '/sections/recalculate', 'POST').then(function () {
-          say('mx-msg', 'Recalculated ' + tp.name + ' from its claims and evidence.'); loadMatrix(); }).catch(function (e) { say('mx-msg', e.message); }); };
+        var ap = localizedText('button', 'btn btn--quiet', 'Apply schema'); ap.type = 'button'; ap.style.marginInlineStart = '6px';
+        ap.onclick = function () {
+          matrixOperation([ap, rc], '/knowledge/' + tp.id + '/sections/apply-schema', 'POST', undefined,
+            '{count} section(s) added to {topic}.', function (result) { return { count: result.created, topic: tp.name }; });
+        };
+        var rc = localizedText('button', 'btn btn--quiet', 'Recalculate'); rc.type = 'button';
+        rc.onclick = function () {
+          matrixOperation([ap, rc], '/knowledge/' + tp.id + '/sections/recalculate', 'POST', undefined,
+            'Recalculated {topic} from its claims and evidence.', { topic: tp.name });
+        };
         c.appendChild(ap); c.appendChild(rc); hr.appendChild(c); });
       th.appendChild(hr); t.appendChild(th);
       var tb = el('tbody');
       m.rows.forEach(function (row) {
         var tr = el('tr'), h = el('th'); h.scope = 'row';
-        var b = el('bdi'); b.textContent = row.title + (row.in_schema === false ? ' (outside the schema)' : (row.origin === 'discovered' ? ' (discovered)' : ''));
+        var b = el('bdi'); AIOL_I18N.set(b, row.in_schema === false ? '{title} (outside the schema)' : (row.origin === 'discovered' ? '{title} (discovered)' : '{title}'), { title: row.title });
         h.appendChild(b); tr.appendChild(h);
         row.cells.forEach(function (cell) {
           var td = el('td'), key = cell.exists ? cell.status : 'none';
-          var btn = el('button', 'kx-cell', cell.exists ? cell.label : 'not yet');
+          var btn = cell.exists ? matrixStatus(el('button', 'kx-cell'), key, cell.label) : localizedText('button', 'kx-cell', 'not yet');
           btn.type = 'button'; btn.setAttribute('data-s', key); btn.setAttribute('data-g', GLYPH[key] || '');
-          btn.title = cell.exists ? (cell.claims + ' claim(s), ' + cell.evidence + ' evidence, ' + cell.conflicts + ' conflict(s)'
-            + (cell.rationale ? ' \u2014 ' + cell.rationale : '')) : 'This section has not been researched for this topic.';
-          if (cell.exists) btn.onclick = function () { openCell(cell, row.title); };
+          AIOL_I18N.set(btn, cell.exists ? '{claims} claim(s), {evidence} evidence, {conflicts} conflict(s){detail}'
+            : 'This section has not been researched for this topic.',
+            { claims: cell.claims, evidence: cell.evidence, conflicts: cell.conflicts, detail: cell.rationale ? ' — ' + cell.rationale : { literal: '' } }, 'title');
+          if (cell.exists) btn.onclick = function () { openCell(cell, row.title, btn); };
           td.appendChild(btn); tr.appendChild(td); });
         tb.appendChild(tr); });
       t.appendChild(tb); wrap.appendChild(t); grid.appendChild(wrap);
-      return loadProposals();
-    }).catch(function (e) { say('mx-msg', e.message); });
+      return loadProposals(isCurrent);
+    }).catch(function (e) {
+      if (isCurrent()) AIOL_I18N.set($('mx-summary'), 'Could not load the matrix: {error}', { error: e.message });
+    }).finally(function () {
+      if (isCurrent()) grid.setAttribute('aria-busy', 'false');
+    });
   }
-  function openCell(cell, title) {
+  function openCell(cell, title, trigger) {
     var grid = $('mx-grid'), old = grid.querySelector('.kx-create.kx-cell-panel'); if (old) old.remove();
     var d = el('details', 'kx-create kx-cell-panel'); d.open = true;
-    d.appendChild(el('summary', null, title + ' \u2014 ' + cell.label));
+    var summary = d.appendChild(el('summary'));
+    summary.appendChild(el('bdi', null, title));
+    summary.appendChild(document.createTextNode(' \u2014 '));
+    summary.appendChild(matrixStatus(el('span'), cell.status, cell.label));
     var f = el('form', 'kx-form');
-    var l1 = el('label', 'field'); l1.appendChild(el('span', 'field__label', 'Set status'));
-    var sel = el('select'); STATUSES.forEach(function (st) { var o = el('option', null, st.replace(/_/g, ' ')); o.value = st; sel.appendChild(o); });
+    var l1 = el('label', 'field'); l1.appendChild(localizedText('span', 'field__label', 'Set status'));
+    var sel = el('select'); STATUSES.forEach(function (st) { var o = matrixStatus(el('option'), st, st.replace(/_/g, ' ')); o.value = st; sel.appendChild(o); });
     sel.value = cell.status; l1.appendChild(sel);
-    var l2 = el('label', 'field kx-wide'); l2.appendChild(el('span', 'field__label', 'Reason (required to close a section)'));
+    var l2 = el('label', 'field kx-wide'); l2.appendChild(localizedText('span', 'field__label', 'Reason (required to close a section)'));
     var why = el('textarea'); why.rows = 2; why.value = cell.rationale || ''; l2.appendChild(why);
-    var go = el('button', 'btn btn--primary', 'Save'); go.type = 'submit';
+    var go = localizedText('button', 'btn btn--primary', 'Save'); go.type = 'submit';
     f.appendChild(l1); f.appendChild(l2); f.appendChild(go);
-    f.onsubmit = function (e) { e.preventDefault();
+    f.onsubmit = function (e) {
+      e.preventDefault();
+      if (go.disabled) return;
+      go.disabled = true;
       api('/knowledge-sections/' + cell.section_id, 'PATCH', { status: sel.value, rationale: why.value })
-        .then(function () { say('mx-msg', 'Saved.'); loadMatrix(); }).catch(function (er) { say('mx-msg', er.message); }); };
-    d.appendChild(f); grid.appendChild(d);
+        .then(function () { if (d.isConnected) { matrixMessage('Saved.'); loadMatrix(); } })
+        .catch(function (er) { if (d.isConnected) matrixMessage('{message}', { message: er.message }); })
+        .finally(function () { go.disabled = false; });
+    };
+    d.appendChild(f);
+    grid.appendChild(d);
+    d.addEventListener('keydown', function (event) {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      d.remove();
+      trigger.focus();
+    });
+    sel.focus();
   }
-  function loadProposals() {
+  function loadProposals(isCurrent) {
     return api('/section-propagations?state=pending&limit=50').then(function (r) {
+      if (!isCurrent()) return;
       var box = $('mx-props'); box.textContent = '';
-      if (!r.items.length) { box.appendChild(el('p', 'aic-empty', 'Nothing waiting.')); return; }
+      if (!r.items.length) { box.appendChild(localizedText('p', 'aic-empty', 'Nothing waiting.')); return; }
       box.appendChild(table([['Topic', function (p) { return p.knowledge_object_id.slice(0, 8); }],
-        ['Proposed', function (p) { return new Date(p.created_at).toLocaleDateString(); }],
+        ['Proposed', function (p) { return localizedText('bdi', null, '{date}', { date: { date: p.created_at, style: 'date' } }); }],
         ['Decide', function (p) { var w = el('span');
-          var a = el('button', 'btn', 'Needs research'); a.type = 'button';
-          a.onclick = function () { api('/section-propagations/' + p.id, 'PATCH', { state: 'evaluated', resulting_status: 'needs_research' })
-            .then(function () { say('mx-msg', 'Added to that topic as needs research.'); loadMatrix(); }).catch(function (e) { say('mx-msg', e.message); }); };
-          var b2 = el('button', 'btn', 'Does not apply'); b2.type = 'button';
-          b2.onclick = function () { var why = window.prompt('Why does this section not apply here?'); if (!why) return;
-            api('/section-propagations/' + p.id, 'PATCH', { state: 'skipped', note: why })
-              .then(function () { say('mx-msg', 'Recorded.'); loadMatrix(); }).catch(function (e) { say('mx-msg', e.message); }); };
-          w.appendChild(a); w.appendChild(document.createTextNode(' ')); w.appendChild(b2); return w; }]], r.items));
+          var a = localizedText('button', 'btn', 'Needs research'); a.type = 'button';
+          var b2 = localizedText('button', 'btn', 'Does not apply'); b2.type = 'button';
+          a.onclick = function () {
+            matrixOperation([a, b2], '/section-propagations/' + p.id, 'PATCH',
+              { state: 'evaluated', resulting_status: 'needs_research' }, 'Added to that topic as needs research.');
+          };
+          b2.onclick = function () {
+            if (b2.disabled) return;
+            var why = window.prompt(AIOL_I18N.format('Why does this section not apply here?', {}, AIOL_I18N.lang()));
+            if (!why || !why.trim()) return;
+            matrixOperation([a, b2], '/section-propagations/' + p.id, 'PATCH',
+              { state: 'skipped', note: why.trim() }, 'Recorded.');
+          };
+          w.appendChild(a); w.appendChild(document.createTextNode(' ')); w.appendChild(b2); return w; }]], r.items, true));
+    }).catch(function () {
+      if (isCurrent()) $('mx-props').appendChild(localizedText('p', 'aic-empty', 'Could not load matrix proposals.'));
     });
   }
   $('mx-cat').addEventListener('change', loadMatrix);
   $('mx-refresh').addEventListener('click', function () { loadCategories(); });
-  $('mx-new').addEventListener('submit', function (e) { e.preventDefault();
-    api('/categories', 'POST', { name: $('mx-name').value.trim(), starter: $('mx-starter').value || null })
-      .then(function (c) { say('mx-msg', 'Category created.'); $('mx-name').value = ''; return loadCategories(c.id); })
-      .catch(function (er) { say('mx-msg', er.message); }); });
+  $('mx-new').addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (creatingCategory) return;
+    var name = $('mx-name').value.trim();
+    if (name.length < 2) {
+      matrixMessage('Enter a category name with at least two characters.');
+      $('mx-name').focus();
+      return;
+    }
+    creatingCategory = true;
+    var button = e.currentTarget.querySelector('button[type="submit"]');
+    if (button) button.disabled = true;
+    api('/categories', 'POST', { name: name, starter: $('mx-starter').value || null })
+      .then(function (c) { matrixMessage('Category created.'); $('mx-name').value = ''; return loadCategories(c.id); })
+      .catch(function (er) { matrixMessage('{message}', { message: er.message }); })
+      .finally(function () { creatingCategory = false; if (button) button.disabled = false; });
+  });
 
   /* ============================================================ Coverage audit */
-  var topics = [];
+  var topics = [], coverageRequest = 0, coverageShownPath = null, coverageRuns = new Set();
+  function defaultSectionFilters() { return { query: '', filter: '', sort: '', page: 1, pageSize: 25 }; }
+  var coverageSectionFilters = defaultSectionFilters();
   function fillCoverageTargets() {
-    var sel = $('cv-target'), scope = $('cv-scope').value; sel.textContent = '';
+    var sel = $('cv-target'), selected = sel.value, scope = $('cv-scope').value; sel.textContent = '';
     var list = scope === 'category' ? cats.map(function (c) { return [c.id, c.name]; }) : topics.map(function (t) { return [t.id, t.canonical_name]; });
-    if (!list.length) { var o = el('option', null, scope === 'category' ? 'No categories yet' : 'No topics yet'); o.value = ''; sel.appendChild(o); }
+    if (!list.length) { var o = localizedText('option', null, scope === 'category' ? 'No categories yet' : 'No topics yet'); o.value = ''; sel.appendChild(o); }
     list.forEach(function (x) { var o = el('option', null, x[1]); o.value = x[0]; sel.appendChild(o); });
+    if (list.some(function (target) { return target[0] === selected; })) sel.value = selected;
+    syncCoverageActions();
   }
   function coveragePath() { var id = $('cv-target').value; if (!id) return null;
     return ($('cv-scope').value === 'category' ? '/categories/' : '/knowledge/') + id + '/coverage'; }
-  function fmtPct(v) { return v === null || v === undefined ? null : v + '%'; }
+  function syncCoverageActions() {
+    var path = coveragePath();
+    $('cv-load').disabled = !path;
+    $('cv-run').disabled = !path || coverageRuns.has(path);
+  }
+  function coveragePercent(value) {
+    return value == null ? localizedText('span', 'kx-unknown', 'Unknown')
+      : localizedText('span', 'kx-big', '{value}%', { value: value });
+  }
   var DIM_TITLES = { source: 'Sources', processing: 'Processing', knowledge: 'Knowledge', evidence: 'Evidence', section: 'Sections', publication: 'Publication' };
   var DIM_HEADLINE = { source: 'percent_full_text', processing: 'percent_extracted', knowledge: 'percent_reviewed',
     evidence: 'percent_supported', section: 'percent_documented', publication: 'citation_coverage' };
+  function appendAuditMetric(list, name, value) {
+    list.appendChild(localizedText('dt', null, name));
+    if (value == null) list.appendChild(localizedText('dd', null, 'Unknown'));
+    else if (typeof value === 'boolean') list.appendChild(localizedText('dd', null, value ? 'Yes' : 'No'));
+    else list.appendChild(localizedText('dd', null, '{value}', { value: value }));
+  }
+  function auditDetails(box, title, expanded) {
+    var details = box.appendChild(el('details'));
+    details.dataset.auditDetail = title;
+    details.open = expanded.has(title);
+    details.appendChild(localizedText('summary', null, title));
+    return details;
+  }
+  function auditBreakdown(box, title, metrics, expanded, languageCodes) {
+    var entries = Object.keys(metrics || {}).filter(function (key) { return typeof metrics[key] === 'number'; });
+    if (!entries.length) return;
+    var list = auditDetails(box, title, expanded).appendChild(el('dl'));
+    entries.forEach(function (key) {
+      var label = Object.prototype.hasOwnProperty.call(MATRIX_STATUS, key) ? MATRIX_STATUS[key] : key.replace(/_/g, ' ');
+      if (languageCodes && key !== 'unrecorded') {
+        list.appendChild(localizedText('dt', null, '{language}', { language: { language: key } }));
+        list.appendChild(localizedText('dd', null, '{value}', { value: metrics[key] }));
+      } else appendAuditMetric(list, label, metrics[key]);
+    });
+  }
+  function downloadAuditSections(rows, headings) {
+    function csvCell(value) {
+      var text = value == null ? '' : String(value);
+      return '"' + text.replace(/"/g, '""') + '"';
+    }
+    var lines = [headings.map(csvCell).join(',')];
+    rows.forEach(function (row) {
+      var title = String(row.title || '');
+      var prefix = title.normalize('NFKC').replace(/^[\s\u200b-\u200f\u202a-\u202e\u2060-\u206f]+/, '');
+      if (/^[=+@-]/.test(prefix) || /^[\t\r\n]/.test(title)) title = "'" + title;
+      lines.push([title, row.topics_with_the_cell, row.missing_entirely, row.documented_or_verified,
+        row.percent_documented].map(csvCell).join(','));
+    });
+    var url = URL.createObjectURL(new Blob(['\uFEFF', lines.join('\r\n'), '\r\n'], { type: 'text/csv;charset=utf-8' }));
+    var link = document.createElement('a');
+    link.href = url;
+    link.download = 'coverage-by-section.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+  function renderAuditSections(box, sections) {
+    var options = coverageSectionFilters;
+    var controls = box.appendChild(el('div', 'kx-form'));
+    function field(id, title, input) {
+      var label = controls.appendChild(el('label', 'field'));
+      var caption = label.appendChild(localizedText('span', 'field__label', title));
+      caption.id = 'cv-section-' + id + '-label';
+      input.setAttribute('aria-labelledby', caption.id);
+      label.appendChild(input);
+      return input;
+    }
+    function picker(id, title, choices) {
+      var select = field(id, title, el('select'));
+      choices.forEach(function (choice) {
+        var option = localizedText('option', null, choice[1]);
+        option.value = choice[0];
+        select.appendChild(option);
+      });
+      return select;
+    }
+    var search = field('search', 'Search sections', el('input'));
+    search.type = 'search';
+    search.value = options.query;
+    var filter = picker('filter', 'Filter sections', [['', 'All sections'], ['missing', 'Missing in some topics'],
+      ['undocumented', 'No documented or verified topics']]);
+    filter.value = options.filter;
+    var sort = picker('sort', 'Sort sections', [['', 'Default order'], ['name', 'Section name'],
+      ['coverage', 'Lowest documented coverage'], ['missing', 'Most missing topics']]);
+    sort.value = options.sort;
+    var size = field('page-size', 'Sections per page', el('select'));
+    [10, 25, 50].forEach(function (value) {
+      var option = localizedText('option', null, '{value}', { value: value });
+      option.value = String(value);
+      size.appendChild(option);
+    });
+    size.value = String(options.pageSize);
+    var clear = controls.appendChild(localizedText('button', 'btn', 'Reset section filters'));
+    clear.type = 'button';
+    var exportButton = controls.appendChild(localizedText('button', 'btn', 'Download filtered sections (CSV)'));
+    exportButton.type = 'button';
+    var count = box.appendChild(el('p', 'aic-hint'));
+    count.setAttribute('role', 'status');
+    var output = box.appendChild(el('div'));
+    var pager = box.appendChild(el('nav', 'pagination'));
+    AIOL_I18N.set(pager, 'Section pagination', {}, 'aria-label');
+    var pageStatus = pager.appendChild(el('p', 'pagination__summary'));
+    pageStatus.setAttribute('role', 'status');
+    var navButtons = pager.appendChild(el('div', 'pagination__controls'));
+    var previous = navButtons.appendChild(localizedText('button', 'btn', 'Previous page'));
+    var next = navButtons.appendChild(localizedText('button', 'btn', 'Next page'));
+    previous.type = next.type = 'button';
+    var jump = navButtons.appendChild(el('form', 'pagination__controls'));
+    jump.noValidate = true;
+    var jumpLabel = jump.appendChild(localizedText('label', null, 'Page number'));
+    jumpLabel.htmlFor = 'cv-section-jump';
+    var jumpInput = jump.appendChild(el('input', 'pagination__page-input'));
+    jumpInput.id = jumpLabel.htmlFor;
+    jumpInput.type = 'number';
+    jumpInput.min = '1';
+    jumpInput.step = '1';
+    jumpInput.required = true;
+    jumpInput.setAttribute('aria-describedby', 'cv-section-jump-error');
+    var jumpButton = jump.appendChild(localizedText('button', 'btn', 'Go to page'));
+    jumpButton.type = 'submit';
+    var jumpError = pager.appendChild(el('p', 'aic-hint'));
+    jumpError.id = 'cv-section-jump-error';
+    jumpError.setAttribute('role', 'alert');
+    var pageCount = 1, filtered = [];
+    var columns = [
+      ['Section', function (section) { return section.title; }],
+      ['Topics with this section', function (section) { return localizedText('bdi', null, '{value}', { value: section.topics_with_the_cell }); }],
+      ['Missing topics', function (section) { return localizedText('bdi', null, '{value}', { value: section.missing_entirely }); }],
+      ['Documented or verified topics', function (section) { return localizedText('bdi', null, '{value}', { value: section.documented_or_verified }); }],
+      ['Documented coverage', function (section) { return coveragePercent(section.percent_documented); }]
+    ];
+    function update() {
+      var query = options.query.trim().toLowerCase();
+      var rows = sections.filter(function (section) {
+        return String(section.title || '').toLowerCase().includes(query)
+          && (options.filter !== 'missing' || section.missing_entirely > 0)
+          && (options.filter !== 'undocumented' || section.documented_or_verified === 0);
+      });
+      if (options.sort === 'name') {
+        var collator = new Intl.Collator(AIOL_I18N.lang());
+        rows.sort(function (left, right) { return collator.compare(left.title, right.title); });
+      } else if (options.sort === 'coverage') {
+        rows.sort(function (left, right) { return (left.percent_documented ?? 101) - (right.percent_documented ?? 101); });
+      } else if (options.sort === 'missing') {
+        rows.sort(function (left, right) { return (right.missing_entirely || 0) - (left.missing_entirely || 0); });
+      }
+      filtered = rows;
+      pageCount = Math.max(1, Math.ceil(rows.length / options.pageSize));
+      options.page = Math.min(options.page, pageCount);
+      var start = (options.page - 1) * options.pageSize;
+      var pageRows = rows.slice(start, start + options.pageSize);
+      clear.disabled = !options.query && !options.filter && !options.sort;
+      pager.hidden = pageCount < 2;
+      jumpInput.value = String(options.page);
+      jumpInput.max = String(pageCount);
+      jumpInput.removeAttribute('aria-invalid');
+      AIOL_I18N.set(jumpError, '');
+      exportButton.disabled = rows.length === 0;
+      previous.disabled = options.page === 1;
+      next.disabled = options.page === pageCount;
+      if (pageRows.length) AIOL_I18N.set(pageStatus, 'Page {page} of {pages} · Sections {first} to {last}',
+        { page: options.page, pages: pageCount, first: start + 1, last: start + pageRows.length });
+      AIOL_I18N.set(count, '{shown} of {total} sections shown.', { shown: rows.length, total: sections.length });
+      output.textContent = '';
+      if (!rows.length) {
+        output.appendChild(localizedText('p', 'aic-empty', 'No sections match these filters.'));
+        return;
+      }
+      var sectionTable = table(columns, pageRows, true);
+      AIOL_I18N.set(sectionTable.querySelector('table'), 'Coverage by section', {}, 'aria-label');
+      output.appendChild(sectionTable);
+    }
+    jump.addEventListener('submit', function (event) {
+      event.preventDefault();
+      if (!jumpInput.validity.valid) {
+        jumpInput.setAttribute('aria-invalid', 'true');
+        AIOL_I18N.set(jumpError, 'Enter a whole page number from 1 to {last}.', { last: pageCount });
+        jumpInput.focus();
+        return;
+      }
+      options.page = jumpInput.valueAsNumber;
+      update();
+    });
+    jumpInput.addEventListener('input', function () {
+      jumpInput.removeAttribute('aria-invalid');
+      AIOL_I18N.set(jumpError, '');
+    });
+    exportButton.addEventListener('click', function () {
+      if (!filtered.length) return;
+      var lang = AIOL_I18N.lang();
+      downloadAuditSections(filtered, columns.map(function (column) { return AIOL_I18N.format(column[0], {}, lang); }));
+    });
+    function firstPage() { options.page = 1; update(); }
+    search.addEventListener('input', function () { options.query = search.value; firstPage(); });
+    filter.addEventListener('change', function () { options.filter = filter.value; firstPage(); });
+    sort.addEventListener('change', function () { options.sort = sort.value; firstPage(); });
+    size.addEventListener('change', function () { options.pageSize = Number(size.value); firstPage(); });
+    previous.addEventListener('click', function () { if (!previous.disabled) { options.page -= 1; update(); } });
+    next.addEventListener('click', function () { if (!next.disabled) { options.page += 1; update(); } });
+    clear.addEventListener('click', function () {
+      options.query = search.value = '';
+      options.filter = filter.value = '';
+      options.sort = sort.value = '';
+      firstPage();
+      search.focus();
+    });
+    update();
+  }
   function renderAudit(view) {
-    var st = $('cv-state'), dims = $('cv-dims'); st.textContent = ''; dims.textContent = '';
+    var st = $('cv-state'), dims = $('cv-dims');
+    var expanded = new Set(Array.from(dims.querySelectorAll('details[data-audit-detail][open]'), function (details) {
+      return details.dataset.auditDetail;
+    }));
+    st.textContent = '';
+    dims.textContent = '';
     var banner = el('div', 'kx-banner'); banner.setAttribute('data-s', view.state);
-    if (view.state === 'never_run') { banner.textContent = view.message; st.appendChild(banner); return; }
     var a = view.audit;
-    banner.textContent = (view.state === 'stale' ? 'STALE \u2014 ' + view.message + ' Failed attempt: ' + (view.failed_attempt && view.failed_attempt.reason) + '. '
-      : 'Current. ') + (a ? 'Audit v' + a.audit_version + ', ' + new Date(a.finished_at).toLocaleString() + ', ' + a.duration_ms + ' ms.' : '');
+    var labels = {
+      never_run: 'No coverage audit has run for this scope yet.',
+      current: 'Current.',
+      outdated: 'Data changed after the last successful audit. These figures reflect that audit.',
+      stale: a ? 'The latest attempt failed. Showing the last successful audit.'
+        : 'The audit attempt failed. There are no figures to show.'
+    };
+    AIOL_I18N.set(banner.appendChild(el('span')), labels[view.state] || 'Unknown');
+    var reason = view.failed_attempt && view.failed_attempt.reason;
+    if (view.state === 'stale' && reason) {
+      banner.appendChild(document.createTextNode(' '));
+      AIOL_I18N.set(banner.appendChild(el('span')), 'Failed attempt: {reason}', { reason: reason });
+    }
+    if (a) {
+      banner.appendChild(document.createTextNode(' '));
+      AIOL_I18N.set(banner.appendChild(el('span')), 'Audit v{version}, {date}, {duration} ms.',
+        { version: a.audit_version, date: { date: a.finished_at }, duration: a.duration_ms });
+    }
     st.appendChild(banner);
+    if (view.state === 'stale' && view.failed_attempt) {
+      var failure = view.failed_attempt;
+      if (failure.audit_version != null) st.appendChild(localizedText('p', 'aic-hint', 'Failed audit version: {version}', { version: failure.audit_version }));
+      if (failure.at) st.appendChild(localizedText('p', 'aic-hint', 'Failed attempt finished: {date}', { date: { date: failure.at } }));
+    }
+    if (view.freshness) {
+      var freshness = st.appendChild(el('dl', 'ws-dl'));
+      appendAuditMetric(freshness, 'Last data update', view.freshness.last_data_update ? { date: view.freshness.last_data_update } : null);
+      appendAuditMetric(freshness, 'Last verified audit', view.freshness.last_verified_audit ? { date: view.freshness.last_verified_audit } : null);
+    }
     if (!a || !a.dimensions) return;
     if (a.scope === 'category') {
       var x = a.cross_topic || {};
-      var d1 = el('div', 'kx-dim'); d1.appendChild(el('h4', null, 'Category'));
-      d1.appendChild(el('span', 'kx-big', String(a.dimensions.topics)));
-      d1.appendChild(el('p', null, a.dimensions.cells_present + ' of ' + a.dimensions.cells_expected + ' cells exist \u00B7 '
-        + (x.stale_topics || []).length + ' stale topic(s) \u00B7 ' + (x.pending_cross_topic_evaluations || 0) + ' pending proposal(s)'));
+      var d1 = el('div', 'kx-dim'); d1.appendChild(localizedText('h4', null, 'Category'));
+      d1.appendChild(localizedText('span', 'kx-big', '{value}', { value: a.dimensions.topics }));
+      d1.appendChild(localizedText('p', null, '{present} of {expected} cells exist · {stale} stale topic(s) · {pending} pending proposal(s)',
+        { present: a.dimensions.cells_present, expected: a.dimensions.cells_expected,
+          stale: (x.stale_topics || []).length, pending: x.pending_cross_topic_evaluations || 0 }));
+      if (a.dimensions.sections_in_schema != null) d1.appendChild(localizedText('p', null, 'Sections in the schema: {count}', { count: a.dimensions.sections_in_schema }));
       dims.appendChild(d1);
       (x.weakest_sections || []).forEach(function (w) { var d = el('div', 'kx-dim');
-        d.appendChild(el('h4', null, 'Weak section')); d.appendChild(el('span', 'kx-big', fmtPct(w.percent_documented) || '\u2014'));
-        d.appendChild(el('p', null, w.title + ': documented on ' + w.documented_or_verified + ' of ' + w.topics_in_category + ' topics'));
+        d.appendChild(localizedText('h4', null, 'Weak section')); d.appendChild(coveragePercent(w.percent_documented));
+        d.appendChild(localizedText('p', null, '{title}: documented or verified on {count} of {total} topics', { title: w.title, count: w.documented_or_verified, total: w.topics_in_category }));
+        if (w.missing_entirely != null) d.appendChild(localizedText('p', null, 'Missing from {count} topic(s)', { count: w.missing_entirely }));
         dims.appendChild(d); });
-      if (x.note) dims.appendChild(el('p', 'aic-hint', x.note));
+      var sections = Object.values(x.per_section || {});
+      if (sections.length) renderAuditSections(auditDetails(dims, 'Coverage by section', expanded), sections);
+      if (x.note) dims.appendChild(localizedText('p', 'aic-hint', x.note));
       return;
     }
     Object.keys(DIM_TITLES).forEach(function (k) {
       var v = a.dimensions[k] || {}, d = el('div', 'kx-dim');
-      d.appendChild(el('h4', null, DIM_TITLES[k]));
-      var head = fmtPct(v[DIM_HEADLINE[k]]);
-      d.appendChild(head ? el('span', 'kx-big', head) : el('span', 'kx-unknown', 'Unknown'));
+      d.appendChild(localizedText('h4', null, DIM_TITLES[k]));
+      d.appendChild(coveragePercent(v[DIM_HEADLINE[k]]));
       var dl = el('dl');
       Object.keys(v).forEach(function (key) {
-        var val = v[key]; if (key === 'note' || key.indexOf('percent') === 0 || typeof val === 'object') return;
-        dl.appendChild(el('dt', null, key.replace(/_/g, ' '))); dl.appendChild(el('dd', null, val === null ? 'unknown' : String(val))); });
+        var val = v[key]; if (key === 'note' || key.indexOf('percent') === 0 || (val !== null && typeof val === 'object')) return;
+        appendAuditMetric(dl, key.replace(/_/g, ' '), val);
+      });
       d.appendChild(dl);
-      if (v.note) d.appendChild(el('p', null, v.note));
+      if (k === 'source') {
+        auditBreakdown(d, 'Source access', v.by_access, expanded);
+        auditBreakdown(d, 'Source types', v.by_type, expanded);
+        auditBreakdown(d, 'Source languages', v.languages, expanded, true);
+      } else if (k === 'processing') {
+        var structure = v.structure || {};
+        auditBreakdown(d, 'Extraction status', v.by_extraction_status, expanded);
+        auditBreakdown(d, 'Document structure', structure, expanded);
+        auditBreakdown(d, 'Document element types', structure.elements_by_type, expanded);
+      } else if (k === 'knowledge') auditBreakdown(d, 'Claim status', v.by_status, expanded);
+      else if (k === 'section') auditBreakdown(d, 'Section status', v.by_status, expanded);
+      if (v.note) d.appendChild(localizedText('p', null, v.note));
       dims.appendChild(d); });
   }
-  function loadCoverage() { var path = coveragePath(); if (!path) return;
-    api(path).then(renderAudit).catch(function (e) { say('cv-msg', e.message); });
+  function loadCoverage() {
+    var path = coveragePath(), request = ++coverageRequest;
+    function isCurrent() { return request === coverageRequest && path === coveragePath(); }
+    if (path !== coverageShownPath) {
+      ['cv-state', 'cv-dims', 'cv-history'].forEach(function (id) { $(id).textContent = ''; });
+      AIOL_I18N.set($('cv-msg'), coverageRuns.has(path) ? 'Running…' : '');
+      coverageShownPath = path;
+      coverageSectionFilters = defaultSectionFilters();
+    }
+    ['cv-state', 'cv-dims', 'cv-history'].forEach(function (id) { $(id).setAttribute('aria-busy', String(!!path)); });
+    if (!path) return;
+    api(path).then(function (view) {
+      if (isCurrent()) renderAudit(view);
+    }).catch(function (e) {
+      if (isCurrent()) AIOL_I18N.set($('cv-msg'), '{message}', { message: e.message });
+    }).finally(function () {
+      if (isCurrent()) {
+        $('cv-state').setAttribute('aria-busy', 'false');
+        $('cv-dims').setAttribute('aria-busy', 'false');
+      }
+    });
     var q = $('cv-scope').value === 'category' ? 'category_id=' : 'knowledge_object_id=';
-    api('/coverage-audits?limit=10&' + q + $('cv-target').value).then(function (r) { var h = $('cv-history'); h.textContent = '';
-      if (!r.items.length) { h.appendChild(el('p', 'aic-empty', 'No runs yet.')); return; }
-      h.appendChild(table([['Version', function (x) { return 'v' + x.audit_version; }], ['Status', function (x) { return x.status; }],
-        ['Trigger', function (x) { return x.trigger; }], ['Finished', function (x) { return x.finished_at ? new Date(x.finished_at).toLocaleString() : null; }],
-        ['Reason', function (x) { return x.failure_reason; }]], r.items)); }).catch(function () {});
+    api('/coverage-audits?limit=10&' + q + $('cv-target').value).then(function (r) {
+      if (!isCurrent()) return;
+      var h = $('cv-history'); h.textContent = '';
+      if (!r.items.length) { h.appendChild(localizedText('p', 'aic-empty', 'No runs yet.')); return; }
+      h.appendChild(table([['Version', function (x) { return localizedText('bdi', null, 'v{version}', { version: x.audit_version }); }], ['Status', function (x) { return localizedText('bdi', null, x.status); }],
+        ['Trigger', function (x) { return x.trigger ? localizedText('bdi', null, x.trigger) : null; }], ['Finished', function (x) { return x.finished_at ? localizedText('bdi', null, '{date}', { date: { date: x.finished_at } }) : null; }],
+        ['Reason', function (x) { return x.failure_reason; }]], r.items, true));
+    }).catch(function () {
+      if (!isCurrent()) return;
+      var h = $('cv-history'); h.textContent = '';
+      h.appendChild(localizedText('p', 'aic-empty', 'Could not load audit history. Use Show to retry.'));
+    }).finally(function () {
+      if (isCurrent()) $('cv-history').setAttribute('aria-busy', 'false');
+    });
   }
-  $('cv-scope').addEventListener('change', fillCoverageTargets);
+  $('cv-scope').addEventListener('change', function () {
+    fillCoverageTargets();
+    loadCoverage();
+  });
   $('cv-load').addEventListener('click', loadCoverage);
   $('cv-target').addEventListener('change', loadCoverage);
-  $('cv-run').addEventListener('click', function () { var path = coveragePath(); if (!path) return;
-    say('cv-msg', 'Running\u2026'); api(path + '/run', 'POST').then(function (a) {
-      say('cv-msg', a.status === 'succeeded' ? 'Audit v' + a.audit_version + ' finished.' : 'The run failed: ' + a.failure_reason + '. The last good audit stays on screen.');
-      loadCoverage(); }).catch(function (e) { say('cv-msg', e.message); }); });
+  $('cv-target').addEventListener('change', syncCoverageActions);
+  $('cv-run').addEventListener('click', function () {
+    var path = coveragePath();
+    if (!path || coverageRuns.has(path)) return;
+    coverageRuns.add(path);
+    syncCoverageActions();
+    AIOL_I18N.set($('cv-msg'), 'Running…');
+    api(path + '/run', 'POST').then(function (a) {
+      if (path !== coveragePath()) return;
+      var message = a.status === 'succeeded' ? 'Audit v{version} finished.'
+        : a.failure_reason ? 'The audit failed: {reason}' : 'The audit failed.';
+      AIOL_I18N.set($('cv-msg'), message, { version: a.audit_version, reason: a.failure_reason });
+      loadCoverage();
+    }).catch(function (e) {
+      if (path === coveragePath()) AIOL_I18N.set($('cv-msg'), '{message}', { message: e.message });
+    }).finally(function () {
+      coverageRuns.delete(path);
+      syncCoverageActions();
+    });
+  });
+  syncCoverageActions();
 
   /* ============================================================ Publications & citations */
   function loadTopics() {
@@ -14256,7 +14674,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
 
   /* ---------------- sections */
   function loadSections() {
-    return api('/website/sections?page=' + $('ws-page').value + '&lang=' + $('ws-lang').value).then(function (rows) {
+    return api('/website/sections?page=' + $('ws-website-page').value + '&lang=' + $('ws-lang').value).then(function (rows) {
       var box = $('ws-list'); box.textContent = '';
       box.appendChild(table([
         ['#', function (s) { return AIOL_I18N.set(el('span'), '{n}', { n: s.position + 1 }); }],
@@ -14349,25 +14767,32 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
 
   var STATE_WORD = { draft: 'Draft', queued: 'Queued', running: 'Running', completed: 'Completed',
     completed_with_gaps: 'Completed with gaps', blocked: 'Waiting to continue', failed: 'Failed', cancelled: 'Cancelled' };
-  var current = null, revision = null, saveTimer = null, pollTimer = null, dirty = false;
+  var current = null, revision = null, saveTimer = null, pollTimer = null, dirty = false, editGeneration = 0;
+  var pendingSaves = new Map(), commandActions = new Set(), listRequest = 0, resumableRequest = 0;
 
   /* ---------------------------------------------------------------- list */
   function loadList() {
+    var request = ++listRequest;
     var f = $('ws-filter').value, q = $('ws-search').value.trim();
     var path = '/workspace/commands?limit=50' + (f === 'archived' ? '&archived=true' : (f ? '&state=' + f : '')) + (q ? '&q=' + encodeURIComponent(q) : '');
-    return api(path).then(function (r) { var ul = $('ws-items'); ul.textContent = '';
-      if (!r.items.length) { ul.appendChild(el('li', 'aic-empty', 'No commands here yet.')); return; }
+    return api(path).then(function (r) {
+      if (request !== listRequest) return;
+      var ul = $('ws-items'); ul.textContent = '';
+      if (!r.items.length) { AIOL_I18N.set(ul.appendChild(el('li', 'aic-empty')), 'No commands here yet.'); return; }
       r.items.forEach(function (c) { var li = el('li'); var b = el('button', 'ws-item');
         b.type = 'button'; b.setAttribute('aria-current', current && current.id === c.id ? 'true' : 'false');
         var ttl = c.title || (c.current && c.current.text.slice(0, 60));
         var tn = b.appendChild(el('span', 'ws-item-title')); if (ttl) tn.textContent = ttl; else AIOL_I18N.set(tn, 'Untitled');
         var meta = el('span', 'ws-item-meta'); meta.appendChild(stateWord(c.state)); meta.appendChild(document.createTextNode(' · v' + c.current_version));
         b.appendChild(meta); b.addEventListener('click', function () { open(c.id); }); li.appendChild(b); ul.appendChild(li); }); })
-      .catch(failed);
+      .catch(function (error) { if (request === listRequest) failed(error); });
   }
 
   function loadResumable() {
-    return api('/workspace/commands/resumable').then(function (rows) { var box = $('ws-resume');
+    var request = ++resumableRequest;
+    var box = $('ws-resume');
+    return api('/workspace/commands/resumable').then(function (rows) {
+      if (request !== resumableRequest) return;
       var first = rows.filter(function (r) { return r.offer.indexOf('continue') >= 0; })[0];
       if (!first) { box.hidden = true; return; }
       box.hidden = false; box.dataset.id = first.id;
@@ -14376,7 +14801,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       t.appendChild(first.title ? el('bdi', null, '“' + first.title + '”') : ui('Untitled'));
       t.appendChild(document.createTextNode(' — ')); t.appendChild(stateWord(first.state));
       if (first.error) { t.appendChild(document.createTextNode(' — ')); t.appendChild(el('bdi', null, first.error)); } })
-      .catch(function () {});
+      .catch(function () { if (request === resumableRequest) box.hidden = true; });
   }
 
   /* ---------------------------------------------------------------- one command */
@@ -14398,151 +14823,418 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     if ($('ws-calls').value) b.max_calls = parseInt($('ws-calls').value, 10);
     if ($('ws-cost').value !== '') b.max_cost = parseFloat($('ws-cost').value); return b; }
 
-  function render(c) { current = c; var v = c.current; revision = v.draft_revision;
+  function render(c) {
+    var switched = !current || current.id !== c.id;
+    if (switched) { clearTimeout(saveTimer); dirty = false; }
+    current = c;
+    var v = c.current; revision = v.draft_revision;
     $('ws-empty').hidden = true; $('ws-editor').hidden = false;
-    if (c.title) $('ws-title').textContent = c.title; else AIOL_I18N.set($('ws-title'), 'Untitled command');
+    var title = $('ws-title');
+    if (c.title) {
+      delete title.__i18n;
+      title.removeAttribute('data-i18n');
+      title.textContent = c.title;
+    } else AIOL_I18N.set(title, 'Untitled command');
     var st = $('ws-state'); st.textContent = ''; st.appendChild(stateWord(c.state)); st.setAttribute('data-s', c.state);
     if (v.frozen) AIOL_I18N.set($('ws-ver'), 'Version {n} · has run, read-only — editing starts version {next}', { n: v.version, next: v.version + 1 });
     else AIOL_I18N.set($('ws-ver'), 'Version {n}', { n: v.version });
     var local = recall('aiol-ws-' + c.id);
-    if (document.activeElement !== $('ws-text')) $('ws-text').value = v.text;
-    if (local && local !== v.text && !v.frozen) {
+    if (switched || !dirty) $('ws-text').value = v.text;
+    if (!dirty && local !== null && local !== v.text) {
       saveLine('This browser has unsaved text from an earlier visit.').appendChild(document.createTextNode(' '));
-      var use = el('button', 'btn', 'Use it'); use.type = 'button';
-      use.addEventListener('click', function () { $('ws-text').value = local; dirty = true; saveNow(); });
+      var use = AIOL_I18N.set(el('button', 'btn'), 'Use it'); use.type = 'button';
+      use.addEventListener('click', function () { $('ws-text').value = local; markDraftDirty(); saveNow(); });
       $('ws-save').appendChild(use);
-    } else { saveLine('Saved to AI Core · revision {rev}.', { rev: v.draft_revision }); }
-    fillScope(v);
+    } else if (!dirty) { saveLine('Saved to AI Core · revision {rev}.', { rev: v.draft_revision }); }
+    if (!dirty) fillScope(v);
+    if (!dirty) invalidDraftNumber();
     var running = c.state === 'queued' || c.state === 'running';
     $('ws-run').disabled = v.frozen || running; $('ws-cancel').disabled = !running;
     $('ws-resume-btn').disabled = !c.resumable; $('ws-regen').disabled = !c.last_executed_version || running;
     AIOL_I18N.set($('ws-archive'), c.archived ? 'Restore from archive' : 'Archive');
-    renderPlan(v.plan); renderResult(c);
-    clearTimeout(pollTimer); if (running) pollTimer = setTimeout(function () { open(c.id, true); }, 3000);
+    renderPlan(dirty ? null : v.plan); renderResult(c);
+    clearTimeout(pollTimer);
+    if (running) pollTimer = setTimeout(function poll() {
+      if (current !== c) return;
+      if (dirty || pendingSaves.has(c.id)) pollTimer = setTimeout(poll, 3000);
+      else open(c.id, true);
+    }, 3000);
   }
 
+  var commandRequest = 0;
   function open(id, quiet) {
-    return api('/workspace/commands/' + id).then(function (c) { render(c); if (!quiet) { loadVersions(); loadList(); } })
-      .catch(failed);
+    var request = ++commandRequest;
+    if (!quiet) clearTimeout(pollTimer);
+    return api('/workspace/commands/' + id).then(function (c) {
+      if (request !== commandRequest || (quiet && dirty)) return false;
+      render(c);
+      if (!quiet) { loadVersions(); loadList(); }
+      return true;
+    }).catch(function (error) {
+      if (request === commandRequest) failed(error);
+      return false;
+    });
   }
 
   /* ---------------------------------------------------------------- autosave (§48) */
-  function scheduleSave() { dirty = true; store('aiol-ws-' + current.id, $('ws-text').value);
-    saveLine('Saving…'); clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 800); }
-  function saveNow(force) { if (!current) return Promise.resolve();
+  function markDraftDirty() {
+    dirty = true;
+    editGeneration += 1;
+    current.current.plan = null;
+    renderPlan(null);
+    store('aiol-ws-' + current.id, $('ws-text').value);
+  }
+  function scheduleSave() {
+    if (!current) return;
+    markDraftDirty();
+    saveLine('Saving…');
     clearTimeout(saveTimer);
-    var body = { text: $('ws-text').value, base_revision: force ? null : revision, scope: readScope(), budget: readBudget(),
+    saveTimer = setTimeout(saveNow, 800);
+  }
+  var draftNumberLabels = {
+    'ws-page': 'Page',
+    'ws-ctx': 'Context per call (tokens)',
+    'ws-out': 'Output per call (tokens)',
+    'ws-calls': 'Most model calls',
+    'ws-cost': 'Most it may cost'
+  };
+  function invalidDraftNumber() {
+    return Object.keys(draftNumberLabels).map(function (id) {
+      var field = $(id);
+      if (field.validity.valid) field.removeAttribute('aria-invalid');
+      else field.setAttribute('aria-invalid', 'true');
+      return field;
+    }).find(function (field) { return !field.validity.valid; });
+  }
+
+  function saveNow() {
+    if (!current) return Promise.resolve(false);
+    clearTimeout(saveTimer);
+    var id = current.id;
+    if (pendingSaves.has(id)) return pendingSaves.get(id).then(function (saved) {
+      return saved && current && current.id === id && dirty ? saveNow() : saved;
+    });
+    if (!dirty) return Promise.resolve(true);
+    var invalid = invalidDraftNumber();
+    if (invalid) {
+      saveLine('Check the value for {field} before saving.', { field: { message: draftNumberLabels[invalid.id] } });
+      return Promise.resolve(false);
+    }
+    var generation = editGeneration;
+    var body = { text: $('ws-text').value, base_revision: revision, scope: readScope(), budget: readBudget(),
       model_config: $('ws-policy').value ? { policy_id: $('ws-policy').value } : {} };
     if ($('ws-intent').value) body.intent = $('ws-intent').value;
-    return api('/workspace/commands/' + current.id + '/draft', 'PUT', body).then(function (r) {
-      dirty = false; store('aiol-ws-' + current.id, null); revision = r.version.draft_revision;
+    var saving = api('/workspace/commands/' + id + '/draft', 'PUT', body).then(function (r) {
+      if (!current || current.id !== id) return true;
+      revision = r.version.draft_revision;
       var newVersion = r.version.version !== current.current.version;
       current.current = r.version;
-      saveLine('Saved to AI Core · version {v}, revision {rev}.', { v: r.version.version, rev: r.version.draft_revision });
-      if (newVersion) open(current.id); else renderPlan(null); })
-      .catch(function (e) {
-        if (e.status === 409 && e.body && (e.body.detail || {}).server_text !== undefined) {
-          var d = e.body.detail; saveLine('This draft was changed in another tab or device.').appendChild(document.createTextNode(' '));
-          var keepTheirs = el('button', 'btn', 'Use the saved version'); keepTheirs.type = 'button';
-          keepTheirs.addEventListener('click', function () { $('ws-text').value = d.server_text; revision = d.server_revision; store('aiol-ws-' + current.id, null); saveLine('Loaded the saved version.'); });
-          var keepMine = el('button', 'btn', 'Keep mine'); keepMine.type = 'button';
-          keepMine.addEventListener('click', function () { revision = d.server_revision; saveNow(); });
-          $('ws-save').appendChild(keepTheirs); $('ws-save').appendChild(document.createTextNode(' ')); $('ws-save').appendChild(keepMine);
-        } else { saveLine('Not saved yet ({error}). Your text is kept in this browser until it is.', { error: e.message }); } });
+      if (generation !== editGeneration) return true;
+      dirty = false;
+      store('aiol-ws-' + id, null);
+      saveLine('Saved to AI Core · version {v}, revision {rev}.', { v: r.version.version, rev: revision });
+      if (newVersion) open(id); else renderPlan(null);
+      return true;
+    }).catch(function (e) {
+      if (!current || current.id !== id) return false;
+      if (e.status === 409 && e.body && (e.body.detail || {}).server_text !== undefined) {
+        var d = e.body.detail;
+        saveLine('This draft was changed in another tab or device.').appendChild(document.createTextNode(' '));
+        var keepTheirs = AIOL_I18N.set(el('button', 'btn'), 'Use the saved version');
+        keepTheirs.type = 'button';
+        keepTheirs.addEventListener('click', function () {
+          clearTimeout(saveTimer);
+          var generation = editGeneration;
+          api('/workspace/commands/' + id).then(function (saved) {
+            if (!current || current.id !== id || generation !== editGeneration) return;
+            dirty = false;
+            store('aiol-ws-' + id, null);
+            render(saved);
+            loadVersions();
+            loadList();
+          }).catch(function (error) {
+            if (current && current.id === id && generation === editGeneration) failed(error);
+          });
+        });
+        var keepMine = AIOL_I18N.set(el('button', 'btn'), 'Keep mine');
+        keepMine.type = 'button';
+        keepMine.addEventListener('click', function () { revision = d.server_revision; saveNow(); });
+        $('ws-save').appendChild(keepTheirs);
+        $('ws-save').appendChild(document.createTextNode(' '));
+        $('ws-save').appendChild(keepMine);
+      } else saveLine('Not saved yet ({error}). Your text is kept in this browser until it is.', { error: e.message });
+      return false;
+    }).finally(function () { pendingSaves.delete(id); });
+    pendingSaves.set(id, saving);
+    return saving.then(function (saved) {
+      return saved && current && current.id === id && dirty ? saveNow() : saved;
+    });
   }
 
   /* ---------------------------------------------------------------- plan, run, results */
+  function scopeLabels(keys, scope) {
+    return { labels: keys.map(function (key) {
+      return { key: key.replace(/_/g, ' '), value: scope ? scope[key] : undefined };
+    }), separator: scope ? ' · ' : undefined };
+  }
   function renderPlan(p) { var box = $('ws-plan-out'); box.textContent = ''; if (!p) return;
     var b = el('div', 'kx-banner'); b.setAttribute('data-s', p.missing_scope && p.missing_scope.length ? 'stale' : 'current');
-    if (p.intent !== p.proposed_intent) b.appendChild(el('p')).appendChild(ui('It will: {what} (you chose this; the text suggested “{proposed}”)', { what: p.description || p.intent, proposed: p.proposed_intent }));
-    else b.appendChild(el('p')).appendChild(ui('It will: {what}', { what: p.description || p.intent }));
-    if (p.missing_scope && p.missing_scope.length) b.appendChild(el('p')).appendChild(ui('Before it can run, set: {fields}.', { fields: p.missing_scope.join(', ').replace(/_/g, ' ') }));
-    var scope = Object.keys(p.scope || {}).filter(function (k) { return k !== 'terms'; }).map(function (k) { return k.replace(/_/g, ' ') + ' = ' + p.scope[k]; });
-    if (scope.length) { var on = b.appendChild(el('p', 'aic-hint')); AIOL_I18N.set(on, 'Acts on: {scope}', { scope: scope.join(' · ') }); }
+    if (p.intent !== p.proposed_intent) b.appendChild(el('p')).appendChild(ui('It will: {what} (you chose this; the text suggested “{proposed}”)', { what: { message: p.description || p.intent }, proposed: { message: p.proposed_intent } }));
+    else b.appendChild(el('p')).appendChild(ui('It will: {what}', { what: { message: p.description || p.intent } }));
+    if (p.missing_scope && p.missing_scope.length) b.appendChild(el('p')).appendChild(ui('Before it can run, set: {fields}.', { fields: scopeLabels(p.missing_scope) }));
+    var scope = Object.keys(p.scope || {}).filter(function (k) { return k !== 'terms'; });
+    if (scope.length) { var on = b.appendChild(el('p', 'aic-hint')); AIOL_I18N.set(on, 'Acts on: {scope}', { scope: scopeLabels(scope, p.scope) }); }
     var sp = p.synthesis_plan;
-    if (sp) { b.appendChild(el('p', null, sp.units + ' knowledge unit(s) in scope, in ' + sp.packs + ' context pack(s), ' + sp.calls + ' model call(s)'
-        + (sp.estimated_cost === null || sp.estimated_cost === undefined ? ', cost unknown (no price configured for the model)' : ', estimated cost ' + sp.estimated_cost) + '.'));
-      if (sp.blocked_by && sp.blocked_by.length) b.appendChild(el('p', null, 'Blocked by budget: ' + sp.notes.join('; ') + '. Nothing will be cut to fit: raise the budget, narrow the scope, or allow a partial run.'));
-      if (sp.scope_applied && sp.scope_applied.claims_excluded_by_filters) { var x = sp.scope_applied.claims_excluded_by_filters;
-        b.appendChild(el('p', 'aic-hint', 'Filters left out ' + (x.by_terms || 0) + ' claim(s) by wording and ' + (x.by_directness || 0) + ' by directness.')); } }
+    if (sp) {
+      b.appendChild(el('p')).appendChild(ui('{units} knowledge unit(s), {packs} context pack(s), {calls} model call(s).',
+        { units: sp.units, packs: sp.packs, calls: sp.calls }));
+      b.appendChild(el('p', 'aic-hint')).appendChild(sp.estimated_cost == null
+        ? ui('Estimated cost is unknown because the model has no configured price.')
+        : ui('Estimated cost: {cost}', { cost: sp.estimated_cost }));
+      if (sp.blocked_by && sp.blocked_by.length) {
+        var warning = b.appendChild(el('p'));
+        warning.appendChild(ui('The full run exceeds its budget settings.'));
+        var nextStep = sp.blocked_by.includes('financial_budget_unknown_price')
+          ? 'Choose a model with a configured price or configure the price before running with a spending limit.'
+          : 'Raise the relevant limit, narrow the scope, or review the partial-run option.';
+        b.appendChild(el('p', 'aic-hint')).appendChild(ui(nextStep));
+        var reasons = {
+          reasoning_budget: 'The plan requires more model calls than allowed.',
+          financial_budget: 'The estimated cost exceeds the spending limit.',
+          financial_budget_unknown_price: 'A spending limit is set and the model price is unknown.'
+        };
+        var reasonList = b.appendChild(el('ul'));
+        sp.blocked_by.forEach(function (code, index) {
+          var item = reasonList.appendChild(el('li'));
+          if (code === 'reasoning_budget' && sp.max_calls != null) {
+            AIOL_I18N.set(item, '{needed} model call(s) required, {limit} allowed.', { needed: sp.calls, limit: sp.max_calls });
+          } else if (code === 'financial_budget' && sp.max_cost != null && sp.estimated_cost != null) {
+            AIOL_I18N.set(item, 'Estimated cost {cost} exceeds the limit of {limit}.', { cost: sp.estimated_cost, limit: sp.max_cost });
+          } else if (Object.prototype.hasOwnProperty.call(reasons, code)) {
+            AIOL_I18N.set(item, reasons[code]);
+            if (code !== 'financial_budget_unknown_price' && sp.notes && sp.notes[index]) item.title = sp.notes[index];
+          } else item.textContent = sp.notes && sp.notes[index] || code;
+        });
+      }
+      if (sp.scope_applied && sp.scope_applied.claims_excluded_by_filters) {
+        var x = sp.scope_applied.claims_excluded_by_filters;
+        b.appendChild(el('p', 'aic-hint')).appendChild(ui('Filters excluded {terms} claim(s) by wording and {directness} by directness.',
+          { terms: x.by_terms || 0, directness: x.by_directness || 0 }));
+      }
+    }
     box.appendChild(b);
   }
 
-  function dl(obj) { var d = el('dl', 'ws-dl'); Object.keys(obj).forEach(function (k) { var v = obj[k];
-      if (v === undefined || typeof v === 'object' && v !== null) return;
-      d.appendChild(el('dt', null, k.replace(/_/g, ' '))); d.appendChild(el('dd', null, v === null ? 'unknown' : String(v))); }); return d; }
 
   function renderResult(c) { var box = $('ws-result'); box.textContent = '';
     var v = c.current.frozen ? c.current : null;
     var ver = c.last_executed_version;
-    if (!v && ver) { api('/workspace/commands/' + c.id + '/versions/' + ver).then(function (x) { showVersion(box, x); }).catch(function () {}); return; }
-    if (!v) { box.appendChild(el('p', 'aic-empty', 'Nothing has run yet.')); return; }
+    if (!v && ver) {
+      api('/workspace/commands/' + c.id + '/versions/' + ver).then(function (x) {
+        if (current === c && !box.firstChild) showVersion(box, x);
+      }).catch(function () {
+        if (current === c && !box.firstChild) AIOL_I18N.set(box.appendChild(el('p', 'aic-empty')), 'Could not load the last result.');
+      });
+      return;
+    }
+    if (!v) { AIOL_I18N.set(box.appendChild(el('p', 'aic-empty')), 'Nothing has run yet.'); return; }
     showVersion(box, v);
   }
 
+  function resultList(box, rows, empty, renderRow) {
+    var list = box.appendChild(el('ul'));
+    rows.forEach(function (row) { renderRow(list.appendChild(el('li')), row); });
+    if (!rows.length && empty) AIOL_I18N.set(list.appendChild(el('li', 'aic-empty')), empty);
+  }
+  function resultParts(row) {
+    Array.prototype.slice.call(arguments, 1).forEach(function (part, index) {
+      if (index) row.appendChild(document.createTextNode(' · '));
+      row.appendChild(part);
+    });
+  }
+  var RESULT_LABELS = {"supports": "Supports", "contradicts": "Contradicts", "qualifies": "Qualifies", "direct": "Direct", "indirect": "Indirect", "verified": "Verified", "documented": "Documented", "pending": "Pending", "evaluated": "Evaluated", "skipped": "Skipped", "open": "Open", "resolved": "Resolved", "approved": "Approved", "rejected": "Rejected", "partial": "Partial", "conflicting": "Conflicting", "needs_research": "Needs research", "new": "New", "draft": "Draft", "proposed": "Proposed (status)", "reviewed": "Reviewed", "not_applicable": "Not applicable", "succeeded": "Succeeded", "running": "Running", "failed": "Failed", "cancelled": "Cancelled"};
+  function resultLabel(key) {
+    return key == null ? ui('Unknown') : ui(Object.prototype.hasOwnProperty.call(RESULT_LABELS, key) ? RESULT_LABELS[key] : '{value}', { value: key });
+  }
   function showVersion(box, v) { box.textContent = '';
     var head = box.appendChild(el('p', 'aic-hint'));
     head.appendChild(ui('Version {n}', { n: v.version })); head.appendChild(document.createTextNode(' · ')); head.appendChild(stateWord(v.execution_state));
     if (v.executed_at) { head.appendChild(document.createTextNode(' · ')); head.appendChild(ui('started {d}', { d: { date: v.executed_at } })); }
     if (v.finished_at) { head.appendChild(document.createTextNode(' · ')); head.appendChild(ui('finished {d}', { d: { date: v.finished_at } })); }
     if (v.error) { var er = el('div', 'kx-banner'); er.setAttribute('data-s', 'stale'); er.textContent = v.error; box.appendChild(er); }
-    if (v.cost) box.appendChild(el('p', 'aic-hint', 'Cost: ' + v.cost.estimated + ' estimated' + (v.cost.executions_with_unknown_cost ? '; ' + v.cost.executions_with_unknown_cost + ' call(s) with an unknown price (not counted as zero)' : '') + '.'));
+    if (v.cost) {
+      var costLine = box.appendChild(el('p', 'aic-hint'));
+      costLine.appendChild(ui('Estimated cost: {cost}', { cost: v.cost.estimated }));
+      if (v.cost.executions_with_unknown_cost) {
+        costLine.appendChild(document.createTextNode(' '));
+        costLine.appendChild(ui('{count} model call(s) had an unknown price and were excluded from the estimate.',
+          { count: v.cost.executions_with_unknown_cost }));
+      }
+    }
     var r = v.result; if (!r) return;
     if (r.coverage) { var cov = r.coverage, d = el('div', 'kx-dims');
       [['Represented', cov.represented], ['Merged as duplicates', cov.merged], ['Contested, both sides kept', cov.contradictory],
        ['Unresolved', cov.unresolved], ['Pending (not processed)', cov.pending], ['Lost', cov.omitted]].forEach(function (p) {
-        var x = el('div', 'kx-dim'); x.appendChild(el('h4', null, p[0])); x.appendChild(el('span', 'kx-big', String(p[1] || 0))); d.appendChild(x); });
+        var x = el('div', 'kx-dim');
+        AIOL_I18N.set(x.appendChild(el('h4')), p[0]);
+        AIOL_I18N.set(x.appendChild(el('span', 'kx-big')), '{count}', { count: p[1] || 0 });
+        d.appendChild(x); });
       box.appendChild(d);
-      box.appendChild(el('p', 'aic-hint', cov.input + ' unit(s) went in. Information-loss rate: '
-        + (cov.information_loss_rate === null ? 'not measured' : (Math.round(cov.information_loss_rate * 1000) / 10) + ' %')
-        + '. Lost means neither cited nor accounted for — a merged duplicate is not a loss.'));
-      (r.audit && r.audit.findings || []).forEach(function (f) { box.appendChild(el('p', 'aic-hint', 'Audit: ' + f)); });
+      var loss = box.appendChild(el('p', 'aic-hint'));
+      loss.appendChild(ui('{count} knowledge unit(s) were submitted.', { count: cov.input }));
+      loss.appendChild(document.createTextNode(' '));
+      loss.appendChild(cov.information_loss_rate == null ? ui('Information-loss rate was not measured.')
+        : ui('Information-loss rate: {rate}%', { rate: Math.round(cov.information_loss_rate * 1000) / 10 }));
+      loss.appendChild(document.createTextNode(' '));
+      loss.appendChild(ui('Lost units have neither a citation nor a recorded disposition. Merged duplicates are accounted for.'));
+      (r.audit && r.audit.findings || []).forEach(function (f) {
+        AIOL_I18N.set(box.appendChild(el('p', 'aic-hint')), 'Audit: {finding}', { finding: f });
+      });
       if (r.result_text) { var doc = el('div', 'kx-doc'); r.result_text.split('---LEDGER---')[0].split(/\n\s*\n/).forEach(function (p) { if (p.trim()) doc.appendChild(el('p', null, p.trim())); });
         box.appendChild(doc); }
-      if (r.status === 'completed' || r.status === 'completed_with_gaps') { var pub = el('button', 'btn', r.publication_id ? 'Published — open Publications' : 'Turn into a cited publication');
+      if (r.status === 'completed' || r.status === 'completed_with_gaps') { var pub = AIOL_I18N.set(el('button', 'btn'), r.publication_id ? 'Published' : 'Turn into a cited publication');
         pub.type = 'button'; pub.disabled = !!r.publication_id;
         pub.addEventListener('click', function () { api('/synthesis/runs/' + r.id + '/publish', 'POST').then(function (x) {
-          say('{text}', { text: 'Publication created; ' + x.resolved.references + ' reference(s) numbered from the units’ own sources' + (x.sentences_without_units ? ', ' + x.sentences_without_units + ' sentence(s) with no source are marked, not numbered' : '') + '.' }); open(current.id); }).catch(failed); });
+          say(x.sentences_without_units
+            ? 'Publication created with {references} numbered reference(s). {missing} sentence(s) without sources were marked.'
+            : 'Publication created with {references} numbered reference(s).',
+            { references: x.resolved.references, missing: x.sentences_without_units }); open(current.id); }).catch(failed); });
         box.appendChild(pub); }
       return; }
-    if (r.claims) { var ul = el('ul'); r.claims.forEach(function (c) { ul.appendChild(el('li', null, c.predicate + ' ' + (c.object_value || '') + ' — ' + c.relation + ' (' + c.status + ')')); });
-      if (!r.claims.length) ul.appendChild(el('li', 'aic-empty', 'No claims recorded on this page.')); box.appendChild(ul); }
-    if (r.conflicts) { var u2 = el('ul'); r.conflicts.forEach(function (k) { u2.appendChild(el('li', null, k.claim + ' — ' + k.status)); });
-      (r.claims_with_both_sides_but_no_conflict_record || []).forEach(function (id) { u2.appendChild(el('li', null, 'Claim ' + id + ' has evidence on both sides but no conflict record yet.')); });
-      if (!u2.childNodes.length) u2.appendChild(el('li', 'aic-empty', 'No contradictions recorded.')); box.appendChild(u2); }
-    if (r.sentences) { var u3 = el('ul'); r.sentences.forEach(function (s) { u3.appendChild(el('li', null, '#' + s.position + ' ' + s.text)); });
-      if (!r.sentences.length) u3.appendChild(el('li', 'aic-empty', 'Every statement has a source.')); box.appendChild(u3); }
-    if (r.evidence) { var u4 = el('ul'); r.evidence.forEach(function (e) { u4.appendChild(el('li', null, e.relation + ' · ' + e.directness + ' · ' + e.status + ' — ' + e.summary)); });
-      box.appendChild(u4); }
-    if (r.topics) { var u5 = el('ul'); r.topics.forEach(function (t) { u5.appendChild(el('li', null, t.name + ': ' + (t.cell_status || 'no cell') + (t.proposal_state ? ' · proposal ' + t.proposal_state : ''))); }); box.appendChild(u5); }
-    if (r.dimensions) box.appendChild(el('p', null, 'Coverage audit v' + r.audit_version + ' finished — see the Coverage audit screen for all six dimensions.'));
-    ['note', 'job_status'].forEach(function (k) { if (r[k]) box.appendChild(el('p', 'aic-hint', String(r[k]))); });
-    if (r.external_search) box.appendChild(el('p', 'aic-hint', r.external_search.reason));
+    if (r.claims) {
+      resultList(box, r.claims, 'No claims recorded on this page.', function (li, c) {
+        resultParts(li, el('bdi', null, c.predicate + (c.object_value ? ' ' + c.object_value : '')),
+          resultLabel(c.relation), resultLabel(c.status));
+      });
+    }
+    if (r.conflicts) {
+      var conflicts = box.appendChild(el('ul'));
+      r.conflicts.forEach(function (c) {
+        resultParts(conflicts.appendChild(el('li')), el('bdi', null, c.claim), resultLabel(c.status));
+      });
+      (r.claims_with_both_sides_but_no_conflict_record || []).forEach(function (id) {
+        AIOL_I18N.set(conflicts.appendChild(el('li')), 'Claim {id} has evidence on both sides but no conflict record yet.', { id: id });
+      });
+      if (!conflicts.childNodes.length) AIOL_I18N.set(conflicts.appendChild(el('li', 'aic-empty')), 'No contradictions recorded.');
+    }
+    if (r.sentences) {
+      resultList(box, r.sentences, 'Every statement has a source.', function (li, sentence) {
+        AIOL_I18N.set(li, '#{position} {text}', { position: sentence.position, text: sentence.text });
+      });
+    }
+    if (r.evidence) {
+      resultList(box, r.evidence, 'No evidence recorded.', function (li, evidence) {
+        resultParts(li, resultLabel(evidence.relation), resultLabel(evidence.directness),
+          resultLabel(evidence.status), el('bdi', null, evidence.summary));
+      });
+    }
+    if (r.topics) {
+      resultList(box, r.topics, 'No topics found.', function (li, topic) {
+        resultParts(li, el('bdi', null, topic.name), topic.cell_status ? resultLabel(topic.cell_status) : ui('No matrix cell'));
+        if (topic.proposal_state) {
+          li.appendChild(document.createTextNode(' · '));
+          li.appendChild(ui('Proposal status'));
+          li.appendChild(document.createTextNode(' '));
+          li.appendChild(resultLabel(topic.proposal_state));
+        }
+      });
+    }
+    if (r.dimensions) AIOL_I18N.set(box.appendChild(el('p')),
+      'Coverage audit v{version} finished. See the Coverage audit screen for all six dimensions.', { version: r.audit_version });
+    if (r.note) box.appendChild(el('p', 'aic-hint', r.note));
+    if (r.job_status) {
+      var job = box.appendChild(el('p', 'aic-hint'));
+      resultParts(job, ui('Job status'), resultLabel(r.job_status));
+    }
+    if (r.external_search && r.external_search.reason) AIOL_I18N.set(box.appendChild(el('p', 'aic-hint')), r.external_search.reason);
   }
 
-  function loadVersions() { if (!current) return;
-    api('/workspace/commands/' + current.id + '/versions').then(function (rows) { var box = $('ws-versions'); box.textContent = '';
+  function loadVersions() {
+    if (!current) return;
+    var command = current, box = $('ws-versions');
+    box.textContent = '';
+    api('/workspace/commands/' + command.id + '/versions').then(function (rows) {
+      if (current !== command) return;
+      if (!rows.length) {
+        AIOL_I18N.set(box.appendChild(el('p', 'aic-empty')), 'No command versions yet.');
+        return;
+      }
       var ul = el('ul', 'ws-versions');
       rows.forEach(function (v) { var li = el('li');
-        li.appendChild(el('strong', null, 'v' + v.version)); li.appendChild(document.createTextNode(' · ')); li.appendChild(stateWord(v.execution_state));
+        li.appendChild(AIOL_I18N.set(el('strong'), 'v{version}', { version: v.version })); li.appendChild(document.createTextNode(' · ')); li.appendChild(stateWord(v.execution_state));
         li.appendChild(document.createTextNode(' · ')); li.appendChild(v.text ? el('bdi', null, v.text.slice(0, 90)) : ui('(empty)')); li.appendChild(document.createTextNode(' '));
-        var view = el('button', 'btn', 'View'); view.type = 'button'; view.addEventListener('click', function () { showVersion($('ws-result'), v); });
-        var restore = el('button', 'btn', 'Restore as a new draft'); restore.type = 'button';
-        restore.addEventListener('click', function () { api('/workspace/commands/' + current.id + '/versions/' + v.version + '/restore', 'POST').then(function () { say('Restored v{n} as the current draft; history is unchanged.', { n: v.version }); open(current.id); }).catch(failed); });
+        var view = AIOL_I18N.set(el('button', 'btn'), 'View'); view.type = 'button'; view.addEventListener('click', function () { showVersion($('ws-result'), v); });
+        var restore = AIOL_I18N.set(el('button', 'btn'), 'Restore as a new draft'); restore.type = 'button';
+        restore.addEventListener('click', function () {
+          if (current !== command || commandActions.has(command.id)) return;
+          commandActions.add(command.id);
+          restore.disabled = true;
+          var ready = dirty || pendingSaves.has(command.id) ? saveNow() : Promise.resolve(true);
+          ready.then(function (saved) {
+            if (!saved || !current || current.id !== command.id) return;
+            return api('/workspace/commands/' + command.id + '/versions/' + v.version + '/restore', 'POST').then(function () {
+              if (current && current.id === command.id) {
+                say('Restored v{n} as the current draft; history is unchanged.', { n: v.version });
+                open(command.id);
+              }
+            });
+          }).catch(function (error) { if (current && current.id === command.id) failed(error); })
+            .finally(function () { commandActions.delete(command.id); restore.disabled = false; });
+        });
         li.appendChild(view); li.appendChild(document.createTextNode(' ')); li.appendChild(restore);
         if (v.version > 1) { var cmp = el('button', 'btn'); AIOL_I18N.set(cmp, 'Compare with v{n}', { n: v.version - 1 }); cmp.type = 'button';
-          cmp.addEventListener('click', function () { api('/workspace/commands/' + current.id + '/compare?a=' + (v.version - 1) + '&b=' + v.version).then(function (d) {
-            var pre = el('pre', 'ws-diff', d.text_diff.join('\n') || 'Same text.'); li.appendChild(pre); }).catch(failed); });
+          cmp.addEventListener('click', function () {
+            if (cmp.disabled || current !== command) return;
+            cmp.disabled = true;
+            api('/workspace/commands/' + command.id + '/compare?a=' + (v.version - 1) + '&b=' + v.version).then(function (d) {
+              if (current !== command) return;
+              var previous = li.querySelector('.ws-diff');
+              if (previous) previous.remove();
+              var diff = d.text_diff.join('\n');
+              var pre = el('pre', 'ws-diff', diff);
+              if (!diff) AIOL_I18N.set(pre, 'Same text.');
+              li.appendChild(pre);
+            }).catch(function (error) { if (current === command) failed(error); })
+              .finally(function () { cmp.disabled = false; });
+          });
           li.appendChild(document.createTextNode(' ')); li.appendChild(cmp); }
         ul.appendChild(li); });
-      box.appendChild(ul); }).catch(function () {});
+      box.appendChild(ul);
+    }).catch(function () {
+      if (current === command) AIOL_I18N.set(box.appendChild(el('p', 'aic-empty')), 'Could not load command versions.');
+    });
   }
 
-  function act(path, method, ok) { return function () { if (!current) return;
-    var go = function () { return api('/workspace/commands/' + current.id + path, method || 'POST').then(function (r) { if (ok) say(ok); open(current.id); loadResumable(); return r; }); };
-    (dirty ? saveNow() : Promise.resolve()).then(go).catch(function (e) {
-      if (e.body && e.body.detail && e.body.detail.missing_scope) say('Set {fields} first (open “Scope, model and budget”).', { fields: e.body.detail.missing_scope.join(', ').replace(/_/g, ' ') });
-      else failed(e); }); }; }
+  function act(path, method, ok) {
+    return function () {
+      if (!current) return;
+      if (dirty) {
+        var invalid = invalidDraftNumber();
+        if (invalid) {
+          saveLine('Check the value for {field} before saving.', { field: { message: draftNumberLabels[invalid.id] } });
+          var advanced = invalid.closest('details');
+          if (advanced) advanced.open = true;
+          invalid.focus();
+          return;
+        }
+      }
+      var id = current.id;
+      if (commandActions.has(id)) return;
+      commandActions.add(id);
+      var canProceed = dirty || pendingSaves.has(id) ? saveNow() : Promise.resolve(true);
+      canProceed.then(function (saved) {
+        if (!saved || !current || current.id !== id) return;
+        return api('/workspace/commands/' + id + path, method || 'POST').then(function () {
+          if (current && current.id === id) { if (ok) say(ok); open(id); }
+          loadResumable();
+        });
+      }).catch(function (e) {
+        if (!current || current.id !== id) return;
+        if (e.body && e.body.detail && e.body.detail.missing_scope) say('Set {fields} first (open “Scope, model and budget”).', { fields: scopeLabels(e.body.detail.missing_scope) });
+        else failed(e);
+      }).finally(function () { commandActions.delete(id); });
+    };
+  }
 
   $('ws-plan').addEventListener('click', act('/plan', 'POST', 'Plan ready — check what it will act on, then run.'));
   $('ws-run').addEventListener('click', act('/run', 'POST', 'Running on the server. You can close this page; it will keep going.'));
@@ -14551,28 +15243,59 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   $('ws-cancel').addEventListener('click', act('/cancel', 'POST', 'Cancelled.'));
   $('ws-archive').addEventListener('click', function () { if (!current) return;
     act(current.archived ? '/unarchive' : '/archive', 'POST', current.archived ? 'Restored from the archive.' : 'Archived. Find it with Show set to Archived.')(); });
-  $('ws-delete').addEventListener('click', function () { if (!current) return;
+  $('ws-delete').addEventListener('click', function () {
+    if (!current || commandActions.has(current.id)) return;
     if (!window.confirm(AIOL_I18N.format('Delete this command and every one of its versions permanently? Archive keeps them instead.', null, AIOL_I18N.lang()))) return;
-    api('/workspace/commands/' + current.id + '?permanent=true', 'DELETE').then(function () { store('aiol-ws-' + current.id, null); current = null;
-      $('ws-editor').hidden = true; $('ws-empty').hidden = false; say('Deleted permanently.'); loadList(); }).catch(failed); });
+    var id = current.id, button = $('ws-delete');
+    commandActions.add(id);
+    clearTimeout(saveTimer);
+    button.disabled = true;
+    api('/workspace/commands/' + id + '?permanent=true', 'DELETE').then(function () {
+      store('aiol-ws-' + id, null);
+      if (current && current.id === id) {
+        clearTimeout(pollTimer);
+        current = null;
+        dirty = false;
+        $('ws-editor').hidden = true;
+        $('ws-empty').hidden = false;
+        say('Deleted permanently.');
+      }
+      loadList();
+      loadResumable();
+    }).catch(function (error) { if (current && current.id === id) failed(error); })
+      .finally(function () { commandActions.delete(id); button.disabled = false; });
+  });
   $('ws-new').addEventListener('click', function () {
-    api('/workspace/commands', 'POST', { text: '', knowledge_object_id: $('ws-topic').value || null }).then(function (c) { render(c); loadList(); $('ws-text').focus(); })
-      .catch(failed); });
+    var button = $('ws-new');
+    if (button.disabled) return;
+    var request = ++commandRequest;
+    clearTimeout(pollTimer);
+    button.disabled = true;
+    api('/workspace/commands', 'POST', { text: '', knowledge_object_id: $('ws-topic').value || null }).then(function (c) {
+      if (request === commandRequest) {
+        render(c);
+        loadVersions();
+        $('ws-text').focus();
+      }
+      loadList();
+    }).catch(function (error) { if (request === commandRequest) failed(error); })
+      .finally(function () { button.disabled = false; });
+  });
   $('ws-text').addEventListener('input', scheduleSave);
   ['ws-intent', 'ws-topic', 'ws-category', 'ws-section', 'ws-document', 'ws-page', 'ws-claim', 'ws-policy', 'ws-ctx', 'ws-out', 'ws-calls', 'ws-cost', 'ws-partial']
-    .forEach(function (id) { $(id).addEventListener('change', function () { if (current) { dirty = true; saveNow(); } }); });
+    .forEach(function (id) { $(id).addEventListener('change', function () { if (current) { markDraftDirty(); saveNow(); } }); });
   $('ws-text').addEventListener('keydown', function (e) {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault();
-      if (current && current.current.plan && !current.current.plan.missing_scope.length) $('ws-run').click(); else $('ws-plan').click(); }
+      if (current && !dirty && current.current.plan && !(current.current.plan.missing_scope || []).length && !$('ws-run').disabled) $('ws-run').click(); else $('ws-plan').click(); }
     if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) { e.preventDefault(); saveNow(); } });
   $('ws-filter').addEventListener('change', loadList);
   var searchTimer = null;
   $('ws-search').addEventListener('input', function () { clearTimeout(searchTimer); searchTimer = setTimeout(loadList, 300); });
   $('ws-resume-continue').addEventListener('click', function () { var id = $('ws-resume').dataset.id;
-    open(id).then(function () { $('ws-resume-btn').click(); }); });
+    open(id).then(function (opened) { if (opened) $('ws-resume-btn').click(); }); });
   $('ws-resume-view').addEventListener('click', function () { open($('ws-resume').dataset.id); });
   $('ws-resume-restart').addEventListener('click', function () { var id = $('ws-resume').dataset.id;
-    open(id).then(function () { $('ws-regen').click(); }); });
+    open(id).then(function (opened) { if (opened) $('ws-regen').click(); }); });
   window.addEventListener('beforeunload', function () { if (dirty && current) store('aiol-ws-' + current.id, $('ws-text').value); });
 
   function fillSelect(id, rows, label, empty) { var s = $(id); s.textContent = ''; var o = el('option', null, empty); o.value = ''; s.appendChild(o);
@@ -14927,6 +15650,301 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "Knowledge objects": "پرونده‌های دانش",
     "Oldest queued just now": "قدیمی‌ترین مورد در صف: همین حالا",
     "Nothing queued": "چیزی در صف نیست",
+    // Knowledge matrix runtime labels.
+    "Documented": "مستند",
+    "Partial": "ناقص",
+    "Field research": "نیازمند تحقیق میدانی",
+    "Experiment required": "نیازمند آزمایش",
+    "User input": "ورودی کاربر",
+    "Conflicting": "دارای تعارض",
+    "Outdated": "نیازمند به‌روزرسانی",
+    "No evidence found": "شواهدی یافت نشد",
+    "Not applicable": "کاربرد ندارد",
+    "Choose a category": "یک دسته انتخاب کنید",
+    "No categories yet — create one below": "هنوز دسته‌ای وجود ندارد. از فرم زیر یک دسته بسازید.",
+    "{category} (schema v{version})": "{category} (نسخهٔ {version} الگو)",
+    "{topics} topic(s) × {sections} section(s) · {proposals} proposal(s) waiting": "{topics} موضوع × {sections} بخش · {proposals} پیشنهاد در انتظار بررسی",
+    "No topic belongs to this category yet. Assign one from a knowledge object, then apply the schema.": "هنوز موضوعی در این دسته وجود ندارد. یک موضوع به دسته اختصاص دهید و سپس الگو را اعمال کنید.",
+    "Section": "بخش",
+    "Apply schema": "اعمال الگو",
+    "Recalculate": "محاسبهٔ دوباره",
+    "{count} section(s) added to {topic}.": "{count} بخش به «{topic}» اضافه شد.",
+    "Recalculated {topic} from its claims and evidence.": "وضعیت «{topic}» بر اساس ادعاها و شواهد آن دوباره محاسبه شد.",
+    "{title} (outside the schema)": "{title} (خارج از الگو)",
+    "{title} (discovered)": "{title} (کشف‌شده)",
+    "not yet": "هنوز بررسی نشده",
+    "Set status": "تعیین وضعیت",
+    "Reason (required to close a section)": "دلیل (برای بستن بخش الزامی است)",
+    "Save": "ذخیره",
+    "Saved.": "ذخیره شد.",
+    "Nothing waiting.": "پیشنهادی در انتظار بررسی نیست.",
+    "Needs research": "نیازمند تحقیق",
+    "Does not apply": "کاربرد ندارد",
+    "Why does this section not apply here?": "چرا این بخش برای این موضوع کاربرد ندارد؟",
+    "Added to that topic as needs research.": "بخش با وضعیت «نیازمند تحقیق» به موضوع اضافه شد.",
+    "Recorded.": "ثبت شد.",
+    "Category created.": "دسته ایجاد شد.",
+    "{claims} claim(s), {evidence} evidence, {conflicts} conflict(s){detail}": "{claims} ادعا، {evidence} مدرک، {conflicts} تعارض{detail}",
+    "This section has not been researched for this topic.": "این بخش برای این موضوع هنوز بررسی نشده است.",
+    "Topic": "موضوع",
+    "Proposed": "تاریخ پیشنهاد",
+    "Decide": "تصمیم‌گیری",
+    "Category": "دسته",
+    "Weak section": "بخش کم‌پوشش",
+    "No categories yet": "هنوز دسته‌ای وجود ندارد",
+    "No topics yet": "هنوز موضوعی وجود ندارد",
+    "{present} of {expected} cells exist · {stale} stale topic(s) · {pending} pending proposal(s)": "{present} از {expected} سلول موجود است · ممیزی {stale} موضوع به‌روز نیست · {pending} پیشنهاد در انتظار بررسی",
+    "{title}: documented or verified on {count} of {total} topics": "«{title}» در {count} مورد از {total} موضوع مستند یا تأیید شده است.",
+    "Evidence": "شواهد",
+    "Sections": "بخش‌ها",
+    "Publication": "انتشار",
+    "Unknown": "نامشخص",
+    "Version": "نسخه",
+    "Status": "وضعیت",
+    "Trigger": "علت اجرا",
+    "Finished": "زمان پایان",
+    "Reason": "دلیل",
+    "No runs yet.": "هنوز اجرایی ثبت نشده است.",
+    "succeeded": "موفق",
+    "failed": "ناموفق",
+    "running": "در حال اجرا",
+    "manual": "دستی",
+    "source_change": "تغییر منبع",
+    "research": "تحقیق",
+    "schedule": "زمان‌بندی‌شده",
+    "Running…": "در حال اجرای ممیزی…",
+    "Audit v{version} finished.": "ممیزی نسخهٔ {version} پایان یافت.",
+    "The audit failed: {reason}": "ممیزی ناموفق بود. دلیل: {reason}",
+    "v{version}": "نسخهٔ {version}",
+    "{value}%": "{value}٪",
+    "total": "کل",
+    "accessible": "در دسترس",
+    "full text read": "متن کامل خوانده‌شده",
+    "abstract only": "فقط چکیده",
+    "inaccessible": "دور از دسترس",
+    "documents": "اسناد",
+    "extracted": "استخراج‌شده",
+    "pending": "در انتظار",
+    "sources without a document": "منابع بدون سند",
+    "claims": "ادعاها",
+    "human reviewed": "بازبینی انسانی",
+    "machine proposed": "پیشنهاد سامانه",
+    "assigned to a section": "منتسب به بخش",
+    "unassigned to a section": "بدون بخش",
+    "supported claims": "ادعاهای دارای پشتوانه",
+    "unsupported claims": "ادعاهای بدون پشتوانه",
+    "contradicted claims": "ادعاهای دارای شواهد مخالف",
+    "evidence rows": "ردیف‌های شواهد",
+    "verified evidence": "شواهد تأییدشده",
+    "direct": "مستقیم",
+    "indirect": "غیرمستقیم",
+    "open conflicts": "تعارض‌های باز",
+    "gaps": "شکاف‌ها",
+    "sections": "بخش‌ها",
+    "documented or verified": "مستند یا تأییدشده",
+    "still open": "هنوز باز",
+    "closed with a reason": "بسته‌شده با ذکر دلیل",
+    "in error": "دارای خطا",
+    "public visibility": "نمایش عمومی",
+    "ai visibility": "نمایش برای هوش مصنوعی",
+    "publication version": "نسخهٔ انتشار",
+    "publication status": "وضعیت انتشار",
+    "built on knowledge version": "نسخهٔ دانش مبنا",
+    "knowledge changed since publication": "تغییر دانش پس از انتشار",
+    "sentences": "جمله‌ها",
+    "citation required sentences": "جمله‌های نیازمند ارجاع",
+    "sentences with citations": "جمله‌های دارای ارجاع",
+    "sentences marked evidence unavailable": "جمله‌های علامت‌خورده به‌عنوان فاقد شواهد",
+    "references": "منابع ارجاع",
+    "No sources linked to this topic yet.": "هنوز منبعی به این موضوع پیوند نخورده است.",
+    "Access states are what the system actually holds, never what it hopes to hold.": "وضعیت دسترسی بر اساس محتوای موجود در سامانه گزارش می‌شود.",
+    "Nothing to process yet.": "هنوز چیزی برای پردازش وجود ندارد.",
+    "Structure figures come from the canonical document representation. A document converted before it existed has no elements and is counted as `without_canonical_representation`, not as zero elements. Audio and video are not processed.": "آمار ساختار از نمایش معیار سند به دست می‌آید. سندهای تبدیل‌شده پیش از ایجاد این نمایش، در شمار «فاقد نمایش معیار» قرار می‌گیرند. صوت و ویدئو پردازش نمی‌شوند.",
+    "A machine-proposed claim is not knowledge until a person has reviewed it.": "هنوز ادعای پیشنهادی سامانه باید به‌دست انسان بازبینی شود تا به‌عنوان دانش پذیرفته شود.",
+    "No claims to support yet.": "هنوز ادعایی برای پشتیبانی وجود ندارد.",
+    "Indirect evidence is counted separately and never added to the direct figure.": "شواهد غیرمستقیم جداگانه شمارش می‌شوند.",
+    "This topic has no section schema applied; section coverage is unknown, not zero.": "الگوی بخش‌ها برای این موضوع اعمال نشده است. میزان پوشش نامشخص است.",
+    "The percentage is of sections that can still be answered; sections closed with a written reason are excluded from the denominator rather than counted as failures.": "درصد بر اساس بخش‌های قابل پاسخ محاسبه می‌شود. بخش‌هایی که با دلیل مکتوب بسته شده‌اند، از مخرج کنار گذاشته می‌شوند.",
+    "No resolved publication exists for this topic, so citation coverage is unavailable rather than zero.": "برای این موضوع انتشار نهایی وجود ندارد. پوشش ارجاع در دسترس نیست.",
+    "Citation presence only; whether each citation supports its sentence is the integrity audit's job.": "این شاخص وجود ارجاع را می‌سنجد. ارزیابی پشتیبانی هر ارجاع از جملهٔ مربوط در ممیزی صحت انجام می‌شود.",
+    "Computed across the category. A section may be documented on one topic and missing on every other — a sum of topic figures would hide that.": "محاسبه در سطح دسته انجام می‌شود. ممکن است بخشی تنها در یک موضوع مستند باشد و جمع آمار موضوع‌ها این تفاوت را پنهان کند.",
+    "Last data update and last verified audit are separate facts and are never merged.": "زمان آخرین تغییر داده‌ها و زمان آخرین ممیزی تأییدشده جداگانه ثبت می‌شوند.",
+    "{units} knowledge unit(s), {packs} context pack(s), {calls} model call(s).": "{units} واحد دانش، {packs} بستهٔ زمینه، {calls} فراخوانی مدل.",
+    "Estimated cost is unknown because the model has no configured price.": "هزینهٔ برآوردی نامشخص است. برای این مدل قیمت تعریف نشده است.",
+    "Estimated cost: {cost}": "هزینهٔ برآوردی: {cost}",
+    "The full run exceeds its budget settings.": "اجرای کامل با تنظیمات فعلی بودجه ممکن نیست.",
+    "Filters excluded {terms} claim(s) by wording and {directness} by directness.": "فیلترها {terms} ادعا را به‌دلیل نحوهٔ بیان و {directness} ادعا را به‌دلیل میزان ارتباط مستقیم کنار گذاشتند.",
+    "{count} model call(s) had an unknown price and were excluded from the estimate.": "قیمت {count} فراخوانی مدل نامشخص بود و در برآورد لحاظ نشد.",
+    "Represented": "بازتاب‌یافته",
+    "Merged as duplicates": "ادغام‌شده به‌عنوان تکراری",
+    "Contested, both sides kept": "دارای تعارض، هر دو دیدگاه حفظ شدند",
+    "Unresolved": "حل‌نشده",
+    "Pending (not processed)": "در انتظار پردازش",
+    "Lost": "ازدست‌رفته",
+    "{count} knowledge unit(s) were submitted.": "{count} واحد دانش وارد پردازش شد.",
+    "Information-loss rate was not measured.": "نرخ از دست رفتن اطلاعات اندازه‌گیری نشد.",
+    "Information-loss rate: {rate}%": "نرخ از دست رفتن اطلاعات: {rate}٪",
+    "Lost units have neither a citation nor a recorded disposition. Merged duplicates are accounted for.": "برای واحدهای ازدست‌رفته ارجاع یا وضعیت ثبت نشده است. واحدهای تکراریِ ادغام‌شده در محاسبه لحاظ شده‌اند.",
+    "Audit: {finding}": "ممیزی: {finding}",
+    "Coverage audit v{version} finished. See the Coverage audit screen for all six dimensions.": "ممیزی پوشش نسخهٔ {version} پایان یافت. هر شش بُعد را در صفحهٔ ممیزی پوشش ببینید.",
+    "Publication created with {references} numbered reference(s).": "انتشار با {references} ارجاع شماره‌دار ایجاد شد.",
+    "Publication created with {references} numbered reference(s). {missing} sentence(s) without sources were marked.": "انتشار با {references} ارجاع شماره‌دار ایجاد شد. {missing} جملهٔ بدون منبع علامت‌گذاری شد.",
+    "Supports": "پشتیبان",
+    "Contradicts": "مخالف",
+    "Qualifies": "مشروط‌کننده",
+    "Direct": "مستقیم",
+    "Indirect": "غیرمستقیم",
+    "Verified": "تأییدشده",
+    "Pending": "در انتظار",
+    "Evaluated": "ارزیابی‌شده",
+    "Skipped": "ردشده",
+    "Open": "باز",
+    "Resolved": "حل‌شده",
+    "Approved": "پذیرفته‌شده",
+    "Rejected": "ردشده",
+    "New": "جدید",
+    "Draft": "پیش‌نویس",
+    "Reviewed": "بازبینی‌شده",
+    "No matrix cell": "سلول ماتریس وجود ندارد",
+    "Proposal status": "وضعیت پیشنهاد",
+    "Claim {id} has evidence on both sides but no conflict record yet.": "برای ادعای {id} شواهد موافق و مخالف وجود دارد. تعارض هنوز ثبت نشده است.",
+    "Proposed (status)": "پیشنهادشده",
+    "Job status": "وضعیت کار",
+    "Succeeded": "موفق",
+    "No evidence recorded.": "شواهدی ثبت نشده است.",
+    "No topics found.": "موضوعی یافت نشد.",
+    "This command reports evidence already in the knowledge base. Searching external providers is a research run (Research screen), which records every provider's result and failure.": "این فرمان شواهد موجود در پایگاه دانش را گزارش می‌کند. برای جست‌وجو در ارائه‌دهندگان بیرونی، از صفحهٔ تحقیق استفاده کنید. نتیجه و خطای هر ارائه‌دهنده در آنجا ثبت می‌شود.",
+    "knowledge object id": "شناسهٔ موضوع",
+    "category id": "شناسهٔ دسته",
+    "document id": "شناسهٔ سند",
+    "claim id": "شناسهٔ ادعا",
+    "section key": "کلید بخش",
+    "page number": "شمارهٔ صفحه",
+    "page": "صفحه",
+    "publication id": "شناسهٔ انتشار",
+    "source id": "شناسهٔ منبع",
+    "topic id": "شناسهٔ موضوع",
+    "List every claim whose evidence was recorded as read on that page. No model.": "همهٔ ادعاهایی را فهرست می‌کند که شواهدشان در این صفحه خوانده شده است. بدون مدل.",
+    "List publication sentences with no validated source. No model.": "جمله‌های انتشار را که منبع تأییدشده ندارند فهرست می‌کند. بدون مدل.",
+    "List recorded conflicts and claims with evidence on both sides. No model.": "تعارض‌های ثبت‌شده و ادعاهای دارای شواهد موافق و مخالف را فهرست می‌کند. بدون مدل.",
+    "Show how a section applies across every topic in the category. No model.": "کاربرد این بخش را در همهٔ موضوع‌های دسته نشان می‌دهد. بدون مدل.",
+    "Report the evidence already linked to the claim. No model.": "شواهدی را گزارش می‌کند که به ادعا پیوند خورده‌اند. بدون مدل.",
+    "Run the six-dimension coverage audit for the topic. No model.": "ممیزی شش‌بُعدی پوشش را برای موضوع اجرا می‌کند. بدون مدل.",
+    "Queue a new extraction of the retained original; the current one stays until it succeeds.": "استخراج دوبارهٔ سند اصلی را در صف می‌گذارد. نتیجهٔ فعلی تا موفقیت استخراج تازه باقی می‌ماند.",
+    "Synthesise the evidence in scope with context packs and a coverage audit. Uses a model.": "شواهد دامنه را با بسته‌های زمینه و ممیزی پوشش سنتز می‌کند. با مدل.",
+    "Synthesise the knowledge in scope with context packs and a coverage audit. Uses a model.": "دانش دامنه را با بسته‌های زمینه و ممیزی پوشش سنتز می‌کند. با مدل.",
+    "Synthesise what the topic holds for one matrix section. Uses a model.": "دانش موجود برای یک بخش ماتریس موضوع را سنتز می‌کند. با مدل.",
+    "Resume your most recent unfinished command.": "آخرین فرمان ناتمام شما را ادامه می‌دهد.",
+    "The intent could not be determined from the text. Choose one before running.": "نوع فرمان از متن مشخص نشد. پیش از اجرا آن را انتخاب کنید.",
+    "claims_from_page": "ادعاهای صفحه",
+    "unsupported_statements": "گزاره‌های بدون پشتوانه",
+    "contradictions": "تعارض‌ها",
+    "section_applicability": "کاربرد بخش",
+    "find_evidence_for_claim": "شواهد ادعا",
+    "coverage_audit": "ممیزی پوشش",
+    "reprocess_document": "پردازش دوبارهٔ سند",
+    "evidence_research": "تحقیق شواهد",
+    "synthesis": "سنتز",
+    "matrix_cell_research": "تحقیق سلول ماتریس",
+    "continue_previous": "ادامهٔ فرمان قبلی",
+    "unknown": "نامشخص",
+    "Research the evidence": "شواهد را بررسی می‌کند",
+    "The plan requires more model calls than allowed.": "تعداد فراخوانی‌های مدل در برنامه از سقف مجاز بیشتر است.",
+    "The estimated cost exceeds the spending limit.": "هزینهٔ برآوردی از سقف بودجه بیشتر است.",
+    "A spending limit is set and the model price is unknown.": "سقف هزینه تعیین شده، اما قیمت مدل نامشخص است.",
+    "{needed} model call(s) required, {limit} allowed.": "{needed} فراخوانی مدل لازم است و سقف مجاز {limit} فراخوانی است.",
+    "Estimated cost {cost} exceeds the limit of {limit}.": "هزینهٔ برآوردی {cost} از سقف {limit} بیشتر است.",
+    "Choose a model with a configured price or configure the price before running with a spending limit.": "مدلی با قیمت مشخص انتخاب کنید یا پیش از اجرا با سقف هزینه، قیمت مدل را تنظیم کنید.",
+    "Raise the relevant limit, narrow the scope, or review the partial-run option.": "سقف مربوط را افزایش دهید، دامنه را محدود کنید یا گزینهٔ اجرای جزئی را بررسی کنید.",
+    "The audit failed.": "ممیزی ناموفق بود.",
+    "Could not load the last result.": "آخرین نتیجه بارگیری نشد.",
+    "No command versions yet.": "هنوز نسخه‌ای برای فرمان ثبت نشده است.",
+    "Could not load command versions.": "نسخه‌های فرمان بارگیری نشدند.",
+    "Loading matrix…": "ماتریس در حال بارگیری است…",
+    "Could not load categories: {error}": "دسته‌ها بارگیری نشدند: {error}",
+    "Could not load the matrix: {error}": "ماتریس بارگیری نشد: {error}",
+    "Could not load matrix proposals.": "پیشنهادهای ماتریس بارگیری نشدند.",
+    "Enter a category name with at least two characters.": "برای دسته نامی با دست‌کم دو نویسه وارد کنید.",
+    "Check the value for {field} before saving.": "پیش از ذخیره، مقدار «{field}» را بررسی کنید.",
+    "Source access": "دسترسی به منابع",
+    "Source types": "انواع منابع",
+    "Source languages": "زبان منابع",
+    "Extraction status": "وضعیت استخراج",
+    "Document structure": "ساختار اسناد",
+    "Document element types": "انواع عناصر سند",
+    "Claim status": "وضعیت ادعاها",
+    "Section status": "وضعیت بخش‌ها",
+    "Failed audit version: {version}": "نسخهٔ ممیزی ناموفق: {version}",
+    "Failed attempt finished: {date}": "زمان پایان اجرای ناموفق: {date}",
+    "Last data update": "آخرین تغییر داده‌ها",
+    "Last verified audit": "آخرین ممیزی تأییدشده",
+    "Sections in the schema: {count}": "بخش‌های تعریف‌شده در الگو: {count}",
+    "Missing from {count} topic(s)": "در {count} موضوع وجود ندارد",
+    "Coverage by section": "پوشش به تفکیک بخش",
+    "Topics with this section": "موضوع‌های دارای بخش",
+    "Missing topics": "موضوع‌های فاقد بخش",
+    "Documented coverage": "پوشش مستند",
+    "documents with canonical representation": "اسناد دارای نمایش معیار",
+    "without canonical representation": "اسناد فاقد نمایش معیار",
+    "needs review": "نیازمند بازبینی",
+    "partially processed": "پردازش ناقص",
+    "unrecorded": "ثبت‌نشده",
+    "full text": "متن کامل",
+    "paywalled": "دسترسی پولی",
+    "registration required": "نیازمند ثبت‌نام",
+    "access blocked": "دسترسی مسدود",
+    "restricted": "دسترسی محدود",
+    "unavailable": "در دسترس نیست",
+    "article": "مقاله",
+    "book": "کتاب",
+    "website": "وب‌سایت",
+    "journal article": "مقالهٔ علمی",
+    "pdf": "پی‌دی‌اف",
+    "extracting": "در حال استخراج",
+    "draft": "پیش‌نویس",
+    "pending review": "در انتظار بازبینی",
+    "approved": "تأییدشده",
+    "rejected": "ردشده",
+    "disputed": "مورد اختلاف",
+    "deprecated": "از رده خارج",
+    "heading": "عنوان",
+    "paragraph": "بند",
+    "table": "جدول",
+    "figure": "شکل",
+    "equation": "معادله",
+    "list item": "مورد فهرست",
+    "Documented or verified topics": "موضوع‌های مستند یا تأییدشده",
+    "Search sections": "جست‌وجوی بخش‌ها",
+    "Filter sections": "فیلتر بخش‌ها",
+    "All sections": "همهٔ بخش‌ها",
+    "Missing in some topics": "غایب در برخی موضوع‌ها",
+    "No documented or verified topics": "بدون موضوع مستند یا تأییدشده",
+    "Sort sections": "مرتب‌سازی بخش‌ها",
+    "Default order": "ترتیب پیش‌فرض",
+    "Section name": "نام بخش",
+    "Lowest documented coverage": "کمترین پوشش مستند",
+    "Most missing topics": "بیشترین موضوع فاقد بخش",
+    "Reset section filters": "بازنشانی فیلترهای بخش",
+    "{shown} of {total} sections shown.": "{shown} از {total} بخش نمایش داده می‌شود.",
+    "No sections match these filters.": "بخشی با این فیلترها پیدا نشد.",
+    "Sections per page": "تعداد بخش در هر صفحه",
+    "Section pagination": "صفحه‌بندی بخش‌ها",
+    "Previous page": "صفحهٔ قبل",
+    "Next page": "صفحهٔ بعد",
+    "Page {page} of {pages} · Sections {first} to {last}": "صفحهٔ {page} از {pages} · بخش‌های {first} تا {last}",
+    "Download filtered sections (CSV)": "دریافت بخش‌های فیلترشده (CSV)",
+    "Page number": "شمارهٔ صفحه",
+    "Go to page": "رفتن به صفحه",
+    "Enter a whole page number from 1 to {last}.": "یک شمارهٔ صحیح بین ۱ و {last} وارد کنید.",
+    // Coverage audit banner.
+    "Could not load audit history. Use Show to retry.": "تاریخچهٔ ممیزی بارگیری نشد. برای تلاش دوباره، دکمهٔ نمایش را بزنید.",
+    'No coverage audit has run for this scope yet.': 'برای این موضوع یا دسته هنوز ممیزی پوشش اجرا نشده است.',
+    'Current.': 'به‌روز.',
+    'Data changed after the last successful audit. These figures reflect that audit.': 'داده‌ها پس از آخرین ممیزی موفق تغییر کرده‌اند. اعداد مربوط به همان ممیزی‌اند.',
+    'The latest attempt failed. Showing the last successful audit.': 'آخرین اجرا ناموفق بود. نتیجهٔ آخرین ممیزی موفق نمایش داده می‌شود.',
+    'The audit attempt failed. There are no figures to show.': 'اجرای ممیزی ناموفق بود. داده‌ای برای نمایش وجود ندارد.',
+    'Failed attempt: {reason}': 'دلیل ناموفق بودن اجرا: {reason}',
+    'Audit v{version}, {date}, {duration} ms.': 'ممیزی نسخهٔ {version}، {date}، مدت اجرا {duration} میلی‌ثانیه.',
     // Templates for AIOL_I18N.set (Dashboard cards).
     "{n} added in the last 30 days": "{n} مورد در ۳۰ روز گذشته اضافه شد",
     "Oldest queued {n} min ago": "قدیمی‌ترین مورد در صف: {n} دقیقه پیش",

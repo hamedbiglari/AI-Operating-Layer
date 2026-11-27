@@ -413,8 +413,8 @@ def test_arc_now_rejects_two_parents(client, db_session, org, no_background):
     job = _job(client, db_session, h, pol, 1)
     run = db_session.execute(text("INSERT INTO visibility_projects (id,organization_id,name,markets,languages,platforms,methodology_version,created_at,updated_at) "
                                   "VALUES (gen_random_uuid(),:o,'p','[]','[]','[]','v1',now(),now()) RETURNING id"), {"o": job.organization_id}).scalar_one()
-    vr = db_session.execute(text("INSERT INTO visibility_runs (id,organization_id,project_id,platform,provider_name,methodology_version,status,queries_planned,queries_observed,queries_failed,created_at,updated_at) "
-                                 "VALUES (gen_random_uuid(),:o,:p,'other','x','v1','queued',0,0,0,now(),now()) RETURNING id"), {"o": job.organization_id, "p": run}).scalar_one()
+    vr = db_session.execute(text("INSERT INTO visibility_runs (id,organization_id,project_id,platform,provider_name,provider_version,methodology_version,status,queries_planned,queries_observed,queries_failed,created_at,updated_at) "
+                                 "VALUES (gen_random_uuid(),:o,:p,'other','x','unknown','v1','queued',0,0,0,now(),now()) RETURNING id"), {"o": job.organization_id, "p": run}).scalar_one()
     with pytest.raises(exc.IntegrityError):
         db_session.execute(text("INSERT INTO ai_executions (id,organization_id,parent_type,visibility_run_id,ai_job_id,operation_type,provider,model,status,started_at,created_at,updated_at) "
                                 "VALUES (gen_random_uuid(),:o,'ai_job',:v,:j,'chat','anthropic','m','running',now(),now(),now())"),

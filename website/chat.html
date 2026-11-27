@@ -1,0 +1,739 @@
+<!doctype html>
+<html lang="en" dir="ltr" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<script>document.documentElement.className+=" js";setTimeout(function(){if(!window.__aiol)document.documentElement.className+=" js-late"},4000)</script>
+<script>try{if(localStorage.getItem("aiol-announce:v1")==="dismissed")document.documentElement.className+=" announce-off"}catch(e){}</script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chat — AI Operating Layer</title>
+<meta name="description" content="Ask your own knowledge base. Every answer is grounded in evidence your workspace holds, or says it is not.">
+<meta name="theme-color" content="#0b0b1a">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex, nofollow">
+
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="AI Operating Layer">
+<meta property="og:title" content="Chat — AI Operating Layer">
+<meta property="og:description" content="Ask your own knowledge base. Every answer is grounded in evidence your workspace holds, or says it is not.">
+<meta property="og:url" content="https://aioperatinglayer.example/chat.html">
+<meta property="og:image" content="https://aioperatinglayer.example/assets/icons/og-image.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="AI Operating Layer — turn your website into knowledge AI can understand">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Chat — AI Operating Layer">
+<meta name="twitter:description" content="Ask your own knowledge base. Every answer is grounded in evidence your workspace holds, or says it is not.">
+<meta name="twitter:image" content="https://aioperatinglayer.example/assets/icons/og-image.jpg">
+<meta name="twitter:image:alt" content="AI Operating Layer — turn your website into knowledge AI can understand">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://aioperatinglayer.example/"}, {"@type": "ListItem", "position": 2, "name": "Chat", "item": "https://aioperatinglayer.example/chat.html"}]}</script>
+<link rel="stylesheet" href="assets/css/site.css">
+<link rel="stylesheet" href="assets/css/download-menu.css">
+
+<style>
+/* Chat page only. Built from the site's existing tokens so it inherits the theme rather than
+   restating it. */
+.chat{min-height:48vh}
+.chat[data-state="loading"] .chat-app{opacity:.5}
+/* The site's `.card { display: flex }` outranks the UA rule for [hidden], so a hidden card stays on
+   screen. These are specific enough to win, which is why the sign-in panel actually disappears once
+   the session exists. */
+.chat-gate[hidden],.chat-note[hidden],.chat-gate__form[hidden]{display:none}
+
+.chat-gate{max-width:34rem;margin-inline:auto;text-align:center}
+.chat-gate__icon{display:grid;place-items:center;width:3rem;height:3rem;margin:0 auto var(--s4);
+  border:1px solid var(--border);border-radius:var(--r);color:var(--cyan)}
+.chat-gate__lede{color:var(--muted);margin-bottom:var(--s5)}
+.chat-gate__form{text-align:start}
+.chat-gate .btn--block+.btn--block{margin-top:var(--s3)}
+
+.chat-note{max-width:40rem;margin-inline:auto;text-align:center;color:var(--muted)}
+
+.chat-app{display:grid;grid-template-columns:minmax(0,15rem) minmax(0,1fr);gap:var(--s5);align-items:start}
+@media (max-width:860px){.chat-app{grid-template-columns:minmax(0,1fr)}}
+
+.chat-side{display:grid;gap:var(--s3);padding:var(--s4);border:1px solid var(--border);
+  border-radius:var(--r-lg);background:var(--bg-raised);align-content:start}
+.chat-side__head{display:flex;align-items:center;justify-content:space-between;gap:var(--s2)}
+.chat-side__title{font-size:.95rem;font-weight:var(--fw-sb);margin:0}
+.chat-side__list{list-style:none;margin:0;padding:0;display:grid;gap:2px;max-height:22rem;overflow:auto}
+.chat-side__link{display:block;width:100%;text-align:start;padding:var(--s2) var(--s3);border:0;
+  border-radius:var(--r-sm);background:transparent;color:inherit;font:inherit;cursor:pointer;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-side__link:hover{background:var(--bg-sunken)}
+.chat-side__link[aria-current="true"]{background:var(--bg-sunken);font-weight:var(--fw-sb)}
+.chat-side__empty,.chat-quota{color:var(--quiet);font-size:.85rem;margin:0}
+.chat-side__foot{display:grid;gap:var(--s2);padding-top:var(--s3);border-top:1px solid var(--border)}
+
+.chat-main{display:grid;gap:var(--s3);min-width:0}
+.chat-thread{display:grid;gap:var(--s4);align-content:start;min-height:22rem;max-height:60vh;overflow:auto;
+  padding:var(--s4);border:1px solid var(--border);border-radius:var(--r-lg);background:var(--bg-raised)}
+.chat-thread__empty{color:var(--quiet);margin:0}
+
+.chat-msg{display:grid;gap:var(--s2);max-width:min(100%,46rem)}
+.chat-msg--user{justify-self:end;padding:var(--s3) var(--s4);border-radius:var(--r);
+  background:var(--bg-sunken);border:1px solid var(--border)}
+.chat-msg__text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-msg__limit{margin:0;color:var(--amber);font-size:.9rem}
+.chat-msg--pending{opacity:.75}
+
+.chat-state{margin:0;font-size:.8rem;font-weight:var(--fw-sb);letter-spacing:.02em;text-transform:uppercase}
+.chat-state[data-kind="ok"]{color:var(--cyan)}
+.chat-state[data-kind="warn"]{color:var(--amber)}
+.chat-state[data-kind="err"]{color:var(--danger)}
+.chat-state[data-kind="info"],.chat-state[data-kind="busy"]{color:var(--quiet)}
+
+.chat-cites{list-style:none;margin:0;padding:var(--s3);display:grid;gap:var(--s3);
+  border:1px solid var(--border);border-radius:var(--r);background:var(--bg-sunken)}
+.chat-cite{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--s3);align-items:start}
+.chat-cite__n{font-family:var(--mono);font-size:.8rem;color:var(--cyan)}
+.chat-cite__claim{margin:0;font-size:.9rem}
+.chat-cite__meta{margin:0;font-size:.78rem;color:var(--quiet)}
+
+.chat-feedback{display:flex;flex-wrap:wrap;gap:var(--s2)}
+.chat-feedback__btn{padding:2px var(--s3);border:1px solid var(--border);border-radius:var(--r-pill);
+  background:transparent;color:var(--muted);font:inherit;font-size:.8rem;cursor:pointer}
+.chat-feedback__btn:hover:not(:disabled){border-color:var(--border-strong);color:inherit}
+.chat-feedback__btn:disabled{opacity:.45;cursor:default}
+.chat-feedback__done{font-size:.8rem;color:var(--quiet)}
+
+.chat-composer{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s3);align-items:end}
+/* The shared rule gives every .field textarea an 8rem minimum, which is a form field, not a chat
+   box. Two lines to start, and the user can drag it taller. */
+.chat-composer .field textarea{min-block-size:3.5rem;resize:vertical}
+@media (max-width:560px){.chat-composer{grid-template-columns:minmax(0,1fr)}}
+</style>
+
+
+<link rel="stylesheet" href="assets/css/theme.css">
+<script src="assets/js/theme.js"></script>
+</head>
+<body>
+<div class="page-bg" aria-hidden="true"></div>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header">
+  <div class="announce" id="announceBar" role="region" aria-label="Announcement">
+    <p class="announce__text"><span class="announce__pill">Pilot</span>Early access is open<span class="announce__more"> — build structured, evidence-linked knowledge from your own content.</span> <a class="announce__link" href="/dashboard/#screen-signup">Join the pilot <svg class="icon icon--sm icon--dir" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></p>
+    <button class="announce__close" id="announceClose" type="button" aria-label="Dismiss announcement"><svg class="icon icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </div>
+  <div class="shell">
+    <nav class="nav" aria-label="Main">
+      <a class="brand" href="index.html"><svg viewBox="0 0 32 32" aria-hidden="true"><defs><radialGradient id="hubh" cx=".36" cy=".32" r=".8"><stop offset="0" stop-color="#22d3ee"/><stop offset=".6" stop-color="#8b5cf6"/><stop offset="1" stop-color="#f472b6"/></radialGradient></defs><g class="mark"><line x1="16" y1="12.4" x2="16" y2="6.95" stroke="#8b5cf6" stroke-width="1.15" stroke-linecap="round"/><line x1="19.49" y1="15.13" x2="22.61" y2="14.35" stroke="#22d3ee" stroke-width="1.15" stroke-linecap="round"/><line x1="17.91" y1="19.05" x2="21.29" y2="24.47" stroke="#f472b6" stroke-width="1.15" stroke-linecap="round"/><line x1="13.78" y1="18.84" x2="11.44" y2="21.84" stroke="#22d3ee" stroke-width="1.15" stroke-linecap="round"/><line x1="12.54" y1="15.01" x2="8.38" y2="13.81" stroke="#8b5cf6" stroke-width="1.15" stroke-linecap="round"/><circle cx="16" cy="4.6" r="2.05" fill="none" stroke="#8b5cf6" stroke-width=".97"/><circle cx="24.35" cy="13.92" r="1.7" fill="none" stroke="#22d3ee" stroke-width=".97"/><circle cx="22.52" cy="26.43" r="2.15" fill="none" stroke="#f472b6" stroke-width=".97"/><circle cx="10.28" cy="23.33" r="1.8" fill="none" stroke="#22d3ee" stroke-width=".97"/><circle cx="5.62" cy="13.02" r="1.95" fill="none" stroke="#8b5cf6" stroke-width=".97"/><circle cx="16" cy="16" r="3.1" fill="url(#hubh)"/></g></svg><span>AI&nbsp;Operating Layer</span></a>
+      <ul class="nav__links"><li><a href="index.html" data-text="Home">Home</a></li><li><div class="download-group"><a class="download-nav-link" data-text="Download" href="downloads/index.html">Download</a><div class="site-download-menu__links"><a href="downloads/index.html">All platforms</a><a href="downloads/windows.html">Windows</a><a href="downloads/macos.html">macOS</a><a href="downloads/android.html">Android</a><a href="downloads/ios.html">iOS &amp; iPadOS</a></div></div></li><li><a href="pricing.html" data-text="Pricing">Pricing</a></li><li><a href="blog.html" data-text="Blog">Blog</a></li><li><a href="about.html" data-text="About">About</a></li><li><a href="chat.html" aria-current="page" data-text="Chat">Chat</a></li><li><a href="contact.html" data-text="Contact">Contact</a></li></ul>
+      <div class="nav__end"><button type="button" class="appearance-switch" aria-label="Light mode" aria-pressed="false"><span aria-hidden="true">☀</span></button>
+        <button class="hdr-btn search-toggle" type="button" aria-label="Search the site" aria-haspopup="dialog" aria-controls="site-search"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.75"/><path d="M15.6 15.6L20.25 20.25"/></svg></button>
+
+        <a class="hdr-btn login-link login-link--icon" href="/dashboard/#screen-login" aria-label="Log in" title="Log in"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/></svg></a>
+        <a class="nav-signin" href="/dashboard/#screen-login">Log in</a>
+        <a class="nav-cta" href="/dashboard/#screen-signup"><span class="nav-cta__label">Get started</span></a>
+        <button class="hdr-btn nav__burger" type="button" aria-expanded="false" aria-controls="nav-panel" aria-label="Open the menu"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      </div>
+    </nav>
+  </div>
+  <div class="nav__panel" id="nav-panel" hidden>
+    <div class="panel-tools" role="group" aria-label="Account and display"><a class="hdr-btn login-link" href="/dashboard/#screen-login" aria-label="Log in"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/></svg></a></div>
+    <a class="nav-item" href="index.html">Home</a><div class="download-group"><a class="nav-item" data-text="Download" href="downloads/index.html">Download</a><div class="site-download-menu__links"><a href="downloads/index.html">All platforms</a><a href="downloads/windows.html">Windows</a><a href="downloads/macos.html">macOS</a><a href="downloads/android.html">Android</a><a href="downloads/ios.html">iOS &amp; iPadOS</a></div></div><a class="nav-item" href="pricing.html">Pricing</a><a class="nav-item" href="blog.html">Blog</a><a class="nav-item" href="about.html">About</a><a class="nav-item" href="chat.html">Chat</a><a class="nav-item" href="contact.html">Contact</a>
+
+    <a class="nav-cta nav-cta--panel" href="/dashboard/#screen-signup"><span class="nav-cta__label">Get started</span></a>
+    <a class="btn" href="/dashboard/#screen-login">Log in</a>
+  </div>
+</header>
+<dialog class="search-dialog" id="site-search" aria-label="Search">
+  <div class="search-box"><span class="search-box__icon"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.75"/><path d="M15.6 15.6L20.25 20.25"/></svg></span><input id="site-search-input" type="search" aria-label="Search the site" maxlength="120" placeholder="Search pages, articles and topics…" autocomplete="off" aria-describedby="site-search-hint" aria-controls="site-search-results"><button class="hdr-btn search-close" type="button" aria-label="Close search"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <p class="search-hint" id="site-search-hint">Type to search. Press Esc to close.</p>
+  <ul class="search-results" id="site-search-results" role="list" data-empty="No matches. Try another word."></ul>
+</dialog>
+<main id="main">
+<section class="page-hero"><div class="shell"><nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="index.html">Home</a></li><li><span aria-current="page">Chat</span></li></ol></nav><span class="eyebrow"><svg class="icon icon--sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 01-8 8H7l-4 3V12a8 8 0 018-8h2a8 8 0 018 8z"/></svg> Chat</span><h1>Ask your knowledge base</h1><p class="lead">Every answer here is drawn from evidence your workspace already holds, and says so. When the knowledge is not there, the chat tells you that instead of inventing it.</p></div></section>
+<section class="section"><div class="shell">
+  <div id="chat-root" class="chat" data-state="loading" aria-busy="true">
+
+    <!-- Signed out. The chat interface is not in the document at all until the session is proved:
+         no thread, no composer, and no request to any chat endpoint. -->
+    <div class="chat-gate card" id="chat-gate" hidden>
+      <div class="chat-gate__icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10.5" width="16" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 018 0v3"/></svg></div>
+      <h2 id="chat-gate-title">Sign in to use the chat</h2>
+      <p class="chat-gate__lede" id="chat-gate-lede">The chat reads your workspace's own knowledge, so it is only available to people signed in to that workspace. We will email you a six-digit code.</p>
+
+      <form class="chat-gate__form" id="chat-email-form" novalidate>
+        <div class="field">
+          <label for="chat-email">Work email</label>
+          <input id="chat-email" name="email" type="email" inputmode="email" autocomplete="email"
+                 autocapitalize="off" spellcheck="false" dir="ltr" required>
+        </div>
+        <button class="btn btn--primary btn--block" type="submit">Email me a code</button>
+      </form>
+
+      <form class="chat-gate__form" id="chat-code-form" novalidate hidden>
+        <div class="field">
+          <label for="chat-code">Six-digit code</label>
+          <input id="chat-code" name="code" inputmode="numeric" autocomplete="one-time-code" dir="ltr"
+                 maxlength="6" pattern="[0-9]{6}" required>
+        </div>
+        <button class="btn btn--primary btn--block" type="submit">Sign in</button>
+        <button class="btn btn--ghost btn--block" type="button" id="chat-code-back">Use a different address</button>
+      </form>
+
+      <p class="form-status" id="chat-gate-status" role="status" aria-live="polite"></p>
+    </div>
+
+    <!-- Shown while the browser session is being checked, and whenever the API cannot be reached. -->
+    <div class="chat-note card" id="chat-note" hidden>
+      <p id="chat-note-text">Checking your session…</p>
+    </div>
+
+    <!-- Built from this template only after a session exists. -->
+    <template id="chat-app-template">
+      <div class="chat-app">
+        <aside class="chat-side" aria-label="Your conversations">
+          <div class="chat-side__head">
+            <h2 class="chat-side__title">Conversations</h2>
+            <button class="btn btn--sm" type="button" data-new>New</button>
+          </div>
+          <ul class="chat-side__list" data-conversations role="list"></ul>
+          <p class="chat-side__empty" data-conversations-empty hidden>No conversations yet.</p>
+          <div class="chat-side__foot">
+            <p class="chat-quota" data-quota></p>
+            <button class="btn btn--ghost btn--sm" type="button" data-signout>Sign out</button>
+          </div>
+        </aside>
+
+        <div class="chat-main">
+          <div class="chat-thread" data-thread tabindex="0" role="log" aria-live="polite" aria-label="Conversation"></div>
+          <form class="chat-composer" data-composer>
+            <!-- .field is how this site styles a control; the textarea inherits the same border,
+                 background and focus ring as every other input rather than inventing its own. -->
+            <div class="field">
+              <label class="visually-hidden" for="chat-question">Your question</label>
+              <textarea id="chat-question" data-question rows="2" maxlength="4000"
+                        placeholder="Ask about a claim, a compound, a product…" required></textarea>
+            </div>
+            <button class="btn btn--primary chat-composer__send" type="submit" data-send>
+              <span data-send-label>Ask</span>
+            </button>
+          </form>
+          <p class="form-status" data-chat-status role="status" aria-live="polite"></p>
+        </div>
+      </div>
+    </template>
+
+  </div>
+</div></section>
+</main>
+<footer class="site-footer ft">
+  <div class="shell">
+    <section class="ft__top" aria-labelledby="nl-title">
+      <div class="ft__card">
+        <div class="ft__intro">
+          <span class="ft__eyebrow"><svg class="ft__eyebrow-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3.5 7.5l8.5 6 8.5-6"/></svg>Newsletter</span>
+          <h2 id="nl-title" class="ft__title">Evidence, once a month</h2>
+          <p class="ft__lede">What changed in the research engine, plus one worked example. No marketing; leave in one click.</p>
+        </div>
+        <form id="newsletter-form" class="ft__form" novalidate data-newsletter>
+          <div class="ft__row">
+            <label class="visually-hidden" for="nl-email">Your work email</label>
+            <span class="ft__field">
+              <svg class="ft__mail" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3.5 7.5l8.5 6 8.5-6"/></svg>
+              <input id="nl-email" class="ft__input" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" required placeholder="you@company.com" data-i18n-ph="nl_ph" dir="ltr">
+            </span>
+            <button class="ft__btn" type="submit"><span>Subscribe</span><svg class="ft__btn-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M8 7h9v9"/></svg></button>
+          </div>
+          <label class="ft__consent"><input type="checkbox" id="nl-consent" required data-consent><span class="ft__box" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span id="nl-consent-text" data-consent-text>I agree to receive the monthly newsletter and can unsubscribe at any time.</span></label>
+          <div class="honeypot" aria-hidden="true"><label for="nl-website">Leave empty</label><input id="nl-website" name="website" tabindex="-1" autocomplete="off" data-honeypot></div>
+          <p class="form-status" role="status" aria-live="polite"></p>
+        </form>
+      </div>
+    </section>
+    <nav class="ft__grid" aria-label="Footer"><div class="ft__col"><h3 class="ft__h">Product</h3><ul><li><a href="product.html">How it works</a></li><li><a href="product.html#evidence">Evidence engine</a></li><li><a href="product.html#publishing">Publishing & citations</a></li><li><a href="/dashboard/">Open the dashboard <span class="ft__chip">New</span></a></li></ul></div><div class="ft__col"><h3 class="ft__h">Pricing</h3><ul><li><a href="pricing.html">Plans</a></li><li><a href="pricing.html#tokens">How tokens work</a></li><li><a href="pricing.html#tokens">Top-ups</a></li><li><a href="pricing.html#faq">Billing questions</a></li></ul></div><div class="ft__col"><h3 class="ft__h">Company</h3><ul><li><a href="about.html">About us</a></li><li><a href="about.html#principles">Our principles</a></li><li><a href="blog.html">Blog</a></li><li><a href="contact.html">Contact</a></li></ul></div><div class="ft__col"><h3 class="ft__h">Help</h3><ul><li><a href="contact.html">Talk to an engineer</a></li><li><a href="security.html">Security & data</a></li><li><a href="privacy.html">Privacy</a></li><li><a href="terms.html">Terms</a></li></ul></div></nav>
+    <div class="ft__bottom">
+      <p class="ft__copy">© 2026 AI Operating Layer · Mashhad, Iran</p>
+      <div class="ft__meta"><div class="discovery-slider" aria-label="Built for the next generation of web discovery" role="group"><div class="discovery-heading"><span>Built for the next generation of web discovery</span><button type="button" class="discovery-toggle" aria-label="Pause animation" aria-pressed="false">Ⅱ</button></div><div class="discovery-window"><div class="discovery-track"><ul><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg><span>Google Search</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg><span>AI Search</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 01-8 8H7l-4 3V12a8 8 0 018-8h2a8 8 0 018 8z"/></svg><span>AI Assistants</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v6L5 19a2 2 0 002 2h10a2 2 0 002-2l-5-10V3"/><path d="M9 3h6"/></svg><span>Research Systems</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 4v4M9 13h.01M15 13h.01"/></svg><span>Agents</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M3 4h2l2.4 11.2a2 2 0 002 1.6h7.7a2 2 0 002-1.5L21 8H6"/></svg><span>Ecommerce</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h5"/></svg><span>Source documents</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m7.3 10.8 8.3-4.5m-8.3 6.9 8.3 4.5"/></svg><span>Knowledge graphs</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h7v12H8l-3 3v-3H4zm10 0h6v12h-3l-3 3z"/></svg><span>Citations</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5zM3 8v9l9 5 9-5V8m-9 5v9"/></svg><span>Product catalogs</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10 14 4-4m-6 2-2 2a3.5 3.5 0 0 0 5 5l3-3m-4-8 3-3a3.5 3.5 0 0 1 5 5l-2 2"/></svg><span>Internal links</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 15v-3m5 3V8m5 7v-5"/></svg><span>Coverage audits</span></li></ul><ul aria-hidden="true"><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg><span>Google Search</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg><span>AI Search</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 01-8 8H7l-4 3V12a8 8 0 018-8h2a8 8 0 018 8z"/></svg><span>AI Assistants</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v6L5 19a2 2 0 002 2h10a2 2 0 002-2l-5-10V3"/><path d="M9 3h6"/></svg><span>Research Systems</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="2"/><path d="M12 4v4M9 13h.01M15 13h.01"/></svg><span>Agents</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M3 4h2l2.4 11.2a2 2 0 002 1.6h7.7a2 2 0 002-1.5L21 8H6"/></svg><span>Ecommerce</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h5"/></svg><span>Source documents</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m7.3 10.8 8.3-4.5m-8.3 6.9 8.3 4.5"/></svg><span>Knowledge graphs</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h7v12H8l-3 3v-3H4zm10 0h6v12h-3l-3 3z"/></svg><span>Citations</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5zM3 8v9l9 5 9-5V8m-9 5v9"/></svg><span>Product catalogs</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10 14 4-4m-6 2-2 2a3.5 3.5 0 0 0 5 5l3-3m-4-8 3-3a3.5 3.5 0 0 1 5 5l-2 2"/></svg><span>Internal links</span></li><li class="discovery-item"><svg class="discovery-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 15v-3m5 3V8m5 7v-5"/></svg><span>Coverage audits</span></li></ul></div></div></div>
+      <div class="ft__tools">
+        <p class="ft__status" data-site-status data-state="ok"><span class="ft__dot" aria-hidden="true"></span><span data-site-status-text>Website online</span></p>
+      </div></div>
+    </div>
+  </div>
+</footer>
+<aside class="share-rail" aria-label="Share this page" data-open="false">
+  <p class="share-rail__title">Share</p>
+  <ul class="share-rail__list"><li><button type="button" class="share-btn" data-share="linkedin" style="--c:#0a66c2" aria-label="Share on LinkedIn" data-tip="LinkedIn"><span class="share-btn__mark" data-icon-slot="linkedin">Li</span></button></li><li><button type="button" class="share-btn" data-share="x" style="--c:currentColor" aria-label="Share on X" data-tip="X"><span class="share-btn__mark" data-icon-slot="x">X</span></button></li><li><button type="button" class="share-btn" data-share="whatsapp" style="--c:#128c4a" aria-label="Share on WhatsApp" data-tip="WhatsApp"><span class="share-btn__mark" data-icon-slot="whatsapp">Wa</span></button></li><li><button type="button" class="share-btn" data-share="telegram" style="--c:#1c8ad0" aria-label="Share on Telegram" data-tip="Telegram"><span class="share-btn__mark" data-icon-slot="telegram">Tg</span></button></li><li><button type="button" class="share-btn share-btn--plain" data-share="copy" aria-label="Copy link" data-tip="Copy link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13.5a4.5 4.5 0 006.4.4l2.6-2.6a4.5 4.5 0 00-6.4-6.4l-1.2 1.2"/><path d="M14 10.5a4.5 4.5 0 00-6.4-.4L5 12.7a4.5 4.5 0 006.4 6.4l1.2-1.2"/></svg></button></li></ul>
+</aside>
+<button class="share-fab" type="button" aria-label="Share this page" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="M8.2 10.8l7.6-4.1M8.2 13.2l7.6 4.1"/></svg></button>
+<button class="to-top" type="button" aria-label="Back to the top" hidden><svg class="to-top__ring" viewBox="0 0 48 48" aria-hidden="true"><circle class="to-top__track" cx="24" cy="24" r="22"/><circle class="to-top__progress" cx="24" cy="24" r="22" pathLength="100"/></svg><svg class="icon to-top__arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></button>
+<script>window.AIOL_I18N = {"en": {"nav_home": "Home", "nl_ph": "you@company.com"}};</script>
+
+<script src="assets/js/site.js"></script>
+<script src="assets/js/site-interactions.js"></script>
+<script>
+/* Website knowledge chat (master prompt §13; ADR-128, ADR-129).
+
+   THE ACCESS TOKEN LIVES IN THIS CLOSURE AND NOWHERE ELSE.
+   Not localStorage, not sessionStorage, not a cookie this script can read, not the URL. A variable
+   dies with the tab and cannot be read back by any later script on the page, so a cross-site script
+   has no durable credential to steal. What does survive a reload is the HttpOnly session cookie the
+   server sets on /auth/session — unreadable here by design — which this page exchanges for a fresh
+   token through /auth/session/refresh.
+
+   The chat interface is not built until that exchange succeeds. While signed out the document holds
+   a sign-in form and nothing else, and no chat endpoint is called.                                  */
+(() => {
+  "use strict";
+  const site = window.AIOL_SITE || {};
+  const API = String(site.api || "").replace(/\/$/, "");
+  const root = document.getElementById("chat-root");
+  if (!root) return;
+
+  const gate = document.getElementById("chat-gate");
+  const note = document.getElementById("chat-note");
+  const noteText = document.getElementById("chat-note-text");
+  const emailForm = document.getElementById("chat-email-form");
+  const codeForm = document.getElementById("chat-code-form");
+  const gateStatus = document.getElementById("chat-gate-status");
+  const template = document.getElementById("chat-app-template");
+
+  // --- the only copy of the credential ---------------------------------------------
+  let token = null;
+  let renewAt = 0;
+  let renewTimer = null;
+
+  const forget = () => {
+    token = null;
+    renewAt = 0;
+    if (renewTimer) { clearTimeout(renewTimer); renewTimer = null; }
+  };
+
+  const hold = (payload) => {
+    token = payload.access_token;
+    const ms = Math.max(1, Number(payload.expires_in_minutes) || 1) * 60000;
+    renewAt = Date.now() + ms;
+    if (renewTimer) clearTimeout(renewTimer);
+    // Renew a minute early so a question is never sent with a token that expires mid-flight.
+    renewTimer = setTimeout(() => { renew().catch(() => {}); }, Math.max(20000, ms - 60000));
+  };
+
+  const show = (state) => {
+    root.dataset.state = state;
+    root.setAttribute("aria-busy", state === "loading" ? "true" : "false");
+    gate.hidden = state !== "signed-out";
+    note.hidden = !(state === "loading" || state === "unreachable");
+  };
+
+  const say = (el, text, kind) => {
+    if (!el) return;
+    el.textContent = text || "";
+    el.dataset.kind = kind || "";
+  };
+
+  // --- transport ---------------------------------------------------------------------
+  const timeout = (ms) => {
+    const controller = "AbortController" in window ? new AbortController() : null;
+    const id = controller ? setTimeout(() => controller.abort(), ms) : null;
+    return { signal: controller ? controller.signal : undefined, done: () => id && clearTimeout(id) };
+  };
+
+  /* "ok" | "no-session" | "unreachable". The three are kept apart because they mean different
+     things to the visitor: one is signed in, one needs to sign in, and one is being told the
+     service is down — which must not be dressed up as a sign-in prompt. */
+  async function renew() {
+    const t = timeout(12000);
+    try {
+      const response = await fetch(`${API}/api/v1/auth/session/refresh`, {
+        method: "POST",
+        credentials: "include",   // the HttpOnly cookie; nothing here can read it
+        signal: t.signal,
+      });
+      if (response.status === 401) { forget(); return "no-session"; }
+      if (!response.ok) return "unreachable";
+      hold(await response.json());
+      return "ok";
+    } catch (e) {
+      return "unreachable";
+    } finally { t.done(); }
+  }
+
+  /* Every chat call goes through here. One silent renewal is attempted on a 401 — an access token
+     this short-lived expires during ordinary use, and the user should not be thrown out for it. */
+  async function call(path, { method = "GET", body = null, ms = 120000, retried = false } = {}) {
+    if (!token) throw new Error("signed out");
+    const t = timeout(ms);
+    let response;
+    try {
+      response = await fetch(`${API}/api/v1${path}`, {
+        method,
+        headers: Object.assign({ Authorization: `Bearer ${token}` },
+                               body ? { "Content-Type": "application/json" } : {}),
+        body: body ? JSON.stringify(body) : undefined,
+        signal: t.signal,
+      });
+    } finally { t.done(); }
+
+    if (response.status === 401 && !retried) {
+      if (await renew() === "ok") return call(path, { method, body, ms, retried: true });
+      // The session is gone. Take the interface out of the document rather than leaving a dead
+      // thread and composer sitting behind the sign-in prompt.
+      forget();
+      teardown();
+      show("signed-out");
+      emailForm.hidden = false;
+      codeForm.hidden = true;
+      say(gateStatus, "Your session ended. Sign in again.", "err");
+      throw new Error("signed out");
+    }
+    if (response.status === 204) return null;
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      const message = payload && payload.error ? payload.error.message : `Request failed (${response.status})`;
+      const error = new Error(message);
+      error.status = response.status;
+      throw error;
+    }
+    return payload;
+  }
+
+  // --- signing in ----------------------------------------------------------------------
+  let pendingEmail = "";
+
+  emailForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const email = document.getElementById("chat-email").value.trim();
+    if (!email) { say(gateStatus, "Enter your work email.", "err"); return; }
+    emailForm.setAttribute("aria-busy", "true");
+    say(gateStatus, "Sending a code…", "busy");
+    try {
+      const response = await fetch(`${API}/api/v1/auth/login-code/request`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      if (response.status === 202) {
+        pendingEmail = email;
+        emailForm.hidden = true;
+        codeForm.hidden = false;
+        document.getElementById("chat-code").focus();
+        // Deliberately the same wording whether or not that address has an account.
+        say(gateStatus, "If that address has an account, a six-digit code is on its way.", "ok");
+      } else if (response.status === 429) {
+        say(gateStatus, "A code was sent recently. Wait a moment before asking for another.", "err");
+      } else if (response.status === 503) {
+        say(gateStatus, "Email delivery is not configured on this server, so no code can be sent.", "err");
+      } else {
+        say(gateStatus, "That did not work. Try again.", "err");
+      }
+    } catch (e) {
+      say(gateStatus, "The service could not be reached.", "err");
+    } finally { emailForm.removeAttribute("aria-busy"); }
+  });
+
+  document.getElementById("chat-code-back").addEventListener("click", () => {
+    codeForm.hidden = true;
+    emailForm.hidden = false;
+    say(gateStatus, "");
+  });
+
+  codeForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const code = document.getElementById("chat-code").value.trim();
+    if (!/^[0-9]{6}$/.test(code)) { say(gateStatus, "The code is six digits.", "err"); return; }
+    codeForm.setAttribute("aria-busy", "true");
+    say(gateStatus, "Signing in…", "busy");
+    try {
+      const response = await fetch(`${API}/api/v1/auth/session`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",       // so the server may set the HttpOnly session cookie
+        body: JSON.stringify({ email: pendingEmail, code }),
+      });
+      if (response.status === 200) {
+        hold(await response.json());
+        say(gateStatus, "");
+        document.getElementById("chat-code").value = "";
+        await open();
+      } else if (response.status === 423) {
+        say(gateStatus, "Too many wrong codes. Sign-in is locked for now.", "err");
+      } else {
+        say(gateStatus, "That code is not valid or has expired.", "err");
+      }
+    } catch (e) {
+      say(gateStatus, "The service could not be reached.", "err");
+    } finally { codeForm.removeAttribute("aria-busy"); }
+  });
+
+  // --- the chat itself -------------------------------------------------------------------
+  const STATES = {
+    ANSWERED_FROM_KNOWLEDGE: ["Answered from your knowledge base", "ok"],
+    PARTIAL_ANSWER: ["Partial answer", "warn"],
+    CONFLICTED: ["Your sources disagree", "warn"],
+    NEEDS_WEB_RESEARCH: ["Not in your knowledge base yet", "info"],
+    NEEDS_USER_SOURCE: ["Needs a source from you", "info"],
+    UNKNOWN: ["No grounded answer found", "info"],
+    PROVIDER_UNAVAILABLE: ["No model is available", "err"],
+    PROCESSING: ["Working…", "busy"],
+  };
+
+  let ui = null;          // the built interface, or null while signed out
+  let config = null;
+  let current = null;     // the open conversation id
+
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;   // textContent everywhere: no answer is ever parsed as HTML
+    return node;
+  };
+
+  function renderCitations(message) {
+    const list = el("ol", "chat-cites");
+    (message.citations || []).forEach((c) => {
+      const item = el("li", "chat-cite");
+      item.append(el("span", "chat-cite__n", `[${c.ordinal}]`));
+      const body = el("div", "chat-cite__body");
+      body.append(el("p", "chat-cite__claim", c.claim_text || "(claim text unavailable)"));
+      const meta = [];
+      if (c.directness) meta.push(c.directness);
+      if (c.page_number != null) meta.push(`page ${c.page_number}`);
+      if (c.contested) meta.push("contested");
+      if (meta.length) body.append(el("p", "chat-cite__meta", meta.join(" · ")));
+      item.append(body);
+      list.append(item);
+    });
+    return list;
+  }
+
+  function renderMessage(message) {
+    const wrap = el("article", `chat-msg chat-msg--${message.role}`);
+    wrap.append(el("p", "chat-msg__text", message.text || ""));
+
+    if (message.role === "assistant") {
+      const [label, kind] = STATES[message.answer_state] || [message.answer_state || "", "info"];
+      const badge = el("p", "chat-state", label);
+      badge.dataset.kind = kind;
+      wrap.append(badge);
+      // The server's own words about what it could not do. Never softened here.
+      if (message.limitation) wrap.append(el("p", "chat-msg__limit", message.limitation));
+      if (message.citations && message.citations.length) wrap.append(renderCitations(message));
+
+      if (config && config.collect_feedback) {
+        const bar = el("div", "chat-feedback");
+        [["helpful", "Helpful"], ["not_helpful", "Not helpful"], ["wrong", "Wrong"],
+         ["incomplete", "Incomplete"]].forEach(([rating, text]) => {
+          const button = el("button", "chat-feedback__btn", text);
+          button.type = "button";
+          button.addEventListener("click", async () => {
+            bar.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+            try {
+              await call(`/chat/messages/${message.id}/feedback`, { method: "POST", body: { rating }, ms: 20000 });
+              bar.replaceChildren(el("span", "chat-feedback__done", "Thank you."));
+            } catch (e) {
+              bar.replaceChildren(el("span", "chat-feedback__done", "That could not be saved."));
+            }
+          });
+          bar.append(button);
+        });
+        wrap.append(bar);
+      }
+    }
+    return wrap;
+  }
+
+  function renderThread(messages) {
+    ui.thread.replaceChildren();
+    if (!messages.length) {
+      ui.thread.append(el("p", "chat-thread__empty", "Ask your first question below."));
+    } else {
+      messages.forEach((m) => ui.thread.append(renderMessage(m)));
+    }
+    ui.thread.scrollTop = ui.thread.scrollHeight;
+  }
+
+  async function openConversation(id) {
+    current = id;
+    ui.list.querySelectorAll("button").forEach((b) => {
+      b.setAttribute("aria-current", b.dataset.id === id ? "true" : "false");
+    });
+    say(ui.status, "Loading…", "busy");
+    try {
+      const page = await call(`/chat/conversations/${id}/messages?limit=100`, { ms: 30000 });
+      renderThread(page.items || []);
+      say(ui.status, "");
+    } catch (e) {
+      say(ui.status, e.message, "err");
+    }
+  }
+
+  async function loadConversations() {
+    const page = await call("/chat/conversations?limit=50&state=active", { ms: 30000 });
+    const items = page.items || [];
+    ui.list.replaceChildren();
+    ui.empty.hidden = items.length > 0;
+    items.forEach((c) => {
+      const row = el("li", "chat-side__item");
+      const button = el("button", "chat-side__link", c.title || "Untitled conversation");
+      button.type = "button";
+      button.dataset.id = c.id;
+      button.addEventListener("click", () => openConversation(c.id));
+      row.append(button);
+      ui.list.append(row);
+    });
+    return items;
+  }
+
+  async function newConversation() {
+    const convo = await call("/chat/conversations", { method: "POST", body: {}, ms: 30000 });
+    await loadConversations();
+    await openConversation(convo.id);
+    ui.question.focus();
+  }
+
+  function quota() {
+    if (!config) return;
+    const left = config.messages_remaining_today;
+    ui.quota.textContent = left == null ? "" : `${left} question${left === 1 ? "" : "s"} left today`;
+  }
+
+  async function ask(question) {
+    if (!current) await newConversation();
+    ui.thread.append(renderMessage({ role: "user", text: question }));
+    const pending = el("article", "chat-msg chat-msg--assistant chat-msg--pending");
+    pending.append(el("p", "chat-state", "Working…"));
+    ui.thread.append(pending);
+    ui.thread.scrollTop = ui.thread.scrollHeight;
+
+    try {
+      // One question is one model call and can take a while; the server answers when it is done.
+      const answer = await call(`/chat/conversations/${current}/messages`,
+                                { method: "POST", body: { question }, ms: 180000 });
+      pending.replaceWith(renderMessage(answer));
+      say(ui.status, "");
+      if (config && config.messages_remaining_today != null) {
+        config.messages_remaining_today = Math.max(0, config.messages_remaining_today - 1);
+        quota();
+      }
+    } catch (e) {
+      pending.remove();
+      say(ui.status, e.message, "err");
+    }
+    ui.thread.scrollTop = ui.thread.scrollHeight;
+  }
+
+  function build() {
+    const fragment = template.content.cloneNode(true);
+    const app = fragment.querySelector(".chat-app");
+    ui = {
+      app,
+      list: app.querySelector("[data-conversations]"),
+      empty: app.querySelector("[data-conversations-empty]"),
+      thread: app.querySelector("[data-thread]"),
+      composer: app.querySelector("[data-composer]"),
+      question: app.querySelector("[data-question]"),
+      send: app.querySelector("[data-send]"),
+      status: app.querySelector("[data-chat-status]"),
+      quota: app.querySelector("[data-quota]"),
+    };
+
+    app.querySelector("[data-new]").addEventListener("click", () => {
+      newConversation().catch((e) => say(ui.status, e.message, "err"));
+    });
+
+    app.querySelector("[data-signout]").addEventListener("click", async () => {
+      try {
+        await fetch(`${API}/api/v1/auth/session`, { method: "DELETE", credentials: "include" });
+      } catch (e) { /* signing out locally is what matters */ }
+      forget();
+      teardown();
+      show("signed-out");
+      emailForm.hidden = false;
+      codeForm.hidden = true;
+      say(gateStatus, "You are signed out.", "ok");
+    });
+
+    ui.composer.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const question = ui.question.value.trim();
+      if (!question) return;
+      ui.question.value = "";
+      ui.send.disabled = true;
+      ui.question.disabled = true;
+      try { await ask(question); } finally {
+        ui.send.disabled = false;
+        ui.question.disabled = false;
+        ui.question.focus();
+      }
+    });
+
+    ui.question.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        ui.composer.requestSubmit();
+      }
+    });
+
+    root.append(app);
+  }
+
+  function teardown() {
+    if (ui && ui.app) ui.app.remove();
+    ui = null;
+    current = null;
+    config = null;
+  }
+
+  /* Called only with a token in hand. Asks what this user may do before showing anything: a chat the
+     administrator has not switched on is a clear message, not an empty box that fails on first use. */
+  const stop = (message) => {
+    teardown();
+    show("unreachable");
+    noteText.textContent = message;
+  };
+
+  async function open() {
+    teardown();
+    show("loading");
+    noteText.textContent = "Loading your workspace…";
+    try {
+      config = await call("/chat/config", { ms: 30000 });
+    } catch (e) {
+      stop("The chat service could not be reached.");
+      return;
+    }
+    if (!config.enabled) {
+      stop("The chat is switched off for your workspace. An administrator can turn it on under "
+           + "Chat settings in the dashboard.");
+      return;
+    }
+    if (!config.model_configured) {
+      stop("The chat is on, but no AI routing policy is set for it yet, so no question can be "
+           + "answered. An administrator can choose one under Chat settings.");
+      return;
+    }
+
+    show("ready");
+    build();
+    quota();
+    try {
+      const conversations = await loadConversations();
+      if (conversations.length) await openConversation(conversations[0].id);
+      else renderThread([]);
+    } catch (e) {
+      say(ui.status, e.message, "err");
+    }
+  }
+
+  // --- start -------------------------------------------------------------------------------
+  (async () => {
+    if (!API) {
+      stop("This site is not connected to a Cloud Core instance, so the chat is unavailable. "
+           + "Set window.AIOL_SITE.api to enable it.");
+      return;
+    }
+    show("loading");
+    noteText.textContent = "Checking your session…";
+    // The session cookie, if there is one, is the only thing that survived the last visit.
+    const state = await renew();
+    if (state === "ok") await open();
+    else if (state === "unreachable") stop("The sign-in service could not be reached.");
+    else show("signed-out");
+  })();
+})();
+</script>
+</body>
+</html>
