@@ -29,7 +29,8 @@ const args = (name) => process.argv.flatMap((a, i) => (a === name && i + 1 < pro
 
 const faStart = html.indexOf('var FA = {');
 const faBlock = html.slice(faStart, html.indexOf('};', faStart));
-const FA = new Set([...faBlock.matchAll(/^\s*"((?:[^"\\]|\\.)*)":\s*"/gm)].map((m) => JSON.parse('"' + m[1] + '"')));
+const FA = new Set([...faBlock.matchAll(/^\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')\s*:\s*(?:"|')/gm)]
+  .map((m) => m[1] != null ? JSON.parse('"' + m[1] + '"') : m[2].replace(/\\(['"\\])/g, '$1')));
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00A0', mdash: '\u2014', ndash: '\u2013', hellip: '\u2026', middot: '\u00B7', rarr: '\u2192', larr: '\u2190', times: '\u00D7' };
 const decode = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e) =>
@@ -66,7 +67,54 @@ starts.forEach((m, i) => {
   screens.push({ id: m[1], english: english.length, missing: english.filter((s) => !FA.has(s)) });
 });
 
-const templates = [...html.matchAll(/AIOL_I18N\.set\([^,]+,\s*'((?:[^'\\]|\\.)*)'/g)].map((m) => m[1]);
+// Find the second argument without treating commas inside nested calls such as
+// AIOL_I18N.set(el('button', 'btn'), 'Use it') as argument separators.
+function translationTemplates(source) {
+  const result = [];
+  const marker = /AIOL_I18N\.set\s*\(/g;
+  let match;
+  while ((match = marker.exec(source))) {
+    let i = marker.lastIndex, depth = 1, quote = null, escaped = false;
+    let lineComment = false, blockComment = false, argumentStart = i, argIndex = 0;
+    const args = [];
+    for (; i < source.length && depth; i++) {
+      const c = source[i], next = source[i + 1];
+      if (lineComment) { if (c === '\n') lineComment = false; continue; }
+      if (blockComment) { if (c === '*' && next === '/') { blockComment = false; i++; } continue; }
+      if (quote) {
+        if (escaped) escaped = false;
+        else if (c === '\\') escaped = true;
+        else if (c === quote) quote = null;
+        continue;
+      }
+      if (c === '/' && next === '/') { lineComment = true; i++; continue; }
+      if (c === '/' && next === '*') { blockComment = true; i++; continue; }
+      if (c === "'" || c === '"' || c === '`') { quote = c; continue; }
+      if (c === '(' || c === '[' || c === '{') depth++;
+      else if (c === ')' || c === ']' || c === '}') {
+        if (c === ')' && depth === 1) {
+          args.push(source.slice(argumentStart, i).trim());
+          depth = 0;
+          break;
+        }
+        depth--;
+      } else if (c === ',' && depth === 1) {
+        args.push(source.slice(argumentStart, i).trim());
+        argumentStart = i + 1;
+        argIndex++;
+      }
+    }
+    if (args.length < 2) continue;
+    const literal = args[1].match(/^(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")$/s);
+    if (!literal) continue;
+    result.push(literal[1] != null
+      ? literal[1].replace(/\\(['"\\])/g, '$1')
+      : JSON.parse('"' + literal[2] + '"'));
+    marker.lastIndex = Math.max(marker.lastIndex, i + 1);
+  }
+  return result;
+}
+const templates = translationTemplates(html);
 const badTemplates = [...new Set(templates)].filter((t) => /[A-Za-z]/.test(t.replace(/\{[^}]*\}/g, '')) && !FA.has(t));
 
 const only = arg('--screen');
@@ -85,3 +133,4 @@ const required = [...new Set(args('--require').join(',').split(',').filter(Boole
 const incomplete = required.filter((id) => { const s = screens.find((x) => x.id === id); return !s || s.missing.length > 0; });
 incomplete.forEach((id) => console.log('FAIL  screen missing or not fully translated: ' + id));
 process.exit(badTemplates.length || incomplete.length ? 1 : 0);
+
