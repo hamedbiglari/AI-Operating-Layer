@@ -258,16 +258,30 @@ def _job_key(run: SynthesisRun, stage: str) -> str:
     return f"synthesis-{run.id}-{stage}"
 
 
+def _create_run_job(db: Session, run: SynthesisRun, *, job_key: str, goal: str,
+                    items: list[dict], budgets: ca.Budgets) -> AIJob | None:
+    job, created = ai_job_service.create_job(
+        db, organization_id=run.organization_id, job_key=job_key, goal=goal[:1000],
+        policy_id=run.policy_id, items=items, stage="synthesis", user_id=run.created_by_user_id,
+        knowledge_object_id=run.knowledge_object_id, max_output_tokens=budgets.max_output_tokens)
+    if not created and job_key not in (run.ai_job_keys or []):
+        run.status = "failed"
+        run.failure_reason = f"Refused to adopt an AI job key not linked to this synthesis run: {job_key}."
+        db.commit()
+        return None
+    return job
+
+
 def _start_map_stage(db: Session, run: SynthesisRun, task: str, packs: list[ca.Pack], selected: list[int],
                      budgets: ca.Budgets) -> None:
     items = [{"key": f"pack-{p.index}", "prompt": ca.pack_prompt(task, p, total_packs=len(packs))}
              for p in packs if p.index in selected]
     key = _job_key(run, "map")
-    ai_job_service.create_job(db, organization_id=run.organization_id, job_key=key, goal=f"synthesis map: {task}"[:1000],
-                              policy_id=run.policy_id, items=items, stage="synthesis",
-                              user_id=run.created_by_user_id, knowledge_object_id=run.knowledge_object_id,
-                              max_output_tokens=budgets.max_output_tokens)
-    run.ai_job_keys = [*run.ai_job_keys, key]
+    job = _create_run_job(db, run, job_key=key, goal=f"synthesis map: {task}", items=items, budgets=budgets)
+    if job is None:
+        return
+    if key not in (run.ai_job_keys or []):
+        run.ai_job_keys = [*run.ai_job_keys, key]
     run.status, run.current_stage, run.started_at = "queued", "map", _now()
 
 
@@ -317,14 +331,14 @@ def advance(db: Session, run: SynthesisRun, *, adapters: dict | None = None, pri
         groups = [texts[i:i + per] for i in range(0, len(texts), per)]
         keys = sorted({int(k) for t in texts for k in ca.MARKER_RE.findall(t)})
         rkey = _job_key(run, f"reduce{level}")
-        ai_job_service.create_job(db, organization_id=run.organization_id, job_key=rkey,
-                                  goal=f"synthesis reduce {level}: {run.task}"[:1000], policy_id=run.policy_id,
-                                  items=[{"key": f"group-{n}", "prompt": ca.reduce_prompt(run.task, g, keys)}
-                                         for n, g in enumerate(groups)],
-                                  stage="synthesis", user_id=run.created_by_user_id,
-                                  knowledge_object_id=run.knowledge_object_id,
-                                  max_output_tokens=budgets.max_output_tokens)
-        run.ai_job_keys = [*run.ai_job_keys, rkey]
+        reduce_items = [{"key": f"group-{n}", "prompt": ca.reduce_prompt(run.task, g, keys)}
+                        for n, g in enumerate(groups)]
+        job = _create_run_job(db, run, job_key=rkey, goal=f"synthesis reduce {level}: {run.task}",
+                              items=reduce_items, budgets=budgets)
+        if job is None:
+            return run
+        if rkey not in (run.ai_job_keys or []):
+            run.ai_job_keys = [*run.ai_job_keys, rkey]
         run.current_stage = f"reduce{level}"
         db.commit()
     return audit(db, run, final)

@@ -157,10 +157,16 @@ class AgentExecutionService:
         if handoff is not None:
             task.input_ref = {**(task.input_ref or {}), "handoff_id": str(handoff.id),
                               "working_memory_id": str(handoff.working_memory_id) if handoff.working_memory_id else None}
-        job, _ = ai_job_service.create_job(
+        job, created = ai_job_service.create_job(
             self.db, organization_id=self.org, job_key=f"agent-task-{task.id}", goal=f"{agent.name}: {task.task_type}",
             policy_id=routing_policy_id, stage=task.task_type,
             items=[{"key": task.task_key, "prompt": prompt, "source_id": None, "document_id": None}])
+        linked_job_id = (task.output_ref or {}).get("ai_job_id")
+        if not created and linked_job_id != str(job.id):
+            raise PermissionError("The reserved agent job key is not linked to this task.")
+        if created:
+            # Persist the parent link before running the job so retries can resume it safely.
+            task.output_ref = {**(task.output_ref or {}), "ai_job_id": str(job.id)}
         self.db.commit()
         allowed = {uuid.UUID(a) for a in (agent.allowed_ai_accounts or [])}
         res = ai_job_service.run_job(self.db, job, adapters=adapters, restrict_to_accounts=allowed)

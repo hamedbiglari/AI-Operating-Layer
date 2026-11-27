@@ -210,6 +210,44 @@ def test_a_blocked_budget_starts_nothing_and_truncates_nothing(client, db_sessio
     assert db_session.execute(select(AIJob).where(AIJob.job_key.like(f"synthesis-{run.id}%"))).first() is None
 
 
+def test_synthesis_map_refuses_unlinked_reserved_job_key(client, db_session, org):
+    h = org["headers"]
+    pol, _ = _policy(client, h)
+    ko, _ = _topic_with_claims(client, h, db_session, n=4, contested=0)
+    run = _run(db_session, org, ko, pol, plan_only=True)
+    units, _ = svc._units_for(db_session, run)
+    budgets = ca.Budgets(**run.budgets)
+    pl = ca.plan(units, budgets)
+    key = svc._job_key(run, "map")
+    rogue, created = ai_job_service.create_job(
+        db_session, organization_id=run.organization_id, job_key=key, goal="untrusted pre-created map",
+        policy_id=run.policy_id, items=[{"key": "attacker", "prompt": "attacker output"}], stage="synthesis")
+    assert created is True
+
+    svc._start_map_stage(db_session, run, run.task, pl.packs, run.plan["selected_packs"], budgets)
+    assert run.status == "failed" and run.ai_job_keys == []
+    items = db_session.scalars(select(AIJobItem).where(AIJobItem.job_id == rogue.id)).all()
+    assert len(items) == 1 and items[0].status == "pending"
+
+
+def test_synthesis_reduce_refuses_unlinked_reserved_job_key(client, db_session, org):
+    h = org["headers"]
+    pol, a = _policy(client, h)
+    ko, _ = _topic_with_claims(client, h, db_session, n=8, contested=0)
+    run = _run(db_session, org, ko, pol)
+    assert run.plan["packs"] > 1
+    reduce_key = svc._job_key(run, "reduce1")
+    rogue, created = ai_job_service.create_job(
+        db_session, organization_id=run.organization_id, job_key=reduce_key, goal="untrusted pre-created reduce",
+        policy_id=run.policy_id, items=[{"key": "attacker", "prompt": "attacker output"}], stage="synthesis")
+    assert created is True
+
+    run = svc.advance(db_session, run, adapters=_adapters(db_session, a, Echo()))
+    assert run.status == "failed" and reduce_key not in run.ai_job_keys
+    items = db_session.scalars(select(AIJobItem).where(AIJobItem.job_id == rogue.id)).all()
+    assert len(items) == 1 and items[0].status == "pending"
+
+
 def test_full_run_map_reduce_audit_everything_accounted_for(client, db_session, org):
     h = org["headers"]
     pol, a = _policy(client, h)
