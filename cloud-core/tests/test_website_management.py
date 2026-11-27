@@ -96,13 +96,14 @@ def test_subscribe_needs_consent_cannot_be_probed_and_ignores_bots(client: TestC
 def test_unsubscribe_by_token_export_and_erasure(client: TestClient, register_org, db_session) -> None:
     org = register_org()
     client.post(f"/api/v1/public/website/{_slug(org)}/subscribe",
-                json={"email": "=cmd@example.com", "consent": True, "consent_text": "I agree to the newsletter."})
+                json={"email": "=cmd@example.com", "consent": True, "consent_text": "I agree to the newsletter.",
+                      "source": "=HYPERLINK(\"https://example.invalid\",\"click\")"})
     token = db_session.execute(text("SELECT unsubscribe_token FROM newsletter_subscribers")).scalar_one()
     client.get(f"/api/v1/public/website/{_slug(org)}/unsubscribe?token={token}")
     sub = client.get(f"{W}/subscribers", headers=org["headers"]).json()["items"][0]
     assert sub["status"] == "unsubscribed" and sub["unsubscribed_at"]
     csv = client.get(f"{W}/subscribers/export.csv", headers=org["headers"]).text
-    assert "'=cmd@example.com" in csv and "consented_at" in csv            # formula injection neutralised
+    assert "'=cmd@example.com" in csv and "'=HYPERLINK(" in csv and "consented_at" in csv
     assert client.delete(f"{W}/subscribers/{sub['id']}", headers=org["headers"]).status_code == 204
     assert client.get(f"{W}/subscribers", headers=org["headers"]).json()["total"] == 0
 
