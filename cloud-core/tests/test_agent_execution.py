@@ -161,7 +161,9 @@ def test_agent_persists_job_link_before_execution(client, db_session, register_o
     response = _ok(client.post(f"{N}/sessions/{s['id']}/tasks/{task_json['id']}/run", headers=h, json={
         "agent_id": w["ra"]["id"], "routing_policy_id": w["pol"]["id"], "prompt": "trusted task"}))
     task = db_session.get(AgentTask, uuid.UUID(task_json["id"]))
-    assert task.output_ref["ai_job_id"] == response["findings"]["ai_job"] and task.output_ref["findings"]
+    from app.models.ai_center import AIJob
+    job = db_session.scalars(select(AIJob).where(AIJob.job_key == response["findings"]["ai_job"])).one()
+    assert task.output_ref["ai_job_id"] == str(job.id) and task.output_ref["findings"]
 
 def test_agent_cannot_use_ai_resources_it_does_not_declare(client, db_session, register_org):
     """Research Agent declares only acct-A; acct-A fails auth → it must NOT fall back to acct-B."""
