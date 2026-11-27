@@ -129,6 +129,40 @@ def test_only_the_addressed_agent_can_accept(client, register_org):
     assert r.status_code == 409
 
 
+
+def test_agent_refuses_an_unlinked_reserved_job_key(client, db_session, register_org):
+    from app.services import ai_job_service
+
+    org = register_org()
+    w = _world(client, org); h, s = w["h"], w["s"]
+    task_json = _ok(client.post(f"{N}/sessions/{s['id']}/tasks", headers=h,
+                                json={"task_type": "research", "task_key": "collision"}))
+    task = db_session.get(AgentTask, uuid.UUID(task_json["id"]))
+    job, created = ai_job_service.create_job(
+        db_session, organization_id=uuid.UUID(org["organization"]["id"]),
+        job_key=f"agent-task-{task.id}", goal="untrusted pre-created job",
+        policy_id=uuid.UUID(w["pol"]["id"]), stage=task.task_type,
+        items=[{"key": task.task_key, "prompt": "attacker-controlled output"}])
+    assert created is True
+
+    response = client.post(f"{N}/sessions/{s['id']}/tasks/{task.id}/run", headers=h, json={
+        "agent_id": w["ra"]["id"], "routing_policy_id": w["pol"]["id"], "prompt": "trusted task"})
+    assert response.status_code == 409, response.text
+    db_session.refresh(task)
+    assert task.output_ref is None
+    assert not db_session.scalars(select(AIExecution.id).where(AIExecution.ai_job_id == job.id)).all()
+
+
+def test_agent_persists_job_link_before_execution(client, db_session, register_org):
+    org = register_org()
+    w = _world(client, org); h, s = w["h"], w["s"]
+    task_json = _ok(client.post(f"{N}/sessions/{s['id']}/tasks", headers=h,
+                                json={"task_type": "research", "task_key": "linked"}))
+    response = _ok(client.post(f"{N}/sessions/{s['id']}/tasks/{task_json['id']}/run", headers=h, json={
+        "agent_id": w["ra"]["id"], "routing_policy_id": w["pol"]["id"], "prompt": "trusted task"}))
+    task = db_session.get(AgentTask, uuid.UUID(task_json["id"]))
+    assert task.output_ref["ai_job_id"] == response["findings"]["ai_job"] and task.output_ref["findings"]
+
 def test_agent_cannot_use_ai_resources_it_does_not_declare(client, db_session, register_org):
     """Research Agent declares only acct-A; acct-A fails auth → it must NOT fall back to acct-B."""
     w = _world(client, register_org(), script_a="test:auth_fail"); h, s = w["h"], w["s"]
