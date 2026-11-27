@@ -216,6 +216,7 @@ def create_run(db: Session, *, organization_id: UUID, user_id: UUID | None, know
         selected = _packs_within(pl, budgets, prices)
     run.plan = {"packs": len(pl.packs), "levels": pl.levels, "calls": pl.calls, "input_tokens": pl.input_tokens,
                 "output_tokens": pl.output_tokens, "estimated_cost": pl.estimated_cost, "model": model,
+                "max_calls": budgets.max_calls, "max_cost": budgets.max_cost,
                 "feasible": pl.feasible, "blocked_by": pl.blocked_by, "notes": pl.notes,
                 "selected_packs": selected,
                 "pack_sizes": [{"index": p.index, "units": [u.key for u in p.units], "tokens": p.tokens,

@@ -3,10 +3,17 @@
 ## Context and preservation
 - Load only task-relevant skills and governance; preserve owner decisions, ADRs, working-tree changes, and generated-file rules.
 - Consult `docs/ai-context/AIOL_MEMORY.md`, `docs/ai-context/DEBT_REGISTER.md`, and `docs/DECISIONS.md` when relevant. Do not assume an absent document exists.
+- Start from supplied candidates or exact symbols; expand only for an evidence gap, and reuse unchanged reads and searches.
 
 ## Command output hygiene
 - Byte-cap any command with unknown or large output before it enters the conversation.
 - Default: `COMMAND 2>&1 | head -c 4000`. Use summary flags first (`--quiet`, `-q`). Use `rg -l`/`grep -l` over content.
+- Exclude VCS, `node_modules/`, `.venv/`, `__pycache__/`, build/coverage/generated outputs, and local databases from broad scans unless in scope. Inspect `migrations/` and `visual-harness/` only when required; access Graphify artifacts through the configured graph or exact paths.
+
+## Validation and polling
+- Run the smallest relevant checks; expand for scope, risk, or failure. Report the command, original exit status, and actionable stderr; preserve the disposable-database rule below.
+- On Windows PowerShell 5.1, let tests finish before filtering saved output; never truncate live tests through a pipeline, and preserve `$LASTEXITCODE`.
+- Poll jobs with waits of at most 60 seconds, capped output, and an explicit timeout or terminal condition; avoid busy loops and unchanged status dumps.
 
 ## Graphify usage
 - For complex repository tasks, use `aiol-context-navigator` (passes the unified graph automatically) or call `graphify` directly with `--graph graphify-repository-wide/graphify-out/graph.json`.

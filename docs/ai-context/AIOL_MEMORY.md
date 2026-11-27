@@ -5,15 +5,32 @@
      Validate real code state by Git ancestry and §3.1; an older SHA or
      a different branch alone is not drift. -->
 
+<!-- AIOL_RECONCILIATION_2026_11_21_V2 -->
+> **Cross-agent implementation status (locally reverified against both HEADs):**
+> The commits `fe3eba8`, `be691cf`, `3a76d69`, `85d489c` and
+> `4bf1b36` are ancestors of both agent branches. F-1 owner-only reads and
+> F-2 retention/deletion have committed implementations. Historical G2/G5
+> observations and old test gaps must be rechecked against current code.
+> This evidence does **not** establish an independent security audit,
+> complete regression coverage, production migrations, or deployment.
+> Git history, current tree and test evidence take precedence over an old
+> snapshot SHA. Do not overwrite either agent's skills, graph or instructions.
+
 ## 0. How to use this file (read first)
 
 Before work: verify the intended agent branch, Git root, known/clean
 worktree, upstream and relevant handoff commit ancestry. Read only
-relevant changes and memory sections. Do not block solely because the
-branch HEAD differs from the §3 checkpoint or because a merge commit
-is newer. Block on missing expected commits, unknown local edits,
-unsafe divergence or conflicting evidence; never reset/force-push.
-Reuse validated findings and avoid repeated drift investigations.
+relevant changes and memory sections. If supplied status is recent and
+unchanged, reuse it rather than requiring another full drift audit. Do not
+block solely because the branch HEAD differs from the §3 checkpoint, because
+a merge commit is newer, or because another branch has a different HEAD.
+Block on missing expected commits, unknown local edits, unsafe divergence or
+conflicting evidence; never reset/force-push. Git history, the current tree
+and verified test evidence determine implementation truth. Preserve project
+decisions and debt, and treat historical records as historical.
+
+The planning assistant may request focused local Git evidence when necessary.
+Do not insist on running Claude Code or Codex simply to check repository state.
 
 Historical audit command (includes merge commits even if code is unchanged):
 `git log --format='%h %s' | awk '$2 !~ /^docs/' | head -1 | cut -c1-7`
@@ -112,6 +129,13 @@ regenerate the whole file or overwrite historical decisions.
 - branch: Claude; integration baseline main@6ad03cc
 - working_tree: clean at 6ad03cc per owner's PowerShell verification;
   check it again before editing. No current test result is implied.
+- historical v5-implementation checkpoint: 2243583; it is not a universal
+  sync gate, and the live branch and worktree must be verified with Git.
+- historical environment/test note at 2243583: F-1 code/tests and memory/debt
+  were modified, but tests were not run in that environment because it lacked
+  pytest/SQLAlchemy. Later focused F-1 verification at 5fa8e4c reported 14
+  chat-privacy, 10 F-1 gate and 1 migration tests passing; this does not prove
+  full F-1/F-2 coverage or production deployment.
 - Historical CI and commit evidence (snapshot from earlier phases; not current CI):
 - last_ci (GitHub API, actual):
   - 4226539 green: Backend CI (test, Deployment stack) and Client suite CI (7 jobs, incl. the live
