@@ -65,13 +65,16 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
         stmt = stmt.where(Claim.id.in_(claim_ids))
     claims = db.execute(stmt.order_by(Claim.created_at)).scalars().all()
     entities = {e.id: e for e in db.execute(select(Entity).where(
-        Entity.organization_id == organization_id, Entity.knowledge_object_id == knowledge_object_id)).scalars()}
+        Entity.organization_id == organization_id, Entity.knowledge_object_id == knowledge_object_id,
+        Entity.merged_into_entity_id.is_(None))).scalars()}
     links = db.execute(select(ClaimEvidence).where(
         ClaimEvidence.organization_id == organization_id,
         ClaimEvidence.claim_id.in_([c.id for c in claims] or [None]))).scalars().all()
     ev_ids = {l.evidence_id for l in links}
-    evidence = {e.id: e for e in db.execute(select(Evidence).where(Evidence.id.in_(ev_ids or [None]))).scalars()}
+    evidence = {e.id: e for e in db.execute(select(Evidence).where(
+        Evidence.organization_id == organization_id, Evidence.id.in_(ev_ids or [None]))).scalars()}
     sources = {s.id: s for s in db.execute(select(Source).where(
+        Source.organization_id == organization_id,
         Source.id.in_({e.source_id for e in evidence.values()} or [None]))).scalars()}
     conflicts = db.execute(select(EvidenceConflict).where(
         EvidenceConflict.organization_id == organization_id,
@@ -114,6 +117,8 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
             if not include_unverified and _v(e.status) != "verified":
                 continue
             src = sources.get(e.source_id)
+            if src is None:
+                continue
             evs.append({"evidence_id": str(e.id), "source_id": str(e.source_id), "relation": _v(l.relation),
                         "summary": _safe(e.summary, claim=c, field="evidence.summary", evidence_id=str(e.id)),
                         "directness": _v(e.directness),
@@ -123,7 +128,7 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
                         "status": _v(e.status),
                         "evidence_strength": _v(e.evidence_strength), "basis": e.basis,
                         "evidence_route": e.evidence_route, "page": e.page_number,
-                        "access": src.content_access if src else None})
+                        "access": src.content_access})
         haystack = (text + " " + " ".join((e["summary"] or "") + " " + (e["population"] or "") for e in evs)).lower()
         if term_set and not any(t in haystack for t in term_set):
             excluded["by_terms"] += 1

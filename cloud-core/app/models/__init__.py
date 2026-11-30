@@ -33,6 +33,12 @@ from app.models.document_element import DocumentElement
 from app.models.synthesis import SynthesisRun, SynthesisUnit
 from app.models.workspace import WorkspaceCommand, WorkspaceCommandVersion
 from app.models.knowledge_transfer import KnowledgeTransferRecord
+from app.models.entity_resolution_decision import EntityResolutionDecision
+from app.models.entity_resolution_review_event import EntityResolutionReviewEvent
+from app.models.entity_merge_event import EntityMergeEvent
+from app.models.entity_alias_event import EntityAliasEvent
+from app.models.knowledge_graph_version import KnowledgeGraphVersion
+from app.models.graph_saved_view import GraphSavedView
 from app.models.conversation import (
     ChatSettings, Conversation, ConversationCitation, ConversationFeedback,
     ConversationMessage, ConversationResearchRequest, ConversationUpload, SavedChatKnowledge,
@@ -60,6 +66,8 @@ from app.models.query_group import QueryGroup
 from app.models.query_group_membership import QueryGroupMembership
 from app.models.query_provenance import QueryProvenance
 from app.models.relationship import Relationship
+from app.models.relationship_evidence import RelationshipEvidence
+from app.models.relationship_review_event import RelationshipReviewEvent
 from app.models.research_project import ResearchProject
 from app.models.research_task import ResearchTask
 from app.models.research_task_reference import ResearchTaskReference
@@ -112,6 +120,8 @@ __all__ = [
     "Entity",
     "Claim",
     "Relationship",
+    "RelationshipEvidence",
+    "RelationshipReviewEvent",
     "KnowledgeVersion",
     "KnowledgeGap",
     "Source",
@@ -158,6 +168,12 @@ __all__ = [
     "SynthesisUnit",
     "WorkspaceCommand",
     "WorkspaceCommandVersion",
+    "EntityResolutionDecision",
+    "EntityResolutionReviewEvent",
+    "EntityMergeEvent",
+    "EntityAliasEvent",
+    "KnowledgeGraphVersion",
+    "GraphSavedView",
     "ChatSettings",
     "Conversation",
     "ConversationMessage",

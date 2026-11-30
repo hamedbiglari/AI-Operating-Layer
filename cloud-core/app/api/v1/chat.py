@@ -69,6 +69,7 @@ class ConversationPatch(BaseModel):
 class Ask(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     attachments: list[UUID] | None = None
+    graph_view_id: UUID | None = None
     # Idempotency key chosen by the client (ADR-137). Re-sending a question with the same key returns the
     # stored answer instead of asking — and paying for — the question twice.
     client_request_id: str | None = Field(default=None, min_length=8, max_length=64,
@@ -270,7 +271,7 @@ def ask(conversation_id: UUID, body: Ask, response: Response, user: User = Reade
             response.headers["Idempotent-Replay"] = "true"
             return svc.message_out(db, replay)
     msg = svc.ask(db, convo=convo, user=user, question=body.question, attachments=body.attachments,
-                  client_request_id=body.client_request_id)
+                  client_request_id=body.client_request_id, graph_view_id=body.graph_view_id)
     return svc.message_out(db, msg)
 
 
@@ -317,6 +318,7 @@ def ask_stream(conversation_id: UUID, body: Ask, user: User = Reader, db: Sessio
         try:
             msg = svc.ask(db, convo=convo, user=user, question=body.question, attachments=body.attachments,
                           client_request_id=body.client_request_id,
+                          graph_view_id=body.graph_view_id,
                           on_event=lambda name, data: events.put((name, data)))
             events.put(("message", svc.message_out(db, msg)))
         except HTTPException as exc:

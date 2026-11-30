@@ -71,9 +71,17 @@ from app.schemas.query_group import (
     QueryGroupUpdate,
 )
 from app.security.dependencies import get_current_user, require_roles
-from app.services import intent_service, query_cluster_service, query_group_service, query_service
+from app.services import entity_service, intent_service, query_cluster_service, query_group_service, query_service
 
 router = APIRouter(tags=["query-engine"])
+
+
+def _intent_read(db: Session, intent: Intent, *, organization_id: UUID) -> IntentRead:
+    payload = IntentRead.model_validate(intent)
+    resolved_entity_id = entity_service.resolve_entity_redirect(
+        db, entity_id=intent.entity_id, organization_id=organization_id,
+    )
+    return payload.model_copy(update={"resolved_entity_id": resolved_entity_id})
 
 
 # --- Queries -------------------------------------------------------------
@@ -138,7 +146,8 @@ def list_queries(
         limit=pagination.limit,
         offset=pagination.offset,
     )
-    return Page(items=items, total=total, limit=pagination.limit, offset=pagination.offset)
+    return Page(items=[_intent_read(db, item, organization_id=current_user.organization_id) for item in items],
+                total=total, limit=pagination.limit, offset=pagination.offset)
 
 
 @router.get("/queries/{query_id}", response_model=QueryRead)
@@ -191,7 +200,8 @@ def list_intents(
     items, total = intent_service.list_intents_for_query(
         db, query_id=query_id, sort=sort, limit=pagination.limit, offset=pagination.offset
     )
-    return Page(items=items, total=total, limit=pagination.limit, offset=pagination.offset)
+    return Page(items=[_intent_read(db, item, organization_id=current_user.organization_id) for item in items],
+                total=total, limit=pagination.limit, offset=pagination.offset)
 
 
 @router.post("/queries/{query_id}/intents", response_model=IntentRead, status_code=status.HTTP_201_CREATED)
@@ -200,9 +210,9 @@ def create_manual_intent(
     payload: ManualIntentCreate,
     current_user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
     db: Session = Depends(get_db),
-) -> Intent:
+) -> IntentRead:
     query = query_service.get_query_or_404(db, query_id=query_id, organization_id=current_user.organization_id)
-    return intent_service.create_manual_intent(
+    intent = intent_service.create_manual_intent(
         db,
         query=query,
         intent_type=payload.intent_type,
@@ -212,6 +222,7 @@ def create_manual_intent(
         is_primary=payload.is_primary,
         actor_user_id=current_user.id,
     )
+    return _intent_read(db, intent, organization_id=current_user.organization_id)
 
 
 @router.post("/queries/{query_id}/classify", response_model=list[IntentRead])
@@ -219,9 +230,10 @@ def classify_query(
     query_id: UUID,
     current_user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
     db: Session = Depends(get_db),
-) -> list[Intent]:
+) -> list[IntentRead]:
     query = query_service.get_query_or_404(db, query_id=query_id, organization_id=current_user.organization_id)
-    return intent_service.classify_query(db, query=query, actor_user_id=current_user.id)
+    intents = intent_service.classify_query(db, query=query, actor_user_id=current_user.id)
+    return [_intent_read(db, intent, organization_id=current_user.organization_id) for intent in intents]
 
 
 @router.post("/queries/classify", response_model=dict)

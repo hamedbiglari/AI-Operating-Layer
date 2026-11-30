@@ -19,13 +19,22 @@ class KnowledgeTransferRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "knowledge_transfer_packages"
     __table_args__ = (
         UniqueConstraint("organization_id", "package_hash", name="uq_knowledge_transfer_packages_hash"),
+        UniqueConstraint("id", "organization_id", "knowledge_object_id",
+                         name="uq_knowledge_transfer_packages_id_org_ko"),
         ForeignKeyConstraint(["knowledge_object_id", "organization_id"],
                              ["knowledge_objects.id", "knowledge_objects.organization_id"],
                              ondelete="CASCADE", name="fk_knowledge_transfer_packages_ko"),
+        ForeignKeyConstraint(
+            ["reprocessed_from_id", "organization_id", "knowledge_object_id"],
+            ["knowledge_transfer_packages.id", "knowledge_transfer_packages.organization_id",
+             "knowledge_transfer_packages.knowledge_object_id"],
+            ondelete="RESTRICT", name="fk_knowledge_transfer_packages_reprocessed_from_scope",
+        ),
         CheckConstraint("status IN ('invalid', 'reconciled', 'partially_reconciled', 'nothing_accepted')",
                         name="status"),
         CheckConstraint("status <> 'invalid' OR invalid_reason IS NOT NULL", name="invalid_needs_reason"),
         Index("ix_knowledge_transfer_packages_ko", "organization_id", "knowledge_object_id", "created_at"),
+        Index("ix_knowledge_transfer_packages_reprocessed_from", "reprocessed_from_id"),
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -36,6 +45,7 @@ class KnowledgeTransferRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     execution_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     job_key: Mapped[str | None] = mapped_column(String(200))
     item_key: Mapped[str | None] = mapped_column(String(200))
+    reprocessed_from_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     package_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     raw: Mapped[str] = mapped_column(Text, nullable=False)                 # exactly as received
     ktp_version: Mapped[int | None] = mapped_column(Integer)

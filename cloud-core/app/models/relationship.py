@@ -24,16 +24,24 @@ column's nullability or any existing data.
 
 import uuid
 
-from sqlalchemy import Enum as SAEnum, ForeignKey, Numeric, String
+from sqlalchemy import Enum as SAEnum, ForeignKey, Numeric, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
-from app.models.enums import GraphNodeType, RelationshipStatus
+from app.models.enums import (
+    GraphNodeType,
+    RelationshipOrigin,
+    RelationshipStatus,
+    RelationshipValidationStatus,
+)
 
 
 class Relationship(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "relationships"
+    __table_args__ = (
+        UniqueConstraint("source_claim_id", name="uq_relationships_source_claim_id"),
+    )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -48,8 +56,8 @@ class Relationship(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     subject_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
 
-    # Extensible vocabulary (e.g. "contains", "related_to", "part_of") -
-    # plain string, same rationale as elsewhere.
+    # Stored as varchar for forward-compatible growth and legacy reads, but
+    # new API writes are governed by app.graph.relationship_predicates.
     predicate: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
 
     object_type: Mapped[GraphNodeType] = mapped_column(
@@ -59,11 +67,34 @@ class Relationship(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     object_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
 
     confidence: Mapped[float | None] = mapped_column(Numeric(4, 3), nullable=True)
+    origin: Mapped[RelationshipOrigin] = mapped_column(
+        SAEnum(RelationshipOrigin, name="relationship_origin", values_callable=lambda e: [m.value for m in e]),
+        nullable=False,
+        default=RelationshipOrigin.USER_ASSERTED,
+        server_default=RelationshipOrigin.USER_ASSERTED.value,
+    )
+    validation_status: Mapped[RelationshipValidationStatus] = mapped_column(
+        SAEnum(
+            RelationshipValidationStatus,
+            name="relationship_validation_status",
+            values_callable=lambda e: [m.value for m in e],
+        ),
+        nullable=False,
+        default=RelationshipValidationStatus.EVIDENCE_REVIEW_REQUIRED,
+        server_default=RelationshipValidationStatus.EVIDENCE_REVIEW_REQUIRED.value,
+    )
     source_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("sources.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
+    )
+    # A one-to-one projection link. Claims remain the assertion/evidence
+    # source of truth; this column makes the graph edge's lineage explicit.
+    source_claim_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("claims.id", ondelete="CASCADE"),
+        nullable=True,
     )
     status: Mapped[RelationshipStatus] = mapped_column(
         SAEnum(RelationshipStatus, name="relationship_status", values_callable=lambda e: [m.value for m in e]),

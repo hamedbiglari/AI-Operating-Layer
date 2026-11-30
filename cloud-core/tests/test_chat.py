@@ -287,6 +287,62 @@ def test_an_answer_cites_its_units_and_resolves_them_to_evidence(client, registe
     assert all(c.directness is not None for c in cites)
 
 
+def test_saved_graph_view_chat_cites_projected_claims_and_checks_ownership(client, register_org, db_session) -> None:
+    org, foreign = register_org(), register_org()
+    headers = org["headers"]
+    policy, account = _policy(client, headers)
+    topic = _topic(client, headers, db_session, n=1)
+    _enable(client, headers, routing_policy_id=policy["id"], allowed_knowledge_object_ids=[topic["id"]])
+    original = db_session.execute(text(
+        "SELECT c.subject_entity_id, ce.evidence_id FROM claims c "
+        "JOIN claim_evidence ce ON ce.claim_id = c.id WHERE c.knowledge_object_id = :topic"
+    ), {"topic": topic["id"]}).one()
+    target = client.post("/api/v1/entities", headers=headers, json={
+        "knowledge_object_id": topic["id"], "entity_type": "compound", "canonical_name": "Graph mannitol",
+    })
+    assert target.status_code == 201, target.text
+    claim = client.post("/api/v1/claims", headers=headers, json={
+        "knowledge_object_id": topic["id"], "subject_entity_id": str(original.subject_entity_id),
+        "predicate": "contains", "object_entity_id": target.json()["id"],
+    })
+    assert claim.status_code == 201, claim.text
+    link = client.post("/api/v1/claim-evidence", headers=headers, json={
+        "claim_id": claim.json()["id"], "evidence_id": str(original.evidence_id), "relation": "supports",
+    })
+    assert link.status_code == 201, link.text
+    path = "/api/v1/relationships/views"
+    view = client.post(path, headers=headers, json={
+        "name": "Mannitol", "query": "Graph mannitol", "node_type": "entity",
+    }).json()
+    hidden_view = client.post(path, headers=foreign["headers"], json={
+        "name": "Foreign", "query": "Graph mannitol", "node_type": "entity",
+    }).json()
+    convo = _convo(db_session, client, headers, knowledge_object_id=topic["id"])
+    url = f"{C}/conversations/{convo.id}/messages"
+    response = client.post(url, headers=headers, json={
+        "question": "What was measured?", "graph_view_id": hidden_view["id"],
+    })
+    assert response.status_code == 404, response.text
+    assert client.get(url, headers=headers).json()["items"] == []
+
+    msg = svc.ask(db_session, convo=convo, user=_user(db_session, org),
+                  question="What was measured?", graph_view_id=uuid.UUID(view["id"]),
+                  adapters=_adapters(db_session, account, Echo()))
+    assert msg.answer_state == "ANSWERED_FROM_KNOWLEDGE", (msg.answer_state, msg.limitation)
+    citation = db_session.execute(select(ConversationCitation).where(
+        ConversationCitation.message_id == msg.id,
+    )).scalar_one()
+    assert str(citation.claim_id) == claim.json()["id"]
+    assert citation.evidence_id == original.evidence_id
+
+    empty_view = client.post(path, headers=headers, json={"name": "Empty", "query": "No matching node"}).json()
+    response = client.post(url, headers=headers, json={
+        "question": "What was measured?", "graph_view_id": empty_view["id"],
+    })
+    assert response.status_code == 201, response.text
+    assert response.json()["answer_state"] == "UNKNOWN"
+
+
 def test_markers_are_rewritten_into_numbered_references(client, register_org, db_session) -> None:
     org = register_org()
     pol, acct = _policy(client, org["headers"])

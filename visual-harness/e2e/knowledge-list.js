@@ -83,9 +83,102 @@ const ITEMS = [
 function installMock(items) {
   window.__requests = []; window.__posts = []; window.__total = 0; window.__forceFinished = null; window.__created = null; window.__delay = 0;
   window.__fail = 0; window.__empty = false;
+  // The lifecycle controls read the signed-in role once per connection. Set
+  // the owner before AIOL_LIVE_CONNECT; mutating this mock later would leave
+  // the cached viewer role in place and correctly hide the editor.
+  window.__graphRole = 'owner'; window.__relationshipPatches = [];
+  window.__savedViews = []; window.__savedViewRequests = [];
   const respond = (body, status, delay) => new Promise((ok) => setTimeout(() => ok(new Response(JSON.stringify(body), { status: status || 200 })), delay || 0));
   window.fetch = (u, opts) => {
     u = String(u); opts = opts || {};
+    if (u.endsWith('/api/v1/auth/me')) return respond({ user: { role: window.__graphRole } });
+    if (u.includes('/api/v1/relationships/views')) {
+      const method = opts.method || 'GET';
+      window.__savedViewRequests.push(method);
+      if (method === 'POST') {
+        const view = { ...JSON.parse(opts.body), id: 'my-view' };
+        window.__savedViews.push(view);
+        return respond(view, 201);
+      }
+      if (method === 'DELETE') {
+        window.__savedViews = [];
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (u.includes('/my-view/nodes?')) return respond({
+        items: [{ node_type: 'entity', node_id: 'entity-1', canonical_name: 'Saved mannitol' }], total: 1,
+      });
+      return respond({ items: window.__savedViews, total: window.__savedViews.length });
+    }
+    if (/\/api\/v1\/relationships\/edge-\d+$/.test(u) && opts.method === 'PATCH') {
+      const payload = typeof opts.body === 'string' ? JSON.parse(opts.body) : opts.body;
+      window.__relationshipPatches.push({ url: u, status: payload.status });
+      return respond({ id: u.split('/').pop(), status: payload.status });
+    }
+    if (u.includes('/api/v1/relationships/nodes/search?')) {
+      const q = new URLSearchParams(u.slice(u.indexOf('?') + 1));
+      window.__graphNodeRequests = (window.__graphNodeRequests || []).concat(q.toString());
+      const offset = Number(q.get('offset'));
+      if (q.get('q') === 'origin') return respond({ items: [{ node_type: 'knowledge_object', node_id: 'a',
+        canonical_name: 'Toranjebin', subtype: 'plant', parent_knowledge_object_id: null, language: 'en' }], total: 1, limit: 25, offset });
+      const names = Array.from({ length: offset ? 1 : 25 }, (_, i) => ({ node_type: 'entity',
+        node_id: offset ? 'entity-26' : 'entity-' + (i + 1), canonical_name: offset ? 'Mannitol' : 'Mannitol ' + (i + 1),
+        subtype: 'compound', parent_knowledge_object_id: 'a', language: 'en' }));
+      return respond({ items: names, total: 26, limit: 25, offset });
+    }
+    if (u.includes('/api/v1/relationships/paths?')) {
+      const q = new URLSearchParams(u.slice(u.indexOf('?') + 1));
+      window.__graphPathRequests = (window.__graphPathRequests || []).concat(q.toString());
+      return respond([{ nodes: [{ node_type: 'knowledge_object', node_id: 'a' }, { node_type: 'entity', node_id: 'entity-1' }],
+        steps: [{ relationship_id: 'edge-0', traversal_direction: 'reverse', source: { node_type: 'entity', node_id: 'entity-1' },
+          predicate: 'related_to', target: { node_type: 'knowledge_object', node_id: 'a' }, status: 'disputed', confidence: null,
+          evidence_count: 1, supporting_count: 1, opposing_count: 0 }], length: 1 }]);
+    }
+    if (u.endsWith('/api/v1/relationships/audit/summary')) {
+      window.__auditRequests = (window.__auditRequests || 0) + 1;
+      return respond({ total_relationships: 2, recorded_relationships: 1, disputed_relationships: 1,
+        superseded_relationships: 0, without_source_reference: 1, relationships_with_evidence: 1,
+        relationships_without_evidence: 1, supporting_evidence_links: 1, contradicting_evidence_links: 0,
+        mixed_evidence_links: 0, neutral_evidence_links: 0 });
+    }
+    if (u.includes('/api/v1/relationships/nodes/') && u.includes('/neighborhood?')) {
+      const q = new URLSearchParams(u.slice(u.indexOf('?') + 1));
+      window.__neighborhoodRequests = (window.__neighborhoodRequests || []).concat(q.toString());
+      const isRoot = u.includes('/nodes/knowledge_object/a/neighborhood?');
+      const isSecondPage = isRoot && Number(q.get('offset')) > 0;
+      if (isSecondPage && window.__failNeighborhoodPage) {
+        window.__failNeighborhoodPage = false;
+        return respond({ detail: 'temporary failure' }, 500);
+      }
+      const neighbor = isSecondPage
+        ? { node_type: 'knowledge_object', node_id: 'b', canonical_name: 'Saffron', subtype: 'plant', parent_knowledge_object_id: null, language: 'en' }
+        : { node_type: 'entity', node_id: 'entity-1', canonical_name: 'Mannitol', subtype: 'compound', parent_knowledge_object_id: 'a', language: 'en' };
+      return respond({ root: isRoot
+        ? { node_type: 'knowledge_object', node_id: 'a', canonical_name: 'Toranjebin', subtype: 'plant', parent_knowledge_object_id: null, language: 'en' }
+        : { node_type: 'entity', node_id: 'entity-1', canonical_name: 'Mannitol', subtype: 'compound', parent_knowledge_object_id: 'a', language: 'en' },
+        nodes: isRoot ? [neighbor] : [],
+        relationships: isRoot ? [{ id: isSecondPage ? 'edge-n2' : 'edge-n1', organization_id: 'org-1', subject_type: 'knowledge_object', subject_id: 'a',
+          predicate: isSecondPage ? 'related_to' : 'contains', object_type: neighbor.node_type, object_id: neighbor.node_id, confidence: null, source_id: 'source-1',
+          status: 'disputed', created_at: '2026-11-29T00:00:00Z', updated_at: '2026-11-29T00:00:00Z' }] : [],
+        total: isRoot ? 2 : 0, limit: 50, offset: Number(q.get('offset')) });
+    }
+    if (u.includes('/api/v1/relationships?')) {
+      const q = new URLSearchParams(u.slice(u.indexOf('?') + 1));
+      window.__graphRequests = (window.__graphRequests || []).concat(q.toString());
+      if (window.__graphFail) return respond({}, 500);
+      const offset = Number(q.get('offset'));
+      return respond({ total: 51, items: Array.from({ length: offset ? 1 : 50 }, (_, i) => ({
+        id: 'edge-' + (offset + i), subject_type: 'knowledge_object', subject_id: 'a',
+        predicate: 'related_to', object_type: 'knowledge_object', object_id: 'b',
+        status: 'disputed', source_id: offset + i === 0 ? 'source-1' : null })) });
+    }
+    if (u.includes('/api/v1/relationships/edge-0/evidence?')) {
+      window.__evidenceRequests = (window.__evidenceRequests || []).concat('links');
+      return respond({ items: [{ id: 'edge-link-1', relationship_id: 'edge-0', evidence_id: 'evidence-1', relation: 'supports' }], total: 1 });
+    }
+    if (u.endsWith('/api/v1/evidence/evidence-1')) {
+      window.__evidenceRequests = (window.__evidenceRequests || []).concat('detail');
+      return respond({ id: 'evidence-1', summary: 'A traceable finding', status: 'draft', page_number: 12, source_id: 'source-1' });
+    }
     if (u.endsWith('/api/v1/knowledge') && opts.method === 'POST') {
       const body = JSON.parse(opts.body); window.__posts.push(body);
       window.__created = Object.assign({ id: 'new1', status: 'draft', updated_at: '2026-10-24T08:00:00Z' }, body);
@@ -109,7 +202,11 @@ function installMock(items) {
           Object.assign({}, items[i % 3], { id: 'p' + (offset + i), canonical_name: 'Item ' + (offset + i) }));
       }
       const visible = window.__forceFinished === null ? q.get('include_finished') === 'true' : window.__forceFinished;
-      return respond({ items: list, total, limit, offset, finished_visible: visible }, 200, search === 'slow' ? 600 : window.__delay);
+      const body = { items: list, total, limit, offset, finished_visible: visible };
+      if (window.__heldOverview) {
+        return new Promise((resolve) => window.__heldOverview.push(() => resolve(respond(body))));
+      }
+      return respond(body, 200, search === 'slow' ? 600 : window.__delay);
     }
     const one = items.find((i) => u.endsWith('/knowledge/' + i.id));
     if (one) return respond(one);
@@ -151,13 +248,13 @@ function installMock(items) {
   await page.evaluate(() => { window.__delay = 300; window.AIOL_LIVE_CONNECT('http://core.test', 'tok'); });
   await settle(100);
   check('first load: no sample rows under live headers; Loading where the rows go, not in the panel', await page.evaluate(() => {
-    const s = document.querySelector('#screen-knowledge .know-status');
+    const s = document.querySelector('#screen-knowledge .know-list-status');
     return [document.querySelectorAll('#know-view-table tbody tr').length, document.querySelectorAll('#know-view-grid > *').length,
       s.dataset.state, s.querySelector('p').textContent, document.querySelector('#live-screen-knowledge .live-state').hidden];
   }), [0, 0, 'loading', 'Loading' + String.fromCharCode(0x2026), true]);
   await page.evaluate(() => { window.__delay = 0; });
   await page.waitForSelector('#know-view-table tbody tr .know-name');
-  check('first load: Loading clears with the reply', await page.$eval('#screen-knowledge .know-status', (s) => [s.dataset.state, s.querySelector('p').textContent]), ['', '']);
+  check('first load: Loading clears with the reply', await page.$eval('#screen-knowledge .know-list-status', (s) => [s.dataset.state, s.querySelector('p').textContent]), ['', '']);
 
   // ---------- Part A ----------
   const head = () => page.$$eval('#know-view-table thead th', (ths) => ths.map((th) => [th.textContent.trim(), th.getAttribute('aria-sort'), !!th.querySelector('button')]));
@@ -289,32 +386,36 @@ function installMock(items) {
 
   // Paging.
   await page.evaluate(() => { window.__total = 120; });
-  await page.selectOption('#screen-knowledge .know-pager select', '25'); await settle();
+  await page.selectOption('#screen-knowledge .know-list-pager select', '25'); await settle();
   // A pager button is off when disabled (first/last page) or aria-disabled (request out, or failed).
-  const pager = () => page.$eval('#screen-knowledge .know-pager', (p) => {
+  const pager = () => page.$eval('#screen-knowledge .know-list-pager', (p) => {
     const off = (b) => b.disabled || b.getAttribute('aria-disabled') === 'true';
     return [p.querySelector('.know-pager__text').textContent, off(p.querySelectorAll('.btn')[0]), off(p.querySelectorAll('.btn')[1])];
   });
   check('page size 25: limit=25, page 1', [param(await last(), 'limit'), param(await last(), 'offset')], ['25', '0']);
   check('pager text and buttons on page 1', await pager(), ['Showing 1 to 25 of 120', true, false]);
-  await page.click('#screen-knowledge .know-pager .btn >> nth=1'); await settle();
+  await page.click('#screen-knowledge .know-list-pager .btn >> nth=1'); await settle();
   check('Next moves to offset 25', [param(await last(), 'offset'), (await pager())[0]], ['25', 'Showing 26 to 50 of 120']);
   await page.selectOption('#pick-lang', 'fa'); await settle();
-  await page.click('#screen-knowledge .know-pager .btn >> nth=0'); await settle();
+  await page.click('#screen-knowledge .know-list-pager .btn >> nth=0'); await settle();
   check('fa: pager text with Persian digits', (await pager())[0], FA.pager);
   check('fa: control labels', await page.evaluate(() => [document.querySelector('#know-filter-panel select option').textContent,
     document.querySelector('#screen-knowledge .know-finished').textContent]), [FA.all, FA.showFinished]);
   await page.selectOption('#pick-lang', 'en'); await settle();
   // Two quick Next clicks while the first request is out: one request, no overrun.
-  await page.evaluate(() => { window.__delay = 300; });
+  await page.evaluate(() => { window.__heldOverview = []; });
   before = (await requests()).length;
-  const nextNow = () => page.$eval('#screen-knowledge .know-pager .btn >> nth=1', (b) => b.click());
-  await nextNow(); await nextNow(); await settle(50);
-  check('paging: both buttons are off while a request is out', [(await pager())[1], (await pager())[2]], [true, true]);
-  await settle(450);
+  const nextNow = () => page.$eval('#screen-knowledge .know-list-pager .btn >> nth=1', (b) => b.click());
+  await nextNow(); await nextNow();
+  check('paging: both buttons are off while a request is out', (await pager()).slice(1), [true, true]);
+  await page.evaluate(() => {
+    const pending = window.__heldOverview;
+    window.__heldOverview = null;
+    pending.forEach((release) => release());
+  });
+  await page.getByText('Showing 26 to 50 of 120', { exact: true }).waitFor();
   check('paging: two quick Next clicks send one request', (await requests()).slice(before).map((q) => param(q, 'offset')), ['25']);
   check('paging: buttons back on with the reply', await pager(), ['Showing 26 to 50 of 120', false, false]);
-  await page.evaluate(() => { window.__delay = 0; });
 
   // Every control goes back to page 1.
   // Clicking Next (outside the panel) closes the filter panel, as it should; reopen it when needed.
@@ -327,12 +428,12 @@ function installMock(items) {
     ['status filter', async () => { await openFilter(); await page.selectOption(statusSel, 'published'); await page.keyboard.press('Escape'); }],
     ['sort panel', async () => { await page.click(sortBtn); await page.click('#know-sort-panel .know-sort-opt >> nth=0'); }],
     ['sort header', async () => { await page.click('#know-view-table thead th:nth-child(4) button'); }],
-    ['page size', async () => { await page.selectOption('#screen-knowledge .know-pager select', '50'); }],
+    ['page size', async () => { await page.selectOption('#screen-knowledge .know-list-pager select', '50'); }],
     ['show finished', async () => { await page.click(fin); }],
   ];
   const resets = [];
   for (const [label, act] of controls) {
-    await page.click('#screen-knowledge .know-pager .btn >> nth=1'); await settle();
+    await page.click('#screen-knowledge .know-list-pager .btn >> nth=1'); await settle();
     const moved = param(await last(), 'offset');
     await act(); await settle();
     resets.push([label, moved !== '0', param(await last(), 'offset')]);
@@ -348,7 +449,7 @@ function installMock(items) {
   await page.evaluate(() => window.AIOL_LIVE_CONNECT('http://core.test', 'tok2')); await settle();
   check('reconnect: one request, with the same search, filters and sort', (await requests()).slice(before), [shownQuery]);
   check('reconnect: one filter panel, sort panel, pager and Show finished', await page.evaluate(() => ['#know-filter-panel', '#know-sort-panel',
-    '#screen-knowledge .know-pager', '#screen-knowledge .know-finished'].map((s) => document.querySelectorAll(s).length)), [1, 1, 1, 1]);
+    '#screen-knowledge .know-list-pager', '#screen-knowledge .know-finished'].map((s) => document.querySelectorAll(s).length)), [1, 1, 1, 1]);
   await page.click(filterBtn);
   check('reconnect: one Filter click opens the panel', await page.$eval(filterBtn, (b) => [b.getAttribute('aria-expanded'),
     document.getElementById('know-filter-panel').hidden]), ['true', false]);
@@ -389,10 +490,10 @@ function installMock(items) {
     [FSI + 'Garlic' + PDI + ' was created; it is not on this page.', true]);
 
   // ---------- Part C ----------
-  const statusOf = () => page.$eval('#screen-knowledge .know-status', (s) => [s.dataset.state, s.querySelector('p').textContent,
+  const statusOf = () => page.$eval('#screen-knowledge .know-list-status', (s) => [s.dataset.state, s.querySelector('p').textContent,
     s.querySelector('.btn').hidden ? null : s.querySelector('.btn').textContent]);
   const shown = () => page.evaluate(() => [document.querySelectorAll('#know-view-table tbody tr').length, document.querySelectorAll('#know-view-grid .know-card').length]);
-  const statusBtn = '#screen-knowledge .know-status .btn';
+  const statusBtn = '#screen-knowledge .know-list-status .btn';
   await page.evaluate(() => { window.__created = null; window.__total = 120; });
   while ((await chips()).length) { await page.click('#screen-knowledge .know-chip >> nth=0'); await settle(); }
 
@@ -413,7 +514,7 @@ function installMock(items) {
   check('Retry sends the same request again', await last(), failedQuery);
   check('Retry: rows, pager and status back', [(await shown())[0], await pager(), (await statusOf())[0]], [50, ['Showing 1 to 50 of 120', true, false], '']);
   await page.evaluate(() => { window.__fail = 500; });
-  await page.click('#screen-knowledge .know-pager .btn >> nth=1'); await settle();
+  await page.click('#screen-knowledge .know-list-pager .btn >> nth=1'); await settle();
   check('failed Next: asked for offset 50, no rows, pager off', [param(await last(), 'offset'), await shown(), await pager()], ['50', [0, 0], ['', true, true]]);
   await page.evaluate(() => { window.__fail = 0; });
   await page.click(statusBtn); await settle();
@@ -447,7 +548,7 @@ function installMock(items) {
   check('Reconnect: form open, URL in use kept, token cleared and focused, no scroll', await page.evaluate(() => {
     const f = document.getElementById('live-connect-screen-knowledge');
     return [f.hidden, f.querySelector('.live-base').value, f.querySelector('.live-token').value,
-      document.activeElement === f.querySelector('.live-token'), window.scrollY, document.querySelector('#screen-knowledge .know-status .btn').getAttribute('aria-expanded')];
+      document.activeElement === f.querySelector('.live-token'), window.scrollY, document.querySelector('#screen-knowledge .know-list-status .btn').getAttribute('aria-expanded')];
   }), [false, 'http://core.test', '', true, 0, 'true']);
   await page.evaluate(() => { window.__fail = 0; });
   await page.fill('#live-connect-screen-knowledge .live-token', 'tok3');
@@ -455,7 +556,7 @@ function installMock(items) {
   check('a new token hides the form and loads the list', [await page.$eval('#live-connect-screen-knowledge', (f) => f.hidden),
     (await shown())[0], (await statusOf())[0], await page.evaluate(() => window.AIOL_LIVE_STATE().token)], [true, 3, '', 'tok3']);
   await page.evaluate(() => { window.__fail = 403; });
-  await page.selectOption('#screen-knowledge .know-pager select', '25'); await settle();
+  await page.selectOption('#screen-knowledge .know-list-pager select', '25'); await settle();
   check('403: the token may not read knowledge objects, Reconnect offered', await statusOf(),
     ['denied', 'This access token is not allowed to read knowledge objects (HTTP 403).', 'Reconnect']);
   await page.evaluate(() => { window.__fail = 0; });
@@ -463,7 +564,7 @@ function installMock(items) {
   // Empty: nothing at all, or nothing matching; hidden finished objects are mentioned.
   const hiddenNote = ' Finished objects are hidden; turn on Show finished to include them.';
   await page.evaluate(() => { window.__empty = true; window.__forceFinished = false; });
-  await page.selectOption('#screen-knowledge .know-pager select', '50'); await settle();
+  await page.selectOption('#screen-knowledge .know-list-pager select', '50'); await settle();
   check('empty, no filters: says so and offers New knowledge object', await statusOf(),
     ['empty', 'No knowledge objects yet.' + hiddenNote, 'New knowledge object']);
   await page.click(statusBtn);
@@ -485,8 +586,8 @@ function installMock(items) {
   // ---------- Part C3: quiet reloads ----------
   // A reload dims the rows in place; nothing above the list moves and focus stays put.
   await page.evaluate(() => { window.__total = 120; window.__delay = 300; });
-  await page.selectOption('#screen-knowledge .know-pager select', '25'); await settle(450);
-  const nextSel = '#screen-knowledge .know-pager .btn >> nth=1';
+  await page.selectOption('#screen-knowledge .know-list-pager select', '25'); await settle(450);
+  const nextSel = '#screen-knowledge .know-list-pager .btn >> nth=1';
   const tableTop = () => page.$eval('#know-view-table', (t) => Math.round(t.getBoundingClientRect().top));
   await page.focus(nextSel);                       // focusing scrolls the pager into view; measure after that
   const topBefore = await tableTop();
@@ -516,7 +617,7 @@ function installMock(items) {
   await page.keyboard.press('Enter'); await settle(450);
   check('removing the last chip moves focus to Filter', await page.evaluate(() => document.activeElement.getAttribute('aria-controls')), 'know-filter-panel');
   await page.evaluate(() => { window.__fail = 500; window.__delay = 0; });
-  await page.selectOption('#screen-knowledge .know-pager select', '50'); await settle();
+  await page.selectOption('#screen-knowledge .know-list-pager select', '50'); await settle();
   await page.evaluate(() => { window.__fail = 0; });
   await page.focus(statusBtn); await page.keyboard.press('Enter'); await settle();
   check('Retry succeeds: focus goes to the table, not the page', await page.evaluate(() => document.activeElement.classList.contains('table-wrap')), true);
@@ -570,6 +671,202 @@ function installMock(items) {
     return [split, document.documentElement.scrollWidth > window.innerWidth];
   }), [[], false]);
   await p5.close();
+  check('global graph requests nothing before opening', await page.evaluate(() => (window.__graphRequests || []).length), 0);
+  await page.click('#screen-knowledge .kd-global-graph > button.btn'); await settle();
+  check('global graph is tenant-scoped via the relationships API and offers linked objects',
+    await page.evaluate(() => {
+      const g = document.querySelector('#screen-knowledge .kd-global-graph');
+      return [window.__graphRequests, g.querySelectorAll('.kd-graph-edge').length,
+        g.querySelector('.kd-graph-edge a').getAttribute('href'),
+        g.querySelector('.kd-graph-edge a[href="#screen-detail?id=source-1"]')?.textContent,
+        g.querySelector('.kd-graph-edge').textContent.includes('Disputed')];
+    }), [['limit=50&offset=0'], 50, '#screen-knowledge-detail?id=a', 'source-1', true]);
+  check('graph inventory is fetched lazily and reports counts without a quality rating', await page.evaluate(() => {
+    const card = document.querySelector('#screen-knowledge .kd-graph-audit');
+    return [window.__auditRequests, card.querySelectorAll('dt').length,
+      card.textContent.includes('Without source reference'), card.textContent.includes('Supporting evidence links'),
+      card.textContent.includes('scientific quality'), card.textContent.includes('2')];
+  }), [1, 11, true, true, true, true]);
+  await page.selectOption('#pick-lang', 'fa'); await settle();
+  check('graph inventory labels and counts localize in Persian', await page.evaluate(() => {
+    const card = document.querySelector('#screen-knowledge .kd-graph-audit');
+    return [card.querySelector('h3').textContent !== 'Graph inventory snapshot',
+      /[\u06F0-\u06F9]/.test(card.querySelector('dd').textContent),
+      card.textContent.includes('scientific quality') === false];
+  }), [true, true, true]);
+  await page.selectOption('#pick-lang', 'en'); await settle();
+  const views = page.locator('#screen-knowledge .kd-saved-views');
+  check('saved views remain lazy until their panel opens', await page.evaluate(() => window.__savedViewRequests), []);
+  await views.getByRole('button', { name: 'Saved graph views' }).click();
+  await views.getByText('No saved views.').waitFor();
+  await views.getByLabel('View name').fill('Compound view');
+  await views.getByLabel('Search nodes').fill('Mannitol');
+  await views.getByLabel('Node type').selectOption('entity');
+  await views.getByRole('button', { name: 'Save view', exact: true }).click();
+  await views.getByText('Compound view', { exact: true }).waitFor();
+  check('the graph saves typed search filters', await page.evaluate(() => window.__savedViews),
+    [{ name: 'Compound view', query: 'Mannitol', node_type: 'entity', id: 'my-view' }]);
+  await views.getByRole('button', { name: 'Open view' }).click();
+  await views.getByText('Saved mannitol', { exact: true }).waitFor();
+  await views.getByRole('button', { name: 'Delete view' }).click();
+  await views.getByText('No saved views.').waitFor();
+  check('open runs a live search and deleting removes its rendered results',
+    await views.getByText('Saved mannitol', { exact: true }).count(), 0);
+  check('global edge evidence remains lazy until requested', await page.evaluate(() =>
+    (window.__evidenceRequests || []).length), 0);
+  await page.locator('#screen-knowledge .kd-global-graph .kd-global-evidence-toggle').first().click(); await settle();
+  await page.locator('#screen-knowledge .kd-global-graph .kd-global-evidence > ul > li button').click(); await settle();
+  check('global graph exposes evidence direction, review state, location and source provenance', await page.evaluate(() => {
+    const row = document.querySelector('#screen-knowledge .kd-global-graph .kd-graph-edge');
+    const panel = row.querySelector('.kd-global-evidence');
+    const detail = panel.querySelector('ul .vis-note');
+    return [(window.__evidenceRequests || []).join(','),
+      row.textContent.includes('Supports'), detail.textContent.includes('A traceable finding'),
+      detail.textContent.includes('Draft evidence'), detail.textContent.includes('Page 12'),
+      detail.querySelector('a')?.getAttribute('href')];
+  }), ['links,detail', true, true, true, true, '#screen-detail?id=source-1']);
+  const globalStatusEditor = page.locator('#screen-knowledge .kd-global-graph .kd-relationship-status-editor').first();
+  await globalStatusEditor.waitFor({ state: 'visible', timeout: 5000 });
+  await globalStatusEditor.locator('select').selectOption('deprecated');
+  check('global graph status save enables only after a lifecycle choice', await globalStatusEditor.locator('button.btn--quiet').isEnabled(), true);
+  await globalStatusEditor.locator('button.btn--quiet').click(); await settle();
+  check('global graph status update uses the authorized endpoint and leaves evidence separate', await page.evaluate(() => {
+    const row = document.querySelector('#screen-knowledge .kd-global-graph .kd-graph-edge');
+    return [window.__relationshipPatches, row.textContent.includes('Superseded'), row.textContent.includes('Evidence review was not changed.')];
+  }), [[{ url: 'http://core.test/api/v1/relationships/edge-0', status: 'deprecated' }], true, true]);
+  const graphBeforePath = await page.evaluate(() => {
+    const root = document.querySelector('#screen-knowledge .kd-global-graph');
+    const toggle = root && root.querySelector(':scope > button.btn');
+    const results = root && root.querySelector(':scope > div');
+    const fields = root ? Array.from(root.querySelectorAll('.kd-path-field')) : [];
+    return [!!root, toggle?.getAttribute('aria-expanded'), !!results && !results.hidden,
+      fields.length, fields.filter((field) => field.getClientRects().length > 0).length];
+  });
+  check('global graph keeps both path fields visible after evidence inspection and locale round-trip', graphBeforePath,
+    [true, 'true', true, 2, 2]);
+  if (graphBeforePath[0] && (graphBeforePath[1] !== 'true' || !graphBeforePath[2] ||
+      graphBeforePath[3] !== 2 || graphBeforePath[4] !== 2)) {
+    const toggle = page.locator('#screen-knowledge .kd-global-graph > button.btn');
+    if (graphBeforePath[1] === 'true' || graphBeforePath[2]) await toggle.click();
+    await toggle.click(); await settle();
+    await page.evaluate(() => { window.__graphRequests = ['limit=50&offset=0']; });
+  }
+  const globalPathFields = page.locator('#screen-knowledge .kd-global-graph .kd-path-field:visible');
+  const visibleGlobalPathFields = await globalPathFields.count();
+  check('global path fields are present before starting node search', visibleGlobalPathFields, 2);
+  if (visibleGlobalPathFields !== 2) throw new Error('Global graph is open but its two path fields are not visible.');
+  const pathInputState = await page.evaluate(() => Array.from(document.querySelectorAll(
+    '#screen-knowledge .kd-global-graph .kd-path-field')).filter((field) => field.getClientRects().length > 0).map((field) => {
+      const input = field.querySelector('input');
+      const label = input && input.closest('label');
+      const rect = input && input.getBoundingClientRect();
+      const style = input && getComputedStyle(input);
+      return [field.querySelectorAll('input').length, !!input && !input.hidden,
+        !!style && style.display, !!style && style.visibility, !!style && style.opacity,
+        !!rect && [Math.round(rect.width), Math.round(rect.height)], !!label && getComputedStyle(label).display];
+    }));
+  check('global graph node-search inputs are present and visible', pathInputState.map((state) =>
+    [state[0] === 1 && state[1] && state[2] !== 'none' && state[3] === 'visible' && !!state[4] &&
+      !!state[5][0] && !!state[5][1], state[6] === 'grid']), [[true, true], [true, true]]);
+  if (pathInputState.length !== 2 || pathInputState.some((state) => !state[0] || !state[1] ||
+      state[2] === 'none' || state[3] !== 'visible' || !state[4] || !state[5][0] || !state[5][1])) {
+    throw new Error('Global graph path input DOM/visibility mismatch: ' + JSON.stringify(pathInputState));
+  }
+  check('global path depth selector survives locale round-trip', await page.evaluate(() => {
+    const root = document.querySelector('#screen-knowledge .kd-global-graph');
+    const label = root.querySelector('.kd-path-actions label');
+    const select = label && label.querySelector('select');
+    return [!!select, select && select.value, label && label.textContent.includes('Maximum path length')];
+  }), [true, '3', true]);
+  await globalPathFields.nth(0).locator('input').fill('origin');
+  await globalPathFields.nth(0).locator(':scope > button.btn--quiet').click(); await settle();
+  await globalPathFields.nth(0).locator('select').selectOption('0');
+  await globalPathFields.nth(1).locator('input').fill('destination');
+  await globalPathFields.nth(1).locator(':scope > button.btn--quiet').click(); await settle();
+  await globalPathFields.nth(1).locator('.know-pager button.btn--quiet').click(); await settle();
+  check('global node search appends the next bounded page without losing earlier choices', await page.evaluate(() => {
+    const root = document.querySelector('#screen-knowledge .kd-global-graph');
+    const field = root.querySelectorAll('.kd-path-field')[1];
+    return [window.__graphNodeRequests.map((x) => new URLSearchParams(x).get('offset')),
+      field.querySelectorAll('select option').length, field.querySelector('.know-pager span').textContent];
+  }), [['0', '0', '25'], 27, 'Showing 26 of 26 matches.']);
+  await globalPathFields.nth(1).locator('select').selectOption('0');
+  await page.locator('#screen-knowledge .kd-neighborhood-explorer button').first().click(); await settle();
+  check('global graph loads only the selected node neighborhood with typed labels and source link', await page.evaluate(() => {
+    const region = document.querySelector('#screen-knowledge .kd-neighborhood-explorer');
+    return [window.__neighborhoodRequests, region.querySelectorAll('.kd-graph-edge').length,
+      region.textContent.includes('Exploring node · Knowledge object · Toranjebin'), region.textContent.includes('Mannitol'),
+      region.textContent.includes('Disputed'), region.querySelector('a[href="#screen-detail?id=source-1"]') !== null,
+      region.querySelectorAll('.kd-neighborhood-svg .kd-neighborhood-edge').length,
+      region.querySelectorAll('.kd-neighborhood-svg .kd-neighborhood-node').length,
+      region.querySelector('.kd-neighborhood-svg .kd-neighborhood-node[role="button"]')?.getAttribute('aria-label')];
+  }), [['limit=50&offset=0'], 1, true, true, true, true, 1, 2, 'Explore node ⁨Mannitol⁩']);
+  await page.evaluate(() => { window.__failNeighborhoodPage = true; });
+  await page.locator('#screen-knowledge .kd-neighborhood-explorer > .btn').click(); await settle();
+  check('failed neighborhood page preserves the first page and offers retry', await page.evaluate(() => {
+    const region = document.querySelector('#screen-knowledge .kd-neighborhood-explorer');
+    return [region.querySelectorAll('.kd-neighborhood-svg .kd-neighborhood-edge').length,
+      region.querySelectorAll('.kd-neighborhood-svg .kd-neighborhood-node').length,
+      region.querySelector('.know-status').dataset.state, region.querySelector('.know-status button').hidden];
+  }), [1, 2, 'error', false]);
+  await page.locator('#screen-knowledge .kd-neighborhood-explorer > .know-status button').click(); await settle();
+  check('global neighborhood pagination preserves earlier nodes and edges in the visual map', await page.evaluate(() => {
+    const region = document.querySelector('#screen-knowledge .kd-neighborhood-explorer');
+    return [window.__neighborhoodRequests, region.querySelectorAll('.kd-neighborhood-svg .kd-neighborhood-edge').length,
+      region.querySelectorAll('.kd-neighborhood-svg .kd-neighborhood-node').length,
+      region.querySelector('.kd-neighborhood-svg').textContent.includes('Saffron')];
+  }), [['limit=50&offset=0', 'limit=50&offset=1', 'limit=50&offset=1'], 2, 3, true]);
+  const neighborhoodNodeState = await page.evaluate(() => Array.from(document.querySelectorAll(
+    '#screen-knowledge .kd-neighborhood-svg .kd-neighborhood-node')).map((node) =>
+      [node.getAttribute('class'), node.getAttribute('role'), node.getAttribute('tabindex'),
+        node.getAttribute('aria-label'), node.textContent.trim()]));
+  check('merged neighborhood marks every non-root SVG node as keyboard/click actionable',
+    neighborhoodNodeState.map((node) => [node[0].includes('is-root'), node[1], node[2], !!node[3]]),
+    [[true, null, '-1', true], [false, 'button', '0', true], [false, 'button', '0', true]]);
+  if (!neighborhoodNodeState.some((node) => node[1] === 'button')) {
+    throw new Error('Merged SVG has no interactive neighbor: ' + JSON.stringify(neighborhoodNodeState));
+  }
+  await page.locator('#screen-knowledge .kd-neighborhood-svg .kd-neighborhood-node[role="button"] circle').first().click(); await settle();
+  check('clicking a visual neighbor expands its own live neighborhood', await page.evaluate(() => {
+    const region = document.querySelector('#screen-knowledge .kd-neighborhood-explorer');
+    return [window.__neighborhoodRequests, region.textContent.includes('Mannitol'), region.querySelectorAll('.kd-neighborhood-svg .kd-neighborhood-node').length];
+  }), [['limit=50&offset=0', 'limit=50&offset=1', 'limit=50&offset=1', 'limit=50&offset=0'], true, 1]);
+  await page.locator('#screen-knowledge .kd-neighborhood-explorer button').first().click(); await settle();
+  const keyboardNeighbor = page.locator('#screen-knowledge .kd-neighborhood-svg .kd-neighborhood-node[role="button"]').first();
+  await keyboardNeighbor.focus(); await keyboardNeighbor.press('Enter'); await settle();
+  check('visual graph neighbors are keyboard operable', await page.evaluate(() => [
+    window.__neighborhoodRequests.length,
+    document.querySelector('#screen-knowledge .kd-neighborhood-explorer').textContent.includes('Exploring node · Concept · Mannitol'),
+  ]), [6, true]);
+  await page.locator('#screen-knowledge .kd-global-graph .kd-path-form button[type="submit"]').click(); await settle();
+  check('global path search resolves typed tenant nodes and renders named traversal', await page.evaluate(() => {
+    const root = document.querySelector('#screen-knowledge .kd-global-graph');
+    const pathResults = root.querySelector('.kd-path-explorer > ol.kd-graph-list');
+    return [window.__graphNodeRequests.map((x) => [new URLSearchParams(x).get('q'), new URLSearchParams(x).get('offset')]),
+      new URLSearchParams(window.__graphPathRequests[0]).get('source_type'),
+      new URLSearchParams(window.__graphPathRequests[0]).get('target_type'),
+      new URLSearchParams(window.__graphPathRequests[0]).get('max_depth'),
+      pathResults.textContent.includes('Toranjebin'),
+      pathResults.textContent.includes('Mannitol'),
+      pathResults.textContent.includes('Traversed in reverse')];
+  }), [[['origin', '0'], ['destination', '0'], ['destination', '25']], 'knowledge_object', 'entity', '3', true, true, true]);
+  check('global path evidence stays lazy until explicitly inspected', await page.evaluate(() => (window.__evidenceRequests || []).join(',')), 'links,detail');
+  const globalPathResult = page.locator('#screen-knowledge .kd-global-graph .kd-path-explorer > ol.kd-graph-list');
+  await globalPathResult.getByRole('button', { name: 'Inspect relationship evidence', exact: true }).click();
+  check('opening path evidence loads links without fetching the finding', await page.evaluate(() =>
+    (window.__evidenceRequests || []).join(',')), 'links,detail,links');
+  await globalPathResult.getByRole('button', { name: 'Read finding', exact: true }).click();
+  await globalPathResult.getByText('A traceable finding', { exact: true }).waitFor({ state: 'visible' });
+  check('global path evidence follows the selected relationship and exposes source-backed finding', await page.evaluate(() => {
+    const box = document.querySelector('#screen-knowledge .kd-path-explorer .kd-global-evidence');
+    return [(window.__evidenceRequests || []).join(','), box.textContent.includes('Supports'),
+      box.textContent.includes('A traceable finding'), box.textContent.includes('Draft evidence'),
+      box.querySelector('a')?.getAttribute('href')];
+  }), ['links,detail,links,detail', true, true, true, '#screen-detail?id=source-1']);
+  await page.click('#screen-knowledge .kd-global-relationship-pager button:last-child'); await settle();
+  check('global graph pages without duplicating rows',
+    await page.evaluate(() => [window.__graphRequests, document.querySelectorAll('#screen-knowledge .kd-global-relationship-list .kd-graph-edge').length]),
+    [['limit=50&offset=0', 'limit=50&offset=50'], 1]);
 
   // Last, because it leaves the screen: a name opens the object's own page (8B-3).
   const firstId = await page.$eval('#know-view-table tbody tr:first-child', (tr) => tr.dataset.knowledgeId);

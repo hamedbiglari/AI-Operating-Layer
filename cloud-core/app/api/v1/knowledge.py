@@ -23,7 +23,7 @@ from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.models.enums import KNOWLEDGE_EDITOR_ROLES, KnowledgeObjectStatus
+from app.models.enums import GraphNodeType, KNOWLEDGE_EDITOR_ROLES, KnowledgeObjectStatus
 from app.models.knowledge_object import KnowledgeObject
 from app.models.user import User
 from app.schemas.claim import ClaimRead
@@ -37,11 +37,13 @@ from app.schemas.knowledge_object import (
 )
 from app.schemas.knowledge_overview import KnowledgeOverviewItem, KnowledgeOverviewPage, KnowledgeOverviewSort
 from app.schemas.knowledge_version import KnowledgeVersionRead
+from app.schemas.knowledge_graph_version import KnowledgeGraphVersionRead, GraphVersionCompareRead
 from app.schemas.provenance import ProvenanceRead
 from app.schemas.relationship import RelationshipRead
 from app.security.dependencies import get_current_user, require_roles
 from app.services import entity_service, knowledge_gap_service, knowledge_service, knowledge_representation
 from app.services import claim_service, knowledge_overview_service, provenance_service
+from app.services import knowledge_graph_version_service
 from app.services.relationship_service import list_relationships_for_node
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
@@ -339,6 +341,7 @@ def list_relations_for_knowledge_object(
         db,
         organization_id=current_user.organization_id,
         node_id=object_id,
+        node_type=GraphNodeType.KNOWLEDGE_OBJECT,
         sort=sort,
         limit=pagination.limit,
         offset=pagination.offset,
@@ -357,6 +360,40 @@ def list_versions_for_knowledge_object(
     )
     return knowledge_service.list_knowledge_versions(
         db, knowledge_object_id=object_id, organization_id=current_user.organization_id
+    )
+
+
+@router.get("/{object_id}/graph-versions", response_model=Page[KnowledgeGraphVersionRead])
+def list_graph_versions_for_knowledge_object(
+    object_id: UUID,
+    pagination: PaginationParams = Depends(),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Page[KnowledgeGraphVersionRead]:
+    knowledge_service.get_knowledge_object_or_404(
+        db, object_id=object_id, organization_id=current_user.organization_id,
+    )
+    total, rows = knowledge_graph_version_service.list_versions(
+        db, organization_id=current_user.organization_id, knowledge_object_id=object_id,
+        limit=pagination.limit, offset=pagination.offset,
+    )
+    return Page(items=rows, total=total, limit=pagination.limit, offset=pagination.offset)
+
+
+@router.get("/{object_id}/graph-versions/compare", response_model=GraphVersionCompareRead)
+def compare_graph_versions_for_knowledge_object(
+    object_id: UUID,
+    from_version: int = Query(ge=0),
+    to_version: int = Query(ge=0),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> GraphVersionCompareRead:
+    knowledge_service.get_knowledge_object_or_404(
+        db, object_id=object_id, organization_id=current_user.organization_id,
+    )
+    return knowledge_graph_version_service.compare_versions(
+        db, organization_id=current_user.organization_id, knowledge_object_id=object_id,
+        from_version=from_version, to_version=to_version,
     )
 
 
