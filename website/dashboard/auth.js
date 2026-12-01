@@ -5,7 +5,7 @@ const apiRoot=String(window.AIOL_SITE?.api||"").replace(/\/$/,"");
 const api=apiRoot ? (apiRoot.endsWith("/api/v1")?apiRoot:apiRoot+"/api/v1") : location.origin+"/api/v1";
 let mode="login", stage="request", challenge="", accessToken="";
 function setMessage(text,kind="error"){msg.textContent=text;msg.dataset.kind=kind}
-function setMode(){mode=location.hash.includes("signup")?"signup":"login";stage="request";code.hidden=true;$("#code-label").hidden=true;signupFields.hidden=mode!=="signup";
+function setMode(){mode=location.hash.includes("signup")?"signup":"login";stage="request";challenge="";code.hidden=true;code.required=false;$("#code-label").hidden=true;signupFields.hidden=mode!=="signup";
  title.textContent=mode==="signup"?"ساخت فضای کاری":"به فضای کاری خود وارد شوید";
  subtitle.textContent=mode==="signup"?"اطلاعات را وارد کنید تا کد تأیید برای ایمیل شما ارسال شود.":"برای دریافت کد ورود، ایمیل خود را وارد کنید.";
  submit.textContent=mode==="signup"?"ارسال کد تأیید":"ارسال کد ورود";
