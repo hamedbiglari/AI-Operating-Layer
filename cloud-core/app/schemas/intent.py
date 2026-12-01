@@ -16,6 +16,8 @@ class IntentRead(BaseModel):
     intent_type: IntentType
     confidence: float | None
     entity_id: uuid.UUID | None
+    # entity_id remains the immutable classification-time reference; this is its current merge target.
+    resolved_entity_id: uuid.UUID | None = None
     product_id: uuid.UUID | None
     classification_source: IntentClassificationSource
     reason: str | None

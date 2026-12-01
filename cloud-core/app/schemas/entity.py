@@ -17,6 +17,8 @@ class EntityRead(BaseModel):
     aliases: list | None
     external_ids: dict | None
     language: str
+    merged_into_entity_id: uuid.UUID | None
+    merged_at: datetime | None
     created_at: datetime
     updated_at: datetime
 

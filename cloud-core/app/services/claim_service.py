@@ -16,11 +16,12 @@ from sqlalchemy.orm import Session
 from app.schemas.common import SortDirection, SortParams, apply_sort
 
 from app.models.claim import Claim
-from app.models.enums import ClaimEvidenceStrength, ClaimStatus
+from app.models.enums import ClaimEvidenceStrength, ClaimStatus, RelationshipOrigin
 from app.security.tenant import get_tenant_scoped_or_404
 from app.services.audit import record_audit_log
 from app.services.entity_service import get_entity_or_404
 from app.services.knowledge_service import get_knowledge_object_or_404
+from app.services import relationship_service
 
 
 class InvalidClaimObjectError(Exception):
@@ -84,7 +85,11 @@ def create_claim(
     confidence: float | None,
     actor_user_id: UUID,
     section_key: str | None = None,
+    source_generated: bool = False,
+    relationship_origin: RelationshipOrigin | None = None,
 ) -> Claim:
+    if source_generated and relationship_origin is None:
+        raise ValueError("Source-generated Claims require an explicit trusted relationship origin")
     get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=organization_id)
     get_entity_or_404(db, entity_id=subject_entity_id, organization_id=organization_id)
     if object_entity_id is not None:
@@ -102,11 +107,29 @@ def create_claim(
         confidence=confidence,
         status=ClaimStatus.DRAFT,
         evidence_strength=ClaimEvidenceStrength.UNVERIFIED,
-        source_generated=False,
+        source_generated=source_generated,
+        relationship_origin=relationship_origin or RelationshipOrigin.USER_ASSERTED,
         human_reviewed=False,
     )
     db.add(claim)
     db.flush()
+    relationship_service.sync_relationship_from_claim(
+        db,
+        claim=claim,
+        actor_user_id=actor_user_id,
+        origin=relationship_origin,
+    )
+    from app.services import knowledge_graph_version_service as graph_versions
+
+    relationship_changes = graph_versions.changes_from_maps(
+        "relationship", {}, graph_versions.claim_relationship_snapshots(db, claim_id=claim.id),
+    )
+    graph_versions.record_graph_revision(
+        db, organization_id=organization_id, knowledge_object_ids=graph_versions.claim_graph_topic_ids(db, claim_id=claim.id),
+        actor_user_id=actor_user_id, change_summary="Claim and graph projection created",
+        changes=[graph_versions.change("claim", claim.id, None, graph_versions.snapshot_claim(claim)),
+                 *relationship_changes],
+    )
 
     record_audit_log(
         db,
@@ -140,6 +163,10 @@ def update_claim(
     for the full semantics this implements. Both `_provided` flags come
     from `payload.model_dump(exclude_unset=True)` in the API layer.
     """
+    from app.services import knowledge_graph_version_service as graph_versions
+
+    claim_before = graph_versions.snapshot_claim(claim)
+    relationships_before = graph_versions.claim_relationship_snapshots(db, claim_id=claim.id)
     old_value = {
         "predicate": claim.predicate,
         "status": claim.status.value,
@@ -204,6 +231,20 @@ def update_claim(
     claim.object_value = new_value
 
     db.flush()
+    relationship_service.sync_relationship_from_claim(
+        db,
+        claim=claim,
+        actor_user_id=actor_user_id,
+    )
+    graph_versions.record_graph_revision(
+        db, organization_id=claim.organization_id, knowledge_object_ids=graph_versions.claim_graph_topic_ids(db, claim_id=claim.id),
+        actor_user_id=actor_user_id, change_summary="Claim and graph projection updated",
+        changes=[graph_versions.change("claim", claim.id, claim_before, graph_versions.snapshot_claim(claim)),
+                 *graph_versions.changes_from_maps(
+                     "relationship", relationships_before,
+                     graph_versions.claim_relationship_snapshots(db, claim_id=claim.id),
+                 )],
+    )
     record_audit_log(
         db,
         organization_id=claim.organization_id,
@@ -237,6 +278,10 @@ def review_claim(
     sets human_reviewed=True — an explicit review action is, by
     definition, a human review (see master spec section 44: uncertain
     claims must not be auto-published without review)."""
+    from app.services import knowledge_graph_version_service as graph_versions
+
+    claim_before = graph_versions.snapshot_claim(claim)
+    relationships_before = graph_versions.claim_relationship_snapshots(db, claim_id=claim.id)
     old_value = {"status": claim.status.value, "human_reviewed": claim.human_reviewed}
 
     claim.status = status
@@ -245,6 +290,20 @@ def review_claim(
         claim.evidence_strength = evidence_strength
 
     db.flush()
+    relationship_service.sync_relationship_from_claim(
+        db,
+        claim=claim,
+        actor_user_id=actor_user_id,
+    )
+    graph_versions.record_graph_revision(
+        db, organization_id=claim.organization_id, knowledge_object_ids=graph_versions.claim_graph_topic_ids(db, claim_id=claim.id),
+        actor_user_id=actor_user_id, change_summary="Claim review and graph projection updated",
+        changes=[graph_versions.change("claim", claim.id, claim_before, graph_versions.snapshot_claim(claim)),
+                 *graph_versions.changes_from_maps(
+                     "relationship", relationships_before,
+                     graph_versions.claim_relationship_snapshots(db, claim_id=claim.id),
+                 )],
+    )
     record_audit_log(
         db,
         organization_id=claim.organization_id,

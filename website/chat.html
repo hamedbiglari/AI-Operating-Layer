@@ -200,6 +200,12 @@
 
         <div class="chat-main">
           <div class="chat-thread" data-thread tabindex="0" role="log" aria-live="polite" aria-label="Conversation"></div>
+          <div class="field" data-graph-scope hidden>
+            <label for="chat-graph-view">Search scope</label>
+            <select id="chat-graph-view" data-graph-view>
+              <option value="">Default chat scope</option>
+            </select>
+          </div>
           <form class="chat-composer" data-composer>
             <!-- .field is how this site styles a control; the textarea inherits the same border,
                  background and focus ring as every other input rather than inventing its own. -->
@@ -508,6 +514,12 @@
       const badge = el("p", "chat-state", label);
       badge.dataset.kind = kind;
       wrap.append(badge);
+      if (message.retrieval?.graph_view_id) {
+        const scope = message.retrieval.graph_scope_limited
+          ? "Saved graph view · Result limit reached"
+          : "Saved graph view";
+        wrap.append(el("p", "chat-msg__limit", scope));
+      }
       // The server's own words about what it could not do. Never softened here.
       if (message.limitation) wrap.append(el("p", "chat-msg__limit", message.limitation));
       if (message.citations && message.citations.length) wrap.append(renderCitations(message));
@@ -590,7 +602,7 @@
     ui.quota.textContent = left == null ? "" : `${left} question${left === 1 ? "" : "s"} left today`;
   }
 
-  async function ask(question) {
+  async function ask(question, graphViewId) {
     if (!current) await newConversation();
     ui.thread.append(renderMessage({ role: "user", text: question }));
     const pending = el("article", "chat-msg chat-msg--assistant chat-msg--pending");
@@ -601,7 +613,9 @@
     try {
       // One question is one model call and can take a while; the server answers when it is done.
       const answer = await call(`/chat/conversations/${current}/messages`,
-                                { method: "POST", body: { question }, ms: 180000 });
+                                { method: "POST", body: {
+                                  question, ...(graphViewId ? { graph_view_id: graphViewId } : {})
+                                }, ms: 180000 });
       pending.replaceWith(renderMessage(answer));
       say(ui.status, "");
       if (config && config.messages_remaining_today != null) {
@@ -625,6 +639,8 @@
       thread: app.querySelector("[data-thread]"),
       composer: app.querySelector("[data-composer]"),
       question: app.querySelector("[data-question]"),
+      graphScope: app.querySelector("[data-graph-scope]"),
+      graphView: app.querySelector("[data-graph-view]"),
       send: app.querySelector("[data-send]"),
       status: app.querySelector("[data-chat-status]"),
       quota: app.querySelector("[data-quota]"),
@@ -653,7 +669,7 @@
       ui.question.value = "";
       ui.send.disabled = true;
       ui.question.disabled = true;
-      try { await ask(question); } finally {
+      try { await ask(question, ui.graphView.value); } finally {
         ui.send.disabled = false;
         ui.question.disabled = false;
         ui.question.focus();
@@ -668,6 +684,22 @@
     });
 
     root.append(app);
+  }
+
+  async function loadGraphViews(workspace) {
+    let offset = 0;
+    for (;;) {
+      const page = await call(`/relationships/views?limit=50&offset=${offset}`, { ms: 30000 });
+      if (ui !== workspace) return;
+      page.items.forEach((view) => {
+        const option = el("option", "", view.name);
+        option.value = view.id;
+        workspace.graphView.append(option);
+      });
+      offset += page.items.length;
+      if (!page.items.length || offset >= page.total || offset > 10000) break;
+    }
+    workspace.graphScope.hidden = workspace.graphView.options.length <= 1;
   }
 
   function teardown() {
@@ -709,6 +741,10 @@
     show("ready");
     build();
     quota();
+    const workspace = ui;
+    loadGraphViews(workspace).catch(() => {
+      if (ui === workspace) workspace.graphScope.hidden = true;
+    });
     try {
       const conversations = await loadConversations();
       if (conversations.length) await openConversation(conversations[0].id);
