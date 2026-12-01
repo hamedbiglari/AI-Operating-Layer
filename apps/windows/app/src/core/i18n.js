@@ -13,6 +13,10 @@ export const MESSAGES = {
   en: {
     'app.name': 'AIOL',
     'nav.new_chat': 'New chat',
+    'nav.tools': 'Workspace',
+    'nav.knowledge': 'Knowledge',
+    'nav.apps': 'Apps',
+    'nav.usage': 'Usage',
     'nav.search': 'Search chats',
     'nav.history': 'Chats',
     'nav.no_chats': 'No chats yet.',
@@ -195,6 +199,10 @@ export const MESSAGES = {
   fa: {
     'app.name': 'AIOL',
     'nav.new_chat': 'گفتگوی تازه',
+    'nav.tools': 'ابزارهای AIOL',
+    'nav.knowledge': 'دانش ذخیره‌شده',
+    'nav.apps': 'برنامه‌ها',
+    'nav.usage': 'مصرف',
     'nav.search': 'جستجوی گفتگوها',
     'nav.history': 'گفتگوها',
     'nav.no_chats': 'هنوز گفتگویی ندارید.',
