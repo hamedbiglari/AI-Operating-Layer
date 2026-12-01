@@ -186,6 +186,9 @@ def _conflicting_claim(client, org):
         e = client.post("/api/v1/evidence", headers=org["headers"],
                         json={"source_id": s["id"], "summary": f"Study {i}", "directness": "direct",
                               "evidence_strength": strength, "population": pop}).json()
+        reviewed = client.post(f"/api/v1/evidence/{e['id']}/review", headers=org["headers"],
+                               json={"status": "verified"})
+        assert reviewed.status_code == 200, reviewed.text
         evs.append(e)
     for e, rel in ((evs[0], "supports"), (evs[1], "contradicts")):
         r = client.post("/api/v1/claim-evidence", headers=org["headers"],
