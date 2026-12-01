@@ -163,7 +163,7 @@ jobs:
           retention-days: 14
 
   android:
-    name: Package — Android (unsigned debug APK)
+    name: Package — Android ARM64 optimized test APK
     needs: [ shared, shell-tests ]
     runs-on: ubuntu-24.04
     steps:
@@ -196,11 +196,37 @@ jobs:
           cd apps/android
           npm ci --no-audit --no-fund
           bash scripts/mobile-setup.sh android
-          npx tauri android build --debug --apk --target aarch64
+          npx tauri android build --apk --target aarch64
+      - name: Sign installable test APK and report size
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="$(find apps/android/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print -quit)"
+          test -n "$apk"
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          key_path="$RUNNER_TEMP/aiol-test-signing.jks"
+          key_pass="$(openssl rand -hex 24)"
+          aligned="$RUNNER_TEMP/aiol-aligned.apk"
+          signed="$RUNNER_TEMP/AIOL-Android-ARM64-Release-Test.apk"
+          keytool -genkeypair -noprompt -keystore "$key_path" -storetype JKS -storepass "$key_pass" -keypass "$key_pass" \
+            -alias aiol-test -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=AIOL CI Test"
+          "$build_tools/zipalign" -f -p 4 "$apk" "$aligned"
+          "$build_tools/apksigner" sign --ks "$key_path" --ks-key-alias aiol-test \
+            --ks-pass "pass:$key_pass" --key-pass "pass:$key_pass" --out "$signed" "$aligned"
+          "$build_tools/apksigner" verify --verbose "$signed"
+          size_bytes="$(stat -c '%s' "$signed")"
+          size_mib="$(awk -v bytes="$size_bytes" 'BEGIN { printf "%.2f", bytes / 1048576 }')"
+          echo "Optimized ARM64 release-test APK: $size_bytes bytes ($size_mib MiB)"
+          {
+            echo "## Android optimized APK"
+            echo "- Variant: ARM64 release build, signed with a temporary CI test key"
+            echo "- Download size: $size_bytes bytes ($size_mib MiB)"
+            echo "- SHA-256: $(sha256sum "$signed" | cut -d ' ' -f 1)"
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
-          name: aiol-android-arm64-debug
-          path: apps/android/src-tauri/gen/android/app/build/outputs/
+          name: aiol-android-arm64-release-test
+          path: ${{ runner.temp }}/AIOL-Android-ARM64-Release-Test.apk
           retention-days: 14
 
   ios:
