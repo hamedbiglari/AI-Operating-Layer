@@ -187,7 +187,7 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973"
-          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          rustup target add aarch64-linux-android
       - name: Build
         run: |
           # ANDROID_HOME is a runner shell variable, not a workflow env value, so NDK_HOME is set here.
@@ -195,10 +195,10 @@ jobs:
           cd apps/android
           npm ci --no-audit --no-fund
           bash scripts/mobile-setup.sh android
-          npx tauri android build --debug --apk
+          npx tauri android build --debug --apk --target aarch64
       - uses: actions/upload-artifact@v7
         with:
-          name: aiol-android-debug
+          name: aiol-android-arm64-debug
           path: apps/android/src-tauri/gen/android/app/build/outputs/
           retention-days: 14
 
