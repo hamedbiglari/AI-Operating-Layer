@@ -146,7 +146,7 @@ def list_queries(
         limit=pagination.limit,
         offset=pagination.offset,
     )
-    return Page(items=[_intent_read(db, item, organization_id=current_user.organization_id) for item in items],
+    return Page(items=[QueryRead.model_validate(item) for item in items],
                 total=total, limit=pagination.limit, offset=pagination.offset)
 
 
