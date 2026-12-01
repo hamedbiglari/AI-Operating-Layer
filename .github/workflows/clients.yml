@@ -6,6 +6,7 @@ name: Client suite CI
 
 on:
   push:
+    branches: [ main, ChatGPT ]
     paths: [ 'apps/**', 'frontend/**', '.github/workflows/clients.yml' ]
   pull_request:
     paths: [ 'apps/**', 'frontend/**', '.github/workflows/clients.yml' ]
