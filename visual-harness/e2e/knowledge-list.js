@@ -800,7 +800,7 @@ function installMock(items) {
       region.querySelectorAll('.kd-neighborhood-svg .kd-neighborhood-edge').length,
       region.querySelectorAll('.kd-neighborhood-svg .kd-neighborhood-node').length,
       region.querySelector('.kd-neighborhood-svg .kd-neighborhood-node[role="button"]')?.getAttribute('aria-label')];
-  }), [['limit=50&offset=0'], 1, true, true, true, true, 1, 2, 'Explore node ⁨Mannitol⁩']);
+  }), [['limit=50&offset=0'], 1, true, true, true, true, 1, 2, 'Explore node ' + FSI + 'Mannitol' + PDI]);
   await page.evaluate(() => { window.__failNeighborhoodPage = true; });
   await page.locator('#screen-knowledge .kd-neighborhood-explorer > .btn').click(); await settle();
   check('failed neighborhood page preserves the first page and offers retry', await page.evaluate(() => {
