@@ -12,9 +12,6 @@ const PDI = '⁩';
 export const MESSAGES = {
   en: {
     'app.name': 'AIOL',
-    'preview.open': 'پیش‌نمایش داشبورد با داده‌های نمونه',
-    'preview.banner': 'پیش‌نمایش فقط‌خواندنی است؛ گفتگوها و ارجاع‌ها نمونه هستند و دادهٔ زندهٔ فضای کاری نیستند.',
-    'preview.readonly': 'این نمونه فقط‌خواندنی است. برای استفاده از قابلیت‌های زندهٔ AIOL وارد شوید.',
     'preview.open': 'Preview dashboard with sample data',
     'preview.banner': 'Read-only preview. Conversations and citations are sample content, not live workspace data.',
     'preview.readonly': 'This sample is read-only. Sign in to use live AIOL features.',
@@ -204,6 +201,9 @@ export const MESSAGES = {
   },
   fa: {
     'app.name': 'AIOL',
+    'preview.open': 'پیش‌نمایش داشبورد با داده‌های نمونه',
+    'preview.banner': 'پیش‌نمایش فقط‌خواندنی است؛ گفتگوها و ارجاع‌ها نمونه هستند و دادهٔ زندهٔ فضای کاری نیستند.',
+    'preview.readonly': 'این نمونه فقط‌خواندنی است. برای استفاده از قابلیت‌های زندهٔ AIOL وارد شوید.',
     'nav.new_chat': 'گفتگوی تازه',
     'nav.tools': 'ابزارهای AIOL',
     'nav.knowledge': 'دانش ذخیره‌شده',
