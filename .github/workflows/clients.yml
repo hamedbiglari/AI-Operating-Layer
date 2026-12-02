@@ -175,7 +175,7 @@ jobs:
             if (!existsSync(path)) return;
             const info = statSync(path);
             if (info.isFile()) {
-              if (/\.(exe|msi|dmg)$/i.test(path) packages.push({ path, bytes: info.size });
+              if (/\.(exe|msi|dmg)$/i.test(path)) packages.push({ path, bytes: info.size });
               return;
             }
             if (path.endsWith('.app')) {
