@@ -384,3 +384,11 @@ Next exact action:
 - Confirmed that the supplied baseline's 57 files match the current `ChatGPT` branch byte-for-byte. The executor snapshot itself has no Git metadata, pytest, SQLAlchemy, Docker, or PowerShell, so no database/browser test could run locally.
 - Static checks passed: Python AST parsing for 67 files and Node syntax parsing for 31 JavaScript scripts. The new focused backend tests are ready for the repository's disposable PostgreSQL GitHub Actions job; its runtime result is pending.
 - **Next exact action:** push this reviewed patch to `ChatGPT`, inspect Backend CI, Client suite CI, and browser harness results, correct any failures, then rerun the affected checks before considering the online-fallback slice verified.
+
+#### GitHub push and CI runner result — 2026-12-02
+
+- Pushed the 55-file patch to `ChatGPT` as commit `d9806daf9932b967eb0e5d2127b7de66f59fb78a`; the prepared Git tree was checked against every changed local blob before the branch ref moved. This also updates the existing `ChatGPT` → `main` pull request #9.
+- Backend CI run `46866340142` (run 233), Client suite CI `46866339909` (run 46), and WordPress plugin CI `46866339954` (run 82) all ended with workflow conclusion `failure`. Their jobs had no steps, no assigned runner, and no downloadable logs; GitHub returned `BlobNotFound` for job logs. Rerunning the failed jobs produced the same pre-step failure.
+- **FACT:** these Actions runs did not execute pytest, browser E2E, Rust, package, Compose, or WordPress tests. The failure is at job startup; it is not evidence that the code tests passed or failed.
+- Static checks remain green: Python AST parsing (67 files) and JavaScript syntax parsing (31 scripts). Local runtime tests are unavailable in this executor because pytest, SQLAlchemy, Docker, and PowerShell are absent.
+- **Next exact action:** rerun the three workflows when GitHub can assign hosted runners, then address any test-level failures. Until then, the 55-file patch is pushed but the online-fallback and privacy/session runtime acceptance remains unverified.
