@@ -175,7 +175,7 @@ jobs:
             if (!existsSync(path)) return;
             const info = statSync(path);
             if (info.isFile()) {
-              if (/\\.(exe|msi|dmg)$/i.test(path)) packages.push({ path, bytes: info.size });
+              if (/\.(exe|msi|dmg)$/i.test(path) packages.push({ path, bytes: info.size });
               return;
             }
             if (path.endsWith('.app')) {
@@ -192,7 +192,7 @@ jobs:
             console.log(line);
             return line;
           });
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, '## Release desktop package sizes\\n' + lines.join('\\n') + '\\n');
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, '## Release desktop package sizes\n' + lines.join('\n') + '\n');
           NODE
       - uses: actions/upload-artifact@v7
         with:
@@ -312,7 +312,7 @@ jobs:
           const mib = (bytes / 1048576).toFixed(2);
           const line = '- Release simulator app: ' + bytes + ' bytes (' + mib + ' MiB)';
           console.log(line);
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, '## iOS simulator package size\\n' + line + '\\n');
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, '## iOS simulator package size\n' + line + '\n');
           NODE
       - uses: actions/upload-artifact@v7
         with:
