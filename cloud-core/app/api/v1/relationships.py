@@ -76,7 +76,7 @@ def run_graph_view(
         db, view_id=view_id, organization_id=current_user.organization_id, user_id=current_user.id,
     )
     items, total = relationship_service.search_knowledge_nodes(
-        db, organization_id=current_user.organization_id, query=view.query,
+        db, organization_id=current_user.organization_id, user_id=current_user.id, query=view.query,
         node_type=GraphNodeType(view.node_type) if view.node_type else None,
         limit=limit, offset=offset,
     )
@@ -113,7 +113,8 @@ def get_graph_audit_summary(
     db: Session = Depends(get_db),
 ) -> KnowledgeGraphAuditSummaryRead:
     """Return current organization graph inventory counts; no quality rating is inferred."""
-    return relationship_service.get_graph_audit_summary(db, organization_id=current_user.organization_id)
+    return relationship_service.get_graph_audit_summary(
+        db, organization_id=current_user.organization_id, user_id=current_user.id)
 
 
 @router.get("/nodes/search", response_model=Page[KnowledgeNodeSearchRead])
@@ -131,6 +132,7 @@ def search_graph_nodes(
     items, total = relationship_service.search_knowledge_nodes(
         db,
         organization_id=current_user.organization_id,
+        user_id=current_user.id,
         query=query,
         node_type=node_type,
         limit=limit,
@@ -150,7 +152,7 @@ def get_graph_neighborhood(
 ) -> KnowledgeNeighborhoodRead:
     """Load one bounded page of immediate typed neighbors; never loads a whole graph."""
     return relationship_service.get_knowledge_neighborhood(
-        db, organization_id=current_user.organization_id,
+        db, organization_id=current_user.organization_id, user_id=current_user.id,
         node_type=node_type, node_id=node_id, limit=limit, offset=offset,
     )
 
@@ -170,6 +172,7 @@ def find_relationship_paths(
     return relationship_service.find_knowledge_paths(
         db,
         organization_id=current_user.organization_id,
+        user_id=current_user.id,
         source_type=source_type,
         source_id=source_id,
         target_type=target_type,
@@ -192,6 +195,7 @@ def list_relationships(
     items, total = relationship_service.list_relationships(
         db,
         organization_id=current_user.organization_id,
+        user_id=current_user.id,
         subject_id=subject_id,
         object_id=object_id,
         source_claim_id=source_claim_id,
@@ -229,7 +233,8 @@ def get_relationship(
     db: Session = Depends(get_db),
 ) -> Relationship:
     return relationship_service.get_relationship_or_404(
-        db, relationship_id=relationship_id, organization_id=current_user.organization_id
+        db, relationship_id=relationship_id, organization_id=current_user.organization_id,
+        user_id=current_user.id,
     )
 
 
@@ -242,6 +247,7 @@ def get_relationship_evidence_links(
 ) -> Page[RelationshipEvidenceRead]:
     items, total = relationship_service.list_relationship_evidence(
         db, relationship_id=relationship_id, organization_id=current_user.organization_id,
+        user_id=current_user.id,
         limit=pagination.limit, offset=pagination.offset,
     )
     return Page(items=items, total=total, limit=pagination.limit, offset=pagination.offset)
@@ -300,6 +306,7 @@ def get_relationship_reviews(
         db,
         relationship_id=relationship_id,
         organization_id=current_user.organization_id,
+        user_id=current_user.id,
         limit=pagination.limit,
         offset=pagination.offset,
     )
@@ -335,7 +342,8 @@ def update_relationship(
     db: Session = Depends(get_db),
 ) -> Relationship:
     edge = relationship_service.get_relationship_or_404(
-        db, relationship_id=relationship_id, organization_id=current_user.organization_id
+        db, relationship_id=relationship_id, organization_id=current_user.organization_id,
+        user_id=current_user.id,
     )
     return relationship_service.update_relationship(
         db, relationship=edge, confidence=payload.confidence, status=payload.status, actor_user_id=current_user.id

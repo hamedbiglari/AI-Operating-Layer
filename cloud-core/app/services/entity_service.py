@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.schemas.common import SortDirection, SortParams, apply_sort
 
 from app.models.entity import Entity
+from app.models.knowledge_object import KnowledgeObject
 from app.security.tenant import get_tenant_scoped_or_404
 from app.services.audit import record_audit_log
 from app.services.knowledge_service import get_knowledge_object_or_404
@@ -53,13 +54,14 @@ def list_entities(
     db: Session,
     *,
     organization_id: UUID,
+    user_id: UUID,
     knowledge_object_id: UUID | None,
     sort: SortParams | None = None,
     limit: int,
     offset: int,
 ) -> tuple[list[Entity], int]:
-    base = select(Entity).where(
-        Entity.organization_id == organization_id,
+    base = select(Entity).join(KnowledgeObject, KnowledgeObject.id == Entity.knowledge_object_id).where(
+        Entity.organization_id == organization_id, KnowledgeObject.owner_user_id == user_id,
         Entity.merged_into_entity_id.is_(None),
     )
     if knowledge_object_id:
@@ -72,10 +74,13 @@ def list_entities(
     return list(rows), total
 
 
-def get_entity_or_404(db: Session, *, entity_id: UUID, organization_id: UUID) -> Entity:
-    entity = get_tenant_scoped_or_404(
-        db, Entity, entity_id, organization_id=organization_id, not_found_message="Entity not found"
-    )
+def get_entity_or_404(db: Session, *, entity_id: UUID, organization_id: UUID, user_id: UUID) -> Entity:
+    entity = db.execute(select(Entity).join(KnowledgeObject, KnowledgeObject.id == Entity.knowledge_object_id).where(
+        Entity.id == entity_id, Entity.organization_id == organization_id,
+        KnowledgeObject.organization_id == organization_id, KnowledgeObject.owner_user_id == user_id,
+    )).scalar_one_or_none()
+    if entity is None:
+        raise HTTPException(status_code=404, detail="Entity not found")
     if entity.merged_into_entity_id is not None:
         target_id = resolve_entity_redirect(
             db, entity_id=entity.merged_into_entity_id, organization_id=organization_id,
@@ -126,7 +131,8 @@ def create_entity(
     # Raises 404 if the knowledge object doesn't exist or belongs to
     # another organization — this IS the tenant-isolation check for
     # entity creation, not a separate step.
-    get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=organization_id)
+    get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=organization_id,
+                                user_id=actor_user_id)
     canonical_name = _clean_name(canonical_name)
     aliases = _clean_aliases(canonical_name, aliases)
 

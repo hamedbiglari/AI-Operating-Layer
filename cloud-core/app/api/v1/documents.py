@@ -86,7 +86,7 @@ def list_documents(
 ) -> Page[DocumentRead]:
     items, total = document_service.list_documents(
         db,
-        organization_id=current_user.organization_id,
+        organization_id=current_user.organization_id, user_id=current_user.id,
         source_id=source_id,
         sort=sort,
         limit=pagination.limit,
@@ -128,7 +128,7 @@ def search_chunks(
     for the important caveat about the placeholder embedding provider."""
     if document_id is not None:
         document_service.get_document_or_404(
-            db, document_id=document_id, organization_id=current_user.organization_id
+            db, document_id=document_id, organization_id=current_user.organization_id, user_id=current_user.id
         )
     return document_chunk_service.search_similar_chunks(
         db,
@@ -146,7 +146,7 @@ def get_document(
     db: Session = Depends(get_db),
 ) -> Document:
     return document_service.get_document_or_404(
-        db, document_id=document_id, organization_id=current_user.organization_id
+        db, document_id=document_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
 
 
@@ -158,7 +158,7 @@ def update_document(
     db: Session = Depends(get_db),
 ) -> Document:
     document = document_service.get_document_or_404(
-        db, document_id=document_id, organization_id=current_user.organization_id
+        db, document_id=document_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     return document_service.update_document(
         db,
@@ -179,6 +179,9 @@ def process_document(
 ) -> Document:
     """Chunk + embed this document's content synchronously. Safe to call
     more than once — each call replaces any existing chunks."""
+    document_service.get_document_or_404(
+        db, document_id=document_id, organization_id=current_user.organization_id, user_id=current_user.id
+    )
     document, _chunks = document_chunk_service.process_document(
         db, document_id=document_id, organization_id=current_user.organization_id
     )
@@ -193,6 +196,9 @@ def list_document_chunks(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Page[DocumentChunkSummary]:
+    document_service.get_document_or_404(
+        db, document_id=document_id, organization_id=current_user.organization_id, user_id=current_user.id
+    )
     items, total = document_chunk_service.list_chunks(
         db,
         document_id=document_id,
@@ -216,7 +222,7 @@ def get_document_chunk(
     # to this organization (a chunk ID from a sibling document in the
     # same org must still 404 here).
     document_service.get_document_or_404(
-        db, document_id=document_id, organization_id=current_user.organization_id
+        db, document_id=document_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     chunk = document_chunk_service.get_chunk_or_404(
         db, chunk_id=chunk_id, organization_id=current_user.organization_id
@@ -257,7 +263,7 @@ async def upload_document(
     instead of starting a second ingestion (P12-04).
     """
     source_service.get_source_or_404(
-        db, source_id=source_id, organization_id=current_user.organization_id
+        db, source_id=source_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     from app.ingestion.providers.ocr import safe_languages
 
@@ -326,7 +332,7 @@ def get_document_markdown(
     This is the DERIVED artifact (ADR-065). The original file remains
     authoritative; `source_hash` on the conversion record ties them."""
     document = document_service.get_document_or_404(
-        db, document_id=document_id, organization_id=current_user.organization_id
+        db, document_id=document_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     if not document.content:
         raise HTTPException(
@@ -366,7 +372,7 @@ def get_document_artifacts(
     rows are returned; `conversion_id` selects an earlier one, which stays readable after a reprocess.
     Rows written before migration 0037 carry no extraction and are returned when the current one has none."""
     document_service.get_document_or_404(
-        db, document_id=document_id, organization_id=current_user.organization_id
+        db, document_id=document_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     if conversion_id is None:
         current = ingestion_service.current_conversion(
@@ -405,7 +411,7 @@ def get_document_original(
     from app.ingestion.storage import get_store
 
     document_service.get_document_or_404(
-        db, document_id=document_id, organization_id=current_user.organization_id
+        db, document_id=document_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     conversion = db.execute(
         select(DocumentConversion).where(
@@ -565,7 +571,7 @@ def ingest_url(
     from app.ingestion.url_source import UrlRejected, validate_url
 
     source_service.get_source_or_404(
-        db, source_id=payload.source_id, organization_id=current_user.organization_id
+        db, source_id=payload.source_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
 
     try:

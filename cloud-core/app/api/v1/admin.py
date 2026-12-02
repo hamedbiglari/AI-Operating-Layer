@@ -23,6 +23,7 @@ from app.models.enums import OrganizationStatus, SyncJobStatus, UserStatus
 from app.models.organization import Organization
 from app.models.platform_admin import PlatformAdmin as PlatformAdminGrant
 from app.models.sync_job import SyncJob
+from app.models.support_access_grant import SupportAccessGrant
 from app.models.user import User
 from app.schemas.common import Page, PaginationParams, SortParams, apply_sort
 from app.schemas.organization import OrganizationRead
@@ -151,6 +152,9 @@ class AdminOrganization(OrganizationRead):
 class AdminUser(UserRead):
     organization_name: str
     is_platform_admin: bool = False
+    support_access_active: bool = False
+    email: EmailStr | None = None
+    name: str | None = None
 
 
 class GrantIn(BaseModel):
@@ -204,16 +208,29 @@ def list_organizations(p: PaginationParams = Depends(), sort: SortParams = Depen
     return Page[AdminOrganization](items=items, total=total, limit=p.limit, offset=p.offset)
 
 
-def _admin_user(u: User, organization_name: str, grant_id: UUID | None = None) -> AdminUser:
-    return AdminUser(**UserRead.model_validate(u).model_dump(), organization_name=organization_name,
-                     is_platform_admin=grant_id is not None)
+def _admin_user(u: User, organization_name: str, grant_id: UUID | None = None,
+                support_access_active: bool = False) -> AdminUser:
+    payload = UserRead.model_validate(u).model_dump()
+    # Account lists expose identifiers and grant state only. Profile fields are read
+    # through the explicit, audited support endpoints below.
+    payload["email"] = None
+    payload["name"] = None
+    return AdminUser(**payload, organization_name=organization_name,
+                     is_platform_admin=grant_id is not None,
+                     support_access_active=support_access_active)
 
 
 def _users_stmt():
-    # One query: each user with its organization's name and whether it holds a platform-admin grant.
+    # One query: user, organization, platform-admin role, and only the active-consent flag.
+    now = datetime.now(timezone.utc)
     return (select(User, Organization.name, PlatformAdminGrant.id)
             .join(Organization, Organization.id == User.organization_id)
-            .outerjoin(PlatformAdminGrant, PlatformAdminGrant.user_id == User.id))
+            .outerjoin(PlatformAdminGrant, PlatformAdminGrant.user_id == User.id)
+            .add_columns(SupportAccessGrant.id)
+            .outerjoin(SupportAccessGrant, (SupportAccessGrant.user_id == User.id)
+                       & (SupportAccessGrant.organization_id == User.organization_id)
+                       & SupportAccessGrant.revoked_at.is_(None)
+                       & (SupportAccessGrant.expires_at > now)))
 
 
 @router.get("/users", response_model=Page[AdminUser])
@@ -228,13 +245,15 @@ def list_users(p: PaginationParams = Depends(), sort: SortParams = Depends(), q:
         stmt = stmt.where(User.deleted_at.is_(None))
     if q and q.strip():
         like = f"%{q.strip()}%"
-        stmt = stmt.where(or_(User.email.ilike(like), User.name.ilike(like), Organization.name.ilike(like)))
+        stmt = stmt.where(Organization.name.ilike(like))
     if status is not None:
         stmt = stmt.where(User.status == status)
     total = _count(db, stmt)
     stmt = apply_sort(stmt, User, sort, default_field="created_at")
     rows = db.execute(stmt.limit(p.limit).offset(p.offset)).all()
-    return Page[AdminUser](items=[_admin_user(u, n, g) for u, n, g in rows], total=total, limit=p.limit, offset=p.offset)
+    return Page[AdminUser](items=[_admin_user(u, n, g, support_id is not None)
+                                  for u, n, g, support_id in rows],
+                           total=total, limit=p.limit, offset=p.offset)
 
 
 @router.get("/users/{user_id}", response_model=AdminUser)
@@ -242,7 +261,7 @@ def get_user(user_id: UUID, _: User = PlatformAdmin, db: Session = Depends(get_d
     row = db.execute(_users_stmt().where(User.id == user_id)).first()
     if row is None:
         raise HTTPException(status_code=404, detail="User not found.")
-    return _admin_user(row[0], row[1], row[2])
+    return _admin_user(row[0], row[1], row[2], row[3] is not None)
 
 
 # --- Trash (V5-admin-trash, migration 0058) ----------------------------------------------------------------------
@@ -273,7 +292,7 @@ def delete_user(user_id: UUID, actor: User = PlatformAdmin, db: Session = Depend
     target.deleted_at = datetime.now(timezone.utc)
     target.deleted_by_id = actor.id
     record_audit_log(db, organization_id=target.organization_id, user_id=actor.id, action="user.deleted",
-                     resource_type="user", resource_id=target.id, new_value={"email": target.email})
+                     resource_type="user", resource_id=target.id)
     db.commit()
     return Response(status_code=204)
 
@@ -302,7 +321,7 @@ def purge_user(user_id: UUID, actor: User = PlatformAdmin, db: Session = Depends
     target = _target(db, user_id)
     if target.deleted_at is None:
         raise HTTPException(status_code=409, detail="Move the user to the trash first.")
-    org, email = target.organization_id, target.email
+    org = target.organization_id
     db.expunge(target)
     try:
         db.execute(delete(User).where(User.id == user_id))
@@ -311,7 +330,7 @@ def purge_user(user_id: UUID, actor: User = PlatformAdmin, db: Session = Depends
         db.rollback()
         raise HTTPException(status_code=409, detail="Other records still point to this user, so it cannot be purged.") from None
     record_audit_log(db, organization_id=org, user_id=actor.id, action="user.purged", resource_type="user",
-                     resource_id=user_id, old_value={"email": email})
+                     resource_id=user_id)
     db.commit()
     return Response(status_code=204)
 
@@ -344,3 +363,147 @@ def revoke(user_id: UUID, actor: User = PlatformAdmin, db: Session = Depends(get
     db.delete(row)
     db.commit()
     return Response(status_code=204)
+
+
+def _require_support_consent(db: Session, *, user_id: UUID, actor: User, scope: str) -> SupportAccessGrant:
+    now = datetime.now(timezone.utc)
+    grant = db.scalar(select(SupportAccessGrant).where(
+        SupportAccessGrant.user_id == user_id,
+        SupportAccessGrant.revoked_at.is_(None),
+        SupportAccessGrant.expires_at > now,
+    ).with_for_update())
+    if grant is None:
+        raise HTTPException(status_code=403, detail="The user has not granted active support access.")
+    grant.last_accessed_at = now
+    record_audit_log(
+        db, organization_id=grant.organization_id, user_id=actor.id,
+        action=f"support_access.{scope}_read", resource_type="support_access_grant", resource_id=grant.id,
+        new_value={"subject_user_id": str(user_id), "scope": scope},
+    )
+    return grant
+
+
+@router.get("/support/consents")
+def list_support_consents(p: PaginationParams = Depends(), q: str | None = Query(default=None, max_length=200),
+                          actor: User = PlatformAdmin, db: Session = Depends(get_db)) -> dict:
+    """List only users with active consent; each returned profile access is audited."""
+    now = datetime.now(timezone.utc)
+    filters = [
+        SupportAccessGrant.revoked_at.is_(None),
+        SupportAccessGrant.expires_at > now,
+        User.organization_id == SupportAccessGrant.organization_id,
+        User.status == UserStatus.ACTIVE,
+        User.deleted_at.is_(None),
+    ]
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        filters.append(or_(User.email.ilike(like), User.name.ilike(like), Organization.name.ilike(like)))
+    count_stmt = select(SupportAccessGrant.id).join(User, User.id == SupportAccessGrant.user_id).join(
+        Organization, Organization.id == SupportAccessGrant.organization_id,
+    ).where(*filters)
+    total = _count(db, count_stmt)
+    rows = db.execute(select(SupportAccessGrant, User, Organization.name).join(
+        User, User.id == SupportAccessGrant.user_id,
+    ).join(Organization, Organization.id == SupportAccessGrant.organization_id).where(
+        *filters
+    ).order_by(SupportAccessGrant.expires_at, SupportAccessGrant.id)
+      .limit(p.limit).offset(p.offset)).all()
+    items = []
+    for grant, user, organization_name in rows:
+        grant.last_accessed_at = now
+        record_audit_log(
+            db, organization_id=grant.organization_id, user_id=actor.id,
+            action="support_access.consent_list_read", resource_type="support_access_grant", resource_id=grant.id,
+            new_value={"subject_user_id": str(user.id), "scope": "consented_profile_list"},
+        )
+        items.append({
+            "user_id": str(user.id), "name": user.name, "email": user.email,
+            "organization_id": str(user.organization_id), "organization_name": organization_name,
+            "granted_at": grant.granted_at, "expires_at": grant.expires_at,
+            "last_accessed_at": grant.last_accessed_at,
+        })
+    db.commit()
+    return {"items": items, "total": total, "limit": p.limit, "offset": p.offset}
+
+
+@router.get("/support/users/{user_id}/profile")
+def get_support_profile(user_id: UUID, actor: User = PlatformAdmin,
+                       db: Session = Depends(get_db)) -> dict:
+    """View the user's account profile only while their short-lived consent is active."""
+    consent = _require_support_consent(db, user_id=user_id, actor=actor, scope="profile")
+    row = db.execute(select(User, Organization.name).join(
+        Organization, Organization.id == User.organization_id,
+    ).where(User.id == user_id, User.organization_id == consent.organization_id)).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    user, organization_name = row
+    result = {
+        "user_id": str(user.id),
+        "email": user.email,
+        "name": user.name,
+        "role": user.role.value,
+        "status": user.status.value,
+        "organization_id": str(user.organization_id),
+        "organization_name": organization_name,
+        "support_access_expires_at": consent.expires_at,
+    }
+    db.commit()
+    return result
+
+
+@router.get("/support/users/{user_id}/structure")
+def get_support_structure(user_id: UUID, actor: User = PlatformAdmin,
+                          db: Session = Depends(get_db)) -> dict:
+    """Return aggregate library structure only; this route never selects user content."""
+    consent = _require_support_consent(db, user_id=user_id, actor=actor, scope="structure")
+    from app.models.claim import Claim
+    from app.models.document import Document
+    from app.models.evidence import Evidence
+    from app.models.knowledge_object import KnowledgeObject
+    from app.models.source import Source
+
+    org_id = consent.organization_id
+    owned_knowledge = select(KnowledgeObject.id).where(
+        KnowledgeObject.organization_id == org_id,
+        KnowledgeObject.owner_user_id == user_id,
+    )
+    owned_sources = select(Source.id).where(
+        Source.organization_id == org_id,
+        Source.owner_user_id == user_id,
+    )
+    counts = {
+        "knowledge_objects": db.scalar(select(func.count()).select_from(KnowledgeObject).where(
+            KnowledgeObject.organization_id == org_id, KnowledgeObject.owner_user_id == user_id,
+        )) or 0,
+        "sources": db.scalar(select(func.count()).select_from(Source).where(
+            Source.organization_id == org_id, Source.owner_user_id == user_id,
+        )) or 0,
+        "documents": db.scalar(select(func.count()).select_from(Document).where(
+            Document.organization_id == org_id, Document.source_id.in_(owned_sources),
+        )) or 0,
+        "claims": db.scalar(select(func.count()).select_from(Claim).where(
+            Claim.organization_id == org_id, Claim.knowledge_object_id.in_(owned_knowledge),
+        )) or 0,
+        "evidence": db.scalar(select(func.count()).select_from(Evidence).where(
+            Evidence.organization_id == org_id, Evidence.source_id.in_(owned_sources),
+        )) or 0,
+    }
+    knowledge_status = dict(db.execute(select(KnowledgeObject.status, func.count()).where(
+        KnowledgeObject.organization_id == org_id,
+        KnowledgeObject.owner_user_id == user_id,
+    ).group_by(KnowledgeObject.status)).all())
+    source_status = dict(db.execute(select(Source.archived_at.is_not(None), func.count()).where(
+        Source.organization_id == org_id,
+        Source.owner_user_id == user_id,
+    ).group_by(Source.archived_at.is_not(None))).all())
+    result = {
+        "user_id": str(user_id),
+        "counts": counts,
+        "knowledge_objects_by_status": {str(key.value): value for key, value in knowledge_status.items()},
+        "sources_archived": int(source_status.get(True, 0)),
+        "sources_active": int(source_status.get(False, 0)),
+        "support_access_expires_at": consent.expires_at,
+        "content_returned": False,
+    }
+    db.commit()
+    return result

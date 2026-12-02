@@ -405,6 +405,13 @@ def list_research_requests(p: PaginationParams = Depends(), sort: SortParams = D
     return Page(items=[svc.request_out(r) for r in rows], total=total, limit=p.limit, offset=p.offset)
 
 
+@router.get("/research-requests/{request_id}")
+def read_research_request(request_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> dict:
+    req = svc.get_research_request(db, organization_id=user.organization_id, user_id=user.id,
+                                  request_id=request_id)
+    return svc.request_out(req)
+
+
 @router.post("/research-requests/{request_id}/approve")
 def approve_research(request_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> dict:
     req = svc.get_research_request(db, organization_id=user.organization_id, user_id=user.id,

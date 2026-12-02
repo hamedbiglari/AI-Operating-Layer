@@ -20,6 +20,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel, EmailStr
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -44,9 +45,65 @@ from app.security.dependencies import get_current_user, require_roles
 from app.services import entity_service, knowledge_gap_service, knowledge_service, knowledge_representation
 from app.services import claim_service, knowledge_overview_service, provenance_service
 from app.services import knowledge_graph_version_service
+from app.services import knowledge_sharing_service
 from app.services.relationship_service import list_relationships_for_node
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
+
+
+class KnowledgeShareIn(BaseModel):
+    recipient_email: EmailStr
+
+    model_config = {"extra": "forbid"}
+
+
+@router.get("/shared-with-me")
+def list_shared_knowledge(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    """List knowledge objects explicitly shared for answers in this user's chat."""
+    return knowledge_sharing_service.list_shared_with_user(
+        db, organization_id=current_user.organization_id, recipient_user_id=current_user.id,
+    )
+
+
+@router.get("/{object_id}/shares")
+def list_knowledge_shares(
+    object_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    return knowledge_sharing_service.list_owned_shares(
+        db, organization_id=current_user.organization_id, user_id=current_user.id,
+        knowledge_object_id=object_id,
+    )
+
+
+@router.post("/{object_id}/shares", status_code=status.HTTP_201_CREATED)
+def grant_knowledge_share(
+    object_id: UUID,
+    payload: KnowledgeShareIn,
+    current_user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    return knowledge_sharing_service.grant_knowledge_share(
+        db, organization_id=current_user.organization_id, owner_user_id=current_user.id,
+        knowledge_object_id=object_id, recipient_email=str(payload.recipient_email),
+    )
+
+
+@router.delete("/{object_id}/shares/{share_id}", status_code=status.HTTP_204_NO_CONTENT)
+def revoke_knowledge_share(
+    object_id: UUID,
+    share_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    knowledge_sharing_service.revoke_knowledge_share(
+        db, organization_id=current_user.organization_id, owner_user_id=current_user.id,
+        knowledge_object_id=object_id, share_id=share_id,
+    )
 
 
 @router.get("", response_model=Page[KnowledgeObjectRead])
@@ -63,7 +120,7 @@ def list_knowledge_objects(
 ) -> Page[KnowledgeObjectRead]:
     items, total = knowledge_service.list_knowledge_objects(
         db,
-        organization_id=current_user.organization_id,
+        organization_id=current_user.organization_id, user_id=current_user.id,
         sort=sort,
         limit=pagination.limit,
         offset=pagination.offset,
@@ -90,14 +147,22 @@ def evidence_by_kind(
     from app.models.claim_evidence import ClaimEvidence
     from app.models.enums import EvidenceKind
     from app.models.evidence import Evidence
+    from app.models.source import Source
 
     org = current_user.organization_id
-    knowledge_service.get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=org)
+    knowledge_service.get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=org, user_id=current_user.id)
     rows = db.execute(
         select(Evidence.kind, func.count(distinct(Evidence.id)))
         .join(ClaimEvidence, ClaimEvidence.evidence_id == Evidence.id)
         .join(Claim, Claim.id == ClaimEvidence.claim_id)
-        .where(Claim.knowledge_object_id == knowledge_object_id, Claim.organization_id == org, Evidence.organization_id == org)
+        .join(Source, Source.id == Evidence.source_id)
+        .where(
+            Claim.knowledge_object_id == knowledge_object_id,
+            Claim.organization_id == org,
+            Evidence.organization_id == org,
+            Source.organization_id == org,
+            Source.owner_user_id == current_user.id,
+        )
         .group_by(Evidence.kind)
     ).all()
     found = {(k.value if k else "unclassified"): n for k, n in rows}
@@ -121,7 +186,7 @@ def search_knowledge_objects(
     # a search endpoint. See tests/test_sorting.py::_EXCLUDED.
     items, total = knowledge_service.list_knowledge_objects(
         db,
-        organization_id=current_user.organization_id,
+        organization_id=current_user.organization_id, user_id=current_user.id,
         limit=pagination.limit,
         offset=pagination.offset,
         search=q,
@@ -151,7 +216,7 @@ def knowledge_overview(
     (any status), whatever filters the list had; an unknown id is a 404."""
     if knowledge_object_id:
         knowledge_service.get_knowledge_object_or_404(
-            db, object_id=knowledge_object_id, organization_id=current_user.organization_id
+            db, object_id=knowledge_object_id, organization_id=current_user.organization_id, user_id=current_user.id
         )
         search = object_type = status_filter = None
         offset = 0
@@ -208,7 +273,7 @@ def get_knowledge_object(
     db: Session = Depends(get_db),
 ) -> KnowledgeObject:
     return knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
 
 
@@ -220,7 +285,7 @@ def update_knowledge_object(
     db: Session = Depends(get_db),
 ) -> KnowledgeObject:
     obj = knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     return knowledge_service.update_knowledge_object(
         db,
@@ -245,7 +310,7 @@ def publish_knowledge_object(
     db: Session = Depends(get_db),
 ) -> KnowledgeObject:
     obj = knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     return knowledge_service.publish_knowledge_object(db, obj=obj, actor_user_id=current_user.id)
 
@@ -257,7 +322,7 @@ def archive_knowledge_object(
     db: Session = Depends(get_db),
 ) -> KnowledgeObject:
     obj = knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     return knowledge_service.archive_knowledge_object(db, obj=obj, actor_user_id=current_user.id)
 
@@ -271,11 +336,11 @@ def list_entities_for_knowledge_object(
     db: Session = Depends(get_db),
 ) -> Page[EntityRead]:
     knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     items, total = entity_service.list_entities(
         db,
-        organization_id=current_user.organization_id,
+        organization_id=current_user.organization_id, user_id=current_user.id,
         knowledge_object_id=object_id,
         sort=sort,
         limit=pagination.limit,
@@ -293,11 +358,11 @@ def list_claims_for_knowledge_object(
     db: Session = Depends(get_db),
 ) -> Page[ClaimRead]:
     knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     items, total = claim_service.list_claims(
         db,
-        organization_id=current_user.organization_id,
+        organization_id=current_user.organization_id, user_id=current_user.id,
         knowledge_object_id=object_id,
         status=None,
         sort=sort,
@@ -319,7 +384,7 @@ def get_provenance_for_knowledge_object(
     return provenance_service.get_knowledge_provenance(
         db,
         ko_id=object_id,
-        org_id=current_user.organization_id,
+        org_id=current_user.organization_id, user_id=current_user.id,
         limit=pagination.limit,
         offset=pagination.offset,
     )
@@ -335,11 +400,12 @@ def list_relations_for_knowledge_object(
 ) -> Page[RelationshipRead]:
     """Relationships where this Knowledge Object is either endpoint."""
     knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     items, total = list_relationships_for_node(
         db,
         organization_id=current_user.organization_id,
+        user_id=current_user.id,
         node_id=object_id,
         node_type=GraphNodeType.KNOWLEDGE_OBJECT,
         sort=sort,
@@ -356,10 +422,10 @@ def list_versions_for_knowledge_object(
     db: Session = Depends(get_db),
 ) -> list:
     knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     return knowledge_service.list_knowledge_versions(
-        db, knowledge_object_id=object_id, organization_id=current_user.organization_id
+        db, knowledge_object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
 
 
@@ -371,7 +437,7 @@ def list_graph_versions_for_knowledge_object(
     db: Session = Depends(get_db),
 ) -> Page[KnowledgeGraphVersionRead]:
     knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id,
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id,
     )
     total, rows = knowledge_graph_version_service.list_versions(
         db, organization_id=current_user.organization_id, knowledge_object_id=object_id,
@@ -389,7 +455,7 @@ def compare_graph_versions_for_knowledge_object(
     db: Session = Depends(get_db),
 ) -> GraphVersionCompareRead:
     knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id,
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id,
     )
     return knowledge_graph_version_service.compare_versions(
         db, organization_id=current_user.organization_id, knowledge_object_id=object_id,
@@ -406,7 +472,7 @@ def list_gaps_for_knowledge_object(
     db: Session = Depends(get_db),
 ) -> Page[KnowledgeGapRead]:
     knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     items, total = knowledge_gap_service.list_knowledge_gaps(
         db,

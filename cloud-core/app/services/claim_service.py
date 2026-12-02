@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.schemas.common import SortDirection, SortParams, apply_sort
 
 from app.models.claim import Claim
+from app.models.knowledge_object import KnowledgeObject
 from app.models.enums import ClaimEvidenceStrength, ClaimStatus, RelationshipOrigin
 from app.security.tenant import get_tenant_scoped_or_404
 from app.services.audit import record_audit_log
@@ -35,6 +36,7 @@ def list_claims(
     db: Session,
     *,
     organization_id: UUID,
+    user_id: UUID,
     knowledge_object_id: UUID | None,
     status: ClaimStatus | None,
     evidence_strength: ClaimEvidenceStrength | None = None,
@@ -43,15 +45,21 @@ def list_claims(
     offset: int,
     source_id: UUID | None = None,
 ) -> tuple[list[Claim], int]:
-    base = select(Claim).where(Claim.organization_id == organization_id)
+    base = select(Claim).join(KnowledgeObject, KnowledgeObject.id == Claim.knowledge_object_id).where(
+        Claim.organization_id == organization_id, KnowledgeObject.owner_user_id == user_id
+    )
     if source_id:
         # Claims with at least one evidence link to this source (V5-source-detail-tab-claims).
         from app.models.claim_evidence import ClaimEvidence
         from app.models.evidence import Evidence
+        from app.models.source import Source
 
         base = base.where(select(ClaimEvidence.id).join(Evidence, Evidence.id == ClaimEvidence.evidence_id)
+                          .join(Source, Source.id == Evidence.source_id)
                           .where(ClaimEvidence.claim_id == Claim.id, Evidence.source_id == source_id,
-                                 Evidence.organization_id == organization_id).exists())
+                                 Evidence.organization_id == organization_id,
+                                 Source.organization_id == organization_id,
+                                 Source.owner_user_id == user_id).exists())
     if knowledge_object_id:
         base = base.where(Claim.knowledge_object_id == knowledge_object_id)
     if status:
@@ -66,10 +74,15 @@ def list_claims(
     return list(rows), total
 
 
-def get_claim_or_404(db: Session, *, claim_id: UUID, organization_id: UUID) -> Claim:
-    return get_tenant_scoped_or_404(
-        db, Claim, claim_id, organization_id=organization_id, not_found_message="Claim not found"
-    )
+def get_claim_or_404(db: Session, *, claim_id: UUID, organization_id: UUID, user_id: UUID) -> Claim:
+    claim = db.execute(select(Claim).join(KnowledgeObject, KnowledgeObject.id == Claim.knowledge_object_id).where(
+        Claim.id == claim_id, Claim.organization_id == organization_id,
+        KnowledgeObject.organization_id == organization_id, KnowledgeObject.owner_user_id == user_id,
+    )).scalar_one_or_none()
+    if claim is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Claim not found")
+    return claim
 
 
 def create_claim(
@@ -90,10 +103,11 @@ def create_claim(
 ) -> Claim:
     if source_generated and relationship_origin is None:
         raise ValueError("Source-generated Claims require an explicit trusted relationship origin")
-    get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=organization_id)
-    get_entity_or_404(db, entity_id=subject_entity_id, organization_id=organization_id)
+    get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=organization_id,
+                                user_id=actor_user_id)
+    get_entity_or_404(db, entity_id=subject_entity_id, organization_id=organization_id, user_id=actor_user_id)
     if object_entity_id is not None:
-        get_entity_or_404(db, entity_id=object_entity_id, organization_id=organization_id)
+        get_entity_or_404(db, entity_id=object_entity_id, organization_id=organization_id, user_id=actor_user_id)
 
     claim = Claim(
         organization_id=organization_id,
@@ -225,7 +239,8 @@ def update_claim(
         )
 
     if new_entity_id is not None and new_entity_id != claim.object_entity_id:
-        get_entity_or_404(db, entity_id=new_entity_id, organization_id=claim.organization_id)
+        get_entity_or_404(db, entity_id=new_entity_id, organization_id=claim.organization_id,
+                          user_id=actor_user_id)
 
     claim.object_entity_id = new_entity_id
     claim.object_value = new_value

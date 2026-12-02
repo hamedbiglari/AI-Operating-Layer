@@ -38,6 +38,7 @@ def list_sources(
     items, total = source_service.list_sources(
         db,
         organization_id=current_user.organization_id,
+        user_id=current_user.id,
         source_type=source_type,
         sort=sort,
         limit=pagination.limit,
@@ -67,12 +68,14 @@ def sources_overview(
     is the Source detail header's one row, whatever filters the list had, and
     an unknown id is a 404."""
     if source_id:
-        source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id)
+        source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id,
+                                         user_id=current_user.id)
         search = source_type = status_filter = None
         offset = 0
     rows, total, counts_by_status = source_overview_service.get_overview(
         db,
         organization_id=current_user.organization_id,
+        user_id=current_user.id,
         limit=limit,
         offset=offset,
         source_id=source_id,
@@ -127,7 +130,7 @@ def export_sources(
     import io
 
     rows, total, _ = source_overview_service.get_overview(
-        db, organization_id=current_user.organization_id, limit=EXPORT_MAX_ROWS, offset=0,
+        db, organization_id=current_user.organization_id, user_id=current_user.id, limit=EXPORT_MAX_ROWS, offset=0,
         search=search, source_type=source_type, status=status_filter, sort=sort, include_archived=include_archived,
     )
     out = io.StringIO()
@@ -175,7 +178,7 @@ def get_source(
     db: Session = Depends(get_db),
 ) -> Source:
     return source_service.get_source_or_404(
-        db, source_id=source_id, organization_id=current_user.organization_id
+        db, source_id=source_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
 
 
@@ -187,7 +190,7 @@ def update_source(
     db: Session = Depends(get_db),
 ) -> Source:
     source = source_service.get_source_or_404(
-        db, source_id=source_id, organization_id=current_user.organization_id
+        db, source_id=source_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     return source_service.update_source(
         db,
@@ -205,7 +208,8 @@ def archive_source(
     db: Session = Depends(get_db),
 ) -> Source:
     """Archive a source (owner or admin): it leaves the lists; nothing is deleted. Audit-logged."""
-    source = source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id)
+    source = source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id,
+                                             user_id=current_user.id)
     return source_service.set_archived(db, source=source, actor_user_id=current_user.id, archived=True,
                                        reason=payload.reason if payload else None)
 
@@ -217,7 +221,8 @@ def unarchive_source(
     db: Session = Depends(get_db),
 ) -> Source:
     """Bring an archived source back into the lists (owner or admin). Audit-logged."""
-    source = source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id)
+    source = source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id,
+                                             user_id=current_user.id)
     return source_service.set_archived(db, source=source, actor_user_id=current_user.id, archived=False)
 
 
@@ -229,7 +234,8 @@ def delete_source(
 ) -> Response:
     """Delete a source and its documents; owner or admin only. 409 while evidence, publication citations or research
     dependencies use it (V5-source-detail-delete)."""
-    source = source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id)
+    source = source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id,
+                                             user_id=current_user.id)
     source_service.delete_source(db, source=source, actor_user_id=current_user.id)
     return Response(status_code=204)
 
@@ -245,11 +251,12 @@ def list_documents_for_source(
     """The Source detail's documents, each with its current conversion, so the
     list needs no call per document."""
     source_service.get_source_or_404(
-        db, source_id=source_id, organization_id=current_user.organization_id
+        db, source_id=source_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     rows, total = document_service.list_documents_with_conversion(
         db,
         organization_id=current_user.organization_id,
+        user_id=current_user.id,
         source_id=source_id,
         sort=sort,
         limit=pagination.limit,

@@ -35,12 +35,16 @@ def list_documents(
     db: Session,
     *,
     organization_id: UUID,
+    user_id: UUID,
     source_id: UUID | None,
     sort: SortParams | None = None,
     limit: int,
     offset: int,
 ) -> tuple[list[Document], int]:
-    base = select(Document).where(Document.organization_id == organization_id)
+    from app.models.source import Source
+    base = select(Document).join(Source, Source.id == Document.source_id).where(
+        Document.organization_id == organization_id, Source.owner_user_id == user_id
+    )
     if source_id:
         base = base.where(Document.source_id == source_id)
 
@@ -57,6 +61,7 @@ def list_documents_with_conversion(
     db: Session,
     *,
     organization_id: UUID,
+    user_id: UUID,
     source_id: UUID,
     sort: SortParams | None = None,
     limit: int,
@@ -65,10 +70,14 @@ def list_documents_with_conversion(
     """A source's documents, each with its current conversion, in one query.
     At most one current conversion per document (uq_document_conversions_one_current),
     so the outer join cannot duplicate rows. `content` is not loaded."""
-    where = (Document.organization_id == organization_id, Document.source_id == source_id)
-    total = db.execute(select(func.count()).select_from(Document).where(*where)).scalar_one()
+    from app.models.source import Source
+    where = (Document.organization_id == organization_id, Document.source_id == source_id,
+             Source.owner_user_id == user_id)
+    total = db.execute(select(func.count()).select_from(Document).join(
+        Source, Source.id == Document.source_id).where(*where)).scalar_one()
     stmt = (
         select(Document, DocumentConversion.id, DocumentConversion.conversion_status, DocumentConversion.needs_review)
+        .join(Source, Source.id == Document.source_id)
         .outerjoin(DocumentConversion, and_(DocumentConversion.document_id == Document.id,
                                             DocumentConversion.is_current))
         .where(*where)
@@ -82,10 +91,16 @@ def list_documents_with_conversion(
     ], total
 
 
-def get_document_or_404(db: Session, *, document_id: UUID, organization_id: UUID) -> Document:
-    return get_tenant_scoped_or_404(
-        db, Document, document_id, organization_id=organization_id, not_found_message="Document not found"
-    )
+def get_document_or_404(db: Session, *, document_id: UUID, organization_id: UUID, user_id: UUID) -> Document:
+    from fastapi import HTTPException
+    from app.models.source import Source
+    document = db.execute(select(Document).join(Source, Source.id == Document.source_id).where(
+        Document.id == document_id, Document.organization_id == organization_id,
+        Source.organization_id == organization_id, Source.owner_user_id == user_id,
+    )).scalar_one_or_none()
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    return document
 
 
 def create_document(
@@ -103,7 +118,7 @@ def create_document(
     # Tenant check on the parent Source — a document can never be
     # attached to another organization's source, even by a caller who
     # is otherwise fully authenticated and authorized.
-    get_source_or_404(db, source_id=source_id, organization_id=organization_id)
+    get_source_or_404(db, source_id=source_id, organization_id=organization_id, user_id=actor_user_id)
 
     document = Document(
         organization_id=organization_id,

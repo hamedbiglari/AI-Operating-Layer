@@ -48,10 +48,14 @@ def list_knowledge_gaps(
     return list(rows), total
 
 
-def get_knowledge_gap_or_404(db: Session, *, gap_id: UUID, organization_id: UUID) -> KnowledgeGap:
-    return get_tenant_scoped_or_404(
-        db, KnowledgeGap, gap_id, organization_id=organization_id, not_found_message="Knowledge gap not found"
-    )
+def get_knowledge_gap_or_404(db: Session, *, gap_id: UUID, organization_id: UUID, user_id: UUID) -> KnowledgeGap:
+    gap = db.execute(select(KnowledgeGap).where(
+        KnowledgeGap.id == gap_id, KnowledgeGap.organization_id == organization_id,
+        readable_knowledge_gap_clause(user_id),
+    )).scalar_one_or_none()
+    if gap is None:
+        raise HTTPException(status_code=404, detail="Knowledge gap not found")
+    return gap
 
 
 def create_knowledge_gap(
@@ -67,7 +71,8 @@ def create_knowledge_gap(
     commit: bool = True,
     owner_user_id: UUID | None = None,
 ) -> KnowledgeGap:
-    get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=organization_id)
+    get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=organization_id,
+                                user_id=actor_user_id)
     if owner_user_id is not None and owner_user_id != actor_user_id:
         raise HTTPException(404, "Knowledge object not found")
 

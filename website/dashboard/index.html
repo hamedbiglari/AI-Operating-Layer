@@ -2731,7 +2731,7 @@ tr.is-paged-out { display: none; }
 
 
 /* ---------- Login as a genuinely separate page ----------
-   The login and 6-digit code screens previously rendered inside <main>,
+   The login and 8-digit code screens previously rendered inside <main>,
    nested under the same sidebar/topbar as the dashboard — so "login" was
    never actually independent, whatever its own CSS claimed. They now live
    in .auth-shell, a sibling of .app: when either is active, .app is
@@ -3154,6 +3154,22 @@ button.card { color: inherit; font: inherit; }
 }
 #frame[data-width="mobile"] .auth-shell, #frame[data-width="tablet"] .auth-shell { grid-template-columns: minmax(0, 1fr) !important; }
 #frame[data-width="mobile"] .auth-proof, #frame[data-width="mobile"] .auth-visual__hint { display: none; }
+
+.session-dialog { width: min(31rem, calc(100vw - 2rem)); max-width: none; padding: 0; border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg, 18px); background: var(--surface); color: var(--text); box-shadow: 0 24px 80px #0008; }
+.session-dialog::backdrop { background: #050611b8; backdrop-filter: blur(5px); }
+.session-dialog__body { display: grid; gap: var(--space-4); padding: clamp(1.25rem, 4vw, 2rem); }
+.session-dialog__eyebrow { margin: 0; color: var(--logo-a); font-size: var(--text-xs); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.session-dialog__title { margin: 0; font-size: clamp(1.25rem, 1rem + 1vw, 1.5rem); line-height: 1.25; }
+.session-dialog__copy { margin: 0; color: var(--text-muted); line-height: 1.65; }
+.session-dialog__choice { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); align-items: start;
+  padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-sunken); cursor: pointer; }
+.session-dialog__choice input { inline-size: 1.2rem; block-size: 1.2rem; margin-block-start: 2px; accent-color: var(--logo-a); }
+.session-dialog__choice strong, .session-dialog__choice span { display: block; }
+.session-dialog__choice span { margin-block-start: .25rem; color: var(--text-muted); font-size: var(--text-sm); line-height: 1.5; }
+.session-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
+.session-dialog__status { min-block-size: 1.2em; margin: 0; color: var(--text-muted); font-size: var(--text-sm); }
+@media (max-width: 480px) { .session-dialog__actions { display: grid; } .session-dialog__actions .btn { inline-size: 100%; } }
 </style>
 <style>
 /* ---- data-state labels (section 12): LIVE DATA / DEMO DATA / NOT CONNECTED / BLOCKED EXTERNAL DEPENDENCY ---- */
@@ -3334,7 +3350,7 @@ button.card { color: inherit; font: inherit; }
       <label for="login-email">Work email</label>
       <input type="email" id="login-email" name="email" class="auth-input" placeholder="you@company.com" autocomplete="username email" autocapitalize="off" spellcheck="false" inputmode="email" required>
       <button type="submit" class="btn btn--primary auth-btn auth-btn--glow"><span>Send login code</span></button>
-      <p class="auth-form__note">We'll email you a 6-digit code — no password to remember or leak.</p>
+      <p class="auth-form__note">We'll email you a 8-digit code — no password to remember or leak.</p>
     </form>
     <p class="auth-card__footer">New to AI Operating Layer? <a href="#screen-signup">Create an account</a></p>
   </div>
@@ -3376,8 +3392,8 @@ button.card { color: inherit; font: inherit; }
     <a class="auth-back" href="#screen-login"><svg class="icon icon--mirror" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-icon-size="default"><path d="M15 18l-6-6 6-6"/></svg><span>Use a different email</span></a>
     <div class="brand auth-card__brand"><svg class="icon brand-logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><g class="brand-logo__mark"><line class="brand-logo__spoke" x1="16.00" y1="12.40" x2="16.00" y2="7.00" style="stroke:var(--logo-a)"/><line class="brand-logo__spoke" x1="19.49" y1="15.13" x2="22.36" y2="14.42" style="stroke:var(--logo-b)"/><line class="brand-logo__spoke" x1="17.91" y1="19.05" x2="21.19" y2="24.31" style="stroke:var(--logo-c)"/><line class="brand-logo__spoke" x1="13.78" y1="18.84" x2="11.60" y2="21.63" style="stroke:var(--logo-b)"/><line class="brand-logo__spoke" x1="12.54" y1="15.01" x2="7.83" y2="13.66" style="stroke:var(--logo-a)"/><circle class="brand-logo__node brand-logo__node--1" cx="16.00" cy="4.60" r="2.05" style="stroke:var(--logo-a)"/><circle class="brand-logo__node brand-logo__node--2" cx="24.34" cy="13.92" r="1.7" style="stroke:var(--logo-b)"/><circle class="brand-logo__node brand-logo__node--3" cx="22.52" cy="26.43" r="2.15" style="stroke:var(--logo-c)"/><circle class="brand-logo__node brand-logo__node--4" cx="10.27" cy="23.33" r="1.8" style="stroke:var(--logo-b)"/><circle class="brand-logo__node brand-logo__node--5" cx="5.62" cy="13.02" r="1.95" style="stroke:var(--logo-a)"/><circle class="brand-logo__hub" cx="16" cy="16" r="3.1" style="fill:url(#aiol-grad-hub)"/></g></svg><span>AI Operating Layer</span></div>
     <h1 id="h-login-code">Check your email</h1>
-    <p class="auth-card__sub">Enter the 6-digit code we sent to <bdi id="login-code-email">you@example.com</bdi>.</p>
-    <div class="otp-boxes" role="group" aria-label="6-digit verification code"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 1 of 6" data-otp-index="0" autocomplete="one-time-code" name="code"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 2 of 6" data-otp-index="1" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 3 of 6" data-otp-index="2" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 4 of 6" data-otp-index="3" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 5 of 6" data-otp-index="4" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 6 of 6" data-otp-index="5" autocomplete="off"></div>
+    <p class="auth-card__sub">Enter the 8-digit code we sent to <bdi id="login-code-email">you@example.com</bdi>.</p>
+    <div class="otp-boxes" role="group" aria-label="8-digit verification code"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 1 of 8" data-otp-index="0" autocomplete="one-time-code" name="code"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 2 of 8" data-otp-index="1" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 3 of 8" data-otp-index="2" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 4 of 8" data-otp-index="3" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 5 of 8" data-otp-index="4" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 6 of 8" data-otp-index="5" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 7 of 8" data-otp-index="6" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 8 of 8" data-otp-index="7" autocomplete="off"></div>
     <button type="button" class="btn btn--primary auth-btn auth-btn--glow" id="otp-verify-btn"><span>Verify and continue</span></button>
     <p class="otp-message" id="otp-message" role="status" aria-live="polite"></p>
     <p class="auth-card__footer" id="otp-resend-row"><button type="button" class="btn-link" id="otp-resend-btn">Resend code</button></p>
@@ -3388,6 +3404,23 @@ button.card { color: inherit; font: inherit; }
 <footer class="auth-legal"><span>© 2026 AI Operating Layer</span><a href="/index.html">Back to website</a><a href="/terms.html">Terms</a><a href="/privacy.html">Privacy</a><a href="/security.html">Security</a></footer>
 </div>
 </div>
+<dialog id="dashboard-session-dialog" class="session-dialog" aria-labelledby="dashboard-session-title"
+        aria-describedby="dashboard-session-copy">
+  <div class="session-dialog__body">
+    <p class="session-dialog__eyebrow" id="dashboard-session-eyebrow">Account security</p>
+    <h2 class="session-dialog__title" id="dashboard-session-title">Choose how long to stay signed in</h2>
+    <p class="session-dialog__copy" id="dashboard-session-copy">By default, this browser signs you out after one hour. You can keep it signed in for up to 30 days, and sign out at any time.</p>
+    <label class="session-dialog__choice">
+      <input id="dashboard-session-remember" type="checkbox">
+      <span><strong id="dashboard-session-remember-title">Keep me signed in on this device</strong><span id="dashboard-session-remember-note">Extend this sign-in for up to 30 days.</span></span>
+    </label>
+    <p class="session-dialog__status" id="dashboard-session-status" role="status" aria-live="polite"></p>
+    <div class="session-dialog__actions">
+      <button class="btn" id="dashboard-session-standard" type="button">Use one-hour sign-in</button>
+      <button class="btn btn--primary" id="dashboard-session-save" type="button">Save my choice</button>
+    </div>
+  </div>
+</dialog>
   <div class="app">
     <header class="app-topbar">
       <div class="app-topbar__start">
@@ -6228,6 +6261,13 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       <label class="pref-toggle"><input type="checkbox" data-pref-notif="security_alerts"> Security alerts</label>
       <label class="pref-toggle"><input type="checkbox" data-pref-notif="weekly_summary"> Weekly summary</label>
     </fieldset>
+    <fieldset class="edit-group" id="pref-online-search" disabled style="margin-block-start:var(--space-3)">
+      <legend data-pref-online-title>Online research permission</legend>
+      <label class="pref-toggle"><input type="checkbox" data-pref-online-search>
+        <span data-pref-online-label>Allow online research when my personal and shared library does not contain enough evidence</span>
+      </label>
+      <p class="aic-hint" id="pref-online-help" role="status" aria-live="polite"></p>
+    </fieldset>
   </div>
   <div class="card" style="margin-top:var(--space-4)" id="settings-shared-memory">
     <h2 class="card__title">Shared memory</h2>
@@ -6729,7 +6769,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
 <section class="screen admin-screen" id="screen-admin-users" aria-labelledby="h-admin-users">
   <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="#screen-admin-overview">Admin</a><span class="breadcrumbs__sep" aria-hidden="true"><svg aria-hidden="true" class="icon icon--mirror" focusable="false" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></span><span>Users</span></nav>
   <div class="page-header">
-    <div><h1 id="h-admin-users"><svg class="icon icon--heading" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/><path d="M4 20c0-3.3 3.6-6 8-6s8 2.7 8 6"/></svg> Users &amp; organizations</h1><div class="callout page-intro" role="note"><span class="callout__icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8.2h.01"/></svg></span><div><p>Search, edit, delete, or open any user's wallet and activity history. Search and sort are real in this fixture; a live backend paginates server-side the same way Sources &amp; Documents does.</p></div></div></div>
+    <div><h1 id="h-admin-users"><svg class="icon icon--heading" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/><path d="M4 20c0-3.3 3.6-6 8-6s8 2.7 8 6"/></svg> Users &amp; organizations</h1><div class="callout page-intro" role="note"><span class="callout__icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8.2h.01"/></svg></span><div><p>Account identity fields stay hidden unless the user has an active support grant. Consent-based diagnostics show the account profile and aggregate library structure only; source text, files, evidence, chats, and generated knowledge remain private.</p></div></div></div>
   </div>
   <div class="toolbar" style="display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:center;margin-block-end:var(--space-4)">
     <div class="search-combo">
@@ -7607,7 +7647,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     var sel = document.getElementById('pick-screen');
     if (sel.value !== id) sel.value = id;
 
-    // Login / 6-digit code are their own page, not a screen inside the
+    // Login / 8-digit code are their own page, not a screen inside the
     // dashboard shell (fixing the earlier defect where they still rendered
     // under the topbar and sidebar). Driven off .auth-screen rather than a
     // hardcoded id list, so any future auth-only screen picks this up for
@@ -8979,10 +9019,8 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     });
   });
 
-  // --- Login / 6-digit code: a real countdown and a real wrong-attempt
-  // lockout state machine, not just descriptive copy. There is no
-  // backend here, so "correct" is a fixed fixture value (123456,
-  // written into the page's own help text) rather than anything secret.
+  // --- Passwordless sign-in: the backend emails and verifies the 8-digit code.
+  // The access token stays in memory; the HttpOnly cookie restores this browser session.
   (function () {
     var loginForm = document.querySelector('#screen-login .auth-form');
     var emailInput = document.getElementById('login-email');
@@ -8993,7 +9031,6 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     var resendBtn = document.getElementById('otp-resend-btn');
     var otpMsg = document.getElementById('otp-message');
     var RESEND_SECONDS = 5 * 60;
-    var wrongAttempts = 0;
     var timerInterval = null;
 
     function fmtClock(sec) {
@@ -9022,59 +9059,60 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         }
       }, 1000);
     }
-    function setLocked(hours) {
-      otpBoxes.forEach(function (b) { b.disabled = true; });
-      if (verifyBtn) verifyBtn.disabled = true;
-      clearInterval(timerInterval);
-      if (resendBtn) resendBtn.disabled = true;
-      setOtpMessage(
-        'Too many incorrect attempts — this email is locked for ' + hours + ' hour' + (hours === 1 ? '' : 's') + '.' +
-        (hours >= 24 ? ' You can no longer retry with this email; use the contact link below instead.' : ''),
-        'error'
-      );
-    }
-
+    window.AIOL_START_CODE_RESEND_TIMER = startResendTimer;
     if (loginForm) {
       loginForm.addEventListener('submit', function (e) {
         e.preventDefault();
-        if (codeEmailLabel && emailInput) codeEmailLabel.textContent = emailInput.value || 'you@example.com';
-        wrongAttempts = 0;
+        var auth = window.AIOL_AUTH_SESSION, email = emailInput && emailInput.value.trim();
+        if (!email || !emailInput.checkValidity()) { setOtpMessage('Enter a valid work email.', 'error'); return; }
+        if (!auth || !auth.isConfigured()) { setOtpMessage('The sign-in service is not configured for this website.', 'error'); return; }
         otpBoxes.forEach(function (b) { b.disabled = false; b.value = ''; });
         if (verifyBtn) verifyBtn.disabled = false;
-        setOtpMessage('');
-        location.hash = '#screen-login-code';
-        startResendTimer();
-        if (otpBoxes[0]) otpBoxes[0].focus();
+        var send = loginForm.querySelector('button[type="submit"]');
+        if (send) send.disabled = true;
+        setOtpMessage('Sending your code…', 'info');
+        auth.requestLoginCode(email).then(function () {
+          if (codeEmailLabel) codeEmailLabel.textContent = email;
+          setOtpMessage('If this address has an account, an eight-digit code is on its way.', 'info');
+          location.hash = '#screen-login-code';
+          startResendTimer();
+          if (otpBoxes[0]) otpBoxes[0].focus();
+        }).catch(function (err) { setOtpMessage(err.message || 'The code could not be sent.', 'error'); })
+          .then(function () { if (send) send.disabled = false; });
       });
     }
     if (googleBtn) {
-      // The owner's explicit instruction: Google sign-in skips the
-      // 6-digit code entirely, unlike email — it goes straight to the
-      // dashboard, the same as any other verified session would.
-      googleBtn.addEventListener('click', function () { location.hash = '#screen-dashboard'; });
+      googleBtn.addEventListener('click', function () {
+        setOtpMessage('Google sign-in is not configured yet. Use email sign-in instead.', 'error');
+      });
     }
     if (resendBtn) {
       resendBtn.addEventListener('click', function () {
-        startResendTimer();
-        setOtpMessage('A new code was sent.', 'info');
+        var auth = window.AIOL_AUTH_SESSION;
+        if (!auth || !auth.isConfigured()) { setOtpMessage('The sign-in service is not configured for this website.', 'error'); return; }
+        resendBtn.disabled = true;
+        auth.resendCode().then(function () {
+          setOtpMessage('If this address has an account, a new code is on its way.', 'info');
+          startResendTimer();
+        }).catch(function (err) { setOtpMessage(err.message || 'A new code could not be sent.', 'error'); resendBtn.disabled = false; });
       });
     }
     if (verifyBtn) {
       verifyBtn.addEventListener('click', function () {
         var code = otpBoxes.map(function (b) { return b.value; }).join('');
-        if (code.length < 6) { setOtpMessage('Enter all 6 digits.', 'error'); return; }
-        if (code === '123456') {
-          setOtpMessage('Verified — signing you in…', 'success');
+        var auth = window.AIOL_AUTH_SESSION;
+        if (!/^[0-9]{8}$/.test(code)) { setOtpMessage('Enter all eight digits.', 'error'); return; }
+        if (!auth || !auth.isConfigured()) { setOtpMessage('The sign-in service is not configured for this website.', 'error'); return; }
+        verifyBtn.disabled = true;
+        setOtpMessage('Checking your code…', 'info');
+        auth.verifyLoginCode(code).then(function () {
           clearInterval(timerInterval);
-          setTimeout(function () { location.hash = '#screen-dashboard'; }, 500);
-          return;
-        }
-        wrongAttempts++;
-        otpBoxes.forEach(function (b) { b.value = ''; });
-        if (otpBoxes[0]) otpBoxes[0].focus();
-        if (wrongAttempts === 3) setLocked(1);
-        else if (wrongAttempts >= 6) setLocked(24);
-        else setOtpMessage('Incorrect code — ' + (3 - (wrongAttempts % 3)) + ' attempt(s) left before a temporary lock.', 'error');
+          setOtpMessage('Signed in. Opening your workspace…', 'success');
+        }).catch(function (err) {
+          otpBoxes.forEach(function (b) { b.value = ''; });
+          if (otpBoxes[0]) otpBoxes[0].focus();
+          setOtpMessage(err.message || 'That code is not valid or has expired.', 'error');
+        }).then(function () { verifyBtn.disabled = false; });
       });
     }
     otpBoxes.forEach(function (box, i) {
@@ -9089,12 +9127,11 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         var text = ((e.clipboardData || window.clipboardData).getData('text') || '').replace(/[^0-9]/g, '');
         if (!text) return;
         e.preventDefault();
-        text.slice(0, 6).split('').forEach(function (ch, idx) { if (otpBoxes[idx]) otpBoxes[idx].value = ch; });
-        var last = otpBoxes[Math.min(text.length, 6) - 1];
+        text.slice(0, 8).split('').forEach(function (ch, idx) { if (otpBoxes[idx]) otpBoxes[idx].value = ch; });
+        var last = otpBoxes[Math.min(text.length, 8) - 1];
         if (last) last.focus();
       });
     });
-    if (document.getElementById('screen-login-code')) startResendTimer();
   }());
 }());
 </script><script>
@@ -9256,8 +9293,9 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       filter: ['status', ['', 'pending', 'queued', 'running', 'completed', 'failed', 'cancelled']] },
     'screen-operations': { kind: 'table', title: 'Adapter installations (Cloud Core)', endpoint: '/installations',
       cols: [['Installation', 'name'], ['Adapter', 'adapter_type'], ['Status', 'status', 'badge'], ['URL', 'external_url'], ['Created', 'created_at', 'date']] },
-    'screen-admin-users': { kind: 'table', title: 'Users of this organization (Cloud Core)', endpoint: '/users',
-      cols: [['Name', 'name'], ['Email', 'email'], ['Role', 'role'], ['Status', 'status', 'badge'], ['Created', 'created_at', 'date']] },
+    'screen-admin-users': { kind: 'table', title: 'Platform users (privacy-scoped, Cloud Core)', endpoint: '/admin/users', search: 'q',
+      cols: [['Name', 'name'], ['Email', 'email'], ['Organization', 'organization_name'], ['Support consent', 'support_access_active', 'bool'],
+        ['Role', 'role'], ['Status', 'status', 'badge'], ['Created', 'created_at', 'date']] },
     'screen-settings': { kind: 'org', title: 'Organization (Cloud Core)' }
   };
   var BADGE = { published: 'badge--success', succeeded: 'badge--success', verified: 'badge--success', approved: 'badge--success', active: 'badge--success',
@@ -9301,12 +9339,257 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     return f;
   }
   function connect(base, token) {
-    LIVE = { base: base, token: token };
+    clearSessionTimers();
+    SESSION.active = false;
+    LIVE = { base: base, token: token, browserSession: false };
+    announceLive(base, token);
+  }
+  var SESSION = { active: false, base: '', expiresAt: 0, renewTimer: null, expiryTimer: null,
+    promptTimer: null, promptStarted: false, loginEmail: '', loginChallenge: '', signupEmail: '', signupData: null };
+  var sessionDialog = document.getElementById('dashboard-session-dialog');
+  var sessionRemember = document.getElementById('dashboard-session-remember');
+  var sessionStatus = document.getElementById('dashboard-session-status');
+  function configuredCoreBase() {
+    var site = window.AIOL_SITE || {};
+    var local = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+    var connected = LIVE && LIVE.base;
+    return String(site.api || document.documentElement.getAttribute('data-core-url') || connected || (local ? 'http://localhost:8000' : '')).replace(/\/+$/, '');
+  }
+  function announceLive(base, token) {
     document.body.dataset.live = 'on';
     var banner = Array.prototype.find.call(document.querySelectorAll('div, p, aside'), function (n) {
       return n.children.length === 0 && /Representative fixture data/.test(n.textContent); });
     if (banner) banner.textContent = 'Live mode: screens with a "Cloud Core" panel (Dashboard, Knowledge, Sources, Processing, AI visibility, AI executions, Products, Settings) show real data. Every other screen still shows representative sample data.';
     document.dispatchEvent(new CustomEvent('aiol:live', { detail: { base: base, token: token } }));
+  }
+  function clearSessionTimers() {
+    if (SESSION.renewTimer) clearTimeout(SESSION.renewTimer);
+    if (SESSION.expiryTimer) clearTimeout(SESSION.expiryTimer);
+    if (SESSION.promptTimer) clearTimeout(SESSION.promptTimer);
+    SESSION.renewTimer = SESSION.expiryTimer = SESSION.promptTimer = null;
+  }
+  function expireBrowserSession(message) {
+    clearSessionTimers();
+    SESSION.active = false;
+    SESSION.expiresAt = 0;
+    LIVE = null;
+    document.body.removeAttribute('data-live');
+    if (sessionDialog && sessionDialog.open) sessionDialog.close();
+    var msg = document.getElementById('otp-message');
+    if (msg) { msg.textContent = message || 'Your session ended. Sign in again.'; msg.className = 'otp-message otp-message--info'; }
+    location.hash = '#screen-login';
+    // Drop any live user data left in the page memory before another person uses this browser.
+    location.reload();
+  }
+  function scheduleSessionTimers(payload) {
+    clearSessionTimers();
+    var seconds = Number(payload.expires_in_seconds);
+    var accessMs = Math.max(1000, (isFinite(seconds) && seconds > 0 ? seconds : Math.max(1, Number(payload.expires_in_minutes) || 1) * 60) * 1000);
+    var expiry = Date.parse(payload.session_expires_at || '');
+    if (!isFinite(expiry)) { expireBrowserSession('The server returned an invalid session deadline. Sign in again.'); return; }
+    SESSION.expiresAt = expiry;
+    SESSION.renewTimer = setTimeout(refreshBrowserSession, Math.max(1000, Math.floor(accessMs * 0.75)));
+    armSessionExpiry();
+  }
+  function armSessionExpiry() {
+    if (!SESSION.active || !SESSION.expiresAt) return;
+    var remaining = SESSION.expiresAt - Date.now();
+    if (remaining <= 0) {
+      refreshBrowserSession().then(function (ok) { if (!ok && SESSION.active) expireBrowserSession(); });
+      return;
+    }
+    SESSION.expiryTimer = setTimeout(armSessionExpiry, Math.min(remaining, 2140000000));
+  }
+  function setBrowserSession(base, payload, prompt) {
+    if (!payload || !payload.access_token || !payload.session_expires_at) throw new Error('The server returned an incomplete browser session.');
+    var isNew = !LIVE || !LIVE.browserSession || LIVE.base !== base;
+    if (isNew) {
+      LIVE = { base: base, token: payload.access_token, browserSession: true };
+      announceLive(base, payload.access_token);
+    } else {
+      LIVE.token = payload.access_token;
+    }
+    SESSION.active = true;
+    SESSION.base = base;
+    scheduleSessionTimers(payload);
+    if (prompt && isNew) prepareSessionPersistencePrompt();
+  }
+  function refreshBrowserSession() {
+    if (!SESSION.active) return Promise.resolve(false);
+    var base = SESSION.base;
+    return fetch(base + '/api/v1/auth/session/refresh', { method: 'POST', credentials: 'include', cache: 'no-store' })
+      .then(function (r) {
+        if (r.status === 401) { expireBrowserSession(); return false; }
+        return r.json().then(function (payload) {
+          if (!r.ok) throw new Error('Session refresh failed.');
+          setBrowserSession(base, payload, false);
+          return true;
+        });
+      })
+      .catch(function () {
+        if (SESSION.active) SESSION.renewTimer = setTimeout(refreshBrowserSession, 5000);
+        return false;
+      });
+  }
+  function sessionCopy() {
+    var fa = document.documentElement.lang === 'fa' || document.documentElement.dir === 'rtl';
+    var words = fa ? {
+      eyebrow: 'امنیت حساب', title: 'مدت ورود را انتخاب کنید',
+      copy: 'به‌صورت پیش‌فرض، پس از یک ساعت از این مرورگر خارج می‌شوید. با انتخاب گزینهٔ زیر، ورود این مرورگر تا ۳۰ روز فعال می‌ماند. هر زمان بخواهید می‌توانید خارج شوید.',
+      remember: 'در این دستگاه وارد بمان', note: 'این ورود را تا ۳۰ روز تمدید می‌کند.',
+      standard: 'ورود یک‌ساعته', save: 'ثبت انتخاب', saving: 'در حال ثبت انتخاب…',
+      failed: 'ثبت انتخاب انجام نشد. اتصال را بررسی و دوباره تلاش کنید.'
+    } : {
+      eyebrow: 'Account security', title: 'Choose how long to stay signed in',
+      copy: 'By default, this browser signs you out after one hour. You can keep it signed in for up to 30 days, and sign out at any time.',
+      remember: 'Keep me signed in on this device', note: 'Extend this sign-in for up to 30 days.',
+      standard: 'Use one-hour sign-in', save: 'Save my choice', saving: 'Saving your choice…',
+      failed: 'Could not save this choice. Check your connection and try again.'
+    };
+    [['dashboard-session-eyebrow', 'eyebrow'], ['dashboard-session-title', 'title'],
+     ['dashboard-session-copy', 'copy'], ['dashboard-session-remember-title', 'remember'],
+     ['dashboard-session-remember-note', 'note'], ['dashboard-session-standard', 'standard'],
+     ['dashboard-session-save', 'save']].forEach(function (pair) {
+      var node = document.getElementById(pair[0]); if (node) node.textContent = words[pair[1]];
+    });
+    if (sessionDialog) { sessionDialog.lang = fa ? 'fa' : 'en'; sessionDialog.dir = fa ? 'rtl' : 'ltr'; }
+    return words;
+  }
+  function prepareSessionPersistencePrompt() {
+    if (!SESSION.active || !sessionDialog || SESSION.promptStarted) return;
+    SESSION.promptStarted = true;
+    var base = SESSION.base;
+    fetch(base + '/api/v1/auth/session/persistence', { method: 'GET', credentials: 'include', cache: 'no-store' })
+      .then(function (r) {
+        if (r.status === 401) { expireBrowserSession(); return null; }
+        return r.ok ? r.json() : null;
+      }).then(function (state) {
+        if (!state || state.decision_recorded || !SESSION.active) return;
+        SESSION.promptTimer = setTimeout(function () {
+          if (!SESSION.active || sessionDialog.open) return;
+          sessionCopy();
+          sessionRemember.checked = false;
+          sessionStatus.textContent = '';
+          sessionDialog.showModal();
+          sessionRemember.focus();
+        }, 20000);
+      }).catch(function () { /* Keep the one-hour default if preference lookup is unavailable. */ });
+  }
+  function saveSessionPersistence(remember) {
+    if (!SESSION.active) return Promise.resolve();
+    var words = sessionCopy(), saveButton = document.getElementById('dashboard-session-save');
+    var standardButton = document.getElementById('dashboard-session-standard');
+    if (saveButton) saveButton.disabled = true;
+    if (standardButton) standardButton.disabled = true;
+    sessionRemember.disabled = true;
+    sessionStatus.textContent = words.saving;
+    return fetch(SESSION.base + '/api/v1/auth/session/persistence', {
+      method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keep_signed_in: !!remember }), cache: 'no-store'
+    }).then(function (r) {
+      if (r.status === 401) { expireBrowserSession(); return null; }
+      if (r.status === 409) { sessionDialog.close(); return null; }
+      return r.json().then(function (payload) {
+        if (!r.ok) throw new Error('Could not save');
+        setBrowserSession(SESSION.base, payload, false);
+        sessionDialog.close(); sessionStatus.textContent = '';
+        return payload;
+      });
+    }).catch(function () { sessionStatus.textContent = words.failed; })
+      .then(function () {
+        if (saveButton) saveButton.disabled = false;
+        if (standardButton) standardButton.disabled = false;
+        sessionRemember.disabled = false;
+      });
+  }
+  function requestLoginCode(email) {
+    var base = configuredCoreBase();
+    if (!base) return Promise.reject(new Error('The sign-in service is not configured for this website.'));
+    return fetch(base + '/api/v1/auth/login-code/request', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email })
+    }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (body) {
+      if (!r.ok) throw new Error(body.detail || ('HTTP ' + r.status));
+      if (!body.challenge) throw new Error('The sign-in service did not return a verification challenge.');
+      SESSION.loginEmail = email; SESSION.loginChallenge = body.challenge;
+      return body;
+    }); });
+  }
+  function verifyLoginCode(code) {
+    var base = configuredCoreBase();
+    if (!SESSION.loginEmail || !SESSION.loginChallenge) return Promise.reject(new Error('Request a new sign-in code first.'));
+    return fetch(base + '/api/v1/auth/session', {
+      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: SESSION.loginEmail, challenge: SESSION.loginChallenge, code: code })
+    }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (payload) {
+      if (!r.ok) throw new Error(payload.detail || ('HTTP ' + r.status));
+      SESSION.loginChallenge = '';
+      setBrowserSession(base, payload, true);
+      location.hash = '#screen-dashboard';
+      return payload;
+    }); });
+  }
+  function requestSignup(payload) {
+    var base = configuredCoreBase();
+    if (!base) return Promise.reject(new Error('The sign-up service is not configured for this website.'));
+    return fetch(base + '/api/v1/auth/signup/request', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+    }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (body) {
+      if (!r.ok) throw new Error(body.detail || ('HTTP ' + r.status));
+      SESSION.signupEmail = payload.owner_email; SESSION.signupData = payload;
+      return body;
+    }); });
+  }
+  function resendCode() {
+    if (SESSION.signupData) return requestSignup(SESSION.signupData);
+    if (SESSION.loginEmail) return requestLoginCode(SESSION.loginEmail);
+    return Promise.reject(new Error('Return to the email step and request a new code.'));
+  }
+  function verifySignupCode(email, code) {
+    var base = configuredCoreBase();
+    return fetch(base + '/api/v1/auth/signup/session/verify', {
+      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ owner_email: email, code: code })
+    }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (payload) {
+      if (!r.ok) throw new Error(payload.detail || ('HTTP ' + r.status));
+      setBrowserSession(base, payload, true);
+      SESSION.signupEmail = ''; SESSION.signupData = null;
+      location.hash = '#screen-dashboard';
+      return payload;
+    }); });
+  }
+  function logoutBrowserSession() {
+    var base = SESSION.base || configuredCoreBase();
+    var request = SESSION.active ? fetch(base + '/api/v1/auth/session', { method: 'DELETE', credentials: 'include' }) : Promise.resolve();
+    return Promise.resolve(request).catch(function () {}).then(function () { expireBrowserSession('You are signed out.'); });
+  }
+  window.AIOL_AUTH_SESSION = {
+    isConfigured: function () { return !!configuredCoreBase(); },
+    coreBase: configuredCoreBase,
+    requestLoginCode: requestLoginCode,
+    resendCode: resendCode,
+    verifyLoginCode: verifyLoginCode,
+    requestSignup: requestSignup,
+    verifySignupCode: verifySignupCode,
+    logout: logoutBrowserSession
+  };
+  if (sessionDialog) {
+    document.getElementById('dashboard-session-save').addEventListener('click', function () { saveSessionPersistence(sessionRemember.checked); });
+    document.getElementById('dashboard-session-standard').addEventListener('click', function () { saveSessionPersistence(false); });
+    sessionDialog.addEventListener('cancel', function (e) { e.preventDefault(); saveSessionPersistence(false); });
+  }
+  var logoutLink = document.querySelector('.nav__logout');
+  if (logoutLink) logoutLink.addEventListener('click', function (e) { e.preventDefault(); logoutBrowserSession(); });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && SESSION.active && SESSION.expiresAt && SESSION.expiresAt <= Date.now()) {
+      refreshBrowserSession().then(function (ok) { if (!ok && SESSION.active) expireBrowserSession(); });
+    }
+  });
+  var restoreBase = configuredCoreBase();
+  if (restoreBase) {
+    fetch(restoreBase + '/api/v1/auth/session/refresh', { method: 'POST', credentials: 'include', cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (payload) { if (payload) { setBrowserSession(restoreBase, payload, true); location.hash = '#screen-dashboard'; } })
+      .catch(function () {});
   }
   window.AIOL_LIVE_CONNECT = connect;
   window.AIOL_LIVE_STATE = function () { return LIVE; };
@@ -9366,7 +9649,6 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
           b.textContent = [c.predicate, c.object_value].filter(Boolean).join(' ') + ' — ' + c.status; li.appendChild(b); ul.appendChild(li); });
         box.appendChild(ul);
         box.appendChild(el('p', null, 'Knowledge gaps: ' + r[2].total));
-        keywordWorkspace(box, it.id);
         keywordWorkspace(box, it.id);
       } else {
         box.appendChild(kv([['SKU', x.sku], ['Status', x.status], ['Brand', x.brand], ['Category', x.category], ['Updated', x.updated_at, 'date']]));
@@ -9556,6 +9838,106 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       if (cfg.kind === 'overview') overview(panel); else if (cfg.kind === 'org') org(panel); else table(panel, cfg, st);
     });
   });
+  // Support diagnostics are a separate, consent-only surface. The API lists only active grants,
+  // audits profile-list reads, and each detail request rechecks consent before returning metadata.
+  (function installSupportDiagnostics() {
+    var screen = document.getElementById('screen-admin-users');
+    var usersPanel = document.getElementById('live-screen-admin-users');
+    if (!screen || !usersPanel) return;
+    var panel = el('section', 'card live-panel');
+    panel.id = 'admin-support-diagnostics';
+    panel.setAttribute('aria-label', 'Consent-based support diagnostics');
+    panel.appendChild(el('h2', 'card__title', 'Consent-based support diagnostics'));
+    panel.appendChild(el('p', 'live-note', 'Only users with active support consent appear here. Profile reads are audited. This view returns aggregate library counts only; it never exposes source text, uploaded files, evidence, chats, or generated knowledge.'));
+    var toolbar = el('div', 'live-toolbar');
+    var searchLabel = el('label', 'field');
+    searchLabel.appendChild(el('span', 'field__label', 'Find a consenting user'));
+    var search = el('input'); search.type = 'search'; search.autocomplete = 'off'; search.setAttribute('aria-label', 'Find a consenting user');
+    searchLabel.appendChild(search);
+    var refresh = el('button', 'btn', 'Refresh consent list'); refresh.type = 'button';
+    toolbar.appendChild(searchLabel); toolbar.appendChild(refresh); panel.appendChild(toolbar);
+    var liveState = el('div', 'live-state callout'); liveState.setAttribute('role', 'status');
+    liveState.setAttribute('aria-live', 'polite'); panel.appendChild(liveState);
+    var body = el('div', 'live-body'); panel.appendChild(body);
+    var detailBox = el('div', 'live-detail'); detailBox.hidden = true; panel.appendChild(detailBox);
+    usersPanel.insertAdjacentElement('afterend', panel);
+    var offset = 0, pageSize = 20, query = '', listTicket = 0, detailTicket = 0;
+
+    function showDetails(user) {
+      var ticket = ++detailTicket;
+      detailBox.hidden = false; detailBox.textContent = '';
+      detailBox.appendChild(el('h3', null, 'Support diagnostic details'));
+      detailBox.appendChild(el('p', 'live-note', 'The user granted temporary access. This diagnostic view contains account profile fields and aggregate counts only.'));
+      var statusLine = el('p', 'live-state callout'); statusLine.setAttribute('role', 'status');
+      statusLine.setAttribute('aria-live', 'polite'); statusLine.textContent = 'Checking the active grant…'; detailBox.appendChild(statusLine);
+      Promise.all([
+        api('/admin/support/users/' + encodeURIComponent(user.user_id) + '/profile'),
+        api('/admin/support/users/' + encodeURIComponent(user.user_id) + '/structure')
+      ]).then(function (results) {
+        if (ticket !== detailTicket) return;
+        var profile = results[0], structure = results[1], counts = structure.counts || {};
+        statusLine.remove();
+        detailBox.appendChild(el('h4', null, 'Account profile'));
+        detailBox.appendChild(kv([['Name', profile.name], ['Email', profile.email], ['Role', profile.role],
+          ['Status', profile.status], ['Organization', profile.organization_name],
+          ['Consent expires', profile.support_access_expires_at, 'date']]));
+        detailBox.appendChild(el('h4', null, 'Library structure'));
+        detailBox.appendChild(kv([['Knowledge objects', counts.knowledge_objects], ['Sources', counts.sources],
+          ['Documents', counts.documents], ['Claims', counts.claims], ['Evidence records', counts.evidence],
+          ['Active sources', structure.sources_active], ['Archived sources', structure.sources_archived]]));
+        var statuses = structure.knowledge_objects_by_status || {};
+        var statusPairs = Object.keys(statuses).sort().map(function (key) { return ['Knowledge objects · ' + key, statuses[key]]; });
+        if (statusPairs.length) detailBox.appendChild(kv(statusPairs));
+        detailBox.appendChild(el('p', 'live-note', 'Content returned: no. Source text, files, evidence details, chats, and generated knowledge are excluded by the server.'));
+      }).catch(function (error) {
+        if (ticket !== detailTicket) return;
+        statusLine.classList.add('callout--danger');
+        statusLine.textContent = 'Could not load consent-limited diagnostics: ' + error.message;
+      });
+    }
+
+    function load(pageOffset) {
+      var ticket = ++listTicket;
+      if (!LIVE) { state(panel, 'error', 'Connect to Cloud Core to load active consent grants.'); return; }
+      offset = Math.max(0, pageOffset || 0);
+      state(panel, 'loading', 'Loading active support grants…');
+      body.textContent = ''; detailBox.textContent = ''; detailBox.hidden = true; detailTicket++;
+      var path = '/admin/support/consents?limit=' + pageSize + '&offset=' + offset;
+      if (query) path += '&q=' + encodeURIComponent(query);
+      api(path).then(function (page) {
+        if (ticket !== listTicket) return;
+        if (!page.items || !page.items.length) { state(panel, 'empty', 'No active support grants match this search.'); return; }
+        var wrap = el('div', 'table-wrap'), tableEl = el('table', 'table'), head = el('thead'), headRow = el('tr');
+        ['Account', 'Organization', 'Access expires', ''].forEach(function (label) { var th = el('th', null, label); th.scope = 'col'; headRow.appendChild(th); });
+        head.appendChild(headRow); tableEl.appendChild(head);
+        var tbody = el('tbody');
+        page.items.forEach(function (user) {
+          var row = el('tr'), account = el('td'), identity = el('bdi');
+          account.setAttribute('data-label', 'Account'); identity.textContent = user.name + ' · ' + user.email; account.appendChild(identity);
+          var org = el('td'); org.setAttribute('data-label', 'Organization'); org.appendChild(el('bdi', null, user.organization_name));
+          var expiry = el('td'); expiry.setAttribute('data-label', 'Access expires'); expiry.textContent = fmt(user.expires_at, 'date');
+          var action = el('td'); action.setAttribute('data-label', 'Actions');
+          var open = el('button', 'btn btn--quiet', 'View allowed diagnostics'); open.type = 'button';
+          open.addEventListener('click', function () { showDetails(user); }); action.appendChild(open);
+          row.appendChild(account); row.appendChild(org); row.appendChild(expiry); row.appendChild(action); tbody.appendChild(row);
+        });
+        tableEl.appendChild(tbody); wrap.appendChild(tableEl); body.appendChild(wrap);
+        var end = Math.min(page.offset + page.items.length, page.total), pager = el('div', 'live-pager');
+        pager.appendChild(el('span', null, (page.offset + 1) + '–' + end + ' of ' + page.total + ' consenting users'));
+        var prev = el('button', 'btn btn--quiet', 'Previous'), next = el('button', 'btn btn--quiet', 'Next');
+        prev.type = next.type = 'button'; prev.disabled = page.offset === 0; next.disabled = end >= page.total;
+        prev.addEventListener('click', function () { load(Math.max(0, offset - pageSize)); });
+        next.addEventListener('click', function () { load(offset + pageSize); });
+        var nav = el('span'); nav.appendChild(prev); nav.appendChild(document.createTextNode(' ')); nav.appendChild(next);
+        pager.appendChild(nav); body.appendChild(pager); state(panel, 'ready');
+      }).catch(function (error) { if (ticket === listTicket) state(panel, 'error', error.message); });
+    }
+    refresh.addEventListener('click', function () { load(0); });
+    search.addEventListener('change', function () { query = search.value.trim(); load(0); });
+    document.addEventListener('aiol:live', function () {
+      state(panel, 'empty', 'Connected. Click “Refresh consent list” only when you need to review support access.');
+    });
+  })();
   // The AI-executions screen's own connection also connects the wired screens.
   var aix = document.getElementById('aix-connect');
   if (aix) aix.addEventListener('submit', function () {
@@ -10178,9 +10560,47 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       setPicker('pick-lang', pf.language);
       if (pf.theme === 'light' || pf.theme === 'dark') setPicker('pick-theme', pf.theme);
       document.querySelectorAll('[data-pref-notif]').forEach(function (c) { c.checked = !!pf.notifications[c.getAttribute('data-pref-notif')]; });
+      var onlineSearch = document.querySelector('[data-pref-online-search]');
+      if (onlineSearch) onlineSearch.checked = !!pf.online_search_enabled;
       $('pref-notifications').disabled = false;
+      $('pref-online-search').disabled = false;
+      updateOnlineSearchCopy();
       $('pref-status').className = ''; $('pref-status').textContent = pf.persisted ? 'Saved to your account' + (pf.updated_at ? ' (last change ' + new Date(pf.updated_at).toLocaleString() + ').' : '.') : 'Using defaults — nothing saved yet. Any change you make is saved to your account.';
     }).catch(function (e) { $('pref-status').textContent = 'Could not load preferences: ' + e.message; });
+  }
+  function updateOnlineSearchCopy() {
+    var fa = (document.documentElement.lang || 'en').slice(0, 2) === 'fa';
+    var input = document.querySelector('[data-pref-online-search]');
+    var title = document.querySelector('[data-pref-online-title]');
+    var label = document.querySelector('[data-pref-online-label]');
+    var help = $('pref-online-help');
+    if (title) title.textContent = fa ? 'مجوز پژوهش آنلاین' : 'Online research permission';
+    if (label) label.textContent = fa
+      ? 'اگر منابع شخصی و دانش‌های به‌اشتراک‌گذاشته‌شده برای پاسخ کافی نباشند، پژوهش آنلاین مجاز باشد'
+      : 'Allow online research when my personal and shared library does not contain enough evidence';
+    if (help) help.textContent = fa
+      ? (input && input.checked
+          ? 'در صورت کمبود شواهد، چت می‌تواند طبق سیاست فضای کاری درخواست پژوهش آنلاین کند. این گزینه به‌تنهایی سیاست مدیر را تغییر نمی‌دهد.'
+          : 'خاموش: پاسخ چت فقط از کتابخانهٔ شخصی و دانش‌های به‌اشتراک‌گذاشته‌شدهٔ شما ارائه می‌شود.')
+      : (input && input.checked
+          ? 'When evidence is insufficient, chat may request online research under the workspace policy. This choice does not override the workspace administrator.'
+          : 'Off: chat answers use only your personal library and knowledge shared with you.');
+    if (help) { help.lang = fa ? 'fa' : 'en'; help.dir = fa ? 'rtl' : 'ltr'; }
+  }
+  function saveOnlineSearchPreference(input) {
+    var wanted = input.checked;
+    input.disabled = true;
+    api('/users/me/preferences', 'PUT', { online_search_enabled: wanted })
+      .then(function (pf) {
+        input.checked = !!pf.online_search_enabled;
+        $('pref-status').className = '';
+        $('pref-status').textContent = 'Saved to your account (' + new Date(pf.updated_at).toLocaleString() + ').';
+        updateOnlineSearchCopy();
+      }).catch(function (e) {
+        input.checked = !wanted;
+        $('pref-status').textContent = 'Not saved: ' + e.message;
+        updateOnlineSearchCopy();
+      }).then(function () { input.disabled = false; });
   }
   function savePrefs(body) {
     if (!live() || applying) return;
@@ -10190,6 +10610,9 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   ['pick-lang', 'pick-theme'].forEach(function (id) { var sel = $(id); if (!sel) return;
     sel.addEventListener('change', function () { var b = {}; b[id === 'pick-lang' ? 'language' : 'theme'] = sel.value; savePrefs(b); }); });
   document.querySelectorAll('[data-pref-notif]').forEach(function (c) { c.addEventListener('change', function () { var n = {}; n[c.getAttribute('data-pref-notif')] = c.checked; savePrefs({ notifications: n }); }); });
+  var onlineSearchInput = document.querySelector('[data-pref-online-search]');
+  if (onlineSearchInput) onlineSearchInput.addEventListener('change', function () { updateOnlineSearchCopy(); saveOnlineSearchPreference(onlineSearchInput); });
+  new MutationObserver(updateOnlineSearchCopy).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
   document.addEventListener('aiol:live', loadPrefs);
 
   /* ---------- live "Add a source" ---------- */
@@ -10599,49 +11022,47 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     if (site.value.trim() && !/^https:\/\/[^\s/$.?#].[^\s]*$/i.test(site.value.trim())) { err.textContent = 'The website must start with https://'; site.focus(); return; }
     if (!terms.checked) { err.textContent = 'Please accept the Terms of Service and Privacy Policy.'; terms.focus(); return; }
     var btn = signup.querySelector('button[type=submit]');
-    var L = window.AIOL_LIVE_STATE && window.AIOL_LIVE_STATE();
-    var goToCode = function () { var le = document.getElementById('login-email'); if (le) le.value = email.value.trim();
-      var lf = document.querySelector('#screen-login .auth-form'); if (lf) lf.dispatchEvent(new Event('submit', { cancelable: true })); };
-    if (!L) { goToCode(); return; }                       // not connected: the harness shows the code step as a sample
+    var auth = window.AIOL_AUTH_SESSION;
+    var goToCode = function () { var label = document.getElementById('login-code-email'); if (label) label.textContent = email.value.trim();
+      location.hash = '#screen-login-code'; };
+    if (!auth || !auth.isConfigured()) { err.textContent = 'The sign-up service is not configured for this website.'; return; }
     btn.disabled = true; err.textContent = 'Sending your code…';
-    fetch(L.base + '/api/v1/auth/signup/request', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ organization_name: (document.getElementById('signup-company') || {}).value || name.value.trim(),
-                             owner_email: email.value.trim(), owner_name: name.value.trim() }) })
-      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) {
-        if (!r.ok) throw new Error((b.error && b.error.message) || b.detail || ('HTTP ' + r.status));
-        err.textContent = ''; window.AIOL_SIGNUP_EMAIL = email.value.trim(); goToCode(); }); })
+    auth.requestSignup({ organization_name: (document.getElementById('signup-company') || {}).value || name.value.trim(),
+      owner_email: email.value.trim(), owner_name: name.value.trim(), website: site.value.trim() || null,
+      marketing_optin: !!(document.getElementById('signup-updates') || {}).checked })
+      .then(function () { err.textContent = ''; window.AIOL_SIGNUP_EMAIL = email.value.trim();
+        if (window.AIOL_START_CODE_RESEND_TIMER) window.AIOL_START_CODE_RESEND_TIMER(); goToCode(); })
       .catch(function (e) { err.textContent = e.message; })
       .then(function () { btn.disabled = false; });
   });
   /* the code page finishes a sign-up against the real endpoint when one is in progress */
   var verifyBtn = document.getElementById('otp-verify-btn');
   if (verifyBtn) verifyBtn.addEventListener('click', function (e) {
-    var L = window.AIOL_LIVE_STATE && window.AIOL_LIVE_STATE();
-    if (!L || !window.AIOL_SIGNUP_EMAIL) return;                       // login flow or not connected: leave as is
+    var auth = window.AIOL_AUTH_SESSION;
+    if (!auth || !window.AIOL_SIGNUP_EMAIL) return;
     e.stopImmediatePropagation(); e.preventDefault();
     var code = Array.prototype.map.call(document.querySelectorAll('#screen-login-code .otp-box'), function (b) { return b.value; }).join('');
     var msg = document.getElementById('otp-message');
-    if (!/^[0-9]{6}$/.test(code)) { msg.textContent = 'Enter all six digits.'; msg.className = 'otp-message otp-message--error'; return; }
+    if (!/^[0-9]{8}$/.test(code)) { msg.textContent = 'Enter all eight digits.'; msg.className = 'otp-message otp-message--error'; return; }
     verifyBtn.disabled = true; msg.textContent = 'Checking your code…'; msg.className = 'otp-message';
-    fetch(L.base + '/api/v1/auth/signup/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ owner_email: window.AIOL_SIGNUP_EMAIL, code: code }) })
-      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) {
-        if (!r.ok) throw new Error((b.error && b.error.message) || b.detail || ('HTTP ' + r.status));
+    auth.verifySignupCode(window.AIOL_SIGNUP_EMAIL, code)
+      .then(function () {
         msg.textContent = 'Account created. Opening your workspace…'; msg.className = 'otp-message otp-message--success';
         window.AIOL_SIGNUP_EMAIL = null;
-        if (window.AIOL_LIVE_CONNECT && b.token) window.AIOL_LIVE_CONNECT(L.base, b.token.access_token);
-        setTimeout(function () { location.hash = '#screen-dashboard'; }, 700); }); })
+      })
       .catch(function (err2) { msg.textContent = err2.message; msg.className = 'otp-message otp-message--error'; })
       .then(function () { verifyBtn.disabled = false; });
   }, true);
   var gSignup = document.querySelector('.auth-btn--google-signup');
-  if (gSignup) gSignup.addEventListener('click', function () { location.hash = '#screen-dashboard'; });
+  if (gSignup) gSignup.addEventListener('click', function () {
+    var err = document.getElementById('signup-error'); if (err) err.textContent = 'Google sign-in is not configured yet. Use email sign-up instead.';
+  });
   var loginForm2 = document.querySelector('#screen-login .auth-form'), loginEmail2 = document.getElementById('login-email');
   if (loginForm2) loginForm2.addEventListener('submit', function (e) {        // validate before the existing handler moves on
     if (loginEmail2 && (!loginEmail2.value.trim() || !loginEmail2.checkValidity())) { e.stopImmediatePropagation(); e.preventDefault();
       loginEmail2.setCustomValidity('Enter a valid work email.'); loginEmail2.reportValidity(); loginEmail2.setCustomValidity(''); }
   }, true);
-  /* auto-verify when the 6th digit arrives */
+  /* auto-verify when the 8th digit arrives */
   var boxes = Array.prototype.slice.call(document.querySelectorAll('#screen-login-code .otp-box'));
   boxes.forEach(function (b) { b.addEventListener('input', function () {
     if (boxes.every(function (x) { return /^[0-9]$/.test(x.value); })) { var v = document.getElementById('otp-verify-btn'); if (v && !v.disabled) setTimeout(function () { v.click(); }, 120); } }); });

@@ -3,7 +3,7 @@ Authentication endpoints.
 
 POST /auth/register-organization  — bootstrap a brand-new tenant
 POST /auth/login                  — OAuth2 password flow (email as username)
-POST /auth/login-code/request     — email a 6-digit sign-in code (owner rules)
+POST /auth/login-code/request     — email an 8-digit sign-in code (owner rules)
 POST /auth/login-code/verify      — exchange the code for a token
 GET  /auth/me                     — current user + their organization
 POST /auth/session                — open a browser session (code sign-in + HttpOnly refresh cookie)
@@ -15,7 +15,7 @@ POST /auth/native/session/end     — sign out a native client
 """
 
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
@@ -29,7 +29,10 @@ from app.db.session import get_db
 from app.models.organization import Organization
 from app.models.user import User
 from app.schemas.auth import (
+    BrowserTokenResponse,
     MeResponse,
+    BrowserSessionPersistenceRead,
+    BrowserSessionPersistenceUpdate,
     RegisterOrganizationRequest,
     RegisterOrganizationResponse,
     TokenResponse,
@@ -246,18 +249,19 @@ def verify_login_code(payload: LoginCodeVerify, request: Request, db: Session = 
 #
 # The website keeps its access token in a JavaScript variable, never in localStorage or
 # sessionStorage, so a cross-site script has nothing durable to read. What survives a reload is this
-# HttpOnly cookie, which a page script cannot touch at all, and which is scoped to these three routes
-# so it is never attached to a chat or knowledge request.
+# HttpOnly cookie, which a page script cannot touch at all, and which is scoped to the browser-session
+# routes so it is never attached to a chat or knowledge request.
 #
 # These routes are additive. /login, /login-code/verify and /signup/verify are untouched and still
 # return a bearer token to API and dashboard clients that never wanted a cookie.
 
 
-def _set_session_cookie(response: Response, cookie: str) -> None:
+def _set_session_cookie(response: Response, cookie: str, expires_at: datetime) -> None:
+    max_age = max(0, int((expires_at - datetime.now(timezone.utc)).total_seconds()))
     response.set_cookie(
         settings.SESSION_COOKIE_NAME,
         cookie,
-        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 3600,
+        max_age=max_age,
         path=settings.session_cookie_path,
         domain=settings.SESSION_COOKIE_DOMAIN,
         secure=settings.session_cookie_secure,
@@ -278,22 +282,24 @@ def _clear_session_cookie(response: Response) -> None:
     )
 
 
-def _browser_token(user: User) -> TokenResponse:
+def _browser_token(user: User, expires_at: datetime) -> BrowserTokenResponse:
     """Deliberately shorter-lived than the API token: this one is replaceable at any moment by a
-    cookie the page cannot read, so there is no reason to make it last an hour."""
-    minutes = settings.BROWSER_ACCESS_TOKEN_EXPIRE_MINUTES
+    cookie the page cannot read. It can never outlive its absolute browser-session deadline."""
+    remaining_seconds = max(1, int((expires_at - datetime.now(timezone.utc)).total_seconds()))
+    seconds = min(settings.BROWSER_ACCESS_TOKEN_EXPIRE_MINUTES * 60, remaining_seconds)
     token = create_access_token(
         user_id=str(user.id),
         organization_id=str(user.organization_id),
         role=user.role.value,
-        expires_delta=timedelta(minutes=minutes),
+        expires_delta=timedelta(seconds=seconds),
     )
-    return TokenResponse(access_token=token, expires_in_minutes=minutes)
+    return BrowserTokenResponse(access_token=token, expires_in_minutes=max(1, (seconds + 59) // 60),
+                                expires_in_seconds=seconds, session_expires_at=expires_at)
 
 
-@router.post("/session", response_model=TokenResponse)
+@router.post("/session", response_model=BrowserTokenResponse)
 def open_session(payload: LoginCodeVerify, request: Request, response: Response,
-                 db: Session = Depends(get_db)) -> TokenResponse:
+                 db: Session = Depends(get_db)) -> BrowserTokenResponse:
     """Verify an emailed code and open a browser session. Same verification, lockout and
     indistinguishable-failure rules as /login-code/verify — only the delivery differs."""
     from app.services import login_code_service
@@ -304,9 +310,32 @@ def open_session(payload: LoginCodeVerify, request: Request, response: Response,
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired code.")
     started = auth_session_service.start(
         db, user=outcome.user, user_agent=request.headers.get("user-agent"), ip=client_ip(request),
+        session_kind="browser",
     )
-    _set_session_cookie(response, started.cookie)
-    return _browser_token(outcome.user)
+    _set_session_cookie(response, started.cookie, started.session.expires_at)
+    return _browser_token(outcome.user, started.session.expires_at)
+
+
+@router.post("/signup/session/verify", response_model=BrowserTokenResponse,
+             status_code=status.HTTP_201_CREATED)
+def signup_session_verify(payload: SignupVerifyRequest, request: Request, response: Response,
+                          db: Session = Depends(get_db)) -> BrowserTokenResponse:
+    """Complete web sign-up and open its one-hour browser session in the same request."""
+    out = signup_code_service.verify_signup(db, email=payload.owner_email, code=payload.code)
+    if out.kind == "expired":
+        raise HTTPException(status.HTTP_410_GONE, "That code has expired. Request a new one.")
+    if out.kind == "too_many_attempts":
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many wrong codes. Request a new one.")
+    if out.kind == "conflict":
+        raise HTTPException(status.HTTP_409_CONFLICT, "That email address is already registered.")
+    if out.kind != "ok":
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "That code is not valid.")
+    started = auth_session_service.start(
+        db, user=out.user, user_agent=request.headers.get("user-agent"), ip=client_ip(request),
+        session_kind="browser",
+    )
+    _set_session_cookie(response, started.cookie, started.session.expires_at)
+    return _browser_token(out.user, started.session.expires_at)
 
 
 _SESSION_GONE = {
@@ -315,24 +344,26 @@ _SESSION_GONE = {
     "revoked": "This session was signed out. Sign in again.",
     "reuse_detected": "This session was ended because an old session cookie was presented. Sign in again.",
     "user_inactive": "This account is no longer active.",
+    "already_decided": "This session choice was already saved.",
 }
 
 
-@router.post("/session/refresh", response_model=TokenResponse)
+@router.post("/session/refresh", response_model=BrowserTokenResponse)
 def refresh_session(request: Request, response: Response, db: Session = Depends(get_db),
                     session_cookie: str | None = Cookie(default=None,
-                                                        alias=settings.SESSION_COOKIE_NAME)) -> TokenResponse:
+                                                        alias=settings.SESSION_COOKIE_NAME)) -> BrowserTokenResponse:
     """Rotate the session cookie and issue the next access token. Every failure clears the cookie, so a
     browser is never left holding one that cannot work."""
     outcome = auth_session_service.rotate(
         db, cookie=session_cookie, user_agent=request.headers.get("user-agent"), ip=client_ip(request),
+        expected_kind="browser",
     )
     if outcome.kind != "ok":
         _clear_session_cookie(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]))
-    _set_session_cookie(response, outcome.cookie)
-    return _browser_token(outcome.user)
+    _set_session_cookie(response, outcome.cookie, outcome.session.expires_at)
+    return _browser_token(outcome.user, outcome.session.expires_at)
 
 
 @router.delete("/session", status_code=status.HTTP_204_NO_CONTENT)
@@ -343,6 +374,46 @@ def close_session(response: Response, db: Session = Depends(get_db),
     told that its cookie was already worthless."""
     auth_session_service.end(db, cookie=session_cookie)
     _clear_session_cookie(response)
+
+
+@router.get("/session/persistence", response_model=BrowserSessionPersistenceRead)
+def read_session_persistence(response: Response, db: Session = Depends(get_db),
+                             session_cookie: str | None = Cookie(default=None,
+                                                                 alias=settings.SESSION_COOKIE_NAME)
+                             ) -> BrowserSessionPersistenceRead:
+    """Return only the persistence choice and deadline for this browser's HttpOnly-cookie session."""
+    outcome = auth_session_service.read_persistence(db, cookie=session_cookie)
+    if outcome.kind != "ok":
+        _clear_session_cookie(response)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]))
+    session = outcome.session
+    return BrowserSessionPersistenceRead(
+        keep_signed_in=session.keep_signed_in,
+        decision_recorded=session.persistence_decided_at is not None,
+        expires_at=session.expires_at,
+    )
+
+
+@router.put("/session/persistence", response_model=BrowserTokenResponse)
+def choose_session_persistence(payload: BrowserSessionPersistenceUpdate, response: Response,
+                               db: Session = Depends(get_db),
+                               session_cookie: str | None = Cookie(default=None,
+                                                                   alias=settings.SESSION_COOKIE_NAME)
+                               ) -> BrowserTokenResponse:
+    """Save the one-time choice: one-hour browser sign-in or a bounded 30-day remembered session."""
+    outcome = auth_session_service.choose_persistence(
+        db, cookie=session_cookie, keep_signed_in=payload.keep_signed_in,
+    )
+    if outcome.kind == "already_decided":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail=_SESSION_GONE["already_decided"])
+    if outcome.kind != "ok":
+        _clear_session_cookie(response)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]))
+    _set_session_cookie(response, outcome.cookie, outcome.session.expires_at)
+    return _browser_token(outcome.user, outcome.session.expires_at)
 
 
 # --- Native client session (ADR-137) ----------------------------------------------
@@ -454,7 +525,7 @@ def open_native_session(payload: NativeSessionOpen, request: Request,
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password")
     _record_terms(db, user, payload)          # committed by session start, in the same transaction
     started = auth_session_service.start(db, user=user, user_agent=request.headers.get("user-agent"),
-                                         ip=client_ip(request))
+                                         ip=client_ip(request), session_kind="native")
     return _native_response(started)
 
 
@@ -462,7 +533,8 @@ def open_native_session(payload: NativeSessionOpen, request: Request,
 def refresh_native_session(payload: NativeRefresh, request: Request,
                            db: Session = Depends(get_db)) -> NativeSessionResponse:
     outcome = auth_session_service.rotate(db, cookie=payload.refresh_token,
-                                          user_agent=request.headers.get("user-agent"), ip=client_ip(request))
+                                          user_agent=request.headers.get("user-agent"), ip=client_ip(request),
+                                          expected_kind="native")
     if outcome.kind != "ok":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]))

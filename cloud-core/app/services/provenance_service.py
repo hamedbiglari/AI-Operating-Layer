@@ -15,13 +15,15 @@ from app.models.source import Source
 from app.services import claim_service, knowledge_service
 
 
-def get_knowledge_provenance(db: Session, *, ko_id: UUID, org_id: UUID, limit: int, offset: int) -> dict:
+def get_knowledge_provenance(db: Session, *, ko_id: UUID, org_id: UUID, user_id: UUID,
+                             limit: int, offset: int) -> dict:
     ko = knowledge_service.get_knowledge_object_or_404(
-        db, object_id=ko_id, organization_id=org_id
+        db, object_id=ko_id, organization_id=org_id, user_id=user_id
     )
     claims, total = claim_service.list_claims(
         db,
         organization_id=org_id,
+        user_id=user_id,
         knowledge_object_id=ko_id,
         status=None,
         limit=limit,
@@ -31,10 +33,15 @@ def get_knowledge_provenance(db: Session, *, ko_id: UUID, org_id: UUID, limit: i
     links = []
     if claims:
         links = db.execute(
-            select(ClaimEvidence)
+            select(ClaimEvidence).join(Evidence, Evidence.id == ClaimEvidence.evidence_id).join(
+                Source, Source.id == Evidence.source_id,
+            )
             .where(
                 ClaimEvidence.organization_id == org_id,
                 ClaimEvidence.claim_id.in_([c.id for c in claims]),
+                Evidence.organization_id == org_id,
+                Source.organization_id == org_id,
+                Source.owner_user_id == user_id,
             )
             .order_by(ClaimEvidence.created_at, ClaimEvidence.id)
         ).scalars().all()
@@ -42,9 +49,11 @@ def get_knowledge_provenance(db: Session, *, ko_id: UUID, org_id: UUID, limit: i
     evidence = []
     if links:
         evidence = db.execute(
-            select(Evidence).where(
+            select(Evidence).join(Source, Source.id == Evidence.source_id).where(
                 Evidence.organization_id == org_id,
                 Evidence.id.in_({link.evidence_id for link in links}),
+                Source.organization_id == org_id,
+                Source.owner_user_id == user_id,
             )
         ).scalars().all()
 
@@ -53,6 +62,7 @@ def get_knowledge_provenance(db: Session, *, ko_id: UUID, org_id: UUID, limit: i
         sources = db.execute(
             select(Source).where(
                 Source.organization_id == org_id,
+                Source.owner_user_id == user_id,
                 Source.id.in_({e.source_id for e in evidence}),
             )
         ).scalars().all()
@@ -66,7 +76,11 @@ def get_knowledge_provenance(db: Session, *, ko_id: UUID, org_id: UUID, limit: i
             select(Document, DocumentConversion.converter_version)
             .outerjoin(DocumentConversion, and_(DocumentConversion.document_id == Document.id,
                                                 DocumentConversion.is_current))
-            .where(Document.organization_id == org_id, Document.id.in_(document_ids))
+            .where(
+                Document.organization_id == org_id,
+                Document.source_id.in_({s.id for s in sources}),
+                Document.id.in_(document_ids),
+            )
         ).all()
 
     links_by_claim: dict[UUID, list] = {}

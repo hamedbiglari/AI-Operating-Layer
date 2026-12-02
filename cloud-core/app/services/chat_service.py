@@ -22,10 +22,11 @@ never a silent cut. Asking a narrower question, or running a synthesis in the wo
 a corpus too large for one reply.
 
 THE ANSWER STATE IS NOT A SCORE (§13.5)
-Eight states, decided by deterministic code after the model has spoken — never by the model about itself:
-nothing retrieved is `UNKNOWN` or `NEEDS_WEB_RESEARCH`, contested evidence is `CONFLICTED`, an answer
-that cited nothing is `PARTIAL_ANSWER` flagged ungrounded, and a missing or unaffordable provider is
-`PROVIDER_UNAVAILABLE` with the reason in `limitation`. No branch here can invent an answer.
+The server assigns the state after the model speaks. The model must declare evidence coverage, but a
+missing/malformed declaration or a response without a source citation fails closed as insufficient;
+unsupported model text is never shown. Nothing retrieved is `UNKNOWN` or `NEEDS_WEB_RESEARCH`, contested
+evidence is `CONFLICTED`, and a missing or unaffordable provider is `PROVIDER_UNAVAILABLE` with the reason
+in `limitation`. No branch here can invent an answer.
 """
 from __future__ import annotations
 
@@ -36,7 +37,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -48,12 +49,14 @@ from app.models.conversation import (
     ChatSettings, Conversation, ConversationCitation, ConversationFeedback, ConversationMessage,
     ConversationResearchRequest, SavedChatKnowledge,
 )
-from app.models.enums import GapPriority, GapRecommendedAction, GapType
+from app.models.enums import GapPriority, GapRecommendedAction, GapType, UserStatus
 from app.models.evidence import Evidence
 from app.models.graph_saved_view import GraphSavedView
 from app.models.knowledge_object import KnowledgeObject
 from app.models.source import Source
+from app.models.knowledge_object_share import KnowledgeObjectShare
 from app.models.user import User
+from app.models.user_preferences import UserPreferences
 from app.services import ai_job_service, ai_memory_service as memory, ai_routing_service
 from app.services import relationship_service, synthesis_service
 from app.services.audit import record_audit_log
@@ -72,9 +75,13 @@ STRENGTH_RANK = ca.STRENGTH_RANK
 
 CHAT_RULES = """You are answering one question from a knowledge base of claims and their evidence.
 Rules (non-negotiable):
+0. Your FIRST line must be exactly `[[AIOL_EVIDENCE:SUFFICIENT]]` or `[[AIOL_EVIDENCE:INSUFFICIENT]]`.
+   Choose INSUFFICIENT if the supplied evidence does not support every material part of the question,
+   including when it is only partly relevant, indirect where direct evidence is needed, or missing a
+   requested detail. If insufficient, do not give a factual answer; name only what evidence is missing.
 1. Use ONLY the knowledge units below. If they do not answer the question, say exactly what is missing.
    Never supply a fact from memory, and never guess.
-2. After every factual sentence, cite the unit(s) it rests on as [[U<number>]], using only the numbers
+2. After the status line, after every factual sentence cite the unit(s) it rests on as [[U<number]], using only the numbers
    shown below. A sentence with no marker will be treated as unsupported.
 3. A unit marked "contested" must be presented with BOTH sides. Never resolve a disagreement yourself.
 4. Indirect evidence (about a compound, mechanism or related species) must be stated as indirect, never
@@ -82,6 +89,8 @@ Rules (non-negotiable):
 5. Keep negative and null findings. Say "no evidence was found for X" when that is what the units show.
 6. Answer conversationally and briefly — a few short paragraphs at most. Do not write a ledger.
 7. You cannot browse, fetch, or run anything. Never claim to have done so."""
+
+_EVIDENCE_MARKER = re.compile(r"\A\s*\[\[AIOL_EVIDENCE:(SUFFICIENT|INSUFFICIENT)\]\]\s*", re.IGNORECASE)
 
 
 def _now() -> datetime:
@@ -170,16 +179,50 @@ def _require_enabled(db: Session, organization_id: UUID) -> ChatSettings:
     return row
 
 
-def allowed_topic_ids(db: Session, row: ChatSettings, organization_id: UUID) -> list[UUID]:
-    """An empty allow-list means every topic in the organisation; a non-empty one is authoritative and is
-    re-read from the database every time, so revoking a topic takes effect on the next question."""
+def allowed_topic_ids(db: Session, row: ChatSettings, organization_id: UUID, user_id: UUID) -> list[UUID]:
+    """Intersect the workspace allow-list with owned or explicitly shared topics."""
+    shared = select(KnowledgeObjectShare.id).join(User, User.id == KnowledgeObjectShare.owner_user_id).where(
+        KnowledgeObjectShare.organization_id == organization_id,
+        KnowledgeObjectShare.knowledge_object_id == KnowledgeObject.id,
+        KnowledgeObjectShare.recipient_user_id == user_id,
+        KnowledgeObjectShare.revoked_at.is_(None),
+        KnowledgeObject.owner_user_id == KnowledgeObjectShare.owner_user_id,
+        User.organization_id == organization_id,
+        User.status == UserStatus.ACTIVE,
+        User.deleted_at.is_(None),
+    ).exists()
+    query = select(KnowledgeObject.id).where(
+        KnowledgeObject.organization_id == organization_id,
+        or_(KnowledgeObject.owner_user_id == user_id, shared),
+    )
     if row.allowed_knowledge_object_ids:
-        wanted = [UUID(str(x)) for x in row.allowed_knowledge_object_ids]
-        return list(db.execute(select(KnowledgeObject.id).where(
-            KnowledgeObject.organization_id == organization_id,
-            KnowledgeObject.id.in_(wanted))).scalars().all())
-    return list(db.execute(select(KnowledgeObject.id).where(
-        KnowledgeObject.organization_id == organization_id)).scalars().all())
+        query = query.where(KnowledgeObject.id.in_([UUID(str(x)) for x in row.allowed_knowledge_object_ids]))
+    return list(db.execute(query).scalars().all())
+
+
+def online_search_enabled(db: Session, user_id: UUID) -> bool:
+    value = db.execute(select(UserPreferences.online_search_enabled).where(
+        UserPreferences.user_id == user_id
+    )).scalar_one_or_none()
+    return bool(value)
+
+
+def _response_scope_notice(db: Session, user_id: UUID, *, research_mode: str) -> tuple[str, str]:
+    preferences = db.execute(select(UserPreferences).where(UserPreferences.user_id == user_id)).scalar_one_or_none()
+    enabled = online_search_enabled(db, user_id)
+    if not enabled:
+        fa = "پاسخ‌ها فقط از منابع شخصی شما و دانش‌هایی که با شما به اشتراک گذاشته شده‌اند ارائه می‌شوند"
+        en = "Answers use only your personal sources and knowledge shared with you."
+    elif research_mode == "disabled":
+        fa = "پاسخ‌ها فقط از منابع شخصی و دانش‌های به‌اشتراک‌گذاشته‌شده ارائه می‌شوند؛ پژوهش آنلاین در این فضای کاری خاموش است."
+        en = "Answers use only your personal sources and knowledge shared with you; online research is disabled for this workspace."
+    elif research_mode == "ask_every_time":
+        fa = "پاسخ ابتدا از منابع شخصی و دانش‌های به‌اشتراک‌گذاشته‌شده جست‌وجو می‌شود؛ اگر شواهد کافی پیدا نشود، پیش از پژوهش آنلاین از شما اجازه خواسته می‌شود."
+        en = "Answers first use your personal sources and shared knowledge. If no usable evidence is found, chat will ask you before online research."
+    else:
+        fa = "پاسخ ابتدا از منابع شخصی و دانش‌های به‌اشتراک‌گذاشته‌شده جست‌وجو می‌شود؛ اگر شواهدی پیدا نشود، پژوهش آنلاین طبق سیاست فضای کاری می‌تواند خودکار اجرا شود."
+        en = "Answers first use your personal sources and shared knowledge. If no usable evidence is found, online research may run automatically under workspace policy."
+    return (fa if preferences is not None and preferences.language == "fa" else en, fa)
 
 
 def messages_used_today(db: Session, *, organization_id: UUID, user_id: UUID) -> int:
@@ -197,12 +240,16 @@ def config_for(db: Session, user: User) -> dict:
     enabled = bool(row and row.enabled)
     limit = out["messages_per_user_per_day"]
     used = messages_used_today(db, organization_id=user.organization_id, user_id=user.id) if enabled else 0
+    scope_notice, scope_notice_fa = _response_scope_notice(db, user.id, research_mode=out["online_research"])
     return {"enabled": enabled, "online_research": out["online_research"],
             "show_citations": out["show_citations"], "collect_feedback": out["collect_feedback"],
             "model_configured": bool(row and row.routing_policy_id),
+            "online_search_enabled": online_search_enabled(db, user.id),
+            "response_scope_notice": scope_notice,
+            "response_scope_notice_fa": scope_notice_fa,
             "topics": [{"id": str(k.id), "canonical_name": k.canonical_name, "object_type": k.object_type}
                        for k in (db.execute(select(KnowledgeObject).where(
-                           KnowledgeObject.id.in_(allowed_topic_ids(db, row, user.organization_id) or [None]))
+                           KnowledgeObject.id.in_(allowed_topic_ids(db, row, user.organization_id, user.id) or [None]))
                        ).scalars().all() if enabled else [])],
             "messages_per_user_per_day": limit, "messages_used_today": used,
             "messages_remaining_today": None if limit is None else max(limit - used, 0)}
@@ -212,7 +259,9 @@ def config_for(db: Session, user: User) -> dict:
 def create_conversation(db: Session, *, organization_id: UUID, user: User, title: str | None,
                         knowledge_object_id: UUID | None, language: str | None) -> Conversation:
     row = _require_enabled(db, organization_id)
-    if knowledge_object_id is not None and knowledge_object_id not in allowed_topic_ids(db, row, organization_id):
+    if knowledge_object_id is not None and knowledge_object_id not in allowed_topic_ids(
+        db, row, organization_id, user.id
+    ):
         raise HTTPException(status.HTTP_403_FORBIDDEN,
                             "That knowledge topic is not available to the chat.")
     convo = Conversation(organization_id=organization_id, user_id=user.id, title=(title or None),
@@ -378,7 +427,7 @@ def _primary_evidence(unit: ca.Unit) -> dict | None:
     ), reverse=True)[0]
 
 
-def retrieve(db: Session, *, organization_id: UUID, topic_ids: list[UUID], question: str,
+def retrieve(db: Session, *, organization_id: UUID, user_id: UUID, topic_ids: list[UUID], question: str,
              graph_view: GraphSavedView | None = None,
              ) -> tuple[list[ca.Unit], dict]:
     """Units from every topic in scope, re-keyed into one marker space. `collect_units` already cleans
@@ -399,11 +448,31 @@ def retrieve(db: Session, *, organization_id: UUID, topic_ids: list[UUID], quest
     for topic_id in topic_ids:
         if claims_by_topic is not None and topic_id not in claims_by_topic:
             continue
+        topic_owner_id = db.scalar(select(KnowledgeObject.owner_user_id).where(
+            KnowledgeObject.id == topic_id,
+            KnowledgeObject.organization_id == organization_id,
+        ))
+        if topic_owner_id is None:
+            continue
+        if topic_owner_id != user_id:
+            active_share = db.scalar(select(KnowledgeObjectShare.id).join(
+                User, User.id == KnowledgeObjectShare.owner_user_id,
+            ).where(
+                KnowledgeObjectShare.organization_id == organization_id,
+                KnowledgeObjectShare.knowledge_object_id == topic_id,
+                KnowledgeObjectShare.owner_user_id == topic_owner_id,
+                KnowledgeObjectShare.recipient_user_id == user_id,
+                KnowledgeObjectShare.revoked_at.is_(None),
+                User.status == UserStatus.ACTIVE,
+                User.deleted_at.is_(None),
+            ))
+            if active_share is None:
+                continue
         found, scope = synthesis_service.collect_units(
             db, organization_id=organization_id, knowledge_object_id=topic_id,
             claim_ids=claims_by_topic[topic_id] if claims_by_topic is not None else None,
             terms=(terms or None) if graph_view is None else None,
-            include_unverified=graph_view is None)
+            include_unverified=graph_view is None, source_owner_user_id=topic_owner_id)
         if graph_view is not None:
             found = [unit for unit in found if unit.evidence]
         withheld += scope.get("prompt_safety", {}).get("withheld", 0)
@@ -462,6 +531,14 @@ def build_prompt(question: str, pack: ca.Pack, *, history: str, total_packs: int
     return "\n".join(parts)
 
 
+def _read_evidence_marker(answer: str) -> tuple[str, str]:
+    """Read the model's coverage declaration. Missing/malformed declarations fail closed."""
+    match = _EVIDENCE_MARKER.match(answer or "")
+    if match is None:
+        return "missing", (answer or "").strip()
+    return match.group(1).lower(), (answer[match.end():] if answer else "").strip()
+
+
 # ============================================================ answering
 def _add_message(db: Session, convo: Conversation, *, role: str, text: str, **kw) -> ConversationMessage:
     # Lock only while persisting the turn, never during the provider call.
@@ -500,7 +577,11 @@ def _open_research_request(db: Session, convo: Conversation, user_msg: Conversat
                            terms: list[str], topic_ids: list[UUID]) -> ConversationResearchRequest:
     """§13.6. `preauthorized` is still recorded as a decision, with its basis — every research action has
     a named authorisation, never an implicit one."""
-    pinned = topic_ids[0] if len(topic_ids) == 1 else convo.knowledge_object_id
+    # A conversation may retain a topic id after its share was revoked. Pin research only to a
+    # topic that is still in this request's freshly checked, user-authorized scope.
+    pinned = topic_ids[0] if len(topic_ids) == 1 else (
+        convo.knowledge_object_id if convo.knowledge_object_id in topic_ids else None
+    )
     approved = mode == "preauthorized"
     req = ConversationResearchRequest(
         organization_id=convo.organization_id, user_id=convo.user_id, conversation_id=convo.id,
@@ -535,6 +616,90 @@ def _open_research_request(db: Session, convo: Conversation, user_msg: Conversat
     return req
 
 
+def _insufficient_evidence_reply(db: Session, *, convo: Conversation, user: User,
+                                 user_msg: ConversationMessage, settings: ChatSettings,
+                                 scope: dict, topic_ids: list[UUID], question: str,
+                                 grounding: dict | None = None, marker_state: str,
+                                 units_not_consulted: int = 0,
+                                 allow_online_research: bool = True,
+                                 preserve_graph_scope: bool = False,
+                                 on_event=None) -> ConversationMessage:  # noqa: ANN001
+    """Never show a model's unsupported partial answer; request online research only after local scope is exhausted.
+
+    The user preference is consent, while `ChatSettings.online_research` is the workspace policy. Both must
+    allow online research. Unconsulted local units take precedence: do not skip matching library evidence to use web.
+    """
+    values = dict(grounding or {})
+    values.update({"evidence_sufficiency": "insufficient", "coverage_marker": marker_state,
+                   "units_not_consulted": units_not_consulted})
+    user_consented = online_search_enabled(db, user.id)
+    mode = (settings.online_research
+            if user_consented and allow_online_research and not preserve_graph_scope
+            and not units_not_consulted else "disabled")
+    fa = (convo.language or "").lower().startswith("fa")
+
+    if units_not_consulted:
+        limitation = ("در کتابخانهٔ شما منابع مرتبط دیگری وجود دارد که به‌دلیل محدودیت زمینه در این پاسخ بررسی نشدند. "
+                      "برای اینکه جست‌وجوی آنلاین جایگزین منابع بررسی‌نشده نشود، پرسش را محدودتر کنید یا ابتدا آن منابع را بررسی کنید."
+                      if fa else
+                      "Your library contains more matching sources that did not fit this answer's context. "
+                      "Narrow the question or review those sources first; online research was not started.")
+    elif not user_consented:
+        limitation = ("اطلاعات کافی برای پاسخ به سؤال شما در منابع داشبورد شخصی شما و منابع به‌اشتراک‌گذاشته‌شده با شما وجود ندارد. "
+                      "لطفاً منابع مربوط را تکمیل کنید یا در تنظیمات، مجوز استفاده از جست‌وجوی آنلاین را فعال کنید تا پژوهش خارج از این منابع انجام شود."
+                      if fa else
+                      "There is not enough information in your personal library or knowledge shared with you. "
+                      "Add relevant sources, or enable online research in Settings to allow research beyond those sources.")
+    elif preserve_graph_scope:
+        limitation = ("در نمای گراف انتخاب‌شده شاهد کافی پیدا نشد. برای حفظ محدودهٔ انتخابی، پژوهش آنلاین از این نما آغاز نمی‌شود؛ "
+                      "محدوده را بردارید یا پرسش را در گفت‌وگوی عادی مطرح کنید."
+                      if fa else
+                      "The selected graph view has no sufficient evidence. Online research is not started from a graph-scoped question; "
+                      "clear the view or ask the question in the regular chat scope.")
+    elif not allow_online_research:
+        limitation = ("پس از بررسی منابع، هنوز شواهد کافی برای پاسخ پیدا نشد. پژوهش آنلاین دیگری خودکار آغاز نشد؛ "
+                      "منابع مرتبط را تکمیل کنید یا پرسش دقیق‌تری بپرسید."
+                      if fa else
+                      "The available evidence still does not support an answer. No further online research was started; "
+                      "add relevant sources or ask a narrower question.")
+    elif settings.online_research == "disabled":
+        limitation = ("اطلاعات کافی در منابع شخصی یا به‌اشتراک‌گذاشته‌شده پیدا نشد و پژوهش آنلاین در این فضای کاری خاموش است. "
+                      "لطفاً منابع را تکمیل کنید یا از مدیر فضای کاری دربارهٔ این سیاست بپرسید."
+                      if fa else
+                      "There is not enough information in your personal or shared sources, and online research is disabled for this workspace. "
+                      "Add sources or ask the workspace administrator about this policy.")
+    elif settings.online_research == "ask_every_time":
+        limitation = ("شواهد موجود برای پاسخ کافی نیست. برای آغاز پژوهش آنلاین، تأیید شما لازم است."
+                      if fa else
+                      "The available evidence is not sufficient. Your approval is needed before online research can begin.")
+    else:
+        limitation = ("شواهد موجود برای پاسخ کافی نیست. پژوهش آنلاین طبق مجوز شما و سیاست فضای کاری آغاز شده است؛ نتیجه پس از پایان بررسی نمایش داده می‌شود."
+                      if fa else
+                      "The available evidence is not sufficient. Online research has started under your consent and workspace policy; its result will appear when the review finishes.")
+
+    enabled = mode in ("ask_every_time", "preauthorized")
+    state = "NEEDS_WEB_RESEARCH" if enabled else "UNKNOWN"
+    msg = _finish(db, convo, user_msg, state=state, limitation=limitation,
+                  retrieval=scope, grounding=values)
+    if not enabled:
+        if on_event:
+            on_event("insufficient", {"online_research": "disabled"})
+        return msg
+
+    req = _open_research_request(db, convo, user_msg, msg, mode=mode, question=question,
+                                 terms=scope.get("terms") or question_terms(question), topic_ids=topic_ids)
+    msg.retrieval = {**(msg.retrieval or {}),
+                     "response_language": "fa" if fa else "en",
+                     "chat_research_request": {"id": str(req.id), "state": req.state}}
+    db.commit()
+    db.refresh(msg)
+    if on_event:
+        on_event("research_requested", {"state": req.state})
+    if req.state == "approved":
+        _start_research(req)
+    return msg
+
+
 def find_replay(db: Session, *, convo: Conversation, client_request_id: str) -> ConversationMessage | None:
     """The stored answer to a question this client already sent (ADR-137). None when the key is new. A key whose
     question is stored but whose answer is not yet is a request still being answered: 409, never a second ask."""
@@ -557,7 +722,7 @@ def find_replay(db: Session, *, convo: Conversation, client_request_id: str) -> 
 def ask(db: Session, *, convo: Conversation, user: User, question: str,
         attachments: list[UUID] | None = None, adapters: dict | None = None, pricing=None,  # noqa: ANN001
         client_request_id: str | None = None, graph_view_id: UUID | None = None,
-        on_event=None) -> ConversationMessage:  # noqa: ANN001
+        on_event=None, allow_online_research: bool = True) -> ConversationMessage:  # noqa: ANN001
     """`on_event(name, data)` is called at real pipeline points (question stored, evidence retrieved, model call
     starting) so a streaming client can show progress. It never receives model text before grounding has been
     validated: the answer itself is only ever the stored, validated message (ADR-137 §streaming)."""
@@ -592,54 +757,32 @@ def ask(db: Session, *, convo: Conversation, user: User, question: str,
                             ) from None
 
     # ---- scope (§14): server-side, every time
-    topic_ids = allowed_topic_ids(db, row, org)
+    topic_ids = allowed_topic_ids(db, row, org, user.id)
     if convo.knowledge_object_id is not None:
         topic_ids = [t for t in topic_ids if t == convo.knowledge_object_id]
     if not topic_ids:
-        return _finish(db, convo, user_msg, state="NEEDS_USER_SOURCE",
-                       limitation="No knowledge topic is available to the chat for this account. An "
-                                  "administrator can grant topics in the dashboard's chat settings, or "
-                                  "you can add sources to a topic there.",
-                       retrieval={"topics": [], "terms": question_terms(question)})
+        scope = {"topics": [], "terms": question_terms(question), "units_matched": 0}
+        return _insufficient_evidence_reply(
+            db, convo=convo, user=user, user_msg=user_msg, settings=row, scope=scope,
+            topic_ids=topic_ids, question=question,
+            grounding={"units_matched": 0, "units_consulted": 0}, marker_state="no_library_topics",
+            allow_online_research=allow_online_research, preserve_graph_scope=graph_view is not None,
+            on_event=emit,
+        )
 
     # ---- retrieve
-    units, scope = retrieve(db, organization_id=org, topic_ids=topic_ids, question=question, graph_view=graph_view)
+    units, scope = retrieve(db, organization_id=org, user_id=user.id, topic_ids=topic_ids,
+                            question=question, graph_view=graph_view)
     emit("retrieved", {"units": len(units), "topics": len(topic_ids)})
     owner = scope.pop("unit_owner")
     if not units:
-        if graph_view is not None:
-            return _finish(db, convo, user_msg, state="UNKNOWN", retrieval=scope,
-                           limitation="No verified evidence was found for this saved graph view in the topics available to this chat.")
-        mode = row.online_research
-        if mode == "disabled":
-            msg = _finish(db, convo, user_msg, state="UNKNOWN", retrieval=scope,
-                          limitation="The knowledge base holds no evidence matching this question, and "
-                                     "online research is switched off for this account.")
-            return msg
-        # The wording differs by mode: telling a pre-authorised user to authorise something they
-        # already authorised would be false. Neither wording claims an answer has been found —
-        # research now runs (ADR-130), but what it will turn up is not known yet, and in a
-        # deployment with no research provider configured the honest outcome is that it found
-        # nothing and said so.
-        limitation = ("The current knowledge base does not contain enough verified evidence to answer "
-                      "this confidently. A research request has been recorded for your approval, or "
-                      "you can add relevant documents to the appropriate knowledge topic in the "
-                      "dashboard." if mode == "ask_every_time" else
-                      "The current knowledge base does not contain enough verified evidence to answer "
-                      "this confidently. Online research is pre-authorised for this account, so a "
-                      "research request has been opened and started. You can cancel it, or add "
-                      "relevant documents to the topic in the dashboard.")
-        msg = _finish(db, convo, user_msg, state="NEEDS_WEB_RESEARCH", retrieval=scope,
-                      limitation=limitation)
-        req = _open_research_request(db, convo, user_msg, msg, mode=mode, question=question,
-                                     terms=scope["terms"], topic_ids=topic_ids)
-        db.commit()
-        db.refresh(msg)
-        # A pre-authorised request is already approved, so it starts here — the administrator's
-        # standing decision is the authorisation, and waiting for a second one would ignore it.
-        if req.state == "approved":
-            _start_research(req)
-        return msg
+        return _insufficient_evidence_reply(
+            db, convo=convo, user=user, user_msg=user_msg, settings=row, scope=scope,
+            topic_ids=topic_ids, question=question,
+            grounding={"units_matched": 0, "units_consulted": 0}, marker_state="no_matching_evidence",
+            allow_online_research=allow_online_research, preserve_graph_scope=graph_view is not None,
+            on_event=emit,
+        )
 
     # ---- pack: one call, so the first pack is the answer's evidence and the rest is declared
     ca.score(units, query=question, language=convo.language)
@@ -728,6 +871,18 @@ def ask(db: Session, *, convo: Conversation, user: User, question: str,
                        limitation="The model call did not produce an answer "
                                   f"({reason or 'no reason reported'}). Nothing was invented in its "
                                   "place; you can retry this question.")
+
+    marker_state, answer = _read_evidence_marker(answer)
+    has_valid_citation = any(int(key) in offered for key in ca.MARKER_RE.findall(answer))
+    if marker_state != "sufficient" or not answer.strip() or not has_valid_citation:
+        return _insufficient_evidence_reply(
+            db, convo=convo, user=user, user_msg=user_msg, settings=row, scope=scope,
+            topic_ids=topic_ids, question=question,
+            grounding=grounding, marker_state=marker_state,
+            units_not_consulted=len(not_consulted), allow_online_research=allow_online_research,
+            preserve_graph_scope=graph_view is not None, on_event=emit,
+        )
+    grounding.update({"evidence_sufficiency": "sufficient", "coverage_marker": marker_state})
 
     return _persist_answer(db, convo, user_msg, answer=answer, offered=offered, owner=owner, scope=scope,
                            grounding=grounding, execution_id=execution_id,
@@ -853,6 +1008,7 @@ def request_out(req: ConversationResearchRequest) -> dict:
             "authorization_basis": req.authorization_basis, "decided_at": req.decided_at,
             "knowledge_gap_id": str(req.knowledge_gap_id) if req.knowledge_gap_id else None,
             "research_project_id": str(req.research_project_id) if req.research_project_id else None,
+            "reanswer_message_id": str(req.reanswer_message_id) if req.reanswer_message_id else None,
             "sources_added": req.sources_added, "error": req.error, "created_at": req.created_at}
 
 
@@ -873,9 +1029,9 @@ def decide_research_request(db: Session, *, req: ConversationResearchRequest, us
         raise HTTPException(status.HTTP_409_CONFLICT,
                             f"This request is already {req.state.replace('_', ' ')}.")
     row = _require_enabled(db, req.organization_id)
-    if approve and row.online_research == "disabled":
+    if approve and (row.online_research == "disabled" or not online_search_enabled(db, user.id)):
         raise HTTPException(status.HTTP_403_FORBIDDEN,
-                            "Online research is switched off for this organization.")
+                            "Online research is switched off in your account settings or by the workspace.")
     req.state = "approved" if approve else "rejected"
     req.authorization_basis = "user_approved" if approve else None
     req.decided_at = _now()

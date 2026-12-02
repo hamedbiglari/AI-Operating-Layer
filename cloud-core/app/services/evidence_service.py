@@ -23,7 +23,7 @@ from app.schemas.common import SortDirection, SortParams, apply_sort
 
 from app.models.enums import EvidenceStatus
 from app.models.evidence import Evidence
-from app.security.tenant import get_tenant_scoped_or_404
+from app.models.source import Source
 from app.services.audit import record_audit_log
 from app.services.document_chunk_service import get_chunk_or_404
 from app.services.document_service import get_document_or_404
@@ -37,20 +37,31 @@ def _record_evidence_graph_change(
     """Record evidence changes in each Knowledge Object graph that currently uses it."""
     from app.models.claim import Claim
     from app.models.claim_evidence import ClaimEvidence
+    from app.models.knowledge_object import KnowledgeObject
     from app.models.relationship import Relationship
     from app.models.relationship_evidence import RelationshipEvidence
     from app.services import knowledge_graph_version_service as graph_versions
+    owner_user_id = db.scalar(select(Source.owner_user_id).where(
+        Source.id == evidence.source_id,
+        Source.organization_id == evidence.organization_id,
+    ))
+    if owner_user_id is None:
+        return
 
     topic_ids = set(db.scalars(
         select(Claim.knowledge_object_id)
         .join(ClaimEvidence, ClaimEvidence.claim_id == Claim.id)
+        .join(KnowledgeObject, KnowledgeObject.id == Claim.knowledge_object_id)
         .where(ClaimEvidence.evidence_id == evidence.id, Claim.organization_id == evidence.organization_id)
+        .where(KnowledgeObject.organization_id == evidence.organization_id,
+               KnowledgeObject.owner_user_id == owner_user_id)
     ).all())
     relationship_ids = set(db.scalars(
         select(Relationship.id)
         .join(RelationshipEvidence, RelationshipEvidence.relationship_id == Relationship.id)
         .where(RelationshipEvidence.evidence_id == evidence.id,
                Relationship.organization_id == evidence.organization_id)
+        .where(Relationship.owner_user_id == owner_user_id)
     ).all())
     relationship_ids.update(db.scalars(
         select(Relationship.id)
@@ -58,6 +69,7 @@ def _record_evidence_graph_change(
         .join(ClaimEvidence, ClaimEvidence.claim_id == Claim.id)
         .where(ClaimEvidence.evidence_id == evidence.id, Claim.organization_id == evidence.organization_id,
                Relationship.organization_id == evidence.organization_id)
+        .where(Relationship.owner_user_id == owner_user_id)
     ).all())
     for relationship_id in relationship_ids:
         relationship = db.get(Relationship, relationship_id)
@@ -76,14 +88,17 @@ def _validate_provenance_chain(
     db: Session,
     *,
     organization_id: UUID,
+    user_id: UUID,
     source_id: UUID,
     document_id: UUID | None,
     document_chunk_id: UUID | None,
 ) -> None:
-    get_source_or_404(db, source_id=source_id, organization_id=organization_id)
+    get_source_or_404(db, source_id=source_id, organization_id=organization_id, user_id=user_id)
 
     if document_id is not None:
-        document = get_document_or_404(db, document_id=document_id, organization_id=organization_id)
+        document = get_document_or_404(
+            db, document_id=document_id, organization_id=organization_id, user_id=user_id,
+        )
         if document.source_id != source_id:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -104,7 +119,7 @@ def _validate_provenance_chain(
             )
 
 
-def _element_location(db: Session, *, organization_id: UUID, document_id: UUID | None,
+def _element_location(db: Session, *, organization_id: UUID, user_id: UUID, document_id: UUID | None,
                       document_element_id: UUID | None) -> dict | None:
     """Return an immutable, tenant-checked locator snapshot for one CDR element."""
     if document_element_id is None:
@@ -112,26 +127,25 @@ def _element_location(db: Session, *, organization_id: UUID, document_id: UUID |
     from app.models.document_artifact import DocumentConversion
     from app.models.document import Document
     from app.models.document_element import DocumentElement
-    from app.models.source import Source
 
     if document_id is None:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                             detail="document_element_id requires document_id to also be provided")
-    el = db.execute(select(DocumentElement).where(
-        DocumentElement.id == document_element_id,
-        DocumentElement.organization_id == organization_id)).scalar_one_or_none()
-    if el is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document element not found")
-    if el.document_id != document_id:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                            detail="document_element_id does not belong to the given document_id")
-    document = db.execute(select(Document).where(
+    document = db.execute(select(Document).join(Source, Source.id == Document.source_id).where(
         Document.id == document_id, Document.organization_id == organization_id,
+        Source.organization_id == organization_id, Source.owner_user_id == user_id,
     )).scalar_one_or_none()
     if document is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    el = db.execute(select(DocumentElement).where(
+        DocumentElement.id == document_element_id,
+        DocumentElement.document_id == document.id,
+        DocumentElement.organization_id == organization_id)).scalar_one_or_none()
+    if el is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document element not found")
     source = db.execute(select(Source).where(
         Source.id == document.source_id, Source.organization_id == organization_id,
+        Source.owner_user_id == user_id,
     )).scalar_one_or_none()
     if source is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found")
@@ -199,6 +213,7 @@ def list_evidence(
     db: Session,
     *,
     organization_id: UUID,
+    user_id: UUID,
     source_id: UUID | None,
     document_id: UUID | None,
     study_type: str | None,
@@ -208,7 +223,11 @@ def list_evidence(
     offset: int,
     kind=None,
 ) -> tuple[list[Evidence], int]:
-    base = select(Evidence).where(Evidence.organization_id == organization_id)
+    base = select(Evidence).join(Source, Source.id == Evidence.source_id).where(
+        Evidence.organization_id == organization_id,
+        Source.organization_id == organization_id,
+        Source.owner_user_id == user_id,
+    )
     if source_id:
         base = base.where(Evidence.source_id == source_id)
     if document_id:
@@ -229,10 +248,16 @@ def list_evidence(
     return list(rows), total
 
 
-def get_evidence_or_404(db: Session, *, evidence_id: UUID, organization_id: UUID) -> Evidence:
-    return get_tenant_scoped_or_404(
-        db, Evidence, evidence_id, organization_id=organization_id, not_found_message="Evidence not found"
-    )
+def get_evidence_or_404(db: Session, *, evidence_id: UUID, organization_id: UUID, user_id: UUID) -> Evidence:
+    evidence = db.execute(select(Evidence).join(Source, Source.id == Evidence.source_id).where(
+        Evidence.id == evidence_id,
+        Evidence.organization_id == organization_id,
+        Source.organization_id == organization_id,
+        Source.owner_user_id == user_id,
+    )).scalar_one_or_none()
+    if evidence is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Evidence not found")
+    return evidence
 
 
 def create_evidence(
@@ -255,11 +280,12 @@ def create_evidence(
     _validate_provenance_chain(
         db,
         organization_id=organization_id,
+        user_id=actor_user_id,
         source_id=source_id,
         document_id=document_id,
         document_chunk_id=document_chunk_id,
     )
-    location = _element_location(db, organization_id=organization_id, document_id=document_id,
+    location = _element_location(db, organization_id=organization_id, user_id=actor_user_id, document_id=document_id,
                                  document_element_id=document_element_id)
 
     evidence = Evidence(
@@ -320,6 +346,7 @@ def update_evidence(
         _validate_provenance_chain(
             db,
             organization_id=evidence.organization_id,
+            user_id=actor_user_id,
             source_id=evidence.source_id,
             document_id=new_document_id,
             document_chunk_id=new_chunk_id,

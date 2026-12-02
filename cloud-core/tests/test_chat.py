@@ -61,9 +61,10 @@ class Echo:
             if self.text_only is not None:
                 answer = self.text_only
             elif not self.cite:
-                answer = "Here is a confident paragraph with no citation at all."
+                answer = "[[AIOL_EVIDENCE:SUFFICIENT]] Here is a confident paragraph with no citation at all."
             else:
-                answer = " ".join(f"Finding {k} holds. [[U{k}]]" for k in keys)
+                answer = "[[AIOL_EVIDENCE:SUFFICIENT]] " + " ".join(
+                    f"Finding {k} holds. [[U{k}]]" for k in keys)
                 if self.invent is not None:
                     answer += f" And something extra. [[U{self.invent}]]"
             return httpx.Response(200, json={"id": "m", "model": "m", "stop_reason": "end_turn",
@@ -123,6 +124,14 @@ def _enable(client, h, **extra):
     r = client.put(f"{C}/settings", headers=h, json=body)
     assert r.status_code == 200, r.text
     return r.json()
+
+
+def _online_search(client, h, enabled: bool = True):
+    response = client.put("/api/v1/users/me/preferences", headers=h,
+                          json={"online_search_enabled": enabled})
+    assert response.status_code == 200, response.text
+    assert response.json()["online_search_enabled"] is enabled
+    return response.json()
 
 
 def _user(db, org) -> User:
@@ -292,7 +301,9 @@ def test_saved_graph_view_chat_cites_projected_claims_and_checks_ownership(clien
     headers = org["headers"]
     policy, account = _policy(client, headers)
     topic = _topic(client, headers, db_session, n=1)
-    _enable(client, headers, routing_policy_id=policy["id"], allowed_knowledge_object_ids=[topic["id"]])
+    _enable(client, headers, routing_policy_id=policy["id"], allowed_knowledge_object_ids=[topic["id"]],
+            online_research="preauthorized")
+    _online_search(client, headers)
     original = db_session.execute(text(
         "SELECT c.subject_entity_id, ce.evidence_id FROM claims c "
         "JOIN claim_evidence ce ON ce.claim_id = c.id WHERE c.knowledge_object_id = :topic"
@@ -341,6 +352,8 @@ def test_saved_graph_view_chat_cites_projected_claims_and_checks_ownership(clien
     })
     assert response.status_code == 201, response.text
     assert response.json()["answer_state"] == "UNKNOWN"
+    assert db_session.execute(select(ConversationResearchRequest).where(
+        ConversationResearchRequest.conversation_id == convo.id)).scalars().all() == []
 
 
 def test_markers_are_rewritten_into_numbered_references(client, register_org, db_session) -> None:
@@ -373,8 +386,8 @@ def test_contested_evidence_makes_the_answer_conflicted(client, register_org, db
         ConversationCitation.message_id == msg.id)).scalars())
 
 
-def test_an_answer_that_cites_nothing_is_partial_and_flagged_ungrounded(client, register_org,
-                                                                        db_session) -> None:
+def test_an_answer_that_cites_nothing_fails_closed_and_is_not_shown(client, register_org,
+                                                                    db_session) -> None:
     org = register_org()
     pol, acct = _policy(client, org["headers"])
     topic = _topic(client, org["headers"], db_session, n=2)
@@ -384,9 +397,11 @@ def test_an_answer_that_cites_nothing_is_partial_and_flagged_ungrounded(client, 
     msg = svc.ask(db_session, convo=convo, user=_user(db_session, org), question="mannitol content?",
                   adapters=_adapters(db_session, acct, Echo(cite=False)))
 
-    assert msg.answer_state == "PARTIAL_ANSWER"
-    assert msg.grounding["ungrounded"] is True and msg.grounding["units_cited"] == 0
-    assert "could not be traced" in msg.limitation
+    assert msg.answer_state == "UNKNOWN"
+    assert msg.text == "", "uncited model text must not be shown as a factual answer"
+    assert msg.grounding["evidence_sufficiency"] == "insufficient"
+    assert msg.grounding["coverage_marker"] == "sufficient"
+    assert "enable online research" in msg.limitation
     assert db_session.execute(select(ConversationCitation).where(
         ConversationCitation.message_id == msg.id)).scalars().all() == []
 
@@ -435,6 +450,7 @@ def test_nothing_retrieved_asks_for_research_instead_of_inventing(client, regist
     pol, acct = _policy(client, org["headers"])
     topic = _topic(client, org["headers"], db_session, n=2)
     _enable(client, org["headers"], routing_policy_id=pol["id"])
+    _online_search(client, org["headers"])
     convo = _convo(db_session, client, org["headers"], knowledge_object_id=topic["id"])
     echo = Echo()
 
@@ -443,8 +459,8 @@ def test_nothing_retrieved_asks_for_research_instead_of_inventing(client, regist
                   adapters=_adapters(db_session, acct, echo))
 
     assert msg.answer_state == "NEEDS_WEB_RESEARCH"
-    assert msg.text == "" and "does not contain enough verified evidence" in msg.limitation
-    assert "recorded for your approval" in msg.limitation
+    assert msg.text == "" and "not sufficient" in msg.limitation
+    assert "approval is needed" in msg.limitation
     assert echo.prompts == [], "no model was called, so nothing could be invented"
     req = db_session.execute(select(ConversationResearchRequest).where(
         ConversationResearchRequest.conversation_id == convo.id)).scalar_one()
@@ -457,23 +473,133 @@ def test_with_research_disabled_an_empty_result_is_unknown(client, register_org,
     pol, acct = _policy(client, org["headers"])
     topic = _topic(client, org["headers"], db_session, n=2)
     _enable(client, org["headers"], routing_policy_id=pol["id"], online_research="disabled")
+    _online_search(client, org["headers"])
     convo = _convo(db_session, client, org["headers"], knowledge_object_id=topic["id"])
 
     msg = svc.ask(db_session, convo=convo, user=_user(db_session, org),
                   question="What is the orbital period of Neptune?",
                   adapters=_adapters(db_session, acct, Echo()))
 
-    assert msg.answer_state == "UNKNOWN" and "switched off" in msg.limitation
+    assert msg.answer_state == "UNKNOWN" and "disabled for this workspace" in msg.limitation
+    assert db_session.execute(select(ConversationResearchRequest).where(
+        ConversationResearchRequest.conversation_id == convo.id)).scalars().all() == []
+
+
+def test_no_library_topics_returns_the_settings_guidance_without_calling_a_model(client, register_org,
+                                                                                   db_session) -> None:
+    org = register_org()
+    policy, account = _policy(client, org["headers"])
+    _enable(client, org["headers"], routing_policy_id=policy["id"])
+    convo = _convo(db_session, client, org["headers"])
+    echo = Echo()
+
+    msg = svc.ask(db_session, convo=convo, user=_user(db_session, org), question="What is saffron?",
+                  adapters=_adapters(db_session, account, echo))
+
+    assert msg.answer_state == "UNKNOWN" and msg.text == ""
+    assert "enable online research in Settings" in msg.limitation
+    assert msg.grounding["units_matched"] == 0
+    assert echo.prompts == []
+    assert db_session.execute(select(ConversationResearchRequest).where(
+        ConversationResearchRequest.conversation_id == convo.id)).scalars().all() == []
+
+
+def test_workspace_preauthorization_does_not_override_the_users_opt_out(client, register_org,
+                                                                        db_session) -> None:
+    org = register_org()
+    policy, account = _policy(client, org["headers"])
+    topic = _topic(client, org["headers"], db_session, n=1)
+    _enable(client, org["headers"], routing_policy_id=policy["id"], online_research="preauthorized")
+    convo = _convo(db_session, client, org["headers"], knowledge_object_id=topic["id"])
+    echo = Echo()
+
+    msg = svc.ask(db_session, convo=convo, user=_user(db_session, org),
+                  question="What is the orbital period of Neptune?",
+                  adapters=_adapters(db_session, account, echo))
+
+    assert msg.answer_state == "UNKNOWN" and msg.text == ""
+    assert "enable online research in Settings" in msg.limitation
+    assert echo.prompts == []
+    assert db_session.execute(select(ConversationResearchRequest).where(
+        ConversationResearchRequest.conversation_id == convo.id)).scalars().all() == []
+
+
+def test_insufficient_model_output_is_not_shown_before_user_approval(client, register_org,
+                                                                      db_session) -> None:
+    org = register_org()
+    policy, account = _policy(client, org["headers"])
+    topic = _topic(client, org["headers"], db_session, n=1)
+    _enable(client, org["headers"], routing_policy_id=policy["id"])
+    _online_search(client, org["headers"])
+    convo = _convo(db_session, client, org["headers"], knowledge_object_id=topic["id"])
+    echo = Echo(text_only="[[AIOL_EVIDENCE:INSUFFICIENT]] The unsupported answer is 84 years. [[U1]]")
+
+    msg = svc.ask(db_session, convo=convo, user=_user(db_session, org),
+                  question="What is the orbital period of Neptune?",
+                  adapters=_adapters(db_session, account, echo))
+
+    assert msg.answer_state == "NEEDS_WEB_RESEARCH"
+    assert msg.text == "", "partial factual model output must not leak while consent is pending"
+    assert msg.grounding["evidence_sufficiency"] == "insufficient"
+    req = db_session.execute(select(ConversationResearchRequest).where(
+        ConversationResearchRequest.conversation_id == convo.id)).scalar_one()
+    assert req.state == "pending_approval" and req.authorization_basis is None
+    assert "approval is needed" in msg.limitation
+
+
+@pytest.mark.parametrize("model_text", [
+    "Unsupported answer without a coverage marker. [[U1]]",
+    "[[AIOL_EVIDENCE:UNKNOWN]] Unsupported answer. [[U1]]",
+    "[[AIOL_EVIDENCE:SUFFICIENT]] Unsupported answer. [[U999]]",
+])
+def test_missing_or_unresolved_coverage_fails_closed(client, register_org, db_session,
+                                                      model_text) -> None:
+    org = register_org()
+    policy, account = _policy(client, org["headers"])
+    topic = _topic(client, org["headers"], db_session, n=1)
+    _enable(client, org["headers"], routing_policy_id=policy["id"])
+    convo = _convo(db_session, client, org["headers"], knowledge_object_id=topic["id"])
+
+    msg = svc.ask(db_session, convo=convo, user=_user(db_session, org), question="mannitol content?",
+                  adapters=_adapters(db_session, account, Echo(text_only=model_text)))
+
+    assert msg.answer_state == "UNKNOWN" and msg.text == ""
+    assert msg.grounding["evidence_sufficiency"] == "insufficient"
+    assert msg.grounding["coverage_marker"] in ("missing", "sufficient")
+    assert db_session.execute(select(ConversationResearchRequest).where(
+        ConversationResearchRequest.conversation_id == convo.id)).scalars().all() == []
+
+
+def test_online_research_waits_until_all_matching_local_evidence_is_consulted(client, register_org,
+                                                                                db_session) -> None:
+    org = register_org()
+    policy, account = _policy(client, org["headers"])
+    topic = _topic(client, org["headers"], db_session, n=12, summary_len=40)
+    _enable(client, org["headers"], routing_policy_id=policy["id"], online_research="preauthorized",
+            context_token_budget=2000)
+    _online_search(client, org["headers"])
+    convo = _convo(db_session, client, org["headers"], knowledge_object_id=topic["id"])
+
+    msg = svc.ask(db_session, convo=convo, user=_user(db_session, org), question="mannitol content?",
+                  adapters=_adapters(db_session, account,
+                                     Echo(text_only="[[AIOL_EVIDENCE:INSUFFICIENT]] More detail is needed.")))
+
+    assert msg.answer_state == "UNKNOWN" and msg.text == ""
+    assert msg.grounding["units_not_consulted"] > 0
+    assert "did not fit this answer's context" in msg.limitation
     assert db_session.execute(select(ConversationResearchRequest).where(
         ConversationResearchRequest.conversation_id == convo.id)).scalars().all() == []
 
 
 def test_preauthorized_research_still_records_its_authorization(client, register_org,
-                                                                 db_session) -> None:
+                                                                 db_session, monkeypatch) -> None:
     org = register_org()
     pol, acct = _policy(client, org["headers"])
     topic = _topic(client, org["headers"], db_session, n=2)
     _enable(client, org["headers"], routing_policy_id=pol["id"], online_research="preauthorized")
+    _online_search(client, org["headers"])
+    started = []
+    monkeypatch.setattr(svc, "_start_research", lambda req: started.append(req.id))
     convo = _convo(db_session, client, org["headers"], knowledge_object_id=topic["id"])
 
     svc.ask(db_session, convo=convo, user=_user(db_session, org),
@@ -482,15 +608,12 @@ def test_preauthorized_research_still_records_its_authorization(client, register
 
     req = db_session.execute(select(ConversationResearchRequest).where(
         ConversationResearchRequest.conversation_id == convo.id)).scalar_one()
+    assert started == [req.id]
     assert req.state == "approved" and req.authorization_basis == "preauthorized"
     assert req.decided_at is not None
     answer = db_session.execute(select(ConversationMessage).where(
         ConversationMessage.id == req.message_id)).scalar_one()
-    assert "pre-authorised" in answer.limitation
-    # Since ADR-130 the request really is started, so "waiting to be carried out" would now be the
-    # false statement. What must still never appear is a claim that research has already produced
-    # something — the user is told a request was opened, not that an answer was found.
-    assert "has been opened and started" in answer.limitation
+    assert "started under your consent" in answer.limitation
     for claim in ("found", "research shows", "according to the research", "we researched"):
         assert claim not in answer.limitation.lower(), (
             f"the wording must not claim research produced anything: {claim!r}")
@@ -953,11 +1076,14 @@ def test_feedback_rejects_a_rating_outside_the_vocabulary(client, register_org, 
 
 
 def test_a_research_request_can_be_approved_then_not_approved_twice(client, register_org,
-                                                                    db_session) -> None:
+                                                                    db_session, monkeypatch) -> None:
     org = register_org()
     pol, acct = _policy(client, org["headers"])
     topic = _topic(client, org["headers"], db_session, n=1)
     _enable(client, org["headers"], routing_policy_id=pol["id"])
+    _online_search(client, org["headers"])
+    started = []
+    monkeypatch.setattr(svc, "_start_research", lambda req: started.append(req.id))
     convo = _convo(db_session, client, org["headers"], knowledge_object_id=topic["id"])
     svc.ask(db_session, convo=convo, user=_user(db_session, org),
             question="What is the orbital period of Neptune?",
@@ -968,7 +1094,56 @@ def test_a_research_request_can_be_approved_then_not_approved_twice(client, regi
     again = client.post(f"{C}/research-requests/{req.id}/approve", headers=org["headers"])
     assert ok.status_code == 200 and ok.json()["state"] == "approved"
     assert ok.json()["authorization_basis"] == "user_approved"
+    assert started == [req.id]
     assert again.status_code == 409
+
+
+def test_a_user_can_reject_online_research_without_starting_it(client, register_org,
+                                                               db_session, monkeypatch) -> None:
+    org = register_org()
+    policy, account = _policy(client, org["headers"])
+    topic = _topic(client, org["headers"], db_session, n=1)
+    _enable(client, org["headers"], routing_policy_id=policy["id"])
+    _online_search(client, org["headers"])
+    convo = _convo(db_session, client, org["headers"], knowledge_object_id=topic["id"])
+    svc.ask(db_session, convo=convo, user=_user(db_session, org),
+            question="What is the orbital period of Neptune?",
+            adapters=_adapters(db_session, account, Echo()))
+    req = db_session.execute(select(ConversationResearchRequest).where(
+        ConversationResearchRequest.conversation_id == convo.id)).scalar_one()
+    started = []
+    monkeypatch.setattr(svc, "_start_research", lambda row: started.append(row.id))
+
+    response = client.post(f"{C}/research-requests/{req.id}/reject", headers=org["headers"])
+
+    assert response.status_code == 200 and response.json()["state"] == "rejected"
+    assert response.json()["authorization_basis"] is None
+    assert started == []
+
+
+def test_approval_is_denied_after_the_user_revokes_online_consent(client, register_org,
+                                                                   db_session, monkeypatch) -> None:
+    org = register_org()
+    policy, account = _policy(client, org["headers"])
+    topic = _topic(client, org["headers"], db_session, n=1)
+    _enable(client, org["headers"], routing_policy_id=policy["id"])
+    _online_search(client, org["headers"], True)
+    convo = _convo(db_session, client, org["headers"], knowledge_object_id=topic["id"])
+    svc.ask(db_session, convo=convo, user=_user(db_session, org),
+            question="What is the orbital period of Neptune?",
+            adapters=_adapters(db_session, account, Echo()))
+    req = db_session.execute(select(ConversationResearchRequest).where(
+        ConversationResearchRequest.conversation_id == convo.id)).scalar_one()
+    _online_search(client, org["headers"], False)
+    started = []
+    monkeypatch.setattr(svc, "_start_research", lambda row: started.append(row.id))
+
+    response = client.post(f"{C}/research-requests/{req.id}/approve", headers=org["headers"])
+
+    assert response.status_code == 403
+    db_session.refresh(req)
+    assert req.state == "pending_approval"
+    assert started == []
 
 
 def test_a_research_request_can_be_cancelled(client, register_org, db_session) -> None:
@@ -976,6 +1151,7 @@ def test_a_research_request_can_be_cancelled(client, register_org, db_session) -
     pol, acct = _policy(client, org["headers"])
     topic = _topic(client, org["headers"], db_session, n=1)
     _enable(client, org["headers"], routing_policy_id=pol["id"])
+    _online_search(client, org["headers"])
     convo = _convo(db_session, client, org["headers"], knowledge_object_id=topic["id"])
     svc.ask(db_session, convo=convo, user=_user(db_session, org),
             question="What is the orbital period of Neptune?",
@@ -991,6 +1167,7 @@ def test_another_users_research_request_is_not_decidable(client, register_org, d
     pol, acct = _policy(client, a["headers"])
     topic = _topic(client, a["headers"], db_session, n=1)
     _enable(client, a["headers"], routing_policy_id=pol["id"])
+    _online_search(client, a["headers"])
     _enable(client, b["headers"])
     convo = _convo(db_session, client, a["headers"], knowledge_object_id=topic["id"])
     svc.ask(db_session, convo=convo, user=_user(db_session, a),
@@ -1000,6 +1177,7 @@ def test_another_users_research_request_is_not_decidable(client, register_org, d
 
     assert client.post(f"{C}/research-requests/{req.id}/approve",
                        headers=b["headers"]).status_code == 404
+    assert client.get(f"{C}/research-requests/{req.id}", headers=b["headers"]).status_code == 404
 
 
 # ============================================================ schema invariants

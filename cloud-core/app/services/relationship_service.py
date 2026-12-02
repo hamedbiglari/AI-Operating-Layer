@@ -13,7 +13,7 @@ organization's Entity or Knowledge Object.
 from collections import deque
 from uuid import UUID
 
-from sqlalchemy import String, case, func, literal, or_, select, union_all
+from sqlalchemy import String, and_, case, func, literal, or_, select, union_all
 from sqlalchemy.exc import IntegrityError
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -44,7 +44,6 @@ from app.models.relationship_review_event import RelationshipReviewEvent
 from app.graph.relationship_predicates import validate_relationship_endpoints
 from app.models.relationship_evidence import RelationshipEvidence
 from app.models.source import Source
-from app.security.tenant import get_tenant_scoped_or_404
 from app.services.audit import record_audit_log
 from app.services.evidence_service import get_evidence_or_404
 
@@ -110,7 +109,7 @@ def _record_graph_change(
 
 
 def _relationship_evidence_rollup_query(
-    *, organization_id: UUID, relationship_ids: set[UUID] | None = None,
+    *, organization_id: UUID, user_id: UUID, relationship_ids: set[UUID] | None = None,
 ):
     """Expose direct and Claim-linked evidence as one edge-level view.
 
@@ -124,10 +123,13 @@ def _relationship_evidence_rollup_query(
         RelationshipEvidence.relation.label("relation"),
     ).join(Relationship, Relationship.id == RelationshipEvidence.relationship_id).join(
         Evidence, Evidence.id == RelationshipEvidence.evidence_id
-    ).where(
+    ).join(Source, Source.id == Evidence.source_id).where(
         RelationshipEvidence.organization_id == organization_id,
         Relationship.organization_id == organization_id,
+        _relationship_visible_to_user(organization_id=organization_id, user_id=user_id),
         Evidence.organization_id == organization_id,
+        Source.organization_id == organization_id,
+        Source.owner_user_id == user_id,
     )
     projected = (
         select(
@@ -138,11 +140,18 @@ def _relationship_evidence_rollup_query(
         .join(Claim, Claim.id == Relationship.source_claim_id)
         .join(ClaimEvidence, ClaimEvidence.claim_id == Claim.id)
         .join(Evidence, Evidence.id == ClaimEvidence.evidence_id)
+        .join(Source, Source.id == Evidence.source_id)
+        .join(KnowledgeObject, KnowledgeObject.id == Claim.knowledge_object_id)
         .where(
             Relationship.organization_id == organization_id,
+            Relationship.owner_user_id == user_id,
             Claim.organization_id == organization_id,
+            KnowledgeObject.organization_id == organization_id,
+            KnowledgeObject.owner_user_id == user_id,
             ClaimEvidence.organization_id == organization_id,
             Evidence.organization_id == organization_id,
+            Source.organization_id == organization_id,
+            Source.owner_user_id == user_id,
             ~select(RelationshipEvidence.id).where(
                 RelationshipEvidence.organization_id == organization_id,
                 RelationshipEvidence.relationship_id == Relationship.id,
@@ -156,8 +165,54 @@ def _relationship_evidence_rollup_query(
     return union_all(direct, projected).subquery("relationship_evidence_rollup")
 
 
+def _node_owned_clause(node_type_col, node_id_col, *, organization_id: UUID, user_id: UUID):
+    """SQL predicate for a polymorphic node that belongs to this user.
+
+    Old edges may have pointed at another member's node before per-user
+    isolation existed. Check both endpoints on every read so those rows fail closed.
+    """
+    entity_owned = select(Entity.id).join(
+        KnowledgeObject, KnowledgeObject.id == Entity.knowledge_object_id,
+    ).where(
+        Entity.id == node_id_col,
+        Entity.organization_id == organization_id,
+        KnowledgeObject.organization_id == organization_id,
+        KnowledgeObject.owner_user_id == user_id,
+    ).exists()
+    knowledge_owned = select(KnowledgeObject.id).where(
+        KnowledgeObject.id == node_id_col,
+        KnowledgeObject.organization_id == organization_id,
+        KnowledgeObject.owner_user_id == user_id,
+    ).exists()
+    return or_(
+        and_(node_type_col == GraphNodeType.ENTITY, entity_owned),
+        and_(node_type_col == GraphNodeType.KNOWLEDGE_OBJECT, knowledge_owned),
+    )
+
+
+def _relationship_visible_to_user(*, organization_id: UUID, user_id: UUID):
+    """Fail-closed ownership predicate for a relationship and both endpoints."""
+    source_owned = or_(
+        Relationship.source_id.is_(None),
+        select(Source.id).where(
+            Source.id == Relationship.source_id,
+            Source.organization_id == organization_id,
+            Source.owner_user_id == user_id,
+        ).exists(),
+    )
+    return and_(
+        Relationship.organization_id == organization_id,
+        Relationship.owner_user_id == user_id,
+        source_owned,
+        _node_owned_clause(Relationship.subject_type, Relationship.subject_id,
+                           organization_id=organization_id, user_id=user_id),
+        _node_owned_clause(Relationship.object_type, Relationship.object_id,
+                           organization_id=organization_id, user_id=user_id),
+    )
+
+
 def search_knowledge_nodes(
-    db: Session, *, organization_id: UUID, query: str, node_type: GraphNodeType | None,
+    db: Session, *, organization_id: UUID, user_id: UUID, query: str, node_type: GraphNodeType | None,
     limit: int, offset: int, topic_ids: list[UUID] | None = None,
 ) -> tuple[list[KnowledgeNodeSearchRead], int]:
     """Search canonical knowledge roots and entities without leaving tenant scope."""
@@ -165,11 +220,15 @@ def search_knowledge_nodes(
     pattern = f"%{escaped_query}%"
     entity_filters = [
         Entity.organization_id == organization_id,
+        select(KnowledgeObject.id).where(KnowledgeObject.id == Entity.knowledge_object_id,
+                                         KnowledgeObject.organization_id == organization_id,
+                                         KnowledgeObject.owner_user_id == user_id).exists(),
         Entity.merged_into_entity_id.is_(None),
         or_(Entity.canonical_name.ilike(pattern, escape="\\"), Entity.aliases.cast(String).ilike(pattern, escape="\\")),
     ]
     knowledge_filters = [
         KnowledgeObject.organization_id == organization_id,
+        KnowledgeObject.owner_user_id == user_id,
         KnowledgeObject.canonical_name.ilike(pattern, escape="\\"),
     ]
     if topic_ids is not None:
@@ -237,7 +296,7 @@ def graph_view_claims(
 ) -> tuple[dict[UUID, list[UUID]], int, bool]:
     """Resolve a bounded set of recorded graph projections in permitted chat topics."""
     nodes, total = search_knowledge_nodes(
-        db, organization_id=view.organization_id, query=view.query, limit=25, offset=0,
+        db, organization_id=view.organization_id, user_id=view.created_by, query=view.query, limit=25, offset=0,
         node_type=GraphNodeType(view.node_type) if view.node_type else None, topic_ids=topic_ids,
     )
     entity_ids = [node.node_id for node in nodes if node.node_type == GraphNodeType.ENTITY]
@@ -247,6 +306,7 @@ def graph_view_claims(
     ).where(
         Claim.organization_id == view.organization_id,
         Relationship.organization_id == view.organization_id,
+        _relationship_visible_to_user(organization_id=view.organization_id, user_id=view.created_by),
         Claim.knowledge_object_id.in_(topic_ids),
         Relationship.status.in_([RelationshipStatus.ACTIVE, RelationshipStatus.DISPUTED]),
         or_(
@@ -262,15 +322,16 @@ def graph_view_claims(
 
 
 def get_knowledge_neighborhood(
-    db: Session, *, organization_id: UUID, node_type: GraphNodeType, node_id: UUID,
+    db: Session, *, organization_id: UUID, user_id: UUID, node_type: GraphNodeType, node_id: UUID,
     limit: int, offset: int,
 ) -> KnowledgeNeighborhoodRead:
     """Return one bounded page of typed direct neighbors inside one tenant."""
     root_model = _NODE_TYPE_TO_MODEL[node_type]
-    root_record = get_tenant_scoped_or_404(
-        db, root_model, node_id, organization_id=organization_id,
-        not_found_message=f"{node_type.value} not found",
-    )
+    _resolve_and_check_node(db, node_type=node_type, node_id=node_id,
+                            organization_id=organization_id, user_id=user_id)
+    root_record = db.execute(select(root_model).where(
+        root_model.id == node_id, root_model.organization_id == organization_id
+    )).scalar_one()
     if node_type == GraphNodeType.ENTITY and root_record.merged_into_entity_id is not None:
         from app.services.entity_service import resolve_entity_redirect
         target_id = resolve_entity_redirect(
@@ -291,11 +352,10 @@ def get_knowledge_neighborhood(
         (Relationship.subject_type == node_type) & (Relationship.subject_id == node_id),
         (Relationship.object_type == node_type) & (Relationship.object_id == node_id),
     )
-    total = int(db.scalar(select(func.count()).select_from(Relationship).where(
-        Relationship.organization_id == organization_id, match,
-    )) or 0)
+    visible = _relationship_visible_to_user(organization_id=organization_id, user_id=user_id)
+    total = int(db.scalar(select(func.count()).select_from(Relationship).where(visible, match)) or 0)
     edges = db.scalars(
-        select(Relationship).where(Relationship.organization_id == organization_id, match)
+        select(Relationship).where(visible, match)
         .order_by(Relationship.id).limit(limit).offset(offset)
     ).all()
     refs = {(edge.subject_type, edge.subject_id) for edge in edges}
@@ -303,12 +363,14 @@ def get_knowledge_neighborhood(
     refs.discard((node_type, node_id))
     entity_ids = [ref_id for ref_type, ref_id in refs if ref_type == GraphNodeType.ENTITY]
     knowledge_ids = [ref_id for ref_type, ref_id in refs if ref_type == GraphNodeType.KNOWLEDGE_OBJECT]
-    entity_records = db.scalars(select(Entity).where(
+    entity_records = db.scalars(select(Entity).join(KnowledgeObject, KnowledgeObject.id == Entity.knowledge_object_id).where(
         Entity.organization_id == organization_id, Entity.id.in_(entity_ids),
+        KnowledgeObject.owner_user_id == user_id,
         Entity.merged_into_entity_id.is_(None),
     )).all() if entity_ids else []
     knowledge_records = db.scalars(select(KnowledgeObject).where(
-        KnowledgeObject.organization_id == organization_id, KnowledgeObject.id.in_(knowledge_ids),
+        KnowledgeObject.organization_id == organization_id, KnowledgeObject.owner_user_id == user_id,
+        KnowledgeObject.id.in_(knowledge_ids),
     )).all() if knowledge_ids else []
     nodes = [KnowledgeNodeSearchRead(
         node_type=GraphNodeType.ENTITY, node_id=entity.id, canonical_name=entity.canonical_name,
@@ -327,20 +389,22 @@ def get_knowledge_neighborhood(
     )
 
 
-def get_graph_audit_summary(db: Session, *, organization_id: UUID) -> KnowledgeGraphAuditSummaryRead:
-    """Return transparent inventory counts for one tenant, never a quality score."""
-    total = int(db.scalar(select(func.count(Relationship.id)).where(
-        Relationship.organization_id == organization_id,
-    )) or 0)
+def get_graph_audit_summary(db: Session, *, organization_id: UUID, user_id: UUID) -> KnowledgeGraphAuditSummaryRead:
+    """Return transparent inventory counts for this user's private graph."""
+    visible = _relationship_visible_to_user(organization_id=organization_id, user_id=user_id)
+    total = int(db.scalar(select(func.count(Relationship.id)).where(visible)) or 0)
     statuses = dict(db.execute(
         select(Relationship.status, func.count(Relationship.id))
-        .where(Relationship.organization_id == organization_id)
+        .where(visible)
         .group_by(Relationship.status)
     ).all())
     without_source = int(db.scalar(select(func.count(Relationship.id)).where(
-        Relationship.organization_id == organization_id, Relationship.source_id.is_(None),
+        visible,
+        Relationship.source_id.is_(None),
     )) or 0)
-    evidence_links = _relationship_evidence_rollup_query(organization_id=organization_id)
+    evidence_links = _relationship_evidence_rollup_query(
+        organization_id=organization_id, user_id=user_id,
+    )
     with_evidence = int(db.scalar(
         select(func.count(func.distinct(evidence_links.c.relationship_id))).select_from(evidence_links)
     ) or 0)
@@ -364,12 +428,24 @@ def get_graph_audit_summary(db: Session, *, organization_id: UUID) -> KnowledgeG
     )
 
 
-def _resolve_and_check_node(db: Session, *, node_type: GraphNodeType, node_id: UUID, organization_id: UUID) -> None:
-    model = _NODE_TYPE_TO_MODEL[node_type]
-    node = get_tenant_scoped_or_404(
-        db, model, node_id, organization_id=organization_id,
-        not_found_message=f"{node_type.value} not found",
-    )
+def _resolve_and_check_node(
+    db: Session, *, node_type: GraphNodeType, node_id: UUID, organization_id: UUID,
+    user_id: UUID,
+) -> None:
+    if node_type == GraphNodeType.ENTITY:
+        node = db.execute(select(Entity).join(KnowledgeObject, KnowledgeObject.id == Entity.knowledge_object_id).where(
+            Entity.id == node_id, Entity.organization_id == organization_id,
+            KnowledgeObject.organization_id == organization_id, KnowledgeObject.owner_user_id == user_id,
+        )).scalar_one_or_none()
+        if node is None:
+            raise HTTPException(status_code=404, detail=f"{node_type.value} not found")
+    else:
+        node = db.execute(select(KnowledgeObject).where(
+            KnowledgeObject.id == node_id, KnowledgeObject.organization_id == organization_id,
+            KnowledgeObject.owner_user_id == user_id,
+        )).scalar_one_or_none()
+        if node is None:
+            raise HTTPException(status_code=404, detail=f"{node_type.value} not found")
     if node_type == GraphNodeType.ENTITY and node.merged_into_entity_id is not None:
         from app.services.entity_service import resolve_entity_redirect
         target_id = resolve_entity_redirect(
@@ -385,6 +461,7 @@ def list_relationships(
     db: Session,
     *,
     organization_id: UUID,
+    user_id: UUID,
     subject_id: UUID | None,
     object_id: UUID | None,
     source_claim_id: UUID | None = None,
@@ -392,7 +469,9 @@ def list_relationships(
     limit: int,
     offset: int,
 ) -> tuple[list[Relationship], int]:
-    base = select(Relationship).where(Relationship.organization_id == organization_id)
+    base = select(Relationship).where(_relationship_visible_to_user(
+        organization_id=organization_id, user_id=user_id,
+    ))
     if subject_id:
         base = base.where(Relationship.subject_id == subject_id)
     if object_id:
@@ -413,6 +492,7 @@ def list_relationships_for_node(
     db: Session,
     *,
     organization_id: UUID,
+    user_id: UUID,
     node_id: UUID,
     node_type: GraphNodeType,
     sort: SortParams | None = None,
@@ -436,7 +516,7 @@ def list_relationships_for_node(
     limit/offset apply to the real result set.
     """
     base = select(Relationship).where(
-        Relationship.organization_id == organization_id,
+        _relationship_visible_to_user(organization_id=organization_id, user_id=user_id),
         or_(
             (Relationship.subject_type == node_type) & (Relationship.subject_id == node_id),
             (Relationship.object_type == node_type) & (Relationship.object_id == node_id),
@@ -452,7 +532,7 @@ def list_relationships_for_node(
 
 
 def find_knowledge_paths(
-    db: Session, *, organization_id: UUID, source_type: GraphNodeType, source_id: UUID,
+    db: Session, *, organization_id: UUID, user_id: UUID, source_type: GraphNodeType, source_id: UUID,
     target_type: GraphNodeType, target_id: UUID, max_depth: int, max_paths: int = 5,
 ) -> list[KnowledgePathRead]:
     """Find bounded simple paths across tenant-owned typed relationship edges.
@@ -461,8 +541,10 @@ def find_knowledge_paths(
     traversal orientation and original predicate. This is navigation only;
     it does not assert that a path establishes causality.
     """
-    _resolve_and_check_node(db, node_type=source_type, node_id=source_id, organization_id=organization_id)
-    _resolve_and_check_node(db, node_type=target_type, node_id=target_id, organization_id=organization_id)
+    _resolve_and_check_node(db, node_type=source_type, node_id=source_id,
+                            organization_id=organization_id, user_id=user_id)
+    _resolve_and_check_node(db, node_type=target_type, node_id=target_id,
+                            organization_id=organization_id, user_id=user_id)
     if source_type == target_type and source_id == target_id:
         return [KnowledgePathRead(nodes=[KnowledgePathNode(node_type=source_type, node_id=source_id)], steps=[], length=0)]
 
@@ -478,7 +560,7 @@ def find_knowledge_paths(
         current_type, current_id = nodes[-1]
         adjacent = db.scalars(
             select(Relationship).where(
-                Relationship.organization_id == organization_id,
+                _relationship_visible_to_user(organization_id=organization_id, user_id=user_id),
                 or_(
                     (Relationship.subject_type == current_type) & (Relationship.subject_id == current_id),
                     (Relationship.object_type == current_type) & (Relationship.object_id == current_id),
@@ -509,7 +591,7 @@ def find_knowledge_paths(
     evidence_counts: dict[UUID, tuple[int, int, int]] = {}
     if relationship_ids:
         evidence_links = _relationship_evidence_rollup_query(
-            organization_id=organization_id,
+            organization_id=organization_id, user_id=user_id,
             relationship_ids=relationship_ids,
         )
         counts = db.execute(
@@ -550,14 +632,16 @@ def find_knowledge_paths(
     return results
 
 
-def get_relationship_or_404(db: Session, *, relationship_id: UUID, organization_id: UUID) -> Relationship:
-    return get_tenant_scoped_or_404(
-        db,
-        Relationship,
-        relationship_id,
-        organization_id=organization_id,
-        not_found_message="Relationship not found",
-    )
+def get_relationship_or_404(
+    db: Session, *, relationship_id: UUID, organization_id: UUID, user_id: UUID,
+) -> Relationship:
+    relationship = db.execute(select(Relationship).where(
+        Relationship.id == relationship_id,
+        _relationship_visible_to_user(organization_id=organization_id, user_id=user_id),
+    )).scalar_one_or_none()
+    if relationship is None:
+        raise HTTPException(status_code=404, detail="Relationship not found")
+    return relationship
 
 
 def _record_relationship_review(
@@ -623,6 +707,12 @@ def sync_relationship_from_claim(
     first-class Claims without producing a graph edge. The Claim remains the
     source of truth for this one-to-one projection and its evidence links.
     """
+    owner_user_id = db.scalar(select(KnowledgeObject.owner_user_id).where(
+        KnowledgeObject.id == claim.knowledge_object_id,
+        KnowledgeObject.organization_id == claim.organization_id,
+    ))
+    if owner_user_id is None or (actor_user_id is not None and actor_user_id != owner_user_id):
+        raise HTTPException(status_code=404, detail="Knowledge object not found")
     edge = db.scalar(
         select(Relationship)
         .where(
@@ -631,6 +721,10 @@ def sync_relationship_from_claim(
         )
         .with_for_update()
     )
+    if edge is not None:
+        if edge.owner_user_id not in (None, owner_user_id):
+            raise HTTPException(status_code=404, detail="Relationship not found")
+        edge.owner_user_id = owner_user_id
 
     representable = claim.object_entity_id is not None and validate_relationship_endpoints(
         claim.predicate,
@@ -672,11 +766,11 @@ def sync_relationship_from_claim(
     assert claim.object_entity_id is not None
     _resolve_and_check_node(
         db, node_type=GraphNodeType.ENTITY, node_id=claim.subject_entity_id,
-        organization_id=claim.organization_id,
+        organization_id=claim.organization_id, user_id=owner_user_id,
     )
     _resolve_and_check_node(
         db, node_type=GraphNodeType.ENTITY, node_id=claim.object_entity_id,
-        organization_id=claim.organization_id,
+        organization_id=claim.organization_id, user_id=owner_user_id,
     )
 
     def has_visible_duplicate(exclude_id: UUID | None) -> bool:
@@ -724,6 +818,7 @@ def sync_relationship_from_claim(
             edge_origin = RelationshipOrigin.USER_ASSERTED
         edge = Relationship(
             organization_id=claim.organization_id,
+            owner_user_id=owner_user_id,
             subject_type=GraphNodeType.ENTITY,
             subject_id=claim.subject_entity_id,
             predicate=claim.predicate,
@@ -838,9 +933,9 @@ def sync_relationship_from_claim(
 
 
 def list_relationship_reviews(
-    db: Session, *, relationship_id: UUID, organization_id: UUID, limit: int, offset: int,
+    db: Session, *, relationship_id: UUID, organization_id: UUID, user_id: UUID, limit: int, offset: int,
 ) -> tuple[list[RelationshipReviewEvent], int]:
-    get_relationship_or_404(db, relationship_id=relationship_id, organization_id=organization_id)
+    get_relationship_or_404(db, relationship_id=relationship_id, organization_id=organization_id, user_id=user_id)
     base = select(RelationshipReviewEvent).where(
         RelationshipReviewEvent.relationship_id == relationship_id,
         RelationshipReviewEvent.organization_id == organization_id,
@@ -864,7 +959,7 @@ def create_relationship_review(
 ) -> RelationshipReviewEvent:
     relationship = db.scalar(select(Relationship).where(
         Relationship.id == relationship_id,
-        Relationship.organization_id == organization_id,
+        _relationship_visible_to_user(organization_id=organization_id, user_id=actor_user_id),
     ).with_for_update())
     if relationship is None:
         raise HTTPException(status_code=404, detail="Relationship not found")
@@ -959,6 +1054,7 @@ def reopen_validated_relationships_for_evidence_change(
             RelationshipEvidence.evidence_id == evidence_id,
             RelationshipEvidence.organization_id == organization_id,
             Relationship.organization_id == organization_id,
+            Relationship.owner_user_id == actor_user_id,
             Relationship.validation_status == RelationshipValidationStatus.VALIDATED,
         )
     ).all())
@@ -969,6 +1065,7 @@ def reopen_validated_relationships_for_evidence_change(
             ClaimEvidence.evidence_id == evidence_id,
             ClaimEvidence.organization_id == organization_id,
             Relationship.organization_id == organization_id,
+            Relationship.owner_user_id == actor_user_id,
             Relationship.validation_status == RelationshipValidationStatus.VALIDATED,
         )
     ).all())
@@ -977,6 +1074,7 @@ def reopen_validated_relationships_for_evidence_change(
             select(Relationship).where(
                 Relationship.id == relationship_id,
                 Relationship.organization_id == organization_id,
+                Relationship.owner_user_id == actor_user_id,
             ).with_for_update()
         )
         if relationship is None:
@@ -1001,11 +1099,19 @@ def reopen_validated_relationships_for_claim_change(
     reason: str,
 ) -> int:
     """Reopen a validated graph projection when its ClaimEvidence links change."""
+    claim_owner = select(KnowledgeObject.owner_user_id).join(
+        Claim, Claim.knowledge_object_id == KnowledgeObject.id,
+    ).where(
+        Claim.id == claim_id,
+        Claim.organization_id == organization_id,
+        KnowledgeObject.organization_id == organization_id,
+    ).scalar_subquery()
     relationships = db.scalars(
         select(Relationship)
         .where(
             Relationship.source_claim_id == claim_id,
             Relationship.organization_id == organization_id,
+            Relationship.owner_user_id == (actor_user_id if actor_user_id is not None else claim_owner),
             Relationship.validation_status == RelationshipValidationStatus.VALIDATED,
         )
         .with_for_update()
@@ -1018,13 +1124,13 @@ def reopen_validated_relationships_for_claim_change(
 
 
 def list_relationship_evidence(
-    db: Session, *, relationship_id: UUID, organization_id: UUID, limit: int, offset: int,
+    db: Session, *, relationship_id: UUID, organization_id: UUID, user_id: UUID, limit: int, offset: int,
 ) -> tuple[list[RelationshipEvidence], int]:
-    get_relationship_or_404(db, relationship_id=relationship_id, organization_id=organization_id)
-    base = select(RelationshipEvidence).where(
-        RelationshipEvidence.relationship_id == relationship_id,
-        RelationshipEvidence.organization_id == organization_id,
-    )
+    get_relationship_or_404(db, relationship_id=relationship_id, organization_id=organization_id, user_id=user_id)
+    base = select(RelationshipEvidence).join(Evidence, Evidence.id == RelationshipEvidence.evidence_id).join(
+        Source, Source.id == Evidence.source_id
+    ).where(RelationshipEvidence.relationship_id == relationship_id,
+            RelationshipEvidence.organization_id == organization_id, Source.owner_user_id == user_id)
     total = db.scalar(select(func.count()).select_from(base.subquery()))
     rows = db.scalars(base.order_by(RelationshipEvidence.created_at.desc(), RelationshipEvidence.id).limit(limit).offset(offset)).all()
     return list(rows), total
@@ -1034,8 +1140,16 @@ def attach_relationship_evidence(
     db: Session, *, relationship_id: UUID, evidence_id: UUID,
     organization_id: UUID, relation: EvidenceRelation, notes: str | None, actor_user_id: UUID,
 ) -> RelationshipEvidence:
-    relationship = get_relationship_or_404(db, relationship_id=relationship_id, organization_id=organization_id)
-    evidence = get_evidence_or_404(db, evidence_id=evidence_id, organization_id=organization_id)
+    relationship = get_relationship_or_404(db, relationship_id=relationship_id, organization_id=organization_id,
+                                           user_id=actor_user_id)
+    evidence = get_evidence_or_404(
+        db, evidence_id=evidence_id, organization_id=organization_id, user_id=actor_user_id,
+    )
+    source_owner = db.scalar(select(Source.owner_user_id).where(
+        Source.id == evidence.source_id, Source.organization_id == organization_id
+    ))
+    if source_owner != actor_user_id:
+        raise HTTPException(status_code=404, detail="Evidence not found")
     from app.services import knowledge_graph_version_service as graph_versions
 
     relationship_before = graph_versions.snapshot_relationship(relationship)
@@ -1091,11 +1205,14 @@ def update_relationship_evidence(
     db: Session, *, relationship_id: UUID, link_id: UUID, organization_id: UUID,
     relation: EvidenceRelation | None, notes: str | None, notes_provided: bool, actor_user_id: UUID,
 ) -> RelationshipEvidence:
-    relationship = get_relationship_or_404(db, relationship_id=relationship_id, organization_id=organization_id)
+    relationship = get_relationship_or_404(db, relationship_id=relationship_id, organization_id=organization_id,
+                                           user_id=actor_user_id)
     link = db.scalar(select(RelationshipEvidence).where(
         RelationshipEvidence.id == link_id, RelationshipEvidence.relationship_id == relationship_id,
         RelationshipEvidence.organization_id == organization_id,
-    ))
+    ).join(Evidence, Evidence.id == RelationshipEvidence.evidence_id).join(
+        Source, Source.id == Evidence.source_id,
+    ).where(Source.organization_id == organization_id, Source.owner_user_id == actor_user_id))
     if link is None:
         raise HTTPException(status_code=404, detail="Relationship evidence link not found")
     from app.services import knowledge_graph_version_service as graph_versions
@@ -1133,12 +1250,15 @@ def update_relationship_evidence(
 def detach_relationship_evidence(
     db: Session, *, relationship_id: UUID, link_id: UUID, organization_id: UUID, actor_user_id: UUID,
 ) -> None:
-    relationship = get_relationship_or_404(db, relationship_id=relationship_id, organization_id=organization_id)
+    relationship = get_relationship_or_404(db, relationship_id=relationship_id, organization_id=organization_id,
+                                           user_id=actor_user_id)
     link = db.scalar(select(RelationshipEvidence).where(
         RelationshipEvidence.id == link_id,
         RelationshipEvidence.relationship_id == relationship_id,
         RelationshipEvidence.organization_id == organization_id,
-    ))
+    ).join(Evidence, Evidence.id == RelationshipEvidence.evidence_id).join(
+        Source, Source.id == Evidence.source_id,
+    ).where(Source.organization_id == organization_id, Source.owner_user_id == actor_user_id))
     if link is None:
         raise HTTPException(status_code=404, detail="Relationship evidence link not found")
     from app.services import knowledge_graph_version_service as graph_versions
@@ -1182,16 +1302,21 @@ def create_relationship(
     )
     if predicate_error:
         raise HTTPException(status_code=422, detail=predicate_error)
-    _resolve_and_check_node(db, node_type=subject_type, node_id=subject_id, organization_id=organization_id)
-    _resolve_and_check_node(db, node_type=object_type, node_id=object_id, organization_id=organization_id)
+    _resolve_and_check_node(db, node_type=subject_type, node_id=subject_id,
+                            organization_id=organization_id, user_id=actor_user_id)
+    _resolve_and_check_node(db, node_type=object_type, node_id=object_id,
+                            organization_id=organization_id, user_id=actor_user_id)
     if source_id is not None:
-        get_tenant_scoped_or_404(
-            db, Source, source_id, organization_id=organization_id,
-            not_found_message="Source not found",
-        )
+        source = db.execute(select(Source).where(
+            Source.id == source_id, Source.organization_id == organization_id,
+            Source.owner_user_id == actor_user_id,
+        )).scalar_one_or_none()
+        if source is None:
+            raise HTTPException(status_code=404, detail="Source not found")
 
     edge = Relationship(
         organization_id=organization_id,
+        owner_user_id=actor_user_id,
         subject_type=subject_type,
         subject_id=subject_id,
         predicate=predicate,

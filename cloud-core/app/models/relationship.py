@@ -49,6 +49,11 @@ class Relationship(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
         index=True,
     )
+    # Private to the author of the graph and its owning knowledge roots.
+    # Legacy rows without a provable owner remain inaccessible (NULL).
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
 
     subject_type: Mapped[GraphNodeType] = mapped_column(
         SAEnum(GraphNodeType, name="graph_node_type", values_callable=lambda e: [m.value for m in e]),
