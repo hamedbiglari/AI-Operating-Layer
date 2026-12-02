@@ -154,6 +154,46 @@ jobs:
           npm ci --no-audit --no-fund
           npx tauri build ${{ matrix.args }}
           if [ -z "$APPLE_SIGNING_IDENTITY" ]; then echo "UNSIGNED build" >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Report release desktop bundle sizes
+        shell: bash
+        working-directory: ${{ matrix.dir }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync, existsSync, readdirSync, statSync } from 'node:fs';
+          import { join } from 'node:path';
+          const roots = [
+            'src-tauri/target/release/bundle',
+            'src-tauri/target/universal-apple-darwin/release/bundle',
+          ];
+          const packages = [];
+          function sizeOf(path) {
+            const info = statSync(path);
+            if (info.isFile()) return info.size;
+            return readdirSync(path).reduce((total, name) => total + sizeOf(join(path, name)), 0);
+          }
+          function collect(path) {
+            if (!existsSync(path)) return;
+            const info = statSync(path);
+            if (info.isFile()) {
+              if (/\\.(exe|msi|dmg)$/i.test(path)) packages.push({ path, bytes: info.size });
+              return;
+            }
+            if (path.endsWith('.app')) {
+              packages.push({ path, bytes: sizeOf(path) });
+              return;
+            }
+            for (const name of readdirSync(path)) collect(join(path, name));
+          }
+          for (const root of roots) collect(root);
+          if (!packages.length) throw new Error('No Windows or macOS release package was found.');
+          const lines = packages.map((item) => {
+            const mib = (item.bytes / 1048576).toFixed(2);
+            const line = '- ' + item.path + ': ' + item.bytes + ' bytes (' + mib + ' MiB)';
+            console.log(line);
+            return line;
+          });
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, '## Release desktop package sizes\\n' + lines.join('\\n') + '\\n');
+          NODE
       - uses: actions/upload-artifact@v7
         with:
           name: aiol-${{ runner.os }}
@@ -163,7 +203,7 @@ jobs:
           retention-days: 14
 
   android:
-    name: Package — Android ARM64 optimized test APK
+    name: Package — Android ARM64 optimized test APK (60 MiB budget)
     needs: [ shared, shell-tests ]
     runs-on: ubuntu-24.04
     steps:
@@ -216,6 +256,10 @@ jobs:
           "$build_tools/apksigner" verify --verbose "$signed"
           size_bytes="$(stat -c '%s' "$signed")"
           size_mib="$(awk -v bytes="$size_bytes" 'BEGIN { printf "%.2f", bytes / 1048576 }')"
+          if [ "$size_bytes" -gt 62914560 ]; then
+            echo "::error::Optimized Android APK exceeds the 60 MiB download budget."
+            exit 1
+          fi
           echo "Optimized ARM64 release-test APK: $size_bytes bytes ($size_mib MiB)"
           {
             echo "## Android optimized APK"
@@ -230,7 +274,7 @@ jobs:
           retention-days: 14
 
   ios:
-    name: Build — iOS simulator (no signing)
+    name: Build — iOS simulator optimized release (no signing)
     needs: [ shared, shell-tests ]
     runs-on: macos-latest
     steps:
@@ -251,7 +295,25 @@ jobs:
           cd apps/ios
           npm ci --no-audit --no-fund
           bash scripts/mobile-setup.sh ios
-          npx tauri ios build --target aarch64-sim --debug
+          npx tauri ios build --target aarch64-sim
+      - name: Report optimized iOS simulator size
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync, existsSync, readdirSync, statSync } from 'node:fs';
+          import { join } from 'node:path';
+          const root = 'apps/ios/src-tauri/gen/apple/build/arm64-sim/AIOL.app';
+          function sizeOf(path) {
+            const info = statSync(path);
+            if (info.isFile()) return info.size;
+            return readdirSync(path).reduce((total, name) => total + sizeOf(join(path, name)), 0);
+          }
+          if (!existsSync(root)) throw new Error('Release simulator app was not produced.');
+          const bytes = sizeOf(root);
+          const mib = (bytes / 1048576).toFixed(2);
+          const line = '- Release simulator app: ' + bytes + ' bytes (' + mib + ' MiB)';
+          console.log(line);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, '## iOS simulator package size\\n' + line + '\\n');
+          NODE
       - uses: actions/upload-artifact@v7
         with:
           name: aiol-ios-simulator
