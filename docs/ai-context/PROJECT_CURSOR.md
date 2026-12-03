@@ -1,6 +1,6 @@
 # AIOL Project Cursor — Cross-Agent Continuity
 
-**Last updated:** 2026-11-30 (Asia/Tehran)
+**Last updated:** 2026-12-03 (Asia/Tehran)
 **Purpose:** the short, current handoff for Codex and Claude. This file records the latest known work and must be updated at each meaningful handoff. It does not replace the historical memory, debt register, ADRs, or phase gates.
 
 ## Start every continuation here
@@ -392,3 +392,9 @@ Next exact action:
 - **FACT:** these Actions runs did not execute pytest, browser E2E, Rust, package, Compose, or WordPress tests. The failure is at job startup; it is not evidence that the code tests passed or failed.
 - Static checks remain green: Python AST parsing (67 files) and JavaScript syntax parsing (31 scripts). Local runtime tests are unavailable in this executor because pytest, SQLAlchemy, Docker, and PowerShell are absent.
 - **Next exact action:** rerun the three workflows when GitHub can assign hosted runners, then address any test-level failures. Until then, the 55-file patch is pushed but the online-fallback and privacy/session runtime acceptance remains unverified.
+
+### Client CI platform sync — 2026-12-03 (Asia/Tehran)
+
+- On `ChatGPT` at `ef11b2ad`, `node apps/shared/scripts/export-platforms.mjs --check` found 20 outdated copies of five shared app files. The client unit suite had 41 passes and one failure. The project generator refreshed the four platform folders. Both parity checks and all 42 unit tests then passed on Node 24.22.3 in a snapshot verified against Git blob hashes.
+- PR #14 at `ee25cd1a` passed the same two parity checks and all 42 client unit tests. Its workflow YAML parsed and the three package size and signing scripts passed Bash syntax checks.
+- The latest observed hosted attempts on PRs #9 and #14 recorded no runner and no job steps. The reason remains unknown. Check the new Backend, Client and WordPress runs on `ChatGPT` and rerun PR #14 once GitHub can assign runners. Hosted builds and backend runtime verification are pending.
