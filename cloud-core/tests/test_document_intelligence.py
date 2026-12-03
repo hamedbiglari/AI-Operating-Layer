@@ -523,6 +523,7 @@ def test_dedup_key_includes_converter_version(client: TestClient, register_org, 
     org = register_org()
     _upload_and_run(client, org["headers"], "simple.pdf", _source(client, org["headers"]), db_session)
     org_id = _uuid.UUID(org["organization"]["id"])
+    user_id = _uuid.UUID(org["user"]["id"])
 
     from app.models.document_artifact import DocumentConversion
     from sqlalchemy import select as _select
@@ -533,10 +534,12 @@ def test_dedup_key_includes_converter_version(client: TestClient, register_org, 
     assert row is not None
 
     assert find_reusable_conversion(
-        db_session, organization_id=org_id, source_hash=row.source_hash,
-        converter_name=row.converter_name, converter_version=row.converter_version,
+        db_session, organization_id=org_id, user_id=user_id,
+        source_hash=row.source_hash, converter_name=row.converter_name,
+        converter_version=row.converter_version,
     ) is not None
     assert find_reusable_conversion(
-        db_session, organization_id=org_id, source_hash=row.source_hash,
-        converter_name=row.converter_name, converter_version="99.99.99-future",
+        db_session, organization_id=org_id, user_id=user_id,
+        source_hash=row.source_hash, converter_name=row.converter_name,
+        converter_version="99.99.99-future",
     ) is None, "a different converter version must NOT reuse the old artifact"
