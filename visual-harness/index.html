@@ -11728,7 +11728,8 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     document.addEventListener('aiol:screenchange', function (e) { if (e.detail.id === 'screen-processing' && LIVE) load(); });
     panel.__procLoad = load;
     return load();
-  }  // Provenance (7D-2): one GET /knowledge/{id}/provenance per object (Rule 17). Each claim is a fan of
+  }
+  // Provenance (7D-2): one GET /knowledge/{id}/provenance per object (Rule 17). Each claim is a fan of
   // its evidence links; evidence and sources are looked up in the response's maps, keyed by id.
   var CLAIM_STATUS = { draft: 'Draft', pending_review: 'Pending review', approved: 'Approved', rejected: 'Rejected',
     disputed: 'Disputed', deprecated: 'Deprecated' };
