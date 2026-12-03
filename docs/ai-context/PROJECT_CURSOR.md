@@ -425,6 +425,6 @@ Next exact action:
 
 - Rewired the Dashboard Processing and Succeeded cards to the live conversion queue instead of the Sources status filter.
 - Added the owner/tenant-scoped `processing_state` filter to `GET /api/v1/documents/conversions` (including comma-separated state groups); the Processing screen now supports queue/review list mode and keeps the existing per-document detail route.
-- The Dashboard waiting-on-a-person values are populated from `/dashboard/summary`; coverage and visibility figures that this endpoint does not provide are explicitly shown as Not available rather than sample values after connecting.
+- The Dashboard waiting-on-a-person values are populated from `/dashboard/summary`; visibility figures are populated from the tenant-scoped `/visibility/aggregates?days=30` contract, while Coverage honesty remains explicitly Not available because no valid aggregate contract exists yet.
 - Added the account-level `online_search_enabled` control to Dashboard Settings using the same `GET/PUT /users/me/preferences` contract consumed by the native clients; it defaults off and is reset to off with the account-preference reset.
 - Static validation is performed now; PostgreSQL/browser/E2E execution remains intentionally deferred to the laptop.

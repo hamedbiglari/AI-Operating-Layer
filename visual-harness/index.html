@@ -13566,8 +13566,9 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       if (node) AIOL_I18N.set(node, 'Not available');
     }
     // These figures are intentionally blank while loading and after an error.
-    // The summary endpoint is the only source for them; sample fixture values
-    // must never survive a live connection.
+    // Summary and visibility aggregates are the only sources for live values;
+    // sample fixture values must never survive a live connection. Coverage
+    // honesty has no aggregate contract yet, so it remains explicitly unknown.
     ['dash-review-conversions', 'dash-review-evidence', 'dash-review-conflicts', 'dash-review-gaps']
       .forEach(function (id) { fact(id, null); });
     ['dash-coverage-copy', 'dash-visible-platform', 'dash-visible-requests']
@@ -13599,6 +13600,12 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       fact('dash-review-conflicts', r.claims_conflicting);
       fact('dash-review-gaps', r.gaps_open);
       state(panel, 'ready');
+      // Keep the summary card usable if visibility reporting is unavailable
+      // for this account or the service is temporarily offline.
+      return api('/visibility/aggregates?days=30').then(function (v) {
+        fact('dash-visible-platform', v.platform_observations);
+        fact('dash-visible-requests', v.automated_requests);
+      }).catch(function () { return null; });
     }).catch(function (e) { state(panel, 'error', e.message); })
       .then(function () { grid.removeAttribute('aria-busy'); });
   }
