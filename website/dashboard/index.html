@@ -9306,7 +9306,9 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   };
   var BADGE = { published: 'badge--success', succeeded: 'badge--success', verified: 'badge--success', approved: 'badge--success', active: 'badge--success',
     draft: 'badge--unknown', in_review: 'badge--info', queued: 'badge--info', running: 'badge--processing', retrying: 'badge--warning',
-    failed: 'badge--danger', dead_letter: 'badge--danger', archived: 'badge--unknown', cancelled: 'badge--unknown',\n    processed: 'badge--success', completed: 'badge--success', partially_processed: 'badge--warning', needs_review: 'badge--warning',\n    pending: 'badge--info', empty: 'badge--unknown', unsupported: 'badge--warning' };
+    failed: 'badge--danger', dead_letter: 'badge--danger', archived: 'badge--unknown', cancelled: 'badge--unknown',
+    processed: 'badge--success', completed: 'badge--success', partially_processed: 'badge--warning', needs_review: 'badge--warning',
+    pending: 'badge--info', empty: 'badge--unknown', unsupported: 'badge--warning' };
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
   function fmt(v, kind) {
     if (v === null || v === undefined || v === '') return '—';
