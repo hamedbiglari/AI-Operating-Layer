@@ -369,11 +369,14 @@ def refresh_session(request: Request, response: Response, db: Session = Depends(
 
 
 @router.post("/session/activity", response_model=BrowserTokenResponse)
-def browser_session_activity(response: Response, db: Session = Depends(get_db),
+def browser_session_activity(request: Request, response: Response, db: Session = Depends(get_db),
                              session_cookie: str | None = Cookie(default=None,
                                                                  alias=settings.SESSION_COOKIE_NAME)
                              ) -> BrowserTokenResponse:
     """Extend the browser deadline only when the page reports an actual user gesture."""
+    # The required non-simple header forces a CORS preflight for cross-origin browsers.
+    if request.headers.get("X-AIOL-User-Activity") != "1":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Activity header required.")
     outcome = auth_session_service.record_browser_activity(db, cookie=session_cookie)
     if outcome.kind != "ok":
         _clear_session_cookie(response)

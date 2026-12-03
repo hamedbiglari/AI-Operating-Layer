@@ -339,7 +339,7 @@ def test_browser_activity_extends_the_idle_deadline_but_passive_refresh_does_not
 
     row.expires_at = datetime.now(timezone.utc) + timedelta(seconds=20)
     db_session.flush()
-    activity = client.post("/api/v1/auth/session/activity")
+    activity = client.post("/api/v1/auth/session/activity", headers={"X-AIOL-User-Activity": "1"})
     assert activity.status_code == 200, activity.text
     db_session.refresh(row)
     assert row.expires_at > original
@@ -353,14 +353,14 @@ def test_browser_activity_extends_the_idle_deadline_but_passive_refresh_does_not
     assert client.get("/api/v1/auth/me", headers={
         "Authorization": f"Bearer {opened.json()['access_token']}"
     }).status_code == 401
-    assert client.post("/api/v1/auth/session/activity").status_code == 401
+    assert client.post("/api/v1/auth/session/activity", headers={"X-AIOL-User-Activity": "1"}).status_code == 401
 
 
 def test_browser_activity_requires_a_browser_cookie(client, register_org, outbox):
     _open(client, register_org, outbox)
-    assert client.post("/api/v1/auth/session/activity").status_code == 200
+    assert client.post("/api/v1/auth/session/activity", headers={"X-AIOL-User-Activity": "1"}).status_code == 200
     client.cookies.clear()
-    assert client.post("/api/v1/auth/session/activity").status_code == 401
+    assert client.post("/api/v1/auth/session/activity", headers={"X-AIOL-User-Activity": "1"}).status_code == 401
 
 
 def test_session_claims_must_match_the_actual_user_and_kind(client, register_org, outbox, db_session):
@@ -409,7 +409,7 @@ def test_remembered_session_uses_a_rolling_30_day_window_only_on_activity(
     assert row.expires_at == original
     row.expires_at = datetime.now(timezone.utc) + timedelta(seconds=20)
     db_session.flush()
-    activity = client.post("/api/v1/auth/session/activity")
+    activity = client.post("/api/v1/auth/session/activity", headers={"X-AIOL-User-Activity": "1"})
     assert activity.status_code == 200, activity.text
     db_session.refresh(row)
     assert row.expires_at > datetime.now(timezone.utc) + timedelta(days=29)
@@ -425,3 +425,9 @@ def test_declining_remembering_counts_as_real_activity(client, register_org, out
     assert response.status_code == 200, response.text
     db_session.refresh(row)
     assert row.expires_at > datetime.now(timezone.utc) + timedelta(minutes=59)
+
+
+def test_activity_rejects_a_simple_post_without_a_preflight_header(
+        client, register_org, outbox):
+    _open(client, register_org, outbox)
+    assert client.post("/api/v1/auth/session/activity").status_code == 403

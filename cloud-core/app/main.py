@@ -49,7 +49,7 @@ if settings.CORS_ALLOWED_ORIGINS.strip():
         # jobs). Still only for explicitly configured origins, and bearer-token
         # auth everywhere except the session routes.
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-AIOL-User-Activity"],
         expose_headers=["X-Request-ID"],
     )
 register_exception_handlers(app)
