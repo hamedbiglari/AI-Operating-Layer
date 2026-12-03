@@ -399,8 +399,9 @@ def review_evidence(
     actor_user_id: UUID,
 ) -> Evidence:
     """The one path that transitions an Evidence row's review status.
-    Always sets human_reviewed=True, same principle as Claim.review_claim
-    (section 44). Recomputes the aggregate of every Claim linked to this
+    Only terminal human decisions (VERIFIED or REJECTED) set
+    human_reviewed=True. DRAFT and PENDING_REVIEW are queue states and must
+    remain unreviewed. Recomputes the aggregate of every Claim linked to this
     Evidence afterward, since VERIFIED-ness is exactly the gate
     recompute_claim_aggregate uses to decide which links count."""
     from app.services.claim_evidence_service import recompute_claim_aggregate
@@ -415,7 +416,7 @@ def review_evidence(
     )
 
     evidence.status = status
-    evidence.human_reviewed = True
+    evidence.human_reviewed = status in (EvidenceStatus.VERIFIED, EvidenceStatus.REJECTED)
     if evidence_strength is not None:
         evidence.evidence_strength = evidence_strength
 
@@ -439,7 +440,7 @@ def review_evidence(
         resource_type="evidence",
         resource_id=evidence.id,
         old_value=old_value,
-        new_value={"status": evidence.status.value, "note": note},
+        new_value={"status": evidence.status.value, "human_reviewed": evidence.human_reviewed, "note": note},
     )
     if changed:
         _record_evidence_graph_change(

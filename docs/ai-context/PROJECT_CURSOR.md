@@ -405,3 +405,10 @@ Next exact action:
 - Implemented visibility_service.reconcile_budget() and period_bounds(). The repair locks one tenant/period budget, rebuilds period_spent from committed VisibilityTest cost rows using created_at (so imported historical tested_at values do not move a charge between billing periods), updates last_reconciled_at, and records an audit event.
 - Added owner/admin-only POST /api/v1/visibility/budget/reconcile, optional strict YYYY-MM selection, and regressions for drift repair and malformed period keys. No migration is needed because last_reconciled_at already exists in 0012_ai_visibility.py.
 - Static validation is performed before push. Runtime PostgreSQL/API tests remain pending because hosted Actions jobs are failing before runner allocation; this is not evidence of a test-level failure.
+
+
+#### Evidence review-state flag — 2026-12-03 (Asia/Tehran)
+
+- Corrected Evidence lifecycle semantics: only VERIFIED and REJECTED are human decisions; DRAFT and PENDING_REVIEW now remain human_reviewed=False, including when an already-reviewed row is moved back into a queue state.
+- Kept the existing review endpoint and dashboard contract, updated its audit payload/schema description, and added a regression covering both queue states.
+- Static AST validation is performed before push. Runtime PostgreSQL/API verification remains pending until GitHub assigns Actions runners.
