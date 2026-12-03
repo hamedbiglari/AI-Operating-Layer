@@ -189,6 +189,7 @@ def reconcile_budget(
     db.refresh(budget)
     return budget
 
+
 def reserve_budget(
     db: Session, *, organization_id: UUID, estimated_cost: float
 ) -> VisibilityBudget:
