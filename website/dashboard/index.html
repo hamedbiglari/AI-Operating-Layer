@@ -10657,18 +10657,25 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   }
   /* ---------- preferences: UI -> API -> DB -> reload ---------- */
   var applying = false;
+  var onlineResearchDisabled = false;
   function setPicker(id, value) { var sel = $(id); if (!sel || !value || sel.value === value) return;
     if (!Array.prototype.some.call(sel.options, function (o) { return o.value === value; })) return;
     applying = true; sel.value = value; sel.dispatchEvent(new Event('change', { bubbles: true })); applying = false; }
   function loadPrefs() {
-    api('/users/me/preferences').then(function (pf) {
+    Promise.all([api('/users/me/preferences'), api('/chat/config')]).then(function (values) {
+      var pf = values[0], chatConfig = values[1];
       setPicker('pick-lang', pf.language);
       if (pf.theme === 'light' || pf.theme === 'dark') setPicker('pick-theme', pf.theme);
       document.querySelectorAll('[data-pref-notif]').forEach(function (c) { c.checked = !!pf.notifications[c.getAttribute('data-pref-notif')]; });
       var onlineSearch = document.querySelector('[data-pref-online-search]');
-      if (onlineSearch) onlineSearch.checked = !!pf.online_search_enabled;
+      if (onlineSearch) {
+        onlineSearch.checked = !!pf.online_search_enabled;
+        onlineResearchDisabled = chatConfig.online_research === 'disabled';
+      } else {
+        onlineResearchDisabled = true;
+      }
       $('pref-notifications').disabled = false;
-      $('pref-online-search').disabled = false;
+      $('pref-online-search').disabled = onlineResearchDisabled;
       updateOnlineSearchCopy();
       $('pref-status').className = ''; $('pref-status').textContent = pf.persisted ? 'Saved to your account' + (pf.updated_at ? ' (last change ' + new Date(pf.updated_at).toLocaleString() + ').' : '.') : 'Using defaults — nothing saved yet. Any change you make is saved to your account.';
     }).catch(function (e) { $('pref-status').textContent = 'Could not load preferences: ' + e.message; });
@@ -10683,13 +10690,21 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     if (label) label.textContent = fa
       ? 'اگر منابع شخصی و دانش‌های به‌اشتراک‌گذاشته‌شده برای پاسخ کافی نباشند، پژوهش آنلاین مجاز باشد'
       : 'Allow online research when my personal and shared library does not contain enough evidence';
-    if (help) help.textContent = fa
-      ? (input && input.checked
-          ? 'در صورت کمبود شواهد، چت می‌تواند طبق سیاست فضای کاری درخواست پژوهش آنلاین کند. این گزینه به‌تنهایی سیاست مدیر را تغییر نمی‌دهد.'
-          : 'خاموش: پاسخ چت فقط از کتابخانهٔ شخصی و دانش‌های به‌اشتراک‌گذاشته‌شدهٔ شما ارائه می‌شود.')
-      : (input && input.checked
-          ? 'When evidence is insufficient, chat may request online research under the workspace policy. This choice does not override the workspace administrator.'
-          : 'Off: chat answers use only your personal library and knowledge shared with you.');
+    if (help) {
+      if (onlineResearchDisabled) {
+        help.textContent = fa
+          ? 'جست‌وجوی آنلاین توسط سیاست مدیر فضای کاری غیرفعال است؛ پاسخ‌ها فقط از منابع شخصی و دانش‌های به‌اشتراک‌گذاشته‌شده ارائه می‌شوند.'
+          : 'Online search is disabled by the workspace policy; answers use only your personal library and knowledge shared with you.';
+      } else {
+        help.textContent = fa
+          ? (input && input.checked
+              ? 'در صورت کمبود شواهد، چت می‌تواند طبق سیاست فضای کاری درخواست پژوهش آنلاین کند. این گزینه به‌تنهایی سیاست مدیر را تغییر نمی‌دهد.'
+              : 'خاموش: پاسخ چت فقط از کتابخانهٔ شخصی و دانش‌های به‌اشتراک‌گذاشته‌شدهٔ شما ارائه می‌شود.')
+          : (input && input.checked
+              ? 'When evidence is insufficient, chat may request online research under the workspace policy. This choice does not override the workspace administrator.'
+              : 'Off: chat answers use only your personal library and knowledge shared with you.');
+      }
+    }
     if (help) { help.lang = fa ? 'fa' : 'en'; help.dir = fa ? 'rtl' : 'ltr'; }
   }
   function saveOnlineSearchPreference(input) {
