@@ -428,3 +428,12 @@ Next exact action:
 - The Dashboard waiting-on-a-person values are populated from `/dashboard/summary`; visibility figures are populated from the tenant-scoped `/visibility/aggregates?days=30` contract, while Coverage honesty remains explicitly Not available because no valid aggregate contract exists yet.
 - Added the account-level `online_search_enabled` control to Dashboard Settings using the same `GET/PUT /users/me/preferences` contract consumed by the native clients; it defaults off and is reset to off with the account-preference reset.
 - Static validation is performed now; PostgreSQL/browser/E2E execution remains intentionally deferred to the laptop.
+
+#### Account-isolated original source storage — 2026-12-03 (Asia/Tehran)
+
+- Opened draft PR #16, `feat(user-isolated-source-storage-20261203` → `ChatGPT`), at `a3be297767f87f59f3f66d0d9afb88084e924f47`. It is not merged or deployed.
+- Proposed original-file layout: organization / safe registered-email local-part / immutable owner UUID / content hash. File reads, conversion reuse, upload and URL idempotency, job status, and job retry are owner-scoped. No schema change is included.
+- Added `python -m app.ingestion.migrate_user_source_store`; default is read-only. Apply copies only owner-verified, hash/size-verified originals, commits per conversion, and never deletes legacy files. Unowned or ambiguous rows remain blocked.
+- Updated existing test callers to pass owner context; no tests were added or run. Static AST parsing passed for nine changed Python files, and `git apply --check` passed.
+- GitHub Actions attempts 47186910242, 47186910026, 47188172826, and 47188172956 failed with zero steps started. They provide no application-test result. Local router execution was unavailable in this Linux environment because `pwsh` is absent.
+- **Next exact action:** on the laptop, resolve the runner allocation failure, run the focused owner-isolation and ingestion tests against a disposable database, run the storage migration in dry-run mode against a backup/snapshot, review blocked rows, and verify two-user upload/download/status/retry behavior before deployment. Tests, migration, and deployment remain pending.
