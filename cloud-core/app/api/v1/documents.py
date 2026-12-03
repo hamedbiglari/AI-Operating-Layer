@@ -39,6 +39,7 @@ from app.schemas.document import (
     DocumentArtifactsResponse,
     DocumentAssetRead,
     DocumentCreate,
+    DocumentConversionRead,
     DocumentIngestionAccepted,
     DocumentIngestionJobStatus,
     DocumentRead,
@@ -93,6 +94,40 @@ def list_documents(
         offset=pagination.offset,
     )
     return Page(items=items, total=total, limit=pagination.limit, offset=pagination.offset)
+
+
+@router.get("/conversions", response_model=Page[DocumentConversionRead])
+def list_document_conversions(
+    source_id: UUID | None = Query(default=None),
+    document_id: UUID | None = Query(default=None),
+    status_filter: DocumentConversionStatus | None = Query(default=None, alias="status"),
+    current_only: bool = Query(default=False),
+    needs_review: bool | None = Query(default=None),
+    pagination: PaginationParams = Depends(),
+    sort: SortParams = Depends(),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Page[DocumentConversionRead]:
+    """Lists the caller's conversion history across visible documents."""
+    items, total = document_service.list_conversions(
+        db,
+        organization_id=current_user.organization_id,
+        user_id=current_user.id,
+        source_id=source_id,
+        document_id=document_id,
+        status_filter=status_filter,
+        current_only=current_only,
+        needs_review=needs_review,
+        sort=sort,
+        limit=pagination.limit,
+        offset=pagination.offset,
+    )
+    return Page(
+        items=[DocumentConversionRead.model_validate(row) for row in items],
+        total=total,
+        limit=pagination.limit,
+        offset=pagination.offset,
+    )
 
 
 @router.post("", response_model=DocumentRead, status_code=201)

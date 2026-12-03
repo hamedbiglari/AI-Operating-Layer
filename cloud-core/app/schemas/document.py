@@ -41,6 +41,44 @@ class CurrentConversionRead(BaseModel):
     needs_review: bool
 
 
+class DocumentConversionRead(BaseModel):
+    """A conversion attempt without raw output or filesystem paths."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    organization_id: uuid.UUID
+    document_id: uuid.UUID
+    original_filename: str
+    source_mime_type: str | None
+    source_size_bytes: int
+    converter_name: str
+    converter_version: str
+    conversion_status: DocumentConversionStatus
+    conversion_error: str | None
+    conversion_duration_seconds: float | None
+    extraction_level: int
+    output_hash: str | None
+    output_size_bytes: int | None
+    page_count: int | None
+    table_count: int
+    image_count: int
+    ocr_block_count: int
+    ocr_engine: str | None
+    ocr_version: str | None
+    vision_model: str | None
+    warnings: dict
+    completed_at: datetime | None
+    processing_state: str
+    needs_review: bool
+    review_reasons: list
+    is_current: bool
+    superseded_at: datetime | None
+    trigger: str
+    created_at: datetime
+    updated_at: datetime
+
+
 class DocumentWithConversion(BaseModel):
     """A row of GET /sources/{id}/documents: the document without its text
     (the list never shows it; GET /documents/{id}/markdown serves it) and

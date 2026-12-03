@@ -123,6 +123,68 @@ def test_list_documents_filtered_by_source(client: TestClient, register_org) -> 
     assert [d["title"] for d in via_nested.json()["items"]] == ["From A"]
 
 
+
+def test_list_document_conversions_is_scoped_filtered_and_paginated(
+    client: TestClient, register_org, db_session
+) -> None:
+    import uuid
+    from app.models.document_artifact import DocumentConversion
+    from app.models.enums import DocumentConversionStatus
+
+    org_a = register_org()
+    source_a = _create_source(client, org_a["headers"], "A")
+    document_a = client.post(
+        f"/api/v1/documents?source_id={source_a['id']}",
+        json={"title": "A document"},
+        headers=org_a["headers"],
+    ).json()
+
+    org_b = register_org()
+    source_b = _create_source(client, org_b["headers"], "B")
+    document_b = client.post(
+        f"/api/v1/documents?source_id={source_b['id']}",
+        json={"title": "B document"},
+        headers=org_b["headers"],
+    ).json()
+
+    def seed(org: dict, document_id: str, *, current: bool, status: DocumentConversionStatus) -> None:
+        db_session.add(DocumentConversion(
+            organization_id=uuid.UUID(org["organization"]["id"]),
+            document_id=uuid.UUID(document_id),
+            original_filename="source.pdf",
+            source_hash=("a" if current else "b") * 64,
+            source_size_bytes=12,
+            converter_name="test",
+            converter_version="1",
+            conversion_status=status,
+            is_current=current,
+            processing_state="queued",
+        ))
+        db_session.flush()
+
+    seed(org_a, document_a["id"], current=True, status=DocumentConversionStatus.PENDING)
+    seed(org_a, document_a["id"], current=False, status=DocumentConversionStatus.SUCCEEDED)
+    seed(org_b, document_b["id"], current=True, status=DocumentConversionStatus.PENDING)
+
+    response = client.get(
+        "/api/v1/documents/conversions",
+        params={"current_only": "true", "status": "pending", "limit": 1, "offset": 0},
+        headers=org_a["headers"],
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["total"] == 1
+    assert len(body["items"]) == 1
+    assert body["items"][0]["document_id"] == document_a["id"]
+    assert body["items"][0]["is_current"] is True
+
+    other = client.get("/api/v1/documents/conversions", headers=org_b["headers"])
+    assert other.status_code == 200, other.text
+    assert other.json()["total"] == 1
+    assert other.json()["items"][0]["document_id"] == document_b["id"]
+
+
+
 def test_viewer_cannot_create_document(client: TestClient, register_org) -> None:
     org = register_org()
     source = _create_source(client, org["headers"])

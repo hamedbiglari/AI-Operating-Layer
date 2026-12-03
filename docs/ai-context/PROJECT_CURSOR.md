@@ -412,3 +412,10 @@ Next exact action:
 - Corrected Evidence lifecycle semantics: only VERIFIED and REJECTED are human decisions; DRAFT and PENDING_REVIEW now remain human_reviewed=False, including when an already-reviewed row is moved back into a queue state.
 - Kept the existing review endpoint and dashboard contract, updated its audit payload/schema description, and added a regression covering both queue states.
 - Static AST validation is performed before push. Runtime PostgreSQL/API verification remains pending until GitHub assigns Actions runners.
+
+
+#### Document conversion history — 2026-12-03 (Asia/Tehran)
+
+- Added GET /api/v1/documents/conversions with pagination, status, current-only, review and source/document filters. Results are joined through Source ownership and organization IDs, so the org-wide history cannot expose another user's or tenant's documents.
+- Added a compact conversion-history response that excludes raw provider output and filesystem paths, plus a sortable DocumentConversion allow-list and tenant-isolation regression.
+- Static AST validation is performed before push. Runtime PostgreSQL/API verification remains pending because GitHub Actions still fails before runner allocation.

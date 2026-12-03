@@ -19,7 +19,7 @@ from app.schemas.common import SortDirection, SortParams, apply_sort
 from app.models.document import Document
 from app.models.document_artifact import DocumentConversion
 from app.models.document_chunk import DocumentChunk
-from app.models.enums import DocumentExtractionStatus
+from app.models.enums import DocumentConversionStatus, DocumentExtractionStatus
 from app.security.tenant import get_tenant_scoped_or_404
 from app.services.audit import record_audit_log
 from app.services.source_service import get_source_or_404
@@ -54,6 +54,60 @@ def list_documents(
         .scalars()
         .all()
     )
+    return list(rows), total
+
+
+def list_conversions(
+    db: Session,
+    *,
+    organization_id: UUID,
+    user_id: UUID,
+    source_id: UUID | None,
+    document_id: UUID | None,
+    status_filter: DocumentConversionStatus | None,
+    current_only: bool,
+    needs_review: bool | None,
+    sort: SortParams | None,
+    limit: int,
+    offset: int,
+) -> tuple[list[DocumentConversion], int]:
+    """List conversion attempts for documents visible to this user.
+
+    Conversion history is retained, so the default includes superseded
+    attempts. The source-owner join mirrors list_documents() and prevents a
+    caller from using an organization-wide route to read another user's
+    documents.
+    """
+    from app.models.source import Source
+
+    base = (
+        select(DocumentConversion)
+        .join(Document, Document.id == DocumentConversion.document_id)
+        .join(Source, Source.id == Document.source_id)
+        .where(
+            DocumentConversion.organization_id == organization_id,
+            Document.organization_id == organization_id,
+            Source.organization_id == organization_id,
+            Source.owner_user_id == user_id,
+        )
+    )
+    if source_id is not None:
+        base = base.where(Document.source_id == source_id)
+    if document_id is not None:
+        base = base.where(DocumentConversion.document_id == document_id)
+    if status_filter is not None:
+        base = base.where(DocumentConversion.conversion_status == status_filter)
+    if current_only:
+        base = base.where(DocumentConversion.is_current.is_(True))
+    if needs_review is not None:
+        base = base.where(DocumentConversion.needs_review == needs_review)
+
+    total = db.execute(select(func.count()).select_from(base.subquery())).scalar_one()
+    rows = db.execute(
+        apply_sort(base, DocumentConversion, sort, "created_at", SortDirection.DESC)
+        .limit(limit)
+        .offset(offset)
+    ).scalars().all()
     return list(rows), total
 
 
