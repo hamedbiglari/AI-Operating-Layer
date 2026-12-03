@@ -398,3 +398,10 @@ Next exact action:
 - On `ChatGPT` at `ef11b2ad`, `node apps/shared/scripts/export-platforms.mjs --check` found 20 outdated copies of five shared app files. The client unit suite had 41 passes and one failure. The project generator refreshed the four platform folders. Both parity checks and all 42 unit tests then passed on Node 24.22.3 in a snapshot verified against Git blob hashes.
 - PR #14 at `ee25cd1a` passed the same two parity checks and all 42 client unit tests. Its workflow YAML parsed and the three package size and signing scripts passed Bash syntax checks.
 - The latest observed hosted attempts on PRs #9 and #14 recorded no runner and no job steps. The reason remains unknown. Check the new Backend, Client and WordPress runs on `ChatGPT` and rerun PR #14 once GitHub can assign runners. Hosted builds and backend runtime verification are pending.
+
+
+#### P12 budget reconciliation — 2026-12-03 (Asia/Tehran)
+
+- Implemented visibility_service.reconcile_budget() and period_bounds(). The repair locks one tenant/period budget, rebuilds period_spent from committed VisibilityTest cost rows using created_at (so imported historical tested_at values do not move a charge between billing periods), updates last_reconciled_at, and records an audit event.
+- Added owner/admin-only POST /api/v1/visibility/budget/reconcile, optional strict YYYY-MM selection, and regressions for drift repair and malformed period keys. No migration is needed because last_reconciled_at already exists in 0012_ai_visibility.py.
+- Static validation is performed before push. Runtime PostgreSQL/API tests remain pending because hosted Actions jobs are failing before runner allocation; this is not evidence of a test-level failure.

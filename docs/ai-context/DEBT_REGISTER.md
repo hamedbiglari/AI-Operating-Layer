@@ -118,7 +118,7 @@ not on preference.
 |----|------|--------|
 | **P12-providers** | No platform provider adapters; collection is manual | **OPEN** — needs credentials + terms review per platform |
 | **P12-scheduler** | No scheduled monitoring worker | **OPEN** — would reuse Celery (Phase 5) |
-| **P12-reconcile** | `period_spent` counter can drift from the row sum | **OPEN** — bounded by one probe |
+| **P12-reconcile** | `period_spent` counter can drift from the row sum | **CLOSED** — owner/admin reconciliation endpoint rebuilds the counter from tenant-scoped observation rows, locks the budget row, timestamps the repair, and writes an audit entry |
 | **P12-competitors** | No competitor tracking | **DEFERRED** — not in §31 |
 
 ## Phase 3 Document Intelligence (completed retroactively)
