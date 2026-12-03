@@ -227,6 +227,25 @@ def test_an_expired_session_cannot_be_refreshed(client, register_org, outbox, db
     assert "expired" in response.json()["error"]["message"].lower()
 
 
+@pytest.mark.parametrize("method,path,headers", [
+    ("POST", "/api/v1/auth/session/refresh", {}),
+    ("POST", "/api/v1/auth/session/activity", {"X-AIOL-User-Activity": "1"}),
+    ("GET", "/api/v1/auth/session/persistence", {}),
+    ("PUT", "/api/v1/auth/session/persistence", {"Content-Type": "application/json"}),
+])
+def test_expired_browser_session_clears_the_cookie_even_on_an_error_response(
+        client, register_org, outbox, db_session, method, path, headers):
+    _open(client, register_org, outbox)
+    row = _last_session(db_session)
+    row.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    db_session.flush()
+    response = client.request(method, path, headers=headers,
+                              json={"keep_signed_in": False} if method == "PUT" else None)
+    assert response.status_code == 401, response.text
+    assert "max-age=0" in response.headers.get("set-cookie", "").lower()
+    assert _cookie(client) is None
+
+
 def test_passive_rotation_does_not_extend_the_idle_deadline(client, register_org, outbox, db_session):
     _open(client, register_org, outbox)
     row = _last_session(db_session)

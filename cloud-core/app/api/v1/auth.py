@@ -283,6 +283,16 @@ def _clear_session_cookie(response: Response) -> None:
     )
 
 
+def _browser_session_error(response: Response, kind: str) -> HTTPException:
+    """Carry cookie deletion on the exception response, not the discarded injected response."""
+    _clear_session_cookie(response)
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=_SESSION_GONE.get(kind, _SESSION_GONE["invalid"]),
+        headers={"Set-Cookie": response.headers["set-cookie"]},
+    )
+
+
 def _browser_token(user: User, session: AuthSession) -> BrowserTokenResponse:
     """Deliberately shorter-lived than the API token: this one is replaceable at any moment by a
     cookie the page cannot read. It can never outlive the browser session's current deadline."""
@@ -361,9 +371,7 @@ def refresh_session(request: Request, response: Response, db: Session = Depends(
         expected_kind="browser",
     )
     if outcome.kind != "ok":
-        _clear_session_cookie(response)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
-                            detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]))
+        raise _browser_session_error(response, outcome.kind)
     _set_session_cookie(response, outcome.cookie, outcome.session.expires_at)
     return _browser_token(outcome.user, outcome.session)
 
@@ -379,9 +387,7 @@ def browser_session_activity(request: Request, response: Response, db: Session =
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Activity header required.")
     outcome = auth_session_service.record_browser_activity(db, cookie=session_cookie)
     if outcome.kind != "ok":
-        _clear_session_cookie(response)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
-                            detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]))
+        raise _browser_session_error(response, outcome.kind)
     _set_session_cookie(response, outcome.cookie, outcome.session.expires_at)
     return _browser_token(outcome.user, outcome.session)
 
@@ -404,9 +410,7 @@ def read_session_persistence(response: Response, db: Session = Depends(get_db),
     """Return only the persistence choice and deadline for this browser's HttpOnly-cookie session."""
     outcome = auth_session_service.read_persistence(db, cookie=session_cookie)
     if outcome.kind != "ok":
-        _clear_session_cookie(response)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
-                            detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]))
+        raise _browser_session_error(response, outcome.kind)
     session = outcome.session
     return BrowserSessionPersistenceRead(
         keep_signed_in=session.keep_signed_in,
@@ -429,9 +433,7 @@ def choose_session_persistence(payload: BrowserSessionPersistenceUpdate, respons
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail=_SESSION_GONE["already_decided"])
     if outcome.kind != "ok":
-        _clear_session_cookie(response)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
-                            detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]))
+        raise _browser_session_error(response, outcome.kind)
     _set_session_cookie(response, outcome.cookie, outcome.session.expires_at)
     return _browser_token(outcome.user, outcome.session)
 
