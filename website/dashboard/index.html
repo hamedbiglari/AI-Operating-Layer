@@ -9269,10 +9269,16 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       detail: 'knowledge' },
     'screen-sources': { kind: 'table', title: 'Sources (Cloud Core)', endpoint: '/sources',
       cols: [['Title', 'title'], ['Type', 'source_type'], ['URL', 'url'], ['Created', 'created_at', 'date']] },
-    'screen-processing': { kind: 'table', title: 'Processing jobs (Cloud Core)', endpoint: '/sync-jobs',
-      cols: [['Job', 'job_type'], ['Status', 'status', 'badge'], ['Attempts', 'attempts'], ['Error', 'error_message'], ['Created', 'created_at', 'date']],
-      filter: ['status', ['', 'queued', 'running', 'retrying', 'succeeded', 'failed', 'dead_letter', 'cancelled']] },
-    'screen-visibility': { kind: 'table', title: 'AI visibility projects (Cloud Core)', endpoint: '/visibility/projects',
+    'screen-processing': { kind: 'table', title: 'Document conversion queue (Cloud Core)', endpoint: '/documents/conversions',
+      cols: [['File', 'original_filename'], ['Processing', 'processing_state', 'badge'], ['Conversion', 'conversion_status', 'badge'],
+        ['Review', 'needs_review', 'bool'], ['Updated', 'updated_at', 'date']],
+      filter: ['processing_state', ['', 'queued,processing,retrying', 'processed,completed', 'failed', 'partially_processed,needs_review']],
+      queryParams: function (st) {
+        // Queue status groups count all attempts while outcome/review views
+        // mirror the summary's current-conversion semantics.
+        return [st.filter === 'queued,processing,retrying' ? 'current_only=false' : 'current_only=true'];
+      } },
+    'screen-visibility': {    'screen-visibility': { kind: 'table', title: 'AI visibility projects (Cloud Core)', endpoint: '/visibility/projects',
       cols: [['Project', 'name'], ['Platforms', 'platforms', 'list'], ['Target brand', 'target_brand'], ['Created', 'created_at', 'date']] },
     'screen-products': { kind: 'table', title: 'Products (Cloud Core)', endpoint: '/products',
       cols: [['Product', 'name'], ['SKU', 'sku'], ['Status', 'status', 'badge'], ['Category', 'category'], ['Updated', 'updated_at', 'date']],
@@ -9300,7 +9306,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   };
   var BADGE = { published: 'badge--success', succeeded: 'badge--success', verified: 'badge--success', approved: 'badge--success', active: 'badge--success',
     draft: 'badge--unknown', in_review: 'badge--info', queued: 'badge--info', running: 'badge--processing', retrying: 'badge--warning',
-    failed: 'badge--danger', dead_letter: 'badge--danger', archived: 'badge--unknown', cancelled: 'badge--unknown' };
+    failed: 'badge--danger', dead_letter: 'badge--danger', archived: 'badge--unknown', cancelled: 'badge--unknown',\n    processed: 'badge--success', completed: 'badge--success', partially_processed: 'badge--warning', needs_review: 'badge--warning',\n    pending: 'badge--info', empty: 'badge--unknown', unsupported: 'badge--warning' };
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
   function fmt(v, kind) {
     if (v === null || v === undefined || v === '') return '—';
@@ -9598,6 +9604,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     var q = ['limit=20', 'offset=' + st.offset];
     if (st.search) q.push(cfg.search + '=' + encodeURIComponent(st.search));
     if (st.filter) q.push(cfg.filter[0] + '=' + encodeURIComponent(st.filter));
+    if (cfg.queryParams) cfg.queryParams(st).forEach(function (param) { q.push(param); });
     state(panel, 'loading', 'Loading…');
     return api(cfg.endpoint + '?' + q.join('&')).then(function (page) {
       if (!page.items.length) { state(panel, 'empty', 'Nothing here yet in Cloud Core.'); return; }
@@ -9769,21 +9776,87 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   }
   function overview(panel) {
     var body = panel.querySelector('.live-body'); body.textContent = '';
-    var items = [['Knowledge objects', '/knowledge'], ['Sources', '/sources'], ['Documents', '/documents'], ['Products', '/products'],
-      ['Jobs queued / running', ['/sync-jobs?status=queued', '/sync-jobs?status=running']], ['Jobs failed', ['/sync-jobs?status=failed', '/sync-jobs?status=dead_letter']],
-      ['Recommendations', '/recommendations'], ['AI executions', '/ai-executions']];
     var grid = el('div', 'stat-grid'); body.appendChild(grid);
     state(panel, 'loading', 'Loading…');
-    return Promise.all(items.map(function (it) {
-      var paths = Array.isArray(it[1]) ? it[1] : [it[1]];
-      return Promise.all(paths.map(function (p) { return api(p + (p.indexOf('?') >= 0 ? '&' : '?') + 'limit=1').then(function (d) { return d.total; }); }))
-        .then(function (t) { return t.reduce(function (a, b) { return a + b; }, 0); });
-    })).then(function (totals) {
-      items.forEach(function (it, i) { var s = el('div', 'stat'); s.appendChild(el('span', 'stat__label', it[0])); s.appendChild(el('span', 'stat__value', String(totals[i]))); grid.appendChild(s); });
+
+    function ageNote(queuedAt, generatedAt) {
+      if (!queuedAt) return 'Nothing queued';
+      var from = Date.parse(queuedAt), to = Date.parse(generatedAt);
+      if (!isFinite(from) || !isFinite(to) || to < from) return 'Queue age unavailable';
+      var minutes = Math.floor((to - from) / 60000);
+      if (minutes < 1) return 'Oldest queued just now';
+      if (minutes < 60) return 'Oldest queued ' + minutes + ' min ago';
+      if (minutes < 2880) return 'Oldest queued ' + Math.floor(minutes / 60) + ' h ago';
+      return 'Oldest queued ' + Math.floor(minutes / 1440) + ' days ago';
+    }
+    function stat(label, value, note, href) {
+      var node = el(href ? 'a' : 'div', 'stat' + (href ? ' stat--link' : ''));
+      if (href) node.href = href;
+      node.appendChild(el('span', 'stat__label', label));
+      node.appendChild(el('span', 'stat__value', value === null || value === undefined ? '—' : String(value)));
+      if (note) node.appendChild(el('span', 'stat__note', note));
+      return node;
+    }
+    function card(title, children) {
+      var box = el('div', 'card'); box.appendChild(el('h2', 'card__title', title));
+      children.forEach(function (child) { box.appendChild(child); });
+      return box;
+    }
+    function valueOrUnavailable(value) { return value === null || value === undefined ? 'Not available' : String(value); }
+
+    return api('/dashboard/summary').then(function (d) {
+      grid.appendChild(stat('Sources', d.sources.total, d.sources.added_last_30d + ' added in the last 30 days', '#screen-sources'));
+      grid.appendChild(stat('Processing', d.conversions.in_progress,
+        ageNote(d.conversions.oldest_queued_at, d.generated_at), '#screen-processing'));
+      grid.appendChild(stat('Completed', d.conversions.succeeded, d.conversions.failed + ' failed', '#screen-processing'));
+      grid.appendChild(stat('Needs review', d.review.conversions + d.review.claims_conflicting,
+        d.review.conversions + ' conversions, ' + d.review.claims_conflicting + ' conflicts', '#screen-processing'));
+
+      var waiting = card('Waiting on a person', [
+        el('p', 'live-note', 'These are not errors the system can clear itself.'),
+        kv([
+          ['Evidence pending review', d.review.evidence_pending],
+          ['Claims in conflict', d.review.claims_conflicting],
+          ['Knowledge gaps open', d.review.gaps_open],
+          ['Duplicate decisions', d.duplicate_decisions === null ? 'Not available' : d.duplicate_decisions]
+        ])
+      ]);
+      body.appendChild(waiting);
+
+      var coverage = card('Coverage honesty', [
+        el('p', 'live-note', 'Not available — the backend does not expose a citation-complete coverage aggregate.')
+      ]);
+      body.appendChild(coverage);
+
+      var visibility = card('Visible to AI right now', [
+        el('p', 'live-note', 'Counts of stored visibility rows; no score or estimate.')
+      ]);
+      var visibilityValues = kv([
+        ['Platform observations (30d)', 'Not available'],
+        ['Automated requests (30d)', 'Not available']
+      ]);
+      visibility.appendChild(visibilityValues);
+      body.appendChild(visibility);
+
+      return api('/visibility/aggregates?days=30').then(function (a) {
+        var values = visibility.querySelector('dl');
+        if (values) {
+          values.textContent = '';
+          values.appendChild(el('dt', null, 'Platform observations (30d)'));
+          values.appendChild(el('dd', null, valueOrUnavailable(a.platform_observations)));
+          values.appendChild(el('dt', null, 'Automated requests (30d)'));
+          values.appendChild(el('dd', null, valueOrUnavailable(a.automated_requests)));
+        }
+      }).catch(function () {
+        // The dashboard summary remains useful if visibility telemetry is unavailable.
+      });
+    }).then(function () {
       state(panel, 'ready');
-    }).catch(function (e) { state(panel, 'error', e.message); });
+    }).catch(function (e) {
+      state(panel, 'error', e.message);
+    });
   }
-  function org(panel) {
+  function org(panel) {  function org(panel) {
     var body = panel.querySelector('.live-body'); body.textContent = '';
     state(panel, 'loading', 'Loading…');
     return api('/organizations/me').then(function (o) {
