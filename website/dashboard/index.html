@@ -9273,6 +9273,15 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       cols: [['File', 'original_filename'], ['Processing', 'processing_state', 'badge'], ['Conversion', 'conversion_status', 'badge'],
         ['Review', 'needs_review', 'bool'], ['Updated', 'updated_at', 'date']],
       filter: ['processing_state', ['', 'queued,processing,retrying', 'processed,completed', 'failed', 'partially_processed,needs_review']],
+      filterLabel: 'Processing state',
+      filterLabels: {
+        '': 'All',
+        'queued,processing,retrying': 'In progress',
+        'processed,completed': 'Succeeded',
+        'failed': 'Failed',
+        'partially_processed,needs_review': 'Needs review'
+      },
+      detail: 'conversion',
       queryParams: function (st) {
         // Queue status groups count all attempts while outcome/review views
         // mirror the summary's current-conversion semantics.
@@ -9645,6 +9654,24 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   function detail(panel, kind, it) {
     var box = panel.querySelector('.live-detail'); box.hidden = false; box.textContent = '';
     box.appendChild(el('h3', null, kind === 'knowledge' ? it.canonical_name : it.name));
+    if (kind === 'conversion') {
+      box.appendChild(kv([
+        ['File', it.original_filename],
+        ['Document', it.document_id],
+        ['Processing state', it.processing_state],
+        ['Conversion', it.conversion_status],
+        ['Review required', it.needs_review, 'bool'],
+        ['Pages', it.page_count],
+        ['Tables', it.table_count],
+        ['Images', it.image_count],
+        ['OCR blocks', it.ocr_block_count],
+        ['Trigger', it.trigger],
+        ['Created', it.created_at, 'date'],
+        ['Updated', it.updated_at, 'date'],
+        ['Error', it.conversion_error]
+      ]));
+      return;
+    }
     var calls = kind === 'knowledge'
       ? [api('/knowledge/' + it.id), api('/knowledge/' + it.id + '/claims?limit=50'), api('/knowledge/' + it.id + '/gaps?limit=50')]
       : [api('/products/' + it.id), api('/products/' + it.id + '/offers?limit=20')];
@@ -9896,8 +9923,11 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       if (cfg.search) { var sl = el('label', 'field'); sl.appendChild(el('span', 'field__label', 'Search'));
         var si = el('input'); si.type = 'search'; sl.appendChild(si); tbar.appendChild(sl);
         si.addEventListener('change', function () { st.search = si.value.trim(); st.offset = 0; if (LIVE) table(panel, cfg, st); }); }
-      if (cfg.filter) { var fl = el('label', 'field'); fl.appendChild(el('span', 'field__label', 'Status'));
-        var fs = el('select'); cfg.filter[1].forEach(function (v) { var o = el('option', null, v || 'All'); o.value = v; fs.appendChild(o); });
+      if (cfg.filter) { var fl = el('label', 'field'); fl.appendChild(el('span', 'field__label', cfg.filterLabel || 'Status'));
+        var fs = el('select'); cfg.filter[1].forEach(function (v) {
+          var label = cfg.filterLabels && cfg.filterLabels[v] ? cfg.filterLabels[v] : (v || 'All');
+          var o = el('option', null, label); o.value = v; fs.appendChild(o);
+        });
         fl.appendChild(fs); tbar.appendChild(fl);
         fs.addEventListener('change', function () { st.filter = fs.value; st.offset = 0; if (LIVE) table(panel, cfg, st); }); }
       tbar.hidden = true; panel.appendChild(tbar);
