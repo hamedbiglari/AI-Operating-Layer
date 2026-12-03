@@ -15,12 +15,12 @@ reconvert.
 
 STORAGE LAYOUT
 
-    <root>/<organization_id>/<sha256[:2]>/<sha256>[.ext]
+    <root>/<organization_id>/<username>--<owner_user_id>/<sha256[:2]>/<sha256>[.ext]
 
-Content-addressed, so the same bytes are stored once, and the tenant is a
-path component so a directory listing cannot mix tenants. The uploaded
-filename is NEVER part of the path — it is recorded as data. That is what
-makes `../../etc/passwd` inert rather than merely unlikely.
+Content-addressed within one account, so identical bytes are deduplicated
+only for the same owner. The stable user UUID is part of the account
+directory, preventing username collisions from joining two accounts. The
+uploaded filename is NEVER part of the path — it is recorded as data.
 
 This is a filesystem backend behind a narrow interface. An object-store
 implementation slots in without touching callers; what matters is that the
@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -71,45 +72,93 @@ class OriginalSourceStore:
         suffix = Path(Path(filename or "").name).suffix.lower()
         return suffix if suffix in SAFE_SUFFIXES else ""
 
-    def _path_for(self, organization_id: UUID, source_hash: str, suffix: str) -> Path:
-        # organization_id is a UUID object, so it cannot carry separators.
-        return self._root / str(organization_id) / source_hash[:2] / f"{source_hash}{suffix}"
+    @staticmethod
+    def _owner_directory(owner_username: str, owner_user_id: UUID) -> str:
+        # The registered login name is currently the email address. Keep
+        # only a short, filesystem-safe local-part label; the UUID remains
+        # the authoritative and collision-proof owner identity.
+        local_part = (owner_username or "").split("@", 1)[0].strip().casefold()
+        slug = re.sub(r"[^a-z0-9_-]+", "-", local_part).strip("-_")[:48]
+        return f"{slug or 'user'}--{owner_user_id}"
 
-    def put(self, *, organization_id: UUID, data: bytes, filename: str) -> StoredObject:
-        """Stores bytes. Identical content is stored once.
+    def _path_for(
+        self, organization_id: UUID, owner_user_id: UUID,
+        owner_username: str, source_hash: str, suffix: str,
+    ) -> Path:
+        owner_directory = self._owner_directory(owner_username, owner_user_id)
+        return (
+            self._root / str(organization_id) / owner_directory
+            / source_hash[:2] / f"{source_hash}{suffix}"
+        )
 
-        Written to a temporary name then renamed, so a crash mid-write
-        cannot leave a truncated file at the content-addressed path where
-        it would be mistaken for the real thing."""
+    def put(
+        self, *, organization_id: UUID, owner_user_id: UUID, owner_username: str,
+        data: bytes, filename: str,
+    ) -> StoredObject:
+        """Store bytes inside the owning account's directory.
+
+        Content deduplication stops at the account boundary. Directories
+        are private to the service account, and the file itself is 0600.
+        Writes use a temporary name followed by an atomic rename."""
         source_hash = hashlib.sha256(data).hexdigest()
         suffix = self._safe_suffix(filename)
-        target = self._path_for(organization_id, source_hash, suffix)
+        target = self._path_for(
+            organization_id, owner_user_id, owner_username, source_hash, suffix
+        )
+        tenant_root = self._root / str(organization_id)
+        owner_root = target.parents[1]
+        for directory in (tenant_root, owner_root, target.parent):
+            directory.mkdir(parents=True, exist_ok=True)
+            os.chmod(directory, 0o700)
 
         if target.exists() and target.stat().st_size == len(data):
             return StoredObject(str(target), source_hash, len(data), deduplicated=True)
 
-        target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.with_name(f".{target.name}.partial")
         temporary.write_bytes(data)
-        # 0600: readable only by the service account.
         os.chmod(temporary, 0o600)
         temporary.replace(target)
         return StoredObject(str(target), source_hash, len(data), deduplicated=False)
 
-    def get(self, *, organization_id: UUID, storage_path: str) -> bytes:
-        """Reads a stored original, with the tenant enforced by PATH.
-
-        The caller's organization is resolved from its credential and used
-        to build the expected prefix. A path that does not resolve inside
-        that prefix is refused - so a stored path from another tenant, or a
-        traversal attempt, cannot be read even if the database row were
-        somehow wrong."""
+    def is_user_path(
+        self, *, organization_id: UUID, owner_user_id: UUID, storage_path: str
+    ) -> bool:
+        """Whether a path has the expected account-scoped content-addressed layout."""
         resolved = Path(storage_path).resolve()
         tenant_root = (self._root / str(organization_id)).resolve()
-        if not str(resolved).startswith(str(tenant_root) + os.sep):
+        try:
+            parts = resolved.relative_to(tenant_root).parts
+        except ValueError:
+            return False
+        if len(parts) != 3 or not parts[0].endswith(f"--{owner_user_id}"):
+            return False
+        prefix, filename = parts[1], parts[2]
+        digest = filename.split(".", 1)[0]
+        return (
+            len(prefix) == 2
+            and all(char in "0123456789abcdef" for char in prefix)
+            and len(digest) == 64
+            and all(char in "0123456789abcdef" for char in digest)
+            and digest[:2] == prefix
+        )
+
+    def get(
+        self, *, organization_id: UUID, owner_user_id: UUID, storage_path: str
+    ) -> bytes:
+        """Read an original only from the caller's account directory.
+
+        Old organization-only paths deliberately fail closed. They must be
+        re-homed with the explicit migration command before the new reader
+        can serve them."""
+        if not self.is_user_path(
+            organization_id=organization_id,
+            owner_user_id=owner_user_id,
+            storage_path=storage_path,
+        ):
             raise PermissionError(
-                "Refusing to read a source outside the caller's tenant directory."
+                "Refusing to read a source outside the caller's account directory."
             )
+        resolved = Path(storage_path).resolve()
         if not resolved.is_file():
             raise FileNotFoundError(storage_path)
         return resolved.read_bytes()

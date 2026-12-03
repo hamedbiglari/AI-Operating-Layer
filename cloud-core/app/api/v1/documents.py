@@ -468,6 +468,7 @@ def get_document_original(
     try:
         payload = get_store().get(
             organization_id=current_user.organization_id,
+            owner_user_id=current_user.id,
             storage_path=conversion.storage_path,
         )
     except (FileNotFoundError, PermissionError):
@@ -500,19 +501,17 @@ def get_ingestion_job_status(
     outcome. A job can SUCCEED while reporting that the file could not be
     converted — those are different facts and collapsing them would hide a
     failed conversion behind a green job."""
-    from app.models.sync_job import SyncJob
-
-    job = db.execute(
-        select(SyncJob).where(
-            SyncJob.id == job_id,
-            SyncJob.organization_id == current_user.organization_id,
-        )
-    ).scalar_one_or_none()
+    job = ingestion_job_service.get_job_for_user(
+        db,
+        job_id=job_id,
+        organization_id=current_user.organization_id,
+        user_id=current_user.id,
+    )
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ingestion job not found")
 
     payload = job.payload or {}
-    document_id = payload.get("document_id")
+    document_id = str(job.document_id) if job.document_id else payload.get("document_id")
     conversion = None
     if document_id:
         conversion = db.execute(
@@ -557,10 +556,9 @@ def retry_ingestion_job(
 
     Same authorization tier as creating one (`ingest-url`) — retrying is
     a mutation with the same blast radius as the original submission, not
-    a read. Tenant ownership is enforced inside the service function
-    itself (the lookup is WHERE organization_id = caller's own), so a
-    job belonging to another tenant returns exactly the same 404 as a
-    job that does not exist at all — no distinguishing signal either way.
+    a read. Tenant and source-owner checks are enforced inside the service
+    function, so another account's job returns the same 404 as a missing
+    job even when both accounts share a workspace.
     """
     from app.services.ingestion_job_service import RetryNotEligible, retry_job
 
@@ -625,6 +623,7 @@ def ingest_url(
         db,
         organization_id=current_user.organization_id,
         source_id=payload.source_id,
+        actor_user_id=current_user.id,
         url=payload.url,
         title=payload.title,
         language=payload.language,

@@ -61,6 +61,8 @@ from app.ingestion.pipeline import process_document
 from app.ingestion.storage import get_store
 from app.models.document import Document
 from app.models.document_artifact import DocumentAsset, DocumentConversion, DocumentTable
+from app.models.source import Source
+from app.models.user import User
 from app.models.document_element import DocumentElement
 from app.models.enums import (
     DocumentAssetStatus,
@@ -165,17 +167,23 @@ def validate_upload(filename: str, data: bytes) -> None:
 
 
 def find_reusable_conversion(
-    db: Session, *, organization_id: UUID, source_hash: str,
+    db: Session, *, organization_id: UUID, user_id: UUID, source_hash: str,
     converter_name: str, converter_version: str,
 ) -> DocumentConversion | None:
-    """Dedup key is hash + converter + VERSION (§22).
+    """Find a reusable conversion only among the requesting user's sources.
 
-    Omitting the version would reuse an artifact produced by an older
-    converter after an upgrade, silently serving stale Markdown that the
-    current converter would not produce."""
+    Deduplication includes hash + converter + version, but content equality
+    does not grant another account access to the first account's artifact.
+    """
     return db.execute(
-        select(DocumentConversion).where(
+        select(DocumentConversion)
+        .join(Document, Document.id == DocumentConversion.document_id)
+        .join(Source, Source.id == Document.source_id)
+        .where(
             DocumentConversion.organization_id == organization_id,
+            Document.organization_id == organization_id,
+            Source.organization_id == organization_id,
+            Source.owner_user_id == user_id,
             DocumentConversion.source_hash == source_hash,
             DocumentConversion.converter_name == converter_name,
             DocumentConversion.converter_version == converter_version,
@@ -196,11 +204,33 @@ def persist_source_only(
 
     No conversion, no OCR, no table extraction happens here.
     """
+    if actor_user_id is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND, detail="Source not found"
+        )
+    source = db.execute(select(Source).where(
+        Source.id == source_id,
+        Source.organization_id == organization_id,
+        Source.owner_user_id == actor_user_id,
+    )).scalar_one_or_none()
+    owner_username = db.execute(select(User.email).where(
+        User.id == actor_user_id,
+        User.organization_id == organization_id,
+    )).scalar_one_or_none()
+    if source is None or owner_username is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND, detail="Source not found"
+        )
+
     validate_upload(filename, data)
     source_hash = hashlib.sha256(data).hexdigest()
 
     stored = get_store().put(
-        organization_id=organization_id, data=data, filename=filename
+        organization_id=organization_id,
+        owner_user_id=actor_user_id,
+        owner_username=owner_username,
+        data=data,
+        filename=filename,
     )
 
     document = Document(
@@ -266,6 +296,7 @@ def process_pending_conversion(
         select(DocumentConversion).where(
             DocumentConversion.id == conversion_id,
             DocumentConversion.organization_id == organization_id,
+            DocumentConversion.document_id == document_id,
         )
     ).scalar_one_or_none()
     if conversion is None:
@@ -279,8 +310,25 @@ def process_pending_conversion(
     if document is None:
         raise ValueError(f"document {document_id} not found for this organization")
 
+    source = db.execute(select(Source).where(
+        Source.id == document.source_id,
+        Source.organization_id == organization_id,
+    )).scalar_one_or_none()
+    if source is None or source.owner_user_id is None:
+        raise ValueError(f"source for document {document_id} has no verified owner")
+    owner = db.execute(select(User).where(
+        User.id == source.owner_user_id,
+        User.organization_id == organization_id,
+    )).scalar_one_or_none()
+    if owner is None:
+        raise ValueError(f"source owner for document {document_id} is outside this organization")
+    if not conversion.storage_path:
+        raise ValueError(f"conversion {conversion_id} has no retained original")
+
     data = get_store().get(
-        organization_id=organization_id, storage_path=conversion.storage_path
+        organization_id=organization_id,
+        owner_user_id=owner.id,
+        storage_path=conversion.storage_path,
     )
 
     root = Path(tempfile.gettempdir()) / "aiol-quarantine"
