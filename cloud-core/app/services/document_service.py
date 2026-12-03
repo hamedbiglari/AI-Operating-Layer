@@ -65,6 +65,7 @@ def list_conversions(
     source_id: UUID | None,
     document_id: UUID | None,
     status_filter: DocumentConversionStatus | None,
+    processing_state: str | None,
     current_only: bool,
     needs_review: bool | None,
     sort: SortParams | None,
@@ -74,9 +75,10 @@ def list_conversions(
     """List conversion attempts for documents visible to this user.
 
     Conversion history is retained, so the default includes superseded
-    attempts. The source-owner join mirrors list_documents() and prevents a
-    caller from using an organization-wide route to read another user's
-    documents.
+    attempts. The optional processing_state accepts one state or a
+    comma-separated group for queue views. The source-owner join mirrors
+    list_documents() and prevents a caller from using an organization-wide
+    route to read another user's documents.
     """
     from app.models.source import Source
 
@@ -97,6 +99,10 @@ def list_conversions(
         base = base.where(DocumentConversion.document_id == document_id)
     if status_filter is not None:
         base = base.where(DocumentConversion.conversion_status == status_filter)
+    if processing_state:
+        states = tuple(s.strip() for s in processing_state.split(",") if s.strip())
+        if states:
+            base = base.where(DocumentConversion.processing_state.in_(states))
     if current_only:
         base = base.where(DocumentConversion.is_current.is_(True))
     if needs_review is not None:

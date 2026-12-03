@@ -3919,34 +3919,34 @@ button.card { color: inherit; font: inherit; }
 
   <div class="stat-grid" id="dash-stats" data-live-keep>
     <a class="stat stat--link" data-stat="sources" href="#screen-sources"><span class="stat__label"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l4 4v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v4h4"/><path d="M3 8v11a3 3 0 0 0 3 3h9" opacity=".45"/></svg>Sources</span><span class="stat__value">248</span><span class="stat__note">12 added this month</span></a>
-    <a class="stat stat--link" data-stat="in-progress" href="#screen-sources?status=processing"><span class="stat__label"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9"/><path d="M21 3v6h-6" opacity=".45"/></svg>Processing</span><span class="stat__value">7</span><span class="stat__note">Oldest queued 4 min ago</span></a>
-    <a class="stat stat--link" data-stat="succeeded" href="#screen-sources?status=completed"><span class="stat__label"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.2 12.2l2.6 2.6 5-5.4"/></svg>Succeeded</span><span class="stat__value">221</span><span class="stat__note">10 failed</span></a>
+    <a class="stat stat--link" data-stat="in-progress" href="#screen-processing?status=processing"><span class="stat__label"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9"/><path d="M21 3v6h-6" opacity=".45"/></svg>Processing</span><span class="stat__value">7</span><span class="stat__note">Oldest queued 4 min ago</span></a>
+    <a class="stat stat--link" data-stat="succeeded" href="#screen-processing?status=succeeded"><span class="stat__label"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.2 12.2l2.6 2.6 5-5.4"/></svg>Succeeded</span><span class="stat__value">221</span><span class="stat__note">10 failed</span></a>
     <a class="stat stat--attention stat--link" data-stat="review" href="#waiting-on-person"><span class="stat__label"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9.5v4.2M12 17.4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h16.9a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>Needs human review</span><span class="stat__value">13</span><span class="stat__note">6 conversions + 7 claims in conflict</span></a>
   </div>
 
-  <div class="dash-panels">
+  <div class="dash-panels" data-live-keep>
     <div class="card" id="waiting-on-person" tabindex="-1">
       <h2 class="card__title">Waiting on a person</h2>
       <p style="color:var(--text-muted);margin-top:0">These are not errors the system can clear itself.</p>
       <dl class="kv">
-        <dt>Conversions to review</dt><dd class="num">6</dd>
-        <dt>Evidence awaiting review</dt><dd class="num">38</dd>
-        <dt>Conflicting claims</dt><dd class="num">7</dd>
-        <dt>Knowledge gaps open</dt><dd><a href="#screen-gap" class="num">21</a></dd>
+        <dt>Conversions to review</dt><dd class="num" id="dash-review-conversions">6</dd>
+        <dt>Evidence awaiting review</dt><dd class="num" id="dash-review-evidence">38</dd>
+        <dt>Conflicting claims</dt><dd class="num" id="dash-review-conflicts">7</dd>
+        <dt>Knowledge gaps open</dt><dd><a href="#screen-gap" class="num" id="dash-review-gaps">21</a></dd>
         <dt id="dup-label">Duplicate decisions</dt><dd class="kv__pending" tabindex="0" aria-labelledby="dup-label dup-badge" aria-describedby="dup-tooltip"><span class="kv__pending-value" aria-hidden="true">—</span><span class="kv__pending-badge" id="dup-badge">Coming soon</span><span class="kv__pending-tooltip" id="dup-tooltip" role="tooltip">This metric will appear once duplicate-decision tracking is available.</span></dd>
       </dl>
     </div>
     <div class="card">
       <h2 class="card__title">Coverage honesty</h2>
-      <p style="margin-top:0">4 of the 7 highest-priority claims rest on sources whose full text was never accessible.</p>
+      <p id="dash-coverage-copy" style="margin-top:0">4 of the 7 highest-priority claims rest on sources whose full text was never accessible.</p>
       <p style="margin-bottom:0"><a href="#screen-knowledge">Review which claims</a></p>
     </div>
     <div class="card">
       <h2 class="card__title">Visible to AI right now</h2>
       <p style="color:var(--text-muted);margin-top:0">Two different signals, kept separate on purpose. <a href="#screen-visibility-detail">Open the full report</a>.</p>
       <dl class="kv">
-        <dt>Platform observations (30d)</dt><dd><a href="#screen-visibility-detail" class="num">47</a></dd>
-        <dt>Automated requests (30d)</dt><dd><a href="#screen-visibility-detail" class="num">2,085</a></dd>
+        <dt>Platform observations (30d)</dt><dd><a href="#screen-visibility-detail" class="num" id="dash-visible-platform">47</a></dd>
+        <dt>Automated requests (30d)</dt><dd><a href="#screen-visibility-detail" class="num" id="dash-visible-requests">2,085</a></dd>
       </dl>
     </div>
   </div>
@@ -6550,6 +6550,11 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     <h2 class="card__title">Preferences saved to your account</h2>
     <p class="aic-hint">Language, theme and notifications are stored in AI Core for your user and restored on any device after you connect.</p>
     <p id="pref-status" class="profile-missing">Not connected to AI Core — changes apply to this page only.</p>
+    <label class="pref-toggle" for="pref-online-search">
+      <input type="checkbox" id="pref-online-search" disabled>
+      <span>Allow answers to use online sources</span>
+    </label>
+    <p class="aic-hint" id="pref-online-search-hint">When enabled, chat may use your stored knowledge and online sources. When disabled, chat answers only from your stored knowledge.</p>
     <fieldset class="edit-group" id="pref-notifications" disabled>
       <legend>Email notifications</legend>
       <label class="pref-toggle"><input type="checkbox" data-pref-notif="processing_failures"> Processing failures</label>
@@ -11495,7 +11500,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     // Wired once; a later connect only reloads.
     if (panel.__procLoad) return panel.__procLoad();
     var screen = document.getElementById('screen-processing');
-    var st = { seq: 0, job: null };
+    var st = { seq: 0, job: null, queueOffset: 0, queueFilter: null };
     // In live mode these replace the sample breadcrumbs and header (CSS).
     var top = el('div'); top.setAttribute('data-live-keep', '');
     top.appendChild(screen.querySelector(':scope > .breadcrumbs').cloneNode(true));
@@ -11522,12 +11527,23 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     var kv = found.appendChild(el('dl', 'kv'));
     var jobBox = found.appendChild(el('div', 'callout proc-job')), jobLine = jobBox.appendChild(el('div')).appendChild(el('p'));
     jobBox.style.marginTop = 'var(--space-4)';
+
+    // When no document id is present, this is the real conversion queue. It is
+    // driven by /documents/conversions and never falls back to fixture rows.
+    var queue = el('div', 'proc-queue');
+    queue.style.cssText = 'display:none;margin-top:var(--space-4)';
+    var queueCard = queue.appendChild(el('div', 'card'));
+    var queueTitle = queueCard.appendChild(el('h2', 'card__title')); AIOL_I18N.set(queueTitle, 'Conversion queue');
+    var queueMeta = queueCard.appendChild(el('p', 'proc-meta'));
+    var queueTable = queueCard.appendChild(el('div', 'table-wrap'));
+    var queuePager = queueCard.appendChild(el('div', 'live-pager'));
     panel.insertAdjacentElement('afterend', body);
+    body.appendChild(queue);
 
     // .page-header, .callout and the grid set display, so [hidden] would not hide them.
     function show(node, on, display) { node.style.display = on ? display || '' : 'none'; }
     function shown(on) {
-      show(grid, on, 'grid'); show(banner, false);
+      show(grid, on, 'grid'); show(banner, false); show(queue, !on, 'block');
       if (!on) { meta.textContent = ''; actions.textContent = ''; h1.textContent = ''; h1.appendChild(AIOL_I18N.set(el('span'), 'Document processing')); }
     }
     // A backend detail rebuilt from the glossary; anything else is an error message, shown as sent (E4).
@@ -11565,7 +11581,9 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       var format = MIME_LABELS[p.mime_type] || p.mime_type;
       if (p.job) AIOL_I18N.set(meta, '{format} · added {date}', { format: format, date: { date: p.job.created_at, style: 'date' } });
       else { meta.textContent = ''; meta.appendChild(identifier(format)); }
-      actions.textContent = ''; if (p.job) actions.appendChild(badge(p.job.status, JOB_STATUS));
+      actions.textContent = '';
+      var back = actions.appendChild(el('a', 'btn btn--quiet')); back.href = '#screen-processing'; AIOL_I18N.set(back, 'Conversion queue');
+      if (p.job) actions.appendChild(badge(p.job.status, JOB_STATUS));
       stages.textContent = ''; p.stages.forEach(function (s) { stages.appendChild(stageRow(s)); });
       kv.textContent = '';
       METRICS.forEach(function (m) {
@@ -11579,15 +11597,117 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       shown(true);
       show(banner, !!p.job && p.job.status === 'failed' && p.metrics.pages !== null);
     }
-    function hashId() {
-      var h = location.hash;
-      return h.indexOf('#screen-processing?') === 0 ? new URLSearchParams(h.slice(h.indexOf('?') + 1)).get('id') : null;
+
+    var QUEUE_FILTERS = {
+      all: { label: 'Current conversions', current: true },
+      processing: { label: 'Processing', states: 'queued,processing,retrying', current: false },
+      succeeded: { label: 'Succeeded', states: 'processed,completed', current: true },
+      completed: { label: 'Succeeded', states: 'processed,completed', current: true },
+      failed: { label: 'Failed', states: 'failed', current: true },
+      needs_review: { label: 'Needs human review', review: true, current: true }
+    };
+    var STATE_LABELS = {
+      queued: 'Queued', processing: 'Processing', retrying: 'Retrying',
+      partially_processed: 'Partially processed', processed: 'Processed',
+      failed: 'Failed', needs_review: 'Needs review', completed: 'Completed'
+    };
+    var OUTCOME_LABELS = {
+      pending: 'Pending', succeeded: 'Succeeded', empty: 'Empty',
+      unsupported: 'Unsupported', failed: 'Failed'
+    };
+    var STATE_BADGES = {
+      queued: 'badge--info', processing: 'badge--processing', retrying: 'badge--warning',
+      partially_processed: 'badge--warning', processed: 'badge--success',
+      failed: 'badge--danger', needs_review: 'badge--warning', completed: 'badge--success'
+    };
+    function hashParams() {
+      var h = location.hash, q = h.indexOf('?');
+      return q < 0 ? new URLSearchParams() : new URLSearchParams(h.slice(q + 1));
     }
-    function load() {
-      var seq = ++st.seq, id = hashId();
-      shown(false);
-      if (!id) { status('empty', 'No document selected. Open one from Source detail.'); return Promise.resolve(null); }
-      status('loading', 'Loading…');
+    function hashId() { return hashParams().get('id'); }
+    function queueFilter() {
+      var key = hashParams().get('status') || 'all';
+      return { key: key, config: QUEUE_FILTERS[key] || QUEUE_FILTERS.all };
+    }
+    function queueBadge(parent, value, labels, classes) {
+      if (!value) { AIOL_I18N.set(parent, '—'); return; }
+      var b = parent.appendChild(el('span', 'badge ' + (classes[value] || BADGE[value] || 'badge--unknown')));
+      if (labels[value]) AIOL_I18N.set(b, labels[value]); else b.appendChild(el('bdi', null, value)).dir = 'auto';
+    }
+    function renderQueue(page, filter) {
+      queueTable.textContent = ''; queuePager.textContent = '';
+      var items = page.items || [], total = Number(page.total || 0);
+      if (!items.length) {
+        AIOL_I18N.set(queueMeta, '{filter} · nothing to show', { filter: filter.config.label });
+        return;
+      }
+      var from = Number(page.offset || 0) + 1, to = Math.min(from + items.length - 1, total);
+      AIOL_I18N.set(queueMeta, '{filter} · {from}–{to} of {total}', {
+        filter: filter.config.label, from: from, to: to, total: total
+      });
+      var tableEl = el('table', 'table'), headRow = el('tr'), head = el('thead');
+      [['File', 'File'], ['Processing state', 'Processing state'], ['Conversion', 'Conversion'],
+        ['Review', 'Review'], ['Updated', 'Updated']].forEach(function (label) {
+          var th = el('th'); th.scope = 'col'; AIOL_I18N.set(th, label[1]); headRow.appendChild(th);
+        });
+      head.appendChild(headRow);
+      var caption = el('caption', 'visually-hidden'); AIOL_I18N.set(caption, 'Conversion queue'); tableEl.appendChild(caption);
+      tableEl.appendChild(head); var tb = el('tbody');
+      items.forEach(function (item) {
+        var row = el('tr');
+        var file = row.appendChild(el('td')); file.setAttribute('data-label', 'File');
+        var link = file.appendChild(el('a')); link.href = '#screen-processing?id=' + encodeURIComponent(item.document_id);
+        link.appendChild(el('bdi', null, item.original_filename || item.document_id)).dir = 'auto';
+        var stateCell = row.appendChild(el('td')); stateCell.setAttribute('data-label', 'Processing state');
+        queueBadge(stateCell, item.processing_state, STATE_LABELS, STATE_BADGES);
+        var outcomeCell = row.appendChild(el('td')); outcomeCell.setAttribute('data-label', 'Conversion');
+        queueBadge(outcomeCell, item.conversion_status, OUTCOME_LABELS, {});
+        var reviewCell = row.appendChild(el('td')); reviewCell.setAttribute('data-label', 'Review');
+        if (item.needs_review) queueBadge(reviewCell, 'needs_review', STATE_LABELS, STATE_BADGES);
+        else AIOL_I18N.set(reviewCell, '—');
+        var updated = row.appendChild(el('td')); updated.setAttribute('data-label', 'Updated');
+        if (item.updated_at) AIOL_I18N.set(updated, '{d}', { d: { date: item.updated_at, style: 'date' } });
+        else AIOL_I18N.set(updated, '—');
+        tb.appendChild(row);
+      });
+      tableEl.appendChild(tb); queueTable.appendChild(tableEl);
+      if (total > items.length || Number(page.offset || 0) > 0) {
+        var prev = el('button', 'btn btn--quiet'), next = el('button', 'btn btn--quiet');
+        prev.type = next.type = 'button'; AIOL_I18N.set(prev, 'Previous'); AIOL_I18N.set(next, 'Next');
+        prev.disabled = Number(page.offset || 0) === 0;
+        next.disabled = Number(page.offset || 0) + items.length >= total;
+        prev.onclick = function () { st.queueOffset = Math.max(0, st.queueOffset - 20); loadQueue(); };
+        next.onclick = function () { st.queueOffset += 20; loadQueue(); };
+        queuePager.appendChild(prev); queuePager.appendChild(document.createTextNode(' ')); queuePager.appendChild(next);
+      }
+    }
+    function loadQueue() {
+      var filter = queueFilter();
+      if (st.queueFilter !== filter.key) { st.queueFilter = filter.key; st.queueOffset = 0; }
+      var seq = ++st.seq;
+      shown(false); status('loading', 'Loading…'); queueTable.textContent = ''; queuePager.textContent = '';
+      h1.textContent = ''; AIOL_I18N.set(h1, 'Conversion queue');
+      meta.textContent = ''; AIOL_I18N.set(meta, filter.config.label);
+      actions.textContent = '';
+      var dash = actions.appendChild(el('a', 'btn btn--quiet')); dash.href = '#screen-dashboard'; AIOL_I18N.set(dash, 'Dashboard');
+      var q = ['limit=20', 'offset=' + st.queueOffset, 'current_only=' + String(!!filter.config.current)];
+      if (filter.config.states) q.push('processing_state=' + encodeURIComponent(filter.config.states));
+      if (filter.config.review) q.push('needs_review=true');
+      q.push('sort_by=updated_at', 'sort_dir=desc');
+      return api('/documents/conversions?' + q.join('&')).then(function (page) {
+        if (seq !== st.seq) return null;
+        renderQueue(page, filter); state(panel, 'ready'); status(''); return page;
+      }).catch(function (e) {
+        if (seq !== st.seq) return null;
+        state(panel, 'ready');
+        if (e.denied === 401) status('denied', 'AI Core did not accept the access token (HTTP 401). It may have expired.');
+        else status('error', 'Could not load conversion queue ({error}).', { error: e.message }, 'Retry', loadQueue);
+        return null;
+      });
+    }
+    function loadDetail(id) {
+      var seq = ++st.seq;
+      shown(false); status('loading', 'Loading…');
       return api('/documents/' + encodeURIComponent(id) + '/processing').then(function (p) {
         if (seq !== st.seq) return null;        // a newer request owns the screen
         state(panel, 'ready'); status(''); render(p); return p;
@@ -11597,15 +11717,18 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         // An unknown id, another organization's (404) or a malformed one (422): one sentence.
         if (e.status === 404 || e.status === 422) status('empty', 'This document was not found.');
         else if (e.denied === 401) status('denied', 'AI Core did not accept the access token (HTTP 401). It may have expired.');
-        else status('error', 'Could not load processing ({error}).', { error: e.message }, 'Retry', load);
+        else status('error', 'Could not load processing ({error}).', { error: e.message }, 'Retry', function () { return loadDetail(id); });
         return null;
       });
+    }
+    function load() {
+      var id = hashId();
+      return id ? loadDetail(id) : loadQueue();
     }
     document.addEventListener('aiol:screenchange', function (e) { if (e.detail.id === 'screen-processing' && LIVE) load(); });
     panel.__procLoad = load;
     return load();
-  }
-  // Provenance (7D-2): one GET /knowledge/{id}/provenance per object (Rule 17). Each claim is a fan of
+  }  // Provenance (7D-2): one GET /knowledge/{id}/provenance per object (Rule 17). Each claim is a fan of
   // its evidence links; evidence and sources are looked up in the response's maps, keyed by id.
   var CLAIM_STATUS = { draft: 'Draft', pending_review: 'Pending review', approved: 'Approved', rejected: 'Rejected',
     disputed: 'Disputed', deprecated: 'Deprecated' };
@@ -13427,9 +13550,33 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     var grid = document.getElementById('dash-stats');
     function card(name, value, tpl, args) {
       var c = grid.querySelector('[data-stat="' + name + '"]');
-      AIOL_I18N.set(c.querySelector('.stat__value'), '{n}', { n: value });
+      if (value === null || value === undefined) AIOL_I18N.set(c.querySelector('.stat__value'), '—');
+      else AIOL_I18N.set(c.querySelector('.stat__value'), '{n}', { n: value });
       AIOL_I18N.set(c.querySelector('.stat__note'), tpl || '', args);
     }
+    function fact(id, value) {
+      var node = document.getElementById(id);
+      if (!node) return;
+      if (value === null || value === undefined) AIOL_I18N.set(node, '—');
+      else AIOL_I18N.set(node, '{n}', { n: value });
+    }
+    function unavailable(id) {
+      var node = document.getElementById(id);
+      if (node) AIOL_I18N.set(node, 'Not available');
+    }
+    // These figures are intentionally blank while loading and after an error.
+    // The summary endpoint is the only source for them; sample fixture values
+    // must never survive a live connection.
+    ['dash-review-conversions', 'dash-review-evidence', 'dash-review-conflicts', 'dash-review-gaps']
+      .forEach(function (id) { fact(id, null); });
+    ['dash-coverage-copy', 'dash-visible-platform', 'dash-visible-requests']
+      .forEach(unavailable);
+    var review = grid.querySelector('[data-stat="review"]');
+    review.setAttribute('href', '#waiting-on-person');
+    review.classList.add('stat--link');
+    ['sources', 'in-progress', 'succeeded', 'review'].forEach(function (k) { card(k, null); });
+    grid.setAttribute('aria-busy', 'true');
+    state(panel, 'loading', 'Loading…');
     // Measured against the server's generated_at, so the browser clock does not matter.
     function queued(from, to) {
       var min = Math.floor((new Date(to) - new Date(from)) / 60000);
@@ -13438,19 +13585,18 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       if (min < 2880) return ['Oldest queued {n} h ago', { n: Math.floor(min / 60) }];
       return ['Oldest queued {n} days ago', { n: Math.floor(min / 1440) }];
     }
-    // Its target (#waiting-on-person) is hidden in live mode, so it stops being a link.
-    var review = grid.querySelector('[data-stat="review"]');
-    review.removeAttribute('href'); review.classList.remove('stat--link');
-    ['sources', 'in-progress', 'succeeded', 'review'].forEach(function (k) { card(k, null); });
-    grid.setAttribute('aria-busy', 'true');
-    state(panel, 'loading', 'Loading…');
     return api('/dashboard/summary').then(function (d) {
-      var c = d.conversions, r = d.review, q = c.oldest_queued_at ? queued(c.oldest_queued_at, d.generated_at) : ['Nothing queued'];
+      var c = d.conversions, r = d.review;
+      var q = c.oldest_queued_at ? queued(c.oldest_queued_at, d.generated_at) : ['Nothing queued'];
       card('sources', d.sources.total, '{n} added in the last 30 days', { n: d.sources.added_last_30d });
       card('in-progress', c.in_progress, q[0], q[1]);
       card('succeeded', c.succeeded, '{n} failed', { n: c.failed });
       card('review', r.conversions + r.claims_conflicting, '{c|conversion|conversions} + {k|claim|claims} in conflict',
         { c: r.conversions, k: r.claims_conflicting });
+      fact('dash-review-conversions', r.conversions);
+      fact('dash-review-evidence', r.evidence_pending);
+      fact('dash-review-conflicts', r.claims_conflicting);
+      fact('dash-review-gaps', r.gaps_open);
       state(panel, 'ready');
     }).catch(function (e) { state(panel, 'error', e.message); })
       .then(function () { grid.removeAttribute('aria-busy'); });
@@ -14550,6 +14696,8 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       showSaved(pf); setPicker('pick-lang', pf.language);
       if (pf.theme === 'light' || pf.theme === 'dark') setPicker('pick-theme', pf.theme);
       document.querySelectorAll('[data-pref-notif]').forEach(function (c) { c.checked = !!pf.notifications[c.getAttribute('data-pref-notif')]; });
+      var online = $('pref-online-search');
+      if (online) { online.checked = !!pf.online_search_enabled; online.disabled = false; }
       $('pref-notifications').disabled = false;
       $('pref-status').className = ''; if (!pf.persisted) AIOL_I18N.set($('pref-status'), 'Using defaults — nothing saved yet. Any change you make is saved to your account.');
       else if (pf.updated_at) AIOL_I18N.set($('pref-status'), 'Saved to your account (last change {d}).', { d: { date: pf.updated_at } });
@@ -14565,14 +14713,20 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     sel.addEventListener('change', function () { if (!applying) touched[id] = true;
       var b = {}; b[id === 'pick-lang' ? 'language' : 'theme'] = sel.value; savePrefs(b); }); });
   document.querySelectorAll('[data-pref-notif]').forEach(function (c) { c.addEventListener('change', function () { var n = {}; n[c.getAttribute('data-pref-notif')] = c.checked; savePrefs({ notifications: n }); }); });
+  var onlineSearch = $('pref-online-search');
+  if (onlineSearch) onlineSearch.addEventListener('change', function () {
+    savePrefs({ online_search_enabled: onlineSearch.checked });
+  });
   document.addEventListener('aiol:live', loadPrefs);
   /* ---------- Settings (13B): reset on this device only; log out ---------- */
   // Reset (V5-settings-reset-backend). Connected: the defaults are saved to the account first (PUT; an empty
   // `notifications` and a null `font` clear what was stored); only then is this device cleared. Not connected:
   // this device only, and the message says the saved preferences are unchanged.
-  var PREF_DEFAULTS = { language: 'en', theme: 'system', font: null, notifications: {}, usage_alert_threshold: 80 };
+  var PREF_DEFAULTS = { language: 'en', theme: 'system', font: null, notifications: {}, usage_alert_threshold: 80, online_search_enabled: false };
   function resetDevice() {
     try { localStorage.clear(); } catch (e) { /* storage may be blocked */ }
+    var online = $('pref-online-search');
+    if (online) online.checked = false;
     applying = true;
     [['pick-lang', 'en'], ['pick-theme', 'light']].forEach(function (d) { var sel = $(d[0]);
       if (sel && sel.value !== d[1]) { sel.value = d[1]; sel.dispatchEvent(new Event('change', { bubbles: true })); } });
@@ -14586,6 +14740,8 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     api('/users/me/preferences', 'PUT', PREF_DEFAULTS).then(function (pf) {
       resetDevice(); showSaved(pf);
       document.querySelectorAll('[data-pref-notif]').forEach(function (c) { c.checked = !!pf.notifications[c.getAttribute('data-pref-notif')]; });
+      var online = $('pref-online-search');
+      if (online) { online.checked = !!pf.online_search_enabled; online.disabled = false; }
       $('pref-status').className = ''; AIOL_I18N.set($('pref-status'), 'Saved to your account ({d}).', { d: { date: pf.updated_at } });
       AIOL_I18N.set(msg, 'Reset. Your saved preferences are back to their defaults.');
     }).catch(function (e) {
@@ -19468,6 +19624,27 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "{who} restored.": "{who} بازگردانده شد.",
     "{who} deleted permanently.": "{who} برای همیشه حذف شد.",
     "Not done: {error}": "انجام نشد: {error}",
+    "Conversion queue": "صف تبدیل اسناد",
+    "Current conversions": "تبدیل‌های جاری",
+    "File": "فایل",
+    "Processing state": "وضعیت پردازش",
+    "Conversion": "تبدیل",
+    "Review": "بررسی",
+    "Updated": "به‌روزرسانی",
+    "Queued": "در صف",
+    "Retrying": "تلاش مجدد",
+    "Partially processed": "پردازش ناقص",
+    "Processed": "پردازش‌شده",
+    "Needs review": "نیازمند بررسی",
+    "Completed": "تکمیل‌شده",
+    "Pending": "در انتظار",
+    "Empty": "خالی",
+    "Unsupported": "پشتیبانی‌نشده",
+    "{filter} · nothing to show": "{filter} · چیزی برای نمایش نیست",
+    "{filter} · {from}–{to} of {total}": "{filter} · {from} تا {to} از {total}",
+    "Could not load conversion queue ({error}).": "بارگذاری صف تبدیل ممکن نشد ({error}).",
+    "Allow answers to use online sources": "اجازهٔ استفاده از منابع آنلاین در پاسخ‌ها",
+    "When enabled, chat may use your stored knowledge and online sources. When disabled, chat answers only from your stored knowledge.": "با روشن‌بودن، گفت‌وگو می‌تواند از دانش ذخیره‌شده و منابع آنلاین استفاده کند. با خاموش‌بودن، پاسخ‌ها فقط از دانش ذخیره‌شده ارائه می‌شوند.",
     "Deleted users: {n|user|users}. They cannot sign in; restore one, or delete it permanently.": "کاربران حذف‌شده: {n}. نمی‌توانند وارد شوند؛ یکی را بازگردانید یا برای همیشه حذفش کنید."
   };
   window.AIOL_I18N.register(FA);

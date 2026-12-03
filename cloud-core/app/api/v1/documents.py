@@ -101,6 +101,10 @@ def list_document_conversions(
     source_id: UUID | None = Query(default=None),
     document_id: UUID | None = Query(default=None),
     status_filter: DocumentConversionStatus | None = Query(default=None, alias="status"),
+    # Accept a comma-separated group as well as one state so the Dashboard
+    # can link its in-flight card to queued, processing and retrying attempts
+    # without issuing three unbounded requests.
+    processing_state: str | None = Query(default=None),
     current_only: bool = Query(default=False),
     needs_review: bool | None = Query(default=None),
     pagination: PaginationParams = Depends(),
@@ -116,6 +120,7 @@ def list_document_conversions(
         source_id=source_id,
         document_id=document_id,
         status_filter=status_filter,
+        processing_state=processing_state,
         current_only=current_only,
         needs_review=needs_review,
         sort=sort,

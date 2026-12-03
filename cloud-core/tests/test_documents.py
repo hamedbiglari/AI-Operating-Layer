@@ -178,6 +178,15 @@ def test_list_document_conversions_is_scoped_filtered_and_paginated(
     assert body["items"][0]["document_id"] == document_a["id"]
     assert body["items"][0]["is_current"] is True
 
+    queue = client.get(
+        "/api/v1/documents/conversions",
+        params={"current_only": "true", "processing_state": "queued,processing"},
+        headers=org_a["headers"],
+    )
+    assert queue.status_code == 200, queue.text
+    assert queue.json()["total"] == 1
+    assert queue.json()["items"][0]["processing_state"] == "queued"
+
     other = client.get("/api/v1/documents/conversions", headers=org_b["headers"])
     assert other.status_code == 200, other.text
     assert other.json()["total"] == 1

@@ -419,3 +419,12 @@ Next exact action:
 - Added GET /api/v1/documents/conversions with pagination, status, current-only, review and source/document filters. Results are joined through Source ownership and organization IDs, so the org-wide history cannot expose another user's or tenant's documents.
 - Added a compact conversion-history response that excludes raw provider output and filesystem paths, plus a sortable DocumentConversion allow-list and tenant-isolation regression.
 - Static AST validation is performed before push. Runtime PostgreSQL/API verification remains pending because GitHub Actions still fails before runner allocation.
+
+
+#### Dashboard conversion queue wiring — 2026-12-03 (Asia/Tehran)
+
+- Rewired the Dashboard Processing and Succeeded cards to the live conversion queue instead of the Sources status filter.
+- Added the owner/tenant-scoped `processing_state` filter to `GET /api/v1/documents/conversions` (including comma-separated state groups); the Processing screen now supports queue/review list mode and keeps the existing per-document detail route.
+- The Dashboard waiting-on-a-person values are populated from `/dashboard/summary`; coverage and visibility figures that this endpoint does not provide are explicitly shown as Not available rather than sample values after connecting.
+- Added the account-level `online_search_enabled` control to Dashboard Settings using the same `GET/PUT /users/me/preferences` contract consumed by the native clients; it defaults off and is reset to off with the account-preference reset.
+- Static validation is performed now; PostgreSQL/browser/E2E execution remains intentionally deferred to the laptop.
