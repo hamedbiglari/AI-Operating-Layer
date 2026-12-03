@@ -15,7 +15,7 @@ class TokenResponse(BaseModel):
 
 
 class BrowserTokenResponse(TokenResponse):
-    # Browser-only values let the page stop at the server's absolute session deadline.
+    # Browser-only values let the page stop at the server's current session deadline.
     expires_in_seconds: int
     session_expires_at: datetime
 

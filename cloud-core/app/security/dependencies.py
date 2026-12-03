@@ -10,6 +10,7 @@ helper.
 """
 
 from collections.abc import Callable
+from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, status
@@ -18,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.models.auth_session import AuthSession
 from app.models.enums import OrganizationStatus, UserRole, UserStatus
 from app.models.organization import Organization
 from app.models.user import User
@@ -50,6 +52,22 @@ def get_current_user(
     user = db.get(User, user_id)
     if user is None or user.deleted_at is not None:   # a deleted user's tokens stop working (V5-admin-trash)
         raise _CREDENTIALS_EXCEPTION
+
+    if payload.get("org") != str(user.organization_id):
+        raise _CREDENTIALS_EXCEPTION
+
+    session_id, session_kind = payload.get("sid"), payload.get("session_kind")
+    if session_id is not None or session_kind is not None:
+        if session_kind not in ("browser", "native") or not isinstance(session_id, str):
+            raise _CREDENTIALS_EXCEPTION
+        try:
+            session = db.get(AuthSession, UUID(session_id))
+        except ValueError:
+            raise _CREDENTIALS_EXCEPTION from None
+        if (session is None or session.session_kind != session_kind
+                or session.user_id != user.id or session.organization_id != user.organization_id
+                or session.revoked_at is not None or session.expires_at <= datetime.now(timezone.utc)):
+            raise _CREDENTIALS_EXCEPTION
 
     if user.status != UserStatus.ACTIVE:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User account is not active")

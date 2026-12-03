@@ -14,6 +14,7 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.models.auth_session import AuthSession
+from app.security.tokens import create_access_token
 from app.services import email_delivery
 
 COOKIE = settings.SESSION_COOKIE_NAME
@@ -226,13 +227,14 @@ def test_an_expired_session_cannot_be_refreshed(client, register_org, outbox, db
     assert "expired" in response.json()["error"]["message"].lower()
 
 
-def test_rotation_does_not_extend_the_absolute_lifetime(client, register_org, outbox, db_session):
+def test_passive_rotation_does_not_extend_the_idle_deadline(client, register_org, outbox, db_session):
     _open(client, register_org, outbox)
     row = _last_session(db_session)
     before = row.expires_at
     assert client.post("/api/v1/auth/session/refresh").status_code == 200
     db_session.refresh(row)
-    assert row.expires_at == before, "a stolen cookie must not be refreshable forever"
+    assert row.expires_at == before, "a passive refresh must not extend an idle session"
+    assert row.last_used_at is not None
     assert row.rotations == 1
 
 
@@ -314,3 +316,112 @@ def test_the_existing_bearer_login_routes_are_unchanged(client, register_org, ou
     assert response.json()["expires_in_minutes"] == settings.ACCESS_TOKEN_EXPIRE_MINUTES
     assert COOKIE not in response.headers.get("set-cookie", ""), \
         "the pre-existing bearer route must not start setting cookies"
+
+
+# --- session-bound access tokens and deliberate activity ----------------------------
+
+def test_signout_revokes_an_already_issued_browser_access_token(client, register_org, outbox):
+    _, _, response = _open(client, register_org, outbox)
+    headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
+    assert client.delete("/api/v1/auth/session").status_code == 204
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+
+
+def test_browser_activity_extends_the_idle_deadline_but_passive_refresh_does_not(
+        client, register_org, outbox, db_session):
+    _, _, opened = _open(client, register_org, outbox)
+    row = _last_session(db_session)
+    original = row.expires_at
+    assert client.post("/api/v1/auth/session/refresh").status_code == 200
+    db_session.refresh(row)
+    assert row.expires_at == original
+
+    row.expires_at = datetime.now(timezone.utc) + timedelta(seconds=20)
+    db_session.flush()
+    activity = client.post("/api/v1/auth/session/activity")
+    assert activity.status_code == 200, activity.text
+    db_session.refresh(row)
+    assert row.expires_at > original
+    assert row.expires_at > datetime.now(timezone.utc) + timedelta(minutes=59)
+    assert client.get("/api/v1/auth/me", headers={
+        "Authorization": f"Bearer {activity.json()['access_token']}"
+    }).status_code == 200
+
+    row.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    db_session.flush()
+    assert client.get("/api/v1/auth/me", headers={
+        "Authorization": f"Bearer {opened.json()['access_token']}"
+    }).status_code == 401
+    assert client.post("/api/v1/auth/session/activity").status_code == 401
+
+
+def test_browser_activity_requires_a_browser_cookie(client, register_org, outbox):
+    _open(client, register_org, outbox)
+    assert client.post("/api/v1/auth/session/activity").status_code == 200
+    client.cookies.clear()
+    assert client.post("/api/v1/auth/session/activity").status_code == 401
+
+
+def test_session_claims_must_match_the_actual_user_and_kind(client, register_org, outbox, db_session):
+    _open(client, register_org, outbox)
+    row = _last_session(db_session)
+    def bearer(user_id, organization_id, kind):
+        token = create_access_token(
+            user_id=str(user_id), organization_id=str(organization_id), role="owner",
+            session_id=str(row.id), session_kind=kind,
+        )
+        return {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/v1/auth/me", headers=bearer(row.user_id, row.organization_id, "browser")).status_code == 200
+    assert client.get("/api/v1/auth/me", headers=bearer(row.user_id, row.organization_id, "native")).status_code == 401
+    foreign = register_org()
+    assert client.get("/api/v1/auth/me", headers=bearer(foreign["user"]["id"], foreign["organization"]["id"], "browser")).status_code == 401
+
+
+def test_one_account_can_sign_in_to_web_and_native_with_independent_sessions(
+        client, register_org, outbox):
+    org, email, web = _open(client, register_org, outbox)
+    native = client.post("/api/v1/auth/native/session", json={
+        "grant": "password", "email": email, "password": org["password"],
+        "accept_terms": True, "terms_version": settings.CLIENT_TERMS_VERSION,
+        "client_platform": "android",
+    })
+    assert native.status_code == 200, native.text
+    web_auth = {"Authorization": f"Bearer {web.json()['access_token']}"}
+    native_auth = {"Authorization": f"Bearer {native.json()['access_token']}"}
+    assert client.get("/api/v1/auth/me", headers=web_auth).json()["user"]["id"] == org["user"]["id"]
+    assert client.get("/api/v1/auth/me", headers=native_auth).json()["user"]["id"] == org["user"]["id"]
+    assert client.delete("/api/v1/auth/session").status_code == 204
+    assert client.get("/api/v1/auth/me", headers=web_auth).status_code == 401
+    assert client.get("/api/v1/auth/me", headers=native_auth).status_code == 200
+
+
+def test_remembered_session_uses_a_rolling_30_day_window_only_on_activity(
+        client, register_org, outbox, db_session):
+    _open(client, register_org, outbox)
+    choice = client.put("/api/v1/auth/session/persistence", json={"keep_signed_in": True})
+    assert choice.status_code == 200, choice.text
+    row = _last_session(db_session)
+    original = row.expires_at
+    assert row.keep_signed_in is True
+    assert client.post("/api/v1/auth/session/refresh").status_code == 200
+    db_session.refresh(row)
+    assert row.expires_at == original
+    row.expires_at = datetime.now(timezone.utc) + timedelta(seconds=20)
+    db_session.flush()
+    activity = client.post("/api/v1/auth/session/activity")
+    assert activity.status_code == 200, activity.text
+    db_session.refresh(row)
+    assert row.expires_at > datetime.now(timezone.utc) + timedelta(days=29)
+
+
+def test_declining_remembering_counts_as_real_activity(client, register_org, outbox, db_session):
+    _open(client, register_org, outbox)
+    row = _last_session(db_session)
+    row.expires_at = datetime.now(timezone.utc) + timedelta(seconds=20)
+    db_session.flush()
+    response = client.put("/api/v1/auth/session/persistence",
+                          json={"keep_signed_in": False})
+    assert response.status_code == 200, response.text
+    db_session.refresh(row)
+    assert row.expires_at > datetime.now(timezone.utc) + timedelta(minutes=59)

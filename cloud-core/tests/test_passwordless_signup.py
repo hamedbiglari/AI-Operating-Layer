@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 
+from app.core.config import settings
 from app.models.signup_code import SignupCode
 from app.services import email_delivery, signup_code_service
 
@@ -214,3 +215,31 @@ def test_product_updates_consent_is_stored_with_the_date_it_was_given(client: Te
 def test_no_product_updates_consent_stores_none(client: TestClient, mailbox, db_session, extra) -> None:
     body = _signup(client, mailbox, _email(), **extra)
     assert db_session.execute(text("SELECT marketing_optin_at FROM users WHERE id = :u"), {"u": body["user"]["id"]}).scalar_one() is None
+
+
+def test_email_signup_opens_the_same_account_in_web_and_android(client: TestClient, mailbox) -> None:
+    email = _email()
+    assert _request(client, email).status_code == 202
+    web = client.post("/api/v1/auth/signup/session/verify",
+                      json={"owner_email": email, "code": _code(mailbox)})
+    assert web.status_code == 201, web.text
+    web_token = web.json()["access_token"]
+    web_me = client.get("/api/v1/auth/me",
+                        headers={"Authorization": f"Bearer {web_token}"})
+    assert web_me.status_code == 200 and web_me.json()["user"]["email"] == email
+
+    challenge = client.post("/api/v1/auth/login-code/request", json={"email": email})
+    assert challenge.status_code == 202, challenge.text
+    native = client.post("/api/v1/auth/native/session", json={
+        "grant": "login_code", "email": email, "challenge": challenge.json()["challenge"],
+        "code": _code(mailbox), "accept_terms": True,
+        "terms_version": settings.CLIENT_TERMS_VERSION,
+        "client_platform": "android",
+    })
+    assert native.status_code == 200, native.text
+    native_me = client.get("/api/v1/auth/me", headers={
+        "Authorization": f"Bearer {native.json()['access_token']}"
+    })
+    assert native_me.status_code == 200
+    assert native_me.json()["user"]["id"] == web_me.json()["user"]["id"]
+    assert native_me.json()["organization"]["id"] == web_me.json()["organization"]["id"]

@@ -109,7 +109,10 @@ def test_refresh_rotates_and_the_old_secret_dies(client, register_org, outbox, d
 def test_sign_out_ends_the_session_and_is_idempotent(client, register_org, outbox):
     _, r = _native_by_code(client, register_org, outbox)
     token = r.json()["refresh_token"]
+    headers = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
     assert client.post(f"{N}/end", json={"refresh_token": token}).status_code == 204
+    assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
     assert client.post(f"{N}/end", json={"refresh_token": token}).status_code == 204
     assert client.post(f"{N}/refresh", json={"refresh_token": token}).status_code == 401
 

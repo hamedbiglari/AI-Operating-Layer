@@ -23,8 +23,10 @@ acceptable for a few seconds (`previous_token_hash` until `previous_until`): wit
 second caller is rotated normally, and outside it — or for any older secret — the session is
 revoked. The window is what separates a concurrent refresh from a replay.
 
-`expires_at` is absolute and rotation never extends it, so a stolen cookie cannot be refreshed
-indefinitely: it dies with the session it was cut from.
+`expires_at` is the server-enforced deadline. Passive credential rotation does not extend it.
+Only a deliberate browser user action renews the one-hour idle deadline (or a rolling
+30-day remembered window). A stolen cookie cannot keep an idle browser session alive by
+refreshing it in the background.
 """
 from __future__ import annotations
 

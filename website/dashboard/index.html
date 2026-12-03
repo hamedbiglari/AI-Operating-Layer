@@ -9362,7 +9362,8 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     announceLive(base, token);
   }
   var SESSION = { active: false, base: '', expiresAt: 0, renewTimer: null, expiryTimer: null,
-    promptTimer: null, promptStarted: false, loginEmail: '', loginChallenge: '', signupEmail: '', signupData: null };
+    promptTimer: null, promptStarted: false, lastActivitySent: 0, activityPending: false,
+    loginEmail: '', loginChallenge: '', signupEmail: '', signupData: null };
   var sessionDialog = document.getElementById('dashboard-session-dialog');
   var sessionRemember = document.getElementById('dashboard-session-remember');
   var sessionStatus = document.getElementById('dashboard-session-status');
@@ -9379,13 +9380,29 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     if (banner) banner.textContent = 'Live mode: screens with a "Cloud Core" panel (Dashboard, Knowledge, Sources, Processing, AI visibility, AI executions, Products, Settings) show real data. Every other screen still shows representative sample data.';
     document.dispatchEvent(new CustomEvent('aiol:live', { detail: { base: base, token: token } }));
   }
-  function clearSessionTimers() {
+  function clearSessionTimers(clearPrompt) {
     if (SESSION.renewTimer) clearTimeout(SESSION.renewTimer);
     if (SESSION.expiryTimer) clearTimeout(SESSION.expiryTimer);
-    if (SESSION.promptTimer) clearTimeout(SESSION.promptTimer);
-    SESSION.renewTimer = SESSION.expiryTimer = SESSION.promptTimer = null;
+    SESSION.renewTimer = SESSION.expiryTimer = null;
+    if (clearPrompt !== false && SESSION.promptTimer) { clearTimeout(SESSION.promptTimer); SESSION.promptTimer = null; }
   }
-  function expireBrowserSession(message) {
+  var sessionChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('aiol-browser-session') : null;
+  var sessionQueue = Promise.resolve();
+  function sessionRequest(url, options) {
+    var next = sessionQueue.catch(function () {}).then(function () {
+      var send = function () { return fetch(url, options); };
+      return navigator.locks && navigator.locks.request
+        ? navigator.locks.request('aiol-session-cookie', send) : send();
+    });
+    sessionQueue = next.catch(function () {});
+    return next;
+  }
+  function announceSessionEnd() {
+    if (sessionChannel) sessionChannel.postMessage('signed-out');
+    try { localStorage.setItem('aiol-session-ended', String(Date.now())); } catch (e) { /* storage may be disabled */ }
+  }
+  function expireBrowserSession(message, fromOtherTab) {
+    if (!fromOtherTab) announceSessionEnd();
     clearSessionTimers();
     SESSION.active = false;
     SESSION.expiresAt = 0;
@@ -9399,7 +9416,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     location.reload();
   }
   function scheduleSessionTimers(payload) {
-    clearSessionTimers();
+    clearSessionTimers(false);
     var seconds = Number(payload.expires_in_seconds);
     var accessMs = Math.max(1000, (isFinite(seconds) && seconds > 0 ? seconds : Math.max(1, Number(payload.expires_in_minutes) || 1) * 60) * 1000);
     var expiry = Date.parse(payload.session_expires_at || '');
@@ -9434,7 +9451,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   function refreshBrowserSession() {
     if (!SESSION.active) return Promise.resolve(false);
     var base = SESSION.base;
-    return fetch(base + '/api/v1/auth/session/refresh', { method: 'POST', credentials: 'include', cache: 'no-store' })
+    return sessionRequest(base + '/api/v1/auth/session/refresh', { method: 'POST', credentials: 'include', cache: 'no-store' })
       .then(function (r) {
         if (r.status === 401) { expireBrowserSession(); return false; }
         return r.json().then(function (payload) {
@@ -9448,19 +9465,46 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         return false;
       });
   }
+  if (sessionChannel) sessionChannel.onmessage = function (e) {
+    if (e.data === 'signed-out' && SESSION.active) expireBrowserSession('Your session ended in another tab.', true);
+  };
+  window.addEventListener('storage', function (e) {
+    if (e.key === 'aiol-session-ended' && SESSION.active) expireBrowserSession('Your session ended in another tab.', true);
+  });
+  function recordBrowserActivity(e) {
+    if (!SESSION.active || SESSION.activityPending || document.visibilityState === 'hidden' ||
+        (sessionDialog && sessionDialog.open) ||
+        (e.target && e.target.closest && e.target.closest('.nav__logout'))) return;
+    var now = Date.now();
+    if (now - SESSION.lastActivitySent < 60000) return;
+    SESSION.lastActivitySent = now;
+    SESSION.activityPending = true;
+    var base = SESSION.base;
+    sessionRequest(base + '/api/v1/auth/session/activity', { method: 'POST', credentials: 'include', cache: 'no-store' })
+      .then(function (r) {
+        if (r.status === 401) { expireBrowserSession(); return null; }
+        if (!r.ok) throw new Error('Session activity was not recorded.');
+        return r.json();
+      }).then(function (payload) { if (payload && SESSION.active) setBrowserSession(base, payload, false); })
+      .catch(function () { SESSION.lastActivitySent = 0; })
+      .then(function () { SESSION.activityPending = false; });
+  }
+  ['pointerdown', 'keydown', 'wheel'].forEach(function (name) {
+    document.addEventListener(name, recordBrowserActivity, { passive: true, capture: true });
+  });
   function sessionCopy() {
     var fa = document.documentElement.lang === 'fa' || document.documentElement.dir === 'rtl';
     var words = fa ? {
       eyebrow: 'امنیت حساب', title: 'مدت ورود را انتخاب کنید',
-      copy: 'به‌صورت پیش‌فرض، پس از یک ساعت از این مرورگر خارج می‌شوید. با انتخاب گزینهٔ زیر، ورود این مرورگر تا ۳۰ روز فعال می‌ماند. هر زمان بخواهید می‌توانید خارج شوید.',
-      remember: 'در این دستگاه وارد بمان', note: 'این ورود را تا ۳۰ روز تمدید می‌کند.',
-      standard: 'ورود یک‌ساعته', save: 'ثبت انتخاب', saving: 'در حال ثبت انتخاب…',
+      copy: 'به‌صورت پیش‌فرض، پس از ۶۰ دقیقه بی‌فعالیتی از این مرورگر خارج می‌شوید. با انتخاب گزینهٔ زیر، ورود شما تا ۳۰ روز از آخرین فعالیت معتبر می‌ماند. هر زمان بخواهید می‌توانید خارج شوید.',
+      remember: 'در این دستگاه وارد بمان', note: 'تا ۳۰ روز پس از آخرین فعالیت معتبر است.',
+      standard: 'خروج پس از ۶۰ دقیقه بی‌فعالیتی', save: 'ثبت انتخاب', saving: 'در حال ثبت انتخاب…',
       failed: 'ثبت انتخاب انجام نشد. اتصال را بررسی و دوباره تلاش کنید.'
     } : {
       eyebrow: 'Account security', title: 'Choose how long to stay signed in',
-      copy: 'By default, this browser signs you out after one hour. You can keep it signed in for up to 30 days, and sign out at any time.',
-      remember: 'Keep me signed in on this device', note: 'Extend this sign-in for up to 30 days.',
-      standard: 'Use one-hour sign-in', save: 'Save my choice', saving: 'Saving your choice…',
+      copy: 'By default, this browser signs you out after 60 minutes without activity. You can stay signed in for up to 30 days after your last activity and sign out at any time.',
+      remember: 'Keep me signed in on this device', note: 'Valid for up to 30 days after your last activity.',
+      standard: 'Sign out after 60 minutes of inactivity', save: 'Save my choice', saving: 'Saving your choice…',
       failed: 'Could not save this choice. Check your connection and try again.'
     };
     [['dashboard-session-eyebrow', 'eyebrow'], ['dashboard-session-title', 'title'],
@@ -9500,7 +9544,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     if (standardButton) standardButton.disabled = true;
     sessionRemember.disabled = true;
     sessionStatus.textContent = words.saving;
-    return fetch(SESSION.base + '/api/v1/auth/session/persistence', {
+    return sessionRequest(SESSION.base + '/api/v1/auth/session/persistence', {
       method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ keep_signed_in: !!remember }), cache: 'no-store'
     }).then(function (r) {
@@ -9575,9 +9619,13 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     }); });
   }
   function logoutBrowserSession() {
-    var base = SESSION.base || configuredCoreBase();
-    var request = SESSION.active ? fetch(base + '/api/v1/auth/session', { method: 'DELETE', credentials: 'include' }) : Promise.resolve();
-    return Promise.resolve(request).catch(function () {}).then(function () { expireBrowserSession('You are signed out.'); });
+    if (!SESSION.active) return Promise.resolve();
+    var base = SESSION.base;
+    return sessionRequest(base + '/api/v1/auth/session', { method: 'DELETE', credentials: 'include' })
+      .then(function (r) { if (!r.ok) throw new Error('Could not sign out. Try again.'); expireBrowserSession('You are signed out.'); })
+      .catch(function () {
+        if (logoutFeedback) { logoutFeedback.textContent = 'Could not sign out. Check your connection and try again.'; logoutFeedback.hidden = false; }
+      });
   }
   window.AIOL_AUTH_SESSION = {
     isConfigured: function () { return !!configuredCoreBase(); },
@@ -9595,7 +9643,15 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     sessionDialog.addEventListener('cancel', function (e) { e.preventDefault(); saveSessionPersistence(false); });
   }
   var logoutLink = document.querySelector('.nav__logout');
-  if (logoutLink) logoutLink.addEventListener('click', function (e) { e.preventDefault(); logoutBrowserSession(); });
+  var logoutFeedback = null;
+  if (logoutLink) {
+    logoutFeedback = document.createElement('span');
+    logoutFeedback.setAttribute('role', 'alert');
+    logoutFeedback.style.cssText = 'font-size:.8rem;color:var(--danger,#c44949);padding-inline:.5rem';
+    logoutFeedback.hidden = true;
+    logoutLink.insertAdjacentElement('afterend', logoutFeedback);
+    logoutLink.addEventListener('click', function (e) { e.preventDefault(); logoutFeedback.hidden = true; logoutBrowserSession(); });
+  }
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible' && SESSION.active && SESSION.expiresAt && SESSION.expiresAt <= Date.now()) {
       refreshBrowserSession().then(function (ok) { if (!ok && SESSION.active) expireBrowserSession(); });

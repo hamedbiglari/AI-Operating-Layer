@@ -256,16 +256,16 @@
       <p class="chat-session-dialog__eyebrow">Account security</p>
       <h2 class="chat-session-dialog__title" id="chat-session-title">Choose how long to stay signed in</h2>
       <p class="chat-session-dialog__copy" id="chat-session-copy">
-        By default, this browser signs you out after one hour. You can keep this browser signed in for up to 30 days.
-        You can still sign out at any time.
+        By default, you sign out after 60 minutes without activity. You can stay signed in for up to
+        30 days after your last activity and sign out at any time.
       </p>
       <label class="chat-session-dialog__choice">
         <input id="chat-session-remember" type="checkbox" data-session-remember>
-        <span><strong>Keep me signed in on this device</strong><span>Extend this sign-in for up to 30 days.</span></span>
+        <span><strong>Keep me signed in on this device</strong><span>Valid for up to 30 days after your last activity.</span></span>
       </label>
       <p class="chat-session-dialog__status" data-session-status role="status" aria-live="polite"></p>
       <div class="chat-session-dialog__actions">
-        <button class="btn btn--ghost" type="button" data-session-standard>Use one-hour sign-in</button>
+        <button class="btn btn--ghost" type="button" data-session-standard>Sign out after 60 minutes of inactivity</button>
         <button class="btn btn--primary" type="button" data-session-save>Save my choice</button>
       </div>
     </div>
@@ -356,6 +356,23 @@
   let persistenceTimer = null;
   let persistenceReadStarted = false;
   let sessionExpiresAt = 0;
+  let lastActivitySent = 0;
+  let activityPending = false;
+  const sessionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("aiol-browser-session") : null;
+  let sessionQueue = Promise.resolve();
+  function sessionRequest(url, options) {
+    const next = sessionQueue.catch(() => {}).then(() => {
+      const send = () => fetch(url, options);
+      return navigator.locks && navigator.locks.request
+        ? navigator.locks.request('aiol-session-cookie', send) : send();
+    });
+    sessionQueue = next.catch(() => {});
+    return next;
+  }
+  function announceSessionEnd() {
+    if (sessionChannel) sessionChannel.postMessage("signed-out");
+    try { localStorage.setItem("aiol-session-ended", String(Date.now())); } catch (e) { /* storage may be disabled */ }
+  }
 
   const forget = () => {
     token = null;
@@ -398,7 +415,8 @@
     el.dataset.kind = kind || "";
   };
 
-  function signOutLocally(message) {
+  function signOutLocally(message, fromOtherTab = false) {
+    if (!fromOtherTab) announceSessionEnd();
     forget();
     teardown();
     show("signed-out");
@@ -422,7 +440,8 @@
 
   async function refreshAtDeadline() {
     const state = await renew();
-    if (state !== "ok") signOutLocally("Your session ended. Sign in again.");
+    if (state === "no-session") signOutLocally("Your session ended. Sign in again.");
+    else if (state === "unreachable" && token) renewTimer = setTimeout(refreshAtDeadline, 5000);
   }
 
   async function refreshOnSchedule() {
@@ -476,7 +495,7 @@
     if (persistenceStatus) persistenceStatus.textContent = "Saving your choice…";
     const t = timeout(12000);
     try {
-      const response = await fetch(`${API}/api/v1/auth/session/persistence`, {
+      const response = await sessionRequest(`${API}/api/v1/auth/session/persistence`, {
         method: "PUT",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -514,6 +533,34 @@
     event.preventDefault();
     savePersistenceChoice(false);
   });
+  if (sessionChannel) sessionChannel.onmessage = (event) => {
+    if (event.data === "signed-out" && token) signOutLocally("Your session ended in another tab.", true);
+  };
+  window.addEventListener("storage", (event) => {
+    if (event.key === "aiol-session-ended" && token) signOutLocally("Your session ended in another tab.", true);
+  });
+  async function recordBrowserActivity(event) {
+    if (!token || activityPending || document.visibilityState === "hidden" ||
+        (persistenceDialog && persistenceDialog.open) ||
+        (event.target && event.target.closest && event.target.closest("[data-signout]"))) return;
+    const now = Date.now();
+    if (now - lastActivitySent < 60000) return;
+    lastActivitySent = now;
+    activityPending = true;
+    const t = timeout(12000);
+    try {
+      const response = await sessionRequest(`${API}/api/v1/auth/session/activity`, {
+        method: "POST", credentials: "include", signal: t.signal,
+      });
+      if (response.status === 401) { signOutLocally("Your session ended. Sign in again."); return; }
+      if (!response.ok) throw new Error("activity unavailable");
+      hold(await response.json());
+    } catch (e) { lastActivitySent = 0; }
+    finally { t.done(); activityPending = false; }
+  }
+  ["pointerdown", "keydown", "wheel"].forEach((name) => {
+    document.addEventListener(name, recordBrowserActivity, { passive: true, capture: true });
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && sessionExpiresAt && sessionExpiresAt <= Date.now()) {
       refreshAtDeadline();
@@ -533,7 +580,7 @@
   async function renew() {
     const t = timeout(12000);
     try {
-      const response = await fetch(`${API}/api/v1/auth/session/refresh`, {
+      const response = await sessionRequest(`${API}/api/v1/auth/session/refresh`, {
         method: "POST",
         credentials: "include",   // the HttpOnly cookie; nothing here can read it
         signal: t.signal,
@@ -564,10 +611,10 @@
     } finally { t.done(); }
 
     if (response.status === 401 && !retried) {
-      if (await renew() === "ok") return call(path, { method, body, ms, retried: true });
-      // The session is gone. Take the interface out of the document rather than leaving a dead
-      // thread and composer sitting behind the sign-in prompt.
-      forget();
+      const state = await renew();
+      if (state === "ok") return call(path, { method, body, ms, retried: true });
+      if (state === "unreachable") throw new Error("Connection lost. Your session has not been signed out; try again.");
+      // The server confirmed the session ended; remove the private interface immediately.
       signOutLocally("Your session ended. Sign in again.");
       throw new Error("signed out");
     }
@@ -931,9 +978,10 @@
 
     app.querySelector("[data-signout]").addEventListener("click", async () => {
       try {
-        await fetch(`${API}/api/v1/auth/session`, { method: "DELETE", credentials: "include" });
-      } catch (e) { /* signing out locally is what matters */ }
-      signOutLocally("You are signed out.");
+        const response = await sessionRequest(`${API}/api/v1/auth/session`, { method: "DELETE", credentials: "include" });
+        if (!response.ok) throw new Error("sign out failed");
+        signOutLocally("You are signed out.");
+      } catch (e) { say(ui.status, "Could not sign out. Check your connection and try again.", "err"); }
     });
 
     ui.composer.addEventListener("submit", async (event) => {

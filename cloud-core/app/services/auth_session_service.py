@@ -26,7 +26,7 @@ _SEPARATOR = "."
 # person out for it would be a bug, not security. Long enough for a concurrent call and a network
 # retry, short enough that a replayed cookie is still caught.
 _ROTATION_GRACE = timedelta(seconds=30)
-_BROWSER_SESSION_LIFETIME = timedelta(hours=1)
+_BROWSER_SESSION_LIFETIME = timedelta(hours=1)  # 60 minutes since the last explicit user activity
 _BROWSER_REMEMBER_LIFETIME = timedelta(days=30)
 
 
@@ -197,9 +197,36 @@ def rotate(db: Session, *, cookie: str | None, user_agent: str | None = None, ip
 
     cookie_value = _issue(session, now=now)
     session.rotations += 1
-    session.last_used_at = now
+    # Passive refresh renews credentials, not the idle clock. Only a user gesture may do that.
+    if session.session_kind == "native":
+        session.last_used_at = now
     session.user_agent = _trim(user_agent, 200) or session.user_agent
     session.ip = _trim(ip, 64) or session.ip
+    db.commit()
+    return Outcome("ok", cookie=cookie_value, user=user, session=session)
+
+
+def record_browser_activity(db: Session, *, cookie: str | None) -> Outcome:
+    """Rotate the cookie and extend the deadline only after a real browser interaction.
+
+    The caller invokes this on a user gesture; background token refresh uses rotate()
+    and never extends either the one-hour idle deadline or the remembered window.
+    """
+    now = _now()
+    outcome = _verified_session(db, cookie=cookie, now=now)
+    if outcome.kind != "ok":
+        return outcome
+    session = outcome.session
+    if session.session_kind != "browser":
+        return Outcome("invalid")
+    user = _active_user(db, session, now=now)
+    if user is None:
+        return Outcome("user_inactive")
+    session.last_used_at = now
+    session.expires_at = now + (_BROWSER_REMEMBER_LIFETIME if session.keep_signed_in
+                                else _BROWSER_SESSION_LIFETIME)
+    cookie_value = _issue(session, now=now)
+    session.rotations += 1
     db.commit()
     return Outcome("ok", cookie=cookie_value, user=user, session=session)
 
@@ -238,11 +265,9 @@ def choose_persistence(db: Session, *, cookie: str | None, keep_signed_in: bool)
     else:
         session.keep_signed_in = keep_signed_in
         session.persistence_decided_at = now
-        created_at = session.created_at or now
-        if keep_signed_in:
-            session.expires_at = now + _BROWSER_REMEMBER_LIFETIME
-        else:
-            session.expires_at = min(session.expires_at, created_at + _BROWSER_SESSION_LIFETIME)
+        # Recording the choice is a user action, so the idle window starts now.
+        session.expires_at = now + (_BROWSER_REMEMBER_LIFETIME if keep_signed_in
+                                    else _BROWSER_SESSION_LIFETIME)
         if session.expires_at <= now:
             _revoke(db, session, "expired", now=now)
             db.commit()
@@ -253,7 +278,7 @@ def choose_persistence(db: Session, *, cookie: str | None, keep_signed_in: bool)
 
     cookie_value = _issue(session, now=now)
     session.rotations += 1
-    session.last_used_at = now
+    session.last_used_at = now  # choosing persistence is an explicit user interaction
     db.commit()
     return Outcome("ok", cookie=cookie_value, user=user, session=session)
 

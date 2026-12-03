@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from app.security.client_ip import client_ip
 from app.core.config import settings
 from app.db.session import get_db
+from app.models.auth_session import AuthSession
 from app.models.organization import Organization
 from app.models.user import User
 from app.schemas.auth import (
@@ -282,16 +283,17 @@ def _clear_session_cookie(response: Response) -> None:
     )
 
 
-def _browser_token(user: User, expires_at: datetime) -> BrowserTokenResponse:
+def _browser_token(user: User, session: AuthSession) -> BrowserTokenResponse:
     """Deliberately shorter-lived than the API token: this one is replaceable at any moment by a
-    cookie the page cannot read. It can never outlive its absolute browser-session deadline."""
+    cookie the page cannot read. It can never outlive the browser session's current deadline."""
+    expires_at = session.expires_at
     remaining_seconds = max(1, int((expires_at - datetime.now(timezone.utc)).total_seconds()))
     seconds = min(settings.BROWSER_ACCESS_TOKEN_EXPIRE_MINUTES * 60, remaining_seconds)
     token = create_access_token(
         user_id=str(user.id),
         organization_id=str(user.organization_id),
         role=user.role.value,
-        expires_delta=timedelta(seconds=seconds),
+        expires_delta=timedelta(seconds=seconds), session_id=str(session.id), session_kind="browser",
     )
     return BrowserTokenResponse(access_token=token, expires_in_minutes=max(1, (seconds + 59) // 60),
                                 expires_in_seconds=seconds, session_expires_at=expires_at)
@@ -313,7 +315,7 @@ def open_session(payload: LoginCodeVerify, request: Request, response: Response,
         session_kind="browser",
     )
     _set_session_cookie(response, started.cookie, started.session.expires_at)
-    return _browser_token(outcome.user, started.session.expires_at)
+    return _browser_token(outcome.user, started.session)
 
 
 @router.post("/signup/session/verify", response_model=BrowserTokenResponse,
@@ -335,7 +337,7 @@ def signup_session_verify(payload: SignupVerifyRequest, request: Request, respon
         session_kind="browser",
     )
     _set_session_cookie(response, started.cookie, started.session.expires_at)
-    return _browser_token(out.user, started.session.expires_at)
+    return _browser_token(out.user, started.session)
 
 
 _SESSION_GONE = {
@@ -363,7 +365,22 @@ def refresh_session(request: Request, response: Response, db: Session = Depends(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]))
     _set_session_cookie(response, outcome.cookie, outcome.session.expires_at)
-    return _browser_token(outcome.user, outcome.session.expires_at)
+    return _browser_token(outcome.user, outcome.session)
+
+
+@router.post("/session/activity", response_model=BrowserTokenResponse)
+def browser_session_activity(response: Response, db: Session = Depends(get_db),
+                             session_cookie: str | None = Cookie(default=None,
+                                                                 alias=settings.SESSION_COOKIE_NAME)
+                             ) -> BrowserTokenResponse:
+    """Extend the browser deadline only when the page reports an actual user gesture."""
+    outcome = auth_session_service.record_browser_activity(db, cookie=session_cookie)
+    if outcome.kind != "ok":
+        _clear_session_cookie(response)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]))
+    _set_session_cookie(response, outcome.cookie, outcome.session.expires_at)
+    return _browser_token(outcome.user, outcome.session)
 
 
 @router.delete("/session", status_code=status.HTTP_204_NO_CONTENT)
@@ -413,7 +430,7 @@ def choose_session_persistence(payload: BrowserSessionPersistenceUpdate, respons
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]))
     _set_session_cookie(response, outcome.cookie, outcome.session.expires_at)
-    return _browser_token(outcome.user, outcome.session.expires_at)
+    return _browser_token(outcome.user, outcome.session)
 
 
 # --- Native client session (ADR-137) ----------------------------------------------
@@ -488,7 +505,8 @@ def _native_response(outcome) -> NativeSessionResponse:  # noqa: ANN001
     minutes = settings.NATIVE_ACCESS_TOKEN_EXPIRE_MINUTES
     user = outcome.user
     token = create_access_token(user_id=str(user.id), organization_id=str(user.organization_id),
-                                role=user.role.value, expires_delta=timedelta(minutes=minutes))
+                                role=user.role.value, expires_delta=timedelta(minutes=minutes),
+                                session_id=str(outcome.session.id), session_kind="native")
     return NativeSessionResponse(access_token=token, expires_in_minutes=minutes, refresh_token=outcome.cookie,
                                  refresh_expires_at=outcome.session.expires_at)
 

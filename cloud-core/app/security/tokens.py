@@ -33,7 +33,8 @@ class TokenError(Exception):
 
 
 def create_access_token(
-    *, user_id: str, organization_id: str, role: str, expires_delta: timedelta | None = None
+    *, user_id: str, organization_id: str, role: str, expires_delta: timedelta | None = None,
+    session_id: str | None = None, session_kind: str | None = None,
 ) -> str:
     expire = datetime.now(timezone.utc) + (
         expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -46,6 +47,15 @@ def create_access_token(
         "exp": expire,
         "iat": datetime.now(timezone.utc),
     }
+    # Browser and native credentials are bound to their revocable server-side session.
+    # Legacy API bearer tokens remain valid for existing integrations.
+    if (session_id is None) != (session_kind is None):
+        raise ValueError("session_id and session_kind must be supplied together")
+    if session_id is not None:
+        if session_kind not in ("browser", "native"):
+            raise ValueError("invalid session kind")
+        payload["sid"] = session_id
+        payload["session_kind"] = session_kind
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
