@@ -9856,7 +9856,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       state(panel, 'error', e.message);
     });
   }
-  function org(panel) {  function org(panel) {
+  function org(panel) {
     var body = panel.querySelector('.live-body'); body.textContent = '';
     state(panel, 'loading', 'Loading…');
     return api('/organizations/me').then(function (o) {
