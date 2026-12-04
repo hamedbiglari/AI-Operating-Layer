@@ -31,6 +31,7 @@ notices.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
@@ -61,11 +62,12 @@ def create_ingestion_job(
 ) -> tuple[SyncJob, bool]:
     """Returns (job, created).
 
-    The default idempotency key is `ingest:<org>:<source_hash>`, so the same
-    bytes uploaded twice reuse one job rather than queueing duplicate
-    conversion work (P12-04). A caller wanting deliberate reprocessing
-    passes its own key."""
-    key = idempotency_key or f"ingest:{organization_id}:{source_hash}"
+    The key is namespaced by the authenticated account. Identical uploads
+    by the same user reuse a job; identical uploads by two users in one
+    organization do not share documents, files, or job IDs."""
+    request_key = idempotency_key or f"source:{source_hash}"
+    key_material = f"document-ingestion:{organization_id}:{actor_user_id}:{request_key}"
+    key = f"ingest:{hashlib.sha256(key_material.encode()).hexdigest()}"
 
     existing = db.execute(
         select(SyncJob).where(
@@ -190,6 +192,70 @@ def get_job(db: Session, *, job_id: UUID, organization_id: UUID) -> SyncJob | No
     ).scalar_one_or_none()
 
 
+def get_job_for_user(
+    db: Session, *, job_id: UUID, organization_id: UUID, user_id: UUID
+) -> SyncJob | None:
+    """Return a document-ingestion job only when its source belongs to user_id.
+
+    Upload jobs resolve through SyncJob.document_id -> Document -> Source.
+    URL jobs have no document until the worker runs, so they resolve through
+    payload.source_id. Both paths fail closed for missing or unowned records.
+    """
+    from app.models.document import Document
+    from app.models.source import Source
+
+    job = get_job(db, job_id=job_id, organization_id=organization_id)
+    if job is None or job.job_type != SyncJobType.DOCUMENT_INGESTION:
+        return None
+
+    source_id = None
+    if job.document_id is not None:
+        source_id = db.execute(
+            select(Source.id)
+            .join(Document, Document.source_id == Source.id)
+            .where(
+                Document.id == job.document_id,
+                Document.organization_id == organization_id,
+                Source.organization_id == organization_id,
+                Source.owner_user_id == user_id,
+            )
+        ).scalar_one_or_none()
+    else:
+        payload = job.payload or {}
+        raw_source_id = payload.get("source_id")
+        if raw_source_id:
+            try:
+                parsed_source_id = UUID(str(raw_source_id))
+            except (TypeError, ValueError):
+                return None
+            source_id = db.execute(
+                select(Source.id).where(
+                    Source.id == parsed_source_id,
+                    Source.organization_id == organization_id,
+                    Source.owner_user_id == user_id,
+                )
+            ).scalar_one_or_none()
+        else:
+            raw_document_id = payload.get("document_id")
+            if raw_document_id:
+                try:
+                    parsed_document_id = UUID(str(raw_document_id))
+                except (TypeError, ValueError):
+                    return None
+                source_id = db.execute(
+                    select(Source.id)
+                    .join(Document, Document.source_id == Source.id)
+                    .where(
+                        Document.id == parsed_document_id,
+                        Document.organization_id == organization_id,
+                        Source.organization_id == organization_id,
+                        Source.owner_user_id == user_id,
+                    )
+                ).scalar_one_or_none()
+
+    return job if source_id is not None else None
+
+
 # P14-CORRECTION-001 (Phase 15): manual retry. Model A — same job_id,
 # attempts keeps counting from wherever automatic retry left off; no new
 # job row. This is the only model consistent with the existing schema
@@ -214,10 +280,9 @@ def retry_job(
 ) -> tuple[SyncJob, bool]:
     """Manually retry a failed job. Returns (job, dispatched).
 
-    Tenant ownership is enforced by `get_job` itself (organization_id is
-    part of the WHERE clause, not a post-hoc check) — a job belonging to
-    another tenant is indistinguishable from a job that does not exist,
-    which is what the caller (a 404) should see.
+    Tenant and source ownership are enforced in the lookup — a job for
+    another account in the same organization is indistinguishable from a
+    job that does not exist, which is what the caller (a 404) should see.
 
     Idempotency: only a job in RETRY_ELIGIBLE_STATES is transitioned and
     (re-)dispatched. A second, third, Nth call against a job that has
@@ -227,7 +292,11 @@ def retry_job(
     guarantee `create_url_ingestion_job`'s idempotency_key gives the
     initial submission, applied to the retry action itself.
     """
-    job = get_job(db, job_id=job_id, organization_id=organization_id)
+    if actor_user_id is None:
+        return None, False  # caller maps this to 404
+    job = get_job_for_user(
+        db, job_id=job_id, organization_id=organization_id, user_id=actor_user_id
+    )
     if job is None:
         return None, False  # caller maps this to 404
 

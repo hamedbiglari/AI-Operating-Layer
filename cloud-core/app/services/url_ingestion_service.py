@@ -25,9 +25,9 @@ probe, and its timing observable to the caller. Moving it behind a job
 means a caller learns only that a job failed, not how long a connection
 took — which is the difference between a rejection and a port scanner.
 
-IDEMPOTENCY is tenant-scoped and keyed on the NORMALIZED url plus the
-source, never on the URL alone: two organizations ingesting the same public
-article are doing two separate, legitimate things.
+IDEMPOTENCY is account-scoped and keyed on the NORMALIZED url plus the
+owner's source. Two accounts ingesting the same public article are doing
+separate, legitimate things.
 """
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.enums import SyncJobStatus, SyncJobType
+from app.models.source import Source
 from app.models.sync_job import SyncJob
 
 
@@ -73,14 +74,30 @@ def url_idempotency_key(
 
 
 def create_url_ingestion_job(
-    db: Session, *, organization_id: UUID, source_id: UUID, url: str,
-    title: str | None, language: str, idempotency_key: str | None = None,
+    db: Session, *, organization_id: UUID, source_id: UUID, actor_user_id: UUID,
+    url: str, title: str | None, language: str,
+    idempotency_key: str | None = None,
 ) -> tuple[SyncJob, bool]:
-    """Creates the durable job. No network activity happens here."""
+    """Creates the durable job. No network activity happens here.
+
+    The source check and idempotency namespace both include the current
+    owner, so an idempotency key cannot hand one account another account's
+    job ID."""
+    source = db.execute(select(Source).where(
+        Source.id == source_id,
+        Source.organization_id == organization_id,
+        Source.owner_user_id == actor_user_id,
+    )).scalar_one_or_none()
+    if source is None:
+        raise ValueError("Source not found")
+
     normalized = normalize_url(url)
-    key = idempotency_key or url_idempotency_key(
+    raw_key = idempotency_key or url_idempotency_key(
         organization_id=organization_id, source_id=source_id, normalized_url=normalized
     )
+    key = hashlib.sha256(
+        f"url-job:{organization_id}:{actor_user_id}:{source_id}:{raw_key}".encode()
+    ).hexdigest()[:64]
 
     existing = db.execute(
         select(SyncJob).where(
@@ -124,12 +141,19 @@ def fetch_and_ingest_url(
     from app.ingestion.url_source import UrlRejected, fetch_url, filename_for
     from app.services import ingestion_service
 
+    source = db.execute(select(Source).where(
+        Source.id == source_id,
+        Source.organization_id == organization_id,
+    )).scalar_one_or_none()
+    if source is None or source.owner_user_id is None:
+        raise ValueError("Source has no verified owner")
+
     resource = fetch_url(url)  # raises UrlRejected on any policy violation
     filename = filename_for(resource)
 
     document, conversion = ingestion_service.persist_source_only(
-        db, organization_id=organization_id, actor_user_id=None,
-        source_id=source_id, filename=filename, data=resource.content,
+        db, organization_id=organization_id, actor_user_id=source.owner_user_id,
+        source_id=source_id, filename=filename,
         title=title or resource.final_url[:200], language=language,
     )
 

@@ -258,6 +258,7 @@ def test_blocked_url_fails_permanently_and_does_not_retry(
 
     job, _ = url_ingestion_service.create_url_ingestion_job(
         db_session, organization_id=organization_id, source_id=source_id,
+        actor_user_id=_uuid.UUID(org["user"]["id"]),
         url="http://169.254.169.254/latest/meta-data/", title=None, language="en",
     )
     db_session.commit()
