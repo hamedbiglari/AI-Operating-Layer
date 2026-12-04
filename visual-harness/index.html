@@ -10252,6 +10252,30 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         if (route !== location.hash) return;
         target.textContent = '';
         target.appendChild(el('p', null, 'منابع بررسی‌شده: ' + data.reviewed_sources));
+        var sourcesPanel = target.appendChild(el('details'));
+        sourcesPanel.appendChild(el('summary', null, 'مدیریت فهرست منابع دانش'));
+        var sourceGroup = sourcesPanel.appendChild(el('div'));
+        sourcesPanel.addEventListener('toggle', function () {
+          if (!sourcesPanel.open) return;
+          var listPath = '/knowledge/' + encodeURIComponent(id) + '/source-list';
+          Promise.all([api(listPath), api('/sources?limit=100')]).then(function (results) {
+            sourceGroup.textContent = '';
+            var selected = new Set(results[0].map(function (s) { return s.id; }));
+            var options = new Map(results[0].concat(results[1].items || []).map(function (s) { return [s.id,s]; }));
+            options.forEach(function (source) {
+              var line = sourceGroup.appendChild(el('p'));
+              line.appendChild(el('bdi', null, source.title || source.id));
+              var attached = selected.has(source.id);
+              var button = line.appendChild(el('button','btn', attached ? 'حذف از فهرست' : 'افزودن به فهرست'));
+              button.onclick = function () {
+                button.disabled = true;
+                api(listPath + '/' + encodeURIComponent(source.id), {method:attached ? 'DELETE' : 'PUT'})
+                  .then(function () { if (location.hash === route) renderLog(); })
+                  .catch(function (e) { button.disabled = false; line.appendChild(el('span', null, e.message)); });
+              };
+            });
+          }).catch(function (e) { sourceGroup.textContent = e.message; });
+        });
         var table = target.appendChild(el('table')), header = table.appendChild(el('tr'));
         var columns = {started_at:'شروع',completed_at:'پایان یا توقف',source_title:'عنوان منبع',source_url:'نشانی وب',source_id:'شناسه منبع',provider:'ارائه‌دهنده',model:'مدل',operation:'عملیات',stage:'مرحله',input_tokens:'توکن ورودی',output_tokens:'توکن خروجی',total_tokens:'مجموع توکن',status:'وضعیت',reason:'علت توقف یا تغییر'};
         Object.values(columns).forEach(function (label) { header.appendChild(el('th', null, label)); });
