@@ -10072,10 +10072,11 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     var selectedCard = el('div', 'admin-owner__selected'); selectedCard.hidden = true; library.appendChild(selectedCard);
     var workspace = el('div', 'admin-owner__workspace'); workspace.hidden = true; library.appendChild(workspace);
     var nextDocs = el('button', 'admin-owner__button admin-owner__button--quiet', ownerText("نمایش اسناد بیشتر","Load more documents"));
-    nextDocs.type = 'button'; nextDocs.hidden = true; library.appendChild(nextDocs);
+    nextDocs.type = 'button'; nextDocs.hidden = true;
     var docSearch = ownerField(ownerText("جست‌وجوی سند","Search documents"), ownerText("عنوان سند یا منبع","Document or source title"), 'search');
     docSearch.wrap.hidden = true; library.appendChild(docSearch.wrap);
     var docsResults = el('div', 'admin-owner__results'); library.appendChild(docsResults);
+    library.appendChild(nextDocs);
     var chatDialog = el('dialog'); chatDialog.id = 'admin-owner-chat';
     var chatHead = el('div', 'admin-owner__head');
     var chatTitle = el('h3', 'admin-owner__title', ownerText("گفت‌وگو","Conversation"));
@@ -10393,7 +10394,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     ownerLookup.input.addEventListener('keydown',function(event){if(event.key==='Enter'){event.preventDefault();openById();}});
     docSearch.input.addEventListener('keydown',function(event){if(event.key==='Enter'){event.preventDefault();listDocs(0);}});
     docSearch.input.addEventListener('input',function(){if(docSearch.input.value.trim()==='')listDocs(0);});
-    nextDocs.addEventListener('click',function(){listDocs(50);});
+
     if(!LIVE)setLookup('idle',ownerText("برای جست‌وجو، ابتدا اتصال امن داشبورد به Cloud Core را برقرار کنید.","Connect the dashboard securely to Cloud Core before searching."));
     document.addEventListener('aiol:live',function(){setLookup('ready',ownerText("اتصال Cloud Core برقرار است. جست‌وجوی مدیر اصلی آماده است.","Cloud Core is connected. Administrator search is ready."));});var offset = 0, pageSize = 20, query = '', listTicket = 0, detailTicket = 0;
 
