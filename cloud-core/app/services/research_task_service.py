@@ -378,6 +378,36 @@ def list_task_references(
     return list(rows), total
 
 
+def fail_interrupted_chat_task(
+    db: Session,
+    *,
+    task_id: UUID,
+    organization_id: UUID,
+) -> ResearchTask:
+    """Close a chat research attempt whose worker lease expired without a durable outcome.
+
+    The provider may have completed remotely before the worker died, so the recorded result is
+    explicitly unknown. Chat recovery starts a new task attempt instead of treating this as success.
+    """
+    task = get_research_task_or_404(db, task_id=task_id, organization_id=organization_id)
+    db.refresh(task, with_for_update=True)
+    if task.origin_chat_request_id is None:
+        raise ValueError("Only a chat-linked research task can be marked interrupted here.")
+    if task.status != ResearchTaskStatus.RUNNING:
+        return task
+
+    task.result = {
+        "outcome_status": "interrupted",
+        "summary": "The worker stopped before a durable result was recorded; provider outcome is unknown.",
+        "outcome_unknown": True,
+    }
+    task.completed_at = _utcnow()
+    return _transition(
+        db, task=task, new_status=ResearchTaskStatus.FAILED, actor_user_id=None,
+        action="research_task.worker_interrupted",
+    )
+
+
 def execute_research_task(
     db: Session,
     *,
