@@ -981,3 +981,29 @@ def export_memory(job_key: str | None = None, user: User = Depends(require_roles
     body = _json.dumps(doc, default=str, ensure_ascii=False, indent=1)
     name = f"memory-export-{_dt.now(_tz.utc).strftime('%Y%m%dT%H%M%SZ')}.json"
     return Response(body, media_type="application/json", headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+@router.get("/knowledge/{knowledge_id}/execution-report")
+def knowledge_execution_report(knowledge_id: UUID, user: User = Depends(get_current_user),
+                               db: Session = Depends(get_db)):
+    """Execution metadata for the caller's jobs. Only explicit source links are reported."""
+    from app.models.ai_execution import AIExecution
+
+    jobs = select(AIJob.id).where(AIJob.organization_id == user.organization_id,
+                                  AIJob.created_by_user_id == user.id,
+                                  AIJob.knowledge_object_id == knowledge_id,
+                                  AIJob.chat_deleted_at.is_(None))
+    executions = db.scalars(select(AIExecution).where(
+        AIExecution.organization_id == user.organization_id, AIExecution.ai_job_id.in_(jobs)
+    ).order_by(AIExecution.started_at, AIExecution.id)).all()
+    sources = dict(db.execute(select(AIJobItem.last_execution_id, AIJobItem.source_id).where(
+        AIJobItem.job_id.in_(jobs), AIJobItem.source_id.is_not(None))).all())
+    rows = []
+    for ex in executions:
+        source = sources.get(ex.id)
+        rows.append({"provider": ex.provider, "model": ex.model, "status": ex.status,
+                     "source_id": source, "input_tokens": ex.input_tokens,
+                     "output_tokens": ex.output_tokens, "total_tokens": ex.total_tokens,
+                     "reason": ex.stop_reason or ex.attempt_reason, "started_at": ex.started_at})
+    return {"executions": rows, "reviewed_sources": len({
+        row["source_id"] for row in rows if row["source_id"] and row["status"] == "succeeded"})}
