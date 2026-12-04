@@ -57,6 +57,10 @@ celery_app.conf.update(
             "task": "chat.purge_expired_conversations",
             "schedule": 3600.0,
         },
+        "chat-recover-research-requests": {
+            "task": "chat.recover_research_requests",
+            "schedule": 60.0,
+        },
     },
 )
 
