@@ -1,7 +1,19 @@
 # AIOL Project Cursor — Cross-Agent Continuity
 
-**Last updated:** 2026-12-03 (Asia/Tehran)
+**Last updated:** 2026-12-05 (Asia/Tehran)
 **Purpose:** the short, current handoff for Codex and Claude. This file records the latest known work and must be updated at each meaningful handoff. It does not replace the historical memory, debt register, ADRs, or phase gates.
+
+## Current remote-only handoff — interruption recovery and account restore (2026-12-05)
+
+- **Repository branch:** `feat/platform-ai-orchestration-credit-20261203`. This continuation used the GitHub connector because no local checkout is present in the current workspace. The changes are committed on this feature branch and are not merged to `main`.
+- **Implemented:** persisted worker dispatch/lease state for chat research requests, migration `0087`, a one-minute Celery Beat recovery sweep, atomic request claiming, lease renewal/fencing, reuse of the linked research project and completed/queued task, and a new auditable task attempt when an expired worker left a task RUNNING without a durable result.
+- **Implemented:** deterministic chat re-answer request IDs; an interrupted re-answer resumes its existing user turn/AIJob, and an already-persisted answer is reused. Cancellation, failure, and completion writes are fenced by the current request lease.
+- **Implemented:** account restore clears stale `lease_owner`/`lease_expires_at` on inserted rows and preserves a live target lease during merge. This covers both AI jobs and the newly leased chat research requests.
+- **Relevant files:** `cloud-core/app/models/conversation.py`, `cloud-core/migrations/versions/0087_chat_research_recovery_lease.py`, `cloud-core/app/services/chat_research_service.py`, `cloud-core/app/services/research_task_service.py`, `cloud-core/app/services/chat_service.py`, `cloud-core/app/workers/tasks.py`, `cloud-core/app/workers/celery_app.py`, and `cloud-core/app/services/account_backup_service.py`.
+- **Validation:** no project tests, migration, database, or runtime service were run in this continuation, per the owner's request to defer tests until laptop access. The changes received source-level review only; implementation must not be reported as runtime-verified.
+- **Known delivery property:** a crash after a provider accepts work but before AIOL durably stores its result can cause a repeat provider call. The interrupted task is recorded with `outcome_unknown: true`; exactly-once billing cannot be guaranteed by this worker lease alone.
+- **Operational dependency:** the recovery sweep runs only when the deployment starts Celery Beat as well as a worker. Confirm both, apply migration 0087, then test on the dedicated disposable database before merging.
+- **Next laptop action:** run focused tests for migration upgrade/downgrade, chat research dispatch loss, expired lease reclaim, mid-task interruption, cancellation fencing, idempotent re-answer, and account backup merge/replace with active leases. Then run the wider chat/backup suites; do not count them as passed until the owner runs them.
 
 ## Start every continuation here
 
