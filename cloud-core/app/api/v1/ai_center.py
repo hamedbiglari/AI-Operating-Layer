@@ -928,6 +928,16 @@ def job_events(job_key: str, user: User = Depends(get_current_user), db: Session
                     yield "event: error\ndata: {\"detail\": \"AI job not found\"}\n\n"
                     return
                 view = _job_view(s, job)
+                from app.models.ai_execution import AIExecution
+                attempt = s.scalar(select(AIExecution).where(
+                    AIExecution.organization_id == org_id, AIExecution.ai_job_id == job.id,
+                    AIExecution.previous_execution_id.is_not(None)
+                ).order_by(AIExecution.started_at.desc(), AIExecution.id.desc()).limit(1))
+                if attempt:
+                    prior = s.get(AIExecution, attempt.previous_execution_id)
+                    if prior and prior.ai_job_id == job.id and prior.organization_id == org_id:
+                        view["handover"] = {"id": str(attempt.id), "before": prior.model,
+                                            "after": attempt.model, "reason": prior.stop_reason or attempt.attempt_reason}
             finally:
                 s.close()
             payload = _json.dumps(view, default=str, sort_keys=True)
