@@ -95,6 +95,9 @@ def register_organization(
         new_value={"email": owner.email, "role": owner.role.value},
     )
 
+    from app.ingestion.storage import get_store
+    get_store().ensure_account(organization_id=organization.id, owner_user_id=owner.id,
+                               owner_username=owner.email)
     db.commit()
     db.refresh(organization)
     db.refresh(owner)
