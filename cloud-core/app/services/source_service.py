@@ -65,10 +65,11 @@ def create_source(
     reliability_score: float | None,
     metadata: dict,
     actor_user_id: UUID,
+    owner_user_id: UUID | None = None,
 ) -> Source:
     source = Source(
         organization_id=organization_id,
-        owner_user_id=actor_user_id,
+        owner_user_id=owner_user_id or actor_user_id,
         source_type=source_type,
         title=title,
         author=author,
