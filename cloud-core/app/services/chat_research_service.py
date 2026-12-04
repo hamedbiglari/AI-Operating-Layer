@@ -343,6 +343,8 @@ def _run_active(db: Session, req: ConversationResearchRequest, actor_user_id: UU
                 ResearchProject.id == req.research_project_id,
                 ResearchProject.organization_id == req.organization_id,
             )).scalar_one_or_none()
+            if project is None:
+                raise RuntimeError("The linked research project is missing or belongs to another organization.")
         if project is None:
             project = research_project_service.create_research_project(
                 db, organization_id=req.organization_id,
@@ -457,9 +459,14 @@ def _run_active(db: Session, req: ConversationResearchRequest, actor_user_id: UU
             ConversationMessage.client_request_id == client_request_id,
         )).scalar_one_or_none()
         if user_turn is not None:
-            answer = chat_service.resume_unanswered(
-                db, convo=convo, user=user, message=user_turn,
-            )
+            answer = db.execute(select(ConversationMessage).where(
+                ConversationMessage.conversation_id == convo.id,
+                ConversationMessage.answers_message_id == user_turn.id,
+            ).order_by(ConversationMessage.position.asc()).limit(1)).scalar_one_or_none()
+            if answer is None:
+                answer = chat_service.resume_unanswered(
+                    db, convo=convo, user=user, message=user_turn,
+                )
         else:
             answer = chat_service.ask(
                 db, convo=convo, user=user, question=req.question,
