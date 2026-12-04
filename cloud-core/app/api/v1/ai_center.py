@@ -1010,8 +1010,10 @@ def knowledge_execution_report(knowledge_id: UUID, user: User = Depends(get_curr
     ).order_by(AIExecution.started_at, AIExecution.id)).all()
     by_id = {execution.id: execution for execution in executions}
     sources = {}
+    item_sources = {}
     reviewed = set()
     for item in db.scalars(select(AIJobItem).where(AIJobItem.job_id.in_(jobs))):
+        item_sources[(item.job_id, f"job-item:{item.id}")] = item.source_id
         if item.source_id is None:
             continue
         if item.status == "completed":
@@ -1022,7 +1024,7 @@ def knowledge_execution_report(knowledge_id: UUID, user: User = Depends(get_curr
             attempt = by_id.get(attempt.previous_execution_id)
     rows = []
     for ex in executions:
-        source = sources.get(ex.id)
+        source = item_sources.get((ex.ai_job_id, ex.prompt_reference), sources.get(ex.id))
         rows.append({"provider": ex.provider, "model": ex.model, "status": ex.status,
                      "source_id": source, "input_tokens": ex.input_tokens,
                      "output_tokens": ex.output_tokens, "total_tokens": ex.total_tokens,
