@@ -266,7 +266,7 @@ def run(db: Session, *, req: ConversationResearchRequest, actor: User | None = N
                 Conversation.id == req.conversation_id,
                 Conversation.organization_id == organization_id,
                 Conversation.user_id == req.user_id,
-            )
+            ).with_for_update()
         ).scalar_one_or_none()
         if conversation_exists is None:
             raise _ConversationDeleted
@@ -313,13 +313,13 @@ def run(db: Session, *, req: ConversationResearchRequest, actor: User | None = N
         if current is None:
             return None
         if current.state == "running" and current.lease_owner == lease_owner:
-            current.lease_owner = None
-            current.lease_expires_at = None
+            # Keep a short cooldown lease so another queued copy cannot immediately race this retry.
+            current.lease_expires_at = _now() + timedelta(seconds=DISPATCH_RETRY_SECONDS)
             record_audit_log(
                 db, organization_id=organization_id, user_id=current.user_id,
                 action="chat.research_waiting", resource_type="conversation_research_request",
                 resource_id=current.id,
-                new_value={"state": "running", "reason": exc.reason},
+                new_value={"state": "running", "reason": exc.reason, "retry_after_seconds": DISPATCH_RETRY_SECONDS},
             )
             db.commit()
             db.refresh(current)
