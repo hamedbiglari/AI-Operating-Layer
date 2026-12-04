@@ -10180,7 +10180,42 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         identity.appendChild(el('strong', null, (data.user.name || ownerText("بدون نام","Unnamed user")) + ' · ' + (data.user.email || ownerText("بدون ایمیل","No email"))));
         identity.appendChild(el('div', 'admin-owner__meta', ownerText("شناسه: ","ID: ") + data.user.id + ownerText(" · نقش: "," · Role: ") + data.user.role + ownerText(" · وضعیت: "," · Status: ") + data.user.status));
         identity.appendChild(el('div', 'admin-owner__meta', ownerText("سازمان: ","Organization: ") + data.user.organization_id + (knownUser && knownUser.organization_name ? ' · ' + knownUser.organization_name : '')));
-        selectedCard.appendChild(identity); workspace.textContent = '';
+        selectedCard.appendChild(identity);
+        var backupTools = el('div','admin-owner__actions');
+        var downloadBackup = ownerButton(ownerText('دانلود پشتیبان حساب','Download account backup'),async function(){
+          downloadBackup.disabled=true;
+          try{
+            var response=await fetch(LIVE.base+'/api/v1'+userBase()+'/backup',{headers:{Authorization:'Bearer '+LIVE.token}});
+            if(!response.ok)throw Error('HTTP '+response.status);
+            var backupUrl=URL.createObjectURL(await response.blob()),link=document.createElement('a');
+            link.href=backupUrl;link.download='aiol-account-'+selectedId+'-backup.zip';link.click();
+            setTimeout(function(){URL.revokeObjectURL(backupUrl);},1000);
+            setLookup('ready',ownerText('پشتیبان حساب دانلود شد.','Account backup downloaded.'));
+          }catch(error){setLookup('error',ownerText('ساخت پشتیبان ناموفق بود: ','Backup failed: ')+error.message);}
+          finally{downloadBackup.disabled=false;}
+        });
+        backupTools.appendChild(downloadBackup);
+        var backupFile=el('input');backupFile.type='file';backupFile.accept='.zip,application/zip';
+        backupFile.setAttribute('aria-label',ownerText('انتخاب فایل پشتیبان حساب','Choose an account backup file'));
+        backupTools.appendChild(backupFile);
+        var restoreBackup=ownerButton(ownerText('بازیابی حساب','Restore account'),async function(){
+          if(!backupFile.files||!backupFile.files.length){setLookup('error',ownerText('ابتدا فایل پشتیبان را انتخاب کنید.','Select a backup file first.'));return;}
+          if(!confirm(ownerText('داده‌های پشتیبان در همین حساب ادغام و به‌روزرسانی می‌شوند؛ داده‌هایی که در نسخهٔ پشتیبان نیستند حذف نمی‌شوند. ادامه می‌دهید؟','Backup records will be merged into this account. Records absent from the backup will remain. Continue?')))return;
+          restoreBackup.disabled=true;
+          try{
+            var formData=new FormData();formData.append('file',backupFile.files[0]);
+            var response=await fetch(LIVE.base+'/api/v1'+userBase()+'/backup/restore',{method:'POST',headers:{Authorization:'Bearer '+LIVE.token},body:formData});
+            var result=await response.json();
+            if(!response.ok)throw Error(result.detail||('HTTP '+response.status));
+            backupFile.value='';
+            setLookup('ready',ownerText('بازیابی انجام شد؛ ','Restore completed: ')+result.rows_restored+ownerText(' رکورد و ',' rows and ')+result.files_restored+ownerText(' فایل بازیابی شد.',' files restored.'));
+            refreshWorkspace();
+          }catch(error){setLookup('error',ownerText('بازیابی حساب ناموفق بود: ','Account restore failed: ')+error.message);}
+          finally{restoreBackup.disabled=false;}
+        },'quiet');
+        backupTools.appendChild(restoreBackup);
+        selectedCard.appendChild(backupTools);
+        workspace.textContent = '';
         var summary = el('div', 'admin-owner__summary');
         [[ownerText("منابع","Sources"),data.sources.length],[ownerText("فایل‌ها","Files"),data.documents.length],[ownerText("دانش‌ها","Knowledge"),data.knowledge.length],[ownerText("کارها","Jobs"),data.jobs.length],[ownerText("گفتگوها","Conversations"),data.conversations.length]].forEach(function(pair){
           var stat=el('div','admin-owner__stat');stat.appendChild(el('b',null,String(pair[1])));stat.appendChild(el('span',null,pair[0]));summary.appendChild(stat);
