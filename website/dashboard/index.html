@@ -10015,6 +10015,8 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         '#admin-owner-workspace .admin-owner__meta{color:#aab8ca;font-size:.84rem;line-height:1.6;overflow-wrap:anywhere;margin-top:5px}',
         '#admin-owner-workspace .admin-owner__actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}',
         '#admin-owner-workspace .admin-owner__actions .admin-owner__button{min-height:35px;padding:6px 10px;font-size:.82rem}',
+        '#admin-owner-workspace .admin-owner__restore-mode{display:flex;align-items:center;gap:7px;color:#cbd5e1;font-size:.82rem}',
+        '#admin-owner-workspace .admin-owner__select{min-height:35px;max-width:100%;padding:6px 10px;border:1px solid #475569;border-radius:8px;background:#0f1b2b;color:#f8fafc}',
         '#admin-owner-workspace .admin-owner__empty{color:#9eafc4;padding:10px 2px}',
         '#admin-owner-workspace .admin-owner__details{margin-top:10px;padding:12px;border-inline-start:3px solid #60a5fa;background:rgba(30,41,59,.55);border-radius:8px;white-space:normal}',
         '#admin-owner-workspace .admin-owner__details pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto;color:#dbeafe}',
@@ -10195,20 +10197,31 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
           finally{downloadBackup.disabled=false;}
         });
         backupTools.appendChild(downloadBackup);
+        var restoreModeWrap=el('label','admin-owner__restore-mode');
+        restoreModeWrap.appendChild(el('span',null,ownerText('حالت بازیابی','Restore mode')));
+        var restoreMode=el('select','admin-owner__select');
+        var mergeOption=el('option',null,ownerText('ادغام امن','Safe merge'));mergeOption.value='merge';
+        var replaceOption=el('option',null,ownerText('جایگزینی کامل داده‌های پشتیبان','Replace backed-up data'));replaceOption.value='replace';
+        restoreMode.appendChild(mergeOption);restoreMode.appendChild(replaceOption);restoreModeWrap.appendChild(restoreMode);
+        backupTools.appendChild(restoreModeWrap);
         var backupFile=el('input');backupFile.type='file';backupFile.accept='.zip,application/zip';
         backupFile.setAttribute('aria-label',ownerText('انتخاب فایل پشتیبان حساب','Choose an account backup file'));
         backupTools.appendChild(backupFile);
         var restoreBackup=ownerButton(ownerText('بازیابی حساب','Restore account'),async function(){
           if(!backupFile.files||!backupFile.files.length){setLookup('error',ownerText('ابتدا فایل پشتیبان را انتخاب کنید.','Select a backup file first.'));return;}
-          if(!confirm(ownerText('داده‌های پشتیبان در همین حساب ادغام و به‌روزرسانی می‌شوند؛ داده‌هایی که در نسخهٔ پشتیبان نیستند حذف نمی‌شوند. ادامه می‌دهید؟','Backup records will be merged into this account. Records absent from the backup will remain. Continue?')))return;
+          var replaceMode=restoreMode.value==='replace';
+          var confirmText=replaceMode
+            ? ownerText('جایگزینی داده‌های مدیریت‌شده با نسخهٔ داخل پشتیبان انجام می‌شود و رکوردهای اضافهٔ همان محدوده حذف خواهند شد. اطلاعات ورود، تنظیمات اتصال محرمانه و حساب مالی خارج از پشتیبان می‌مانند. ادامه می‌دهید؟','Replace the account data managed by this backup with the snapshot. Extra rows in that scope will be deleted. Login data, private provider credentials, and billing data are excluded and will remain. Continue?')
+            : ownerText('رکوردهای پشتیبان در همین حساب ادغام و به‌روزرسانی می‌شوند؛ رکوردهایی که در پشتیبان نیستند باقی می‌مانند. ادامه می‌دهید؟','Backup records will be merged into this account. Records absent from the backup will remain. Continue?');
+          if(!confirm(confirmText))return;
           restoreBackup.disabled=true;
           try{
-            var formData=new FormData();formData.append('file',backupFile.files[0]);
+            var formData=new FormData();formData.append('file',backupFile.files[0]);formData.append('mode',restoreMode.value);
             var response=await fetch(LIVE.base+'/api/v1'+userBase()+'/backup/restore',{method:'POST',headers:{Authorization:'Bearer '+LIVE.token},body:formData});
             var result=await response.json();
             if(!response.ok)throw Error(result.detail||('HTTP '+response.status));
             backupFile.value='';
-            setLookup('ready',ownerText('بازیابی انجام شد؛ ','Restore completed: ')+result.rows_restored+ownerText(' رکورد و ',' rows and ')+result.files_restored+ownerText(' فایل بازیابی شد.',' files restored.'));
+            setLookup('ready',ownerText('بازیابی انجام شد؛ ','Restore completed: ')+result.rows_restored+ownerText(' رکورد و ',' rows and ')+result.files_restored+ownerText(' فایل بازیابی شد. رکورد حذف‌شده: ',' files restored. Rows removed: ')+(result.rows_removed||0)+'.');
             refreshWorkspace();
           }catch(error){setLookup('error',ownerText('بازیابی حساب ناموفق بود: ','Account restore failed: ')+error.message);}
           finally{restoreBackup.disabled=false;}
