@@ -507,3 +507,36 @@ def get_support_structure(user_id: UUID, actor: User = PlatformAdmin,
     }
     db.commit()
     return result
+
+
+@router.get("/users/{owner_id}/documents")
+def list_owner_documents(owner_id: UUID, actor: User = PlatformAdmin, db: Session = Depends(get_db),
+                         offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)):
+    from app.models.document import Document
+    from app.models.source import Source
+    owner = db.get(User, owner_id)
+    if owner is None:
+        raise HTTPException(404, "User not found")
+    documents = db.scalars(select(Document).join(Source, Document.source_id == Source.id).where(
+        Document.organization_id == owner.organization_id, Source.organization_id == owner.organization_id,
+        Source.owner_user_id == owner.id).order_by(Document.id).offset(offset).limit(limit)).all()
+    record_audit_log(db, organization_id=actor.organization_id, user_id=actor.id,
+                     action="admin.documents.list", resource_type="user", resource_id=owner.id)
+    db.commit()
+    return [{"id": doc.id, "source_id": doc.source_id, "title": doc.title} for doc in documents]
+
+
+@router.get("/users/{owner_id}/documents/{document_id}/original")
+def download_owner_original(owner_id: UUID, document_id: UUID, actor: User = PlatformAdmin,
+                            db: Session = Depends(get_db)) -> Response:
+    from app.api.v1.documents import get_document_original
+    owner = db.get(User, owner_id)
+    if owner is None:
+        raise HTTPException(404, "User not found")
+    response = get_document_original(document_id=document_id, current_user=owner, db=db)
+    record_audit_log(db, organization_id=actor.organization_id, user_id=actor.id,
+                     action="admin.document.download", resource_type="document", resource_id=document_id,
+                     new_value={"owner_user_id": str(owner.id), "owner_organization_id": str(owner.organization_id)})
+    db.commit()
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
