@@ -211,7 +211,8 @@ def _checkpoint(db: Session, job: AIJob, *, last: AIExecution | None, reason: st
     return pkg
 
 
-def request_control(db: Session, job: AIJob, action: str, *, account_id: UUID | None = None) -> AIJob:
+def request_control(db: Session, job: AIJob, action: str, *, account_id: UUID | None = None,
+                    actor_user_id: UUID | None = None) -> AIJob:
     """pause | cancel | switch — takes effect at the next item boundary, after a checkpoint."""
     if action == "pause":
         job.status = "pause_requested" if job.status == "running" else ("paused" if job.status == "queued" else job.status)
@@ -223,8 +224,11 @@ def request_control(db: Session, job: AIJob, action: str, *, account_id: UUID | 
         if step is None:
             raise ValueError("that account is not part of this job's routing policy")
         job.forced_account_id = account_id
-    memory.write(db, organization_id=job.organization_id, job_key=job.job_key, kind="next_action", created_by="user",
-                 content={"action": action, "account_id": str(account_id) if account_id else None, "at": _now().isoformat()},
+    memory.write(db, organization_id=job.organization_id, job_key=job.job_key, kind="next_action",
+                 created_by=f"platform_admin:{actor_user_id}" if actor_user_id else "user",
+                 content={"action": action, "account_id": str(account_id) if account_id else None,
+                          "actor_user_id": str(actor_user_id) if actor_user_id else None,
+                          "at": _now().isoformat()},
                  commit=False)
     db.commit()
     return job
