@@ -196,13 +196,31 @@ export function createChatView(ctx) {
 
   function messageView(m) {
     if (m.role === 'user') {
-      const delivery = m.delivery && m.delivery !== 'confirmed'
-        ? h('div', { class: 'delivery', dataset: { state: m.delivery }, role: m.delivery === 'failed' ? 'alert' : null },
-            m.delivery === 'pending' ? [h('span', { class: 'spinner', 'aria-hidden': 'true' }), progressText(m.progress)]
-              : [t(`delivery.${m.delivery}`), m.error && m.delivery === 'failed' ? ` ${m.error.message}` : '',
-                 h('button', { class: 'btn btn--ghost', type: 'button', onclick: () => ask(m.text, m) },
-                   icon('action-reprocess'), t('chat.retry'))])
+      const resume = m.awaiting_answer && m.id
+        ? h('button', { class: 'btn btn--ghost', type: 'button', onclick: async (event) => {
+            const button = event.currentTarget;
+            button.disabled = true;
+            try {
+              await store.resumeUnanswered(conversationId, m.id);
+              render();
+              toast(t('chat.resumed'));
+            } catch (err) {
+              await store.loadThread(conversationId).catch(() => {});
+              render();
+              toast(err.message);
+            }
+          } }, icon('action-reprocess'), t('chat.resume'))
         : null;
+      const delivery = m.awaiting_answer
+        ? h('div', { class: 'delivery', dataset: { state: 'unknown' } },
+            t('delivery.awaiting'), resume)
+        : m.delivery && m.delivery !== 'confirmed'
+          ? h('div', { class: 'delivery', dataset: { state: m.delivery }, role: m.delivery === 'failed' ? 'alert' : null },
+              m.delivery === 'pending' ? [h('span', { class: 'spinner', 'aria-hidden': 'true' }), progressText(m.progress)]
+                : [t(`delivery.${m.delivery}`), m.error && m.delivery === 'failed' ? ` ${m.error.message}` : '',
+                   h('button', { class: 'btn btn--ghost', type: 'button', onclick: () => ask(m.text, m) },
+                     icon('action-reprocess'), t('chat.retry'))])
+          : null;
       return h('article', { class: 'msg msg--user', dataset: { id: m.id ?? m.localId } },
                h('div', { class: 'msg__body', dir: 'auto', text: m.text }), delivery);
     }
