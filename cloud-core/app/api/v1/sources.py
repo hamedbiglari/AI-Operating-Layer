@@ -22,6 +22,7 @@ from app.schemas.source_overview import (
     SourceOverviewSort,
 )
 from app.security.dependencies import get_current_user, is_platform_admin, require_roles
+from app.services import source_trash_files
 from app.services import document_service, source_overview_service, source_service
 
 router = APIRouter(prefix="/sources", tags=["sources"])
@@ -224,6 +225,8 @@ def unarchive_source(
     """Bring an archived source back into the lists (owner or admin). Audit-logged."""
     source = source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id,
                                              user_id=current_user.id)
+    if source.archive_reason == "private_trash":
+        raise HTTPException(409, "Restore this source from trash")
     return source_service.set_archived(db, source=source, actor_user_id=current_user.id, archived=False)
 
 
@@ -241,6 +244,7 @@ def _trash_source(db, user, source_id):
 def trash_source(source_id: UUID, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     source = _trash_source(db, current_user, source_id)
     if source.archive_reason != "private_trash":
+        source_trash_files.relocate(db, source)
         source_service.set_archived(db, source=source, actor_user_id=current_user.id,
                                     archived=True, reason="private_trash")
     return Response(status_code=204)
@@ -266,9 +270,13 @@ def resolve_trash(source_id: UUID, request: Request, current_user: User = Depend
     if source.archived_at is None or source.archive_reason != "private_trash":
         raise HTTPException(409, "Source is not in the trash")
     if request.method == "DELETE":
+        cleanup = source_trash_files.purge_paths(db, source)
         source_service.delete_source(db, source=source, actor_user_id=current_user.id)
     else:
+        cleanup = source_trash_files.relocate(db, source, restoring=True)
         source_service.set_archived(db, source=source, actor_user_id=current_user.id, archived=False)
+    for path in cleanup:
+        path.unlink(missing_ok=True)
     return Response(status_code=204)
 
 
