@@ -1082,7 +1082,12 @@ def knowledge_execution_report(knowledge_id: UUID, user: User = Depends(get_curr
         for entry in db.scalars(select(AuditLog).where(AuditLog.organization_id == user.organization_id,
                 AuditLog.resource_id == knowledge_id, AuditLog.resource_type.in_(["knowledge", "knowledge_object"]))):
             source_key = (entry.new_value or {}).get("source_id") if entry.action.startswith("evidence_link.") else None
-            events.append({"at": entry.created_at, "action": entry.action, "detail": str(source_key or "")})
+            label = {"source_list.add": "افزودن منبع به فهرست", "source_list.remove": "حذف منبع از فهرست"}.get(entry.action, entry.action)
+            detail = str(source_key or "")
+            if entry.action in ("source_list.add", "source_list.remove"):
+                snapshot = entry.new_value or {}
+                detail = f"{snapshot.get('title') or ''} · {snapshot.get('source_id') or ''}"
+            events.append({"at": entry.created_at, "action": label, "detail": detail})
     rows = []
     for ex in executions:
         source = item_sources.get((ex.ai_job_id, ex.prompt_reference), sources.get(ex.id))
