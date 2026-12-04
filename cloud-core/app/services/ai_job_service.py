@@ -297,12 +297,15 @@ def run_job(db: Session, job: AIJob, *, adapters: dict | None = None, pricing=No
                 _release_lease(db, job, owner)
                 return _deleted_conversation_result(db, job)
         # A code error is not a provider limit: retrying it automatically would loop, so a person decides.
-        db.execute(update(AIJob).where(AIJob.id == job.id, AIJob.lease_owner == owner).values(
-            status="blocked", stop_reason="WORKER_ERROR", resume_after=None).execution_options(synchronize_session=False))
-        memory.write(db, organization_id=job.organization_id, job_key=job.job_key, kind="job_state",
-                     created_by="system", commit=False,
-                     content={"status": "blocked", "stop_reason": "WORKER_ERROR", "error": type(exc).__name__,
-                              "at": _now().isoformat()})
+        still_owned = db.execute(update(AIJob).where(
+            AIJob.id == job.id, AIJob.lease_owner == owner,
+        ).values(status="blocked", stop_reason="WORKER_ERROR", resume_after=None)
+            .returning(AIJob.id).execution_options(synchronize_session=False)).first()
+        if still_owned:
+            memory.write(db, organization_id=job.organization_id, job_key=job.job_key, kind="job_state",
+                         created_by="system", commit=False,
+                         content={"status": "blocked", "stop_reason": "WORKER_ERROR", "error": type(exc).__name__,
+                                  "at": _now().isoformat()})
         _release_lease(db, job, owner)
         raise
     _release_lease(db, job, owner)
@@ -375,7 +378,9 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
 
     decision = route(trigger)
     while True:
-        db.refresh(job, with_for_update=linked_chat)
+        db.refresh(job, with_for_update=True)
+        if job.lease_owner != owner:
+            return {"status": job.status, "stop_reason": "LEASE_LOST", **_counts(db, job)}
         if job.chat_deleted_at is not None:
             return _deleted_conversation_result(db, job)
         job.lease_expires_at = _lease_until()   # renewed before every item; the owner is unchanged
@@ -464,10 +469,11 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
                           ModelRequest(prompt=item.prompt, max_output_tokens=job.max_output_tokens, system=system),
                           adapter=adapter, pricing=pricing or ConfiguredPricing(), previous=prev, attempt_reason=reason,
                           provider_account_id=c.account.id)
-        if linked_chat:
-            db.refresh(job, with_for_update=True)
-            if job.chat_deleted_at is not None:
-                return _deleted_conversation_result(db, job)
+        db.refresh(job, with_for_update=True)
+        if job.lease_owner != owner:
+            return {"status": job.status, "stop_reason": "LEASE_LOST", **_counts(db, job)}
+        if linked_chat and job.chat_deleted_at is not None:
+            return _deleted_conversation_result(db, job)
         ex = out.execution
         last = ex
         item.last_execution_id = ex.id
