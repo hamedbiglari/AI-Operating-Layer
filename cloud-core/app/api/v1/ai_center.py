@@ -1022,6 +1022,27 @@ def knowledge_execution_report(knowledge_id: UUID, user: User = Depends(get_curr
         while attempt and attempt.ai_job_id == item.job_id and attempt.id not in sources:
             sources[attempt.id] = item.source_id
             attempt = by_id.get(attempt.previous_execution_id)
+    from app.models.source import Source
+    from app.models.audit_log import AuditLog
+    from app.models.knowledge_object import KnowledgeObject
+    from app.models.knowledge_version import KnowledgeVersion
+    from app.models.publication import Publication
+
+    metadata = {s.id: s for s in db.scalars(select(Source).where(
+        Source.organization_id == user.organization_id, Source.owner_user_id == user.id,
+        Source.id.in_(set(item_sources.values()) - {None})))}
+    events = []
+    owned = db.scalar(select(KnowledgeObject.id).where(KnowledgeObject.id == knowledge_id,
+        KnowledgeObject.organization_id == user.organization_id, KnowledgeObject.owner_user_id == user.id))
+    if owned:
+        for model, label, number in ((KnowledgeVersion, "نسخهٔ دانش", "version"),
+                                     (Publication, "نسخهٔ انتشار", "publication_version")):
+            for entry in db.scalars(select(model).where(model.organization_id == user.organization_id,
+                                                       model.knowledge_object_id == knowledge_id)):
+                events.append({"at": entry.created_at, "action": label, "detail": str(getattr(entry, number))})
+        for entry in db.scalars(select(AuditLog).where(AuditLog.organization_id == user.organization_id,
+                AuditLog.resource_id == knowledge_id, AuditLog.resource_type.in_(["knowledge", "knowledge_object"]))):
+            events.append({"at": entry.created_at, "action": entry.action, "detail": ""})
     rows = []
     for ex in executions:
         source = item_sources.get((ex.ai_job_id, ex.prompt_reference), sources.get(ex.id))
@@ -1029,7 +1050,8 @@ def knowledge_execution_report(knowledge_id: UUID, user: User = Depends(get_curr
                      "stage": ex.stage, "operation": ex.operation_type, "completed_at": ex.completed_at,
                      "account_id": ex.provider_account_id, "attempt_reason": ex.attempt_reason,
                      "provider": ex.provider, "model": ex.model, "status": ex.status,
-                     "source_id": source, "input_tokens": ex.input_tokens,
+                     "source_id": source, "source_title": metadata[source].title if source in metadata else None,
+                     "source_url": metadata[source].url if source in metadata else None, "input_tokens": ex.input_tokens,
                      "output_tokens": ex.output_tokens, "total_tokens": ex.total_tokens,
                      "reason": ex.stop_reason or ex.attempt_reason, "started_at": ex.started_at})
-    return {"executions": rows, "reviewed_sources": len(reviewed)}
+    return {"executions": rows, "events": sorted(events, key=lambda event: event["at"]), "reviewed_sources": len(reviewed)}
