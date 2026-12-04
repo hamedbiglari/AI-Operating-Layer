@@ -928,6 +928,8 @@ def job_events(job_key: str, user: User = Depends(get_current_user), db: Session
                     yield "event: error\ndata: {\"detail\": \"AI job not found\"}\n\n"
                     return
                 view = _job_view(s, job)
+                view["reviewed_sources"] = s.scalar(select(func.count(func.distinct(AIJobItem.source_id))).where(
+                    AIJobItem.job_id == job.id, AIJobItem.status == "completed"))
                 from app.models.ai_execution import AIExecution
                 attempt = s.scalar(select(AIExecution).where(
                     AIExecution.organization_id == org_id, AIExecution.ai_job_id == job.id,
@@ -1006,8 +1008,18 @@ def knowledge_execution_report(knowledge_id: UUID, user: User = Depends(get_curr
     executions = db.scalars(select(AIExecution).where(
         AIExecution.organization_id == user.organization_id, AIExecution.ai_job_id.in_(jobs)
     ).order_by(AIExecution.started_at, AIExecution.id)).all()
-    sources = dict(db.execute(select(AIJobItem.last_execution_id, AIJobItem.source_id).where(
-        AIJobItem.job_id.in_(jobs), AIJobItem.source_id.is_not(None))).all())
+    by_id = {execution.id: execution for execution in executions}
+    sources = {}
+    reviewed = set()
+    for item in db.scalars(select(AIJobItem).where(AIJobItem.job_id.in_(jobs))):
+        if item.source_id is None:
+            continue
+        if item.status == "completed":
+            reviewed.add(item.source_id)
+        attempt = by_id.get(item.last_execution_id)
+        while attempt and attempt.ai_job_id == item.job_id and attempt.id not in sources:
+            sources[attempt.id] = item.source_id
+            attempt = by_id.get(attempt.previous_execution_id)
     rows = []
     for ex in executions:
         source = sources.get(ex.id)
@@ -1015,5 +1027,4 @@ def knowledge_execution_report(knowledge_id: UUID, user: User = Depends(get_curr
                      "source_id": source, "input_tokens": ex.input_tokens,
                      "output_tokens": ex.output_tokens, "total_tokens": ex.total_tokens,
                      "reason": ex.stop_reason or ex.attempt_reason, "started_at": ex.started_at})
-    return {"executions": rows, "reviewed_sources": len({
-        row["source_id"] for row in rows if row["source_id"] and row["status"] == "succeeded"})}
+    return {"executions": rows, "reviewed_sources": len(reviewed)}
