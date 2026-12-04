@@ -896,6 +896,11 @@ def ask(db: Session, *, convo: Conversation, user: User, question: str,
     if job.chat_conversation_id != convo.id or job.created_by_user_id != user.id:
         raise HTTPException(status.HTTP_409_CONFLICT, "Chat job key already in use.")
     result = ai_job_service.run_job(db, job, adapters=adapters, pricing=pricing)
+    if result.get("stop_reason") in ("LEASED_BY_ANOTHER_WORKER", "LEASE_LOST"):
+        raise HTTPException(status.HTTP_409_CONFLICT, {
+            "code": "request_in_progress",
+            "message": "This question is still being processed. Reload the conversation shortly.",
+        })
 
     item = db.execute(select(AIJobItem).where(
         AIJobItem.organization_id == org, AIJobItem.job_id == job.id)).scalars().first()
@@ -983,6 +988,11 @@ def _resume_prepared_chat_job(db: Session, *, convo: Conversation, user: User,
         raise HTTPException(status.HTTP_409_CONFLICT, "The original chat job cannot be resumed.")
 
     result = ai_job_service.run_job(db, job, adapters=adapters, pricing=pricing)
+    if result.get("stop_reason") in ("LEASED_BY_ANOTHER_WORKER", "LEASE_LOST"):
+        raise HTTPException(status.HTTP_409_CONFLICT, {
+            "code": "request_in_progress",
+            "message": "This question is still being processed. Reload the conversation shortly.",
+        })
     if result.get("stop_reason") == "LEASED_BY_ANOTHER_WORKER":
         raise HTTPException(status.HTTP_409_CONFLICT, {
             "code": "request_in_progress",
