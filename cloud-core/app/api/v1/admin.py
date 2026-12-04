@@ -564,6 +564,48 @@ async def upload_owner_document(owner_id: UUID, source_id: UUID = Form(...), fil
 
 
 # Owner-selected workspace access. All routes below require a platform-admin grant.
+
+@router.get("/users/{owner_id}/backup")
+def backup_owner_account(owner_id: UUID, actor: User = PlatformAdmin, db: Session = Depends(get_db)):
+    """Create an owner-scoped snapshot bundle; credentials and authentication records are excluded."""
+    from starlette.background import BackgroundTask
+    from starlette.responses import StreamingResponse
+    from app.services.account_backup_service import create_account_backup
+
+    owner = db.get(User, owner_id)
+    if owner is None:
+        raise HTTPException(404, "User not found")
+    archive, manifest = create_account_backup(db, owner)
+    record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
+                     action="admin.account_backup.created", resource_type="user", resource_id=owner.id,
+                     new_value={"rows": manifest["row_count"], "tables": len(manifest["tables"]),
+                                "files": len(manifest["files"]), "backup_version": manifest["version"]})
+    db.commit()
+    filename = f"aiol-account-{owner.id}-backup.zip"
+    return StreamingResponse(iter(lambda: archive.read(1024 * 1024), b""), media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"',
+                 "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+        background=BackgroundTask(archive.close))
+
+
+@router.post("/users/{owner_id}/restore")
+async def restore_owner_account(owner_id: UUID, file: UploadFile = File(...),
+                                actor: User = PlatformAdmin, db: Session = Depends(get_db)):
+    """Restore a versioned account snapshot into the same user and organization by merge/upsert."""
+    from app.services.account_backup_service import restore_account_backup
+
+    owner = db.get(User, owner_id)
+    if owner is None:
+        raise HTTPException(404, "User not found")
+    result = restore_account_backup(db, owner, file.file)
+    record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
+                     action="admin.account_backup.restored", resource_type="user", resource_id=owner.id,
+                     new_value={"rows": result["rows_restored"], "tables": result["tables_restored"],
+                                "files": result["files_restored"], "mode": result["mode"]})
+    db.commit()
+    return result
+
+
 @router.get("/users/lookup/search")
 def search_users_for_admin(q: str = Query(..., min_length=1, max_length=320),
                            actor: User = PlatformAdmin, db: Session = Depends(get_db)):
