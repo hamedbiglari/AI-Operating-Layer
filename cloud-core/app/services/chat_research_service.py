@@ -82,6 +82,8 @@ def _fail(db: Session, req: ConversationResearchRequest, reason: str) -> Convers
     """A failure always carries its reason — the schema refuses `failed` with a null `error`."""
     req.state = "failed"
     req.error = reason
+    req.lease_owner = None
+    req.lease_expires_at = None
     record_audit_log(db, organization_id=req.organization_id, user_id=req.user_id,
                      action="chat.research_failed", resource_type="conversation_research_request",
                      resource_id=req.id, new_value={"state": req.state, "error": "[private]"})
