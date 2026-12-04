@@ -11,6 +11,7 @@ Authenticated knowledge chat API (master prompt §13, §14; ADR-128).
     GET    /chat/conversations/{id}/messages            the turns, with their citations
     POST   /chat/conversations/{id}/messages            ask a question -> one answer with a state
     POST   /chat/conversations/{id}/messages/stream     the same, as Server-Sent Events with real progress
+    POST   /chat/conversations/{id}/messages/{mid}/resume recover a stored question without a duplicate turn
     POST   /chat/messages/{id}/retry                    ask the same question again as a new turn
     POST   /chat/messages/{id}/feedback                 helpful / not_helpful / wrong / incomplete
     GET    /chat/research-requests                      gaps the chat proposed researching
@@ -253,8 +254,19 @@ def list_messages(conversation_id: UUID, p: PaginationParams = Depends(), sort: 
     rows = db.execute(stmt.limit(p.limit).offset(p.offset)).scalars().all()
     show = svc.get_settings(db, user.organization_id)
     with_citations = show is None or show.show_citations
-    return Page(items=[svc.message_out(db, m, with_citations=with_citations) for m in rows],
-                total=total, limit=p.limit, offset=p.offset)
+    items = [svc.message_out(db, m, with_citations=with_citations) for m in rows]
+    user_ids = [m.id for m in rows if m.role == "user"]
+    answered = set()
+    if user_ids:
+        answered = set(db.scalars(select(ConversationMessage.answers_message_id).where(
+            ConversationMessage.organization_id == user.organization_id,
+            ConversationMessage.conversation_id == convo.id,
+            ConversationMessage.answers_message_id.in_(user_ids),
+        )).all())
+    for message, item in zip(rows, items):
+        if message.role == "user":
+            item["awaiting_answer"] = message.id not in answered
+    return Page(items=items, total=total, limit=p.limit, offset=p.offset)
 
 
 @router.post("/conversations/{conversation_id}/messages", status_code=status.HTTP_201_CREATED)
