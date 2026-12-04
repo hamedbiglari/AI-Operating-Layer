@@ -1025,7 +1025,10 @@ def knowledge_execution_report(knowledge_id: UUID, user: User = Depends(get_curr
     rows = []
     for ex in executions:
         source = item_sources.get((ex.ai_job_id, ex.prompt_reference), sources.get(ex.id))
-        rows.append({"provider": ex.provider, "model": ex.model, "status": ex.status,
+        rows.append({"execution_id": ex.id, "previous_execution_id": ex.previous_execution_id,
+                     "stage": ex.stage, "operation": ex.operation_type, "completed_at": ex.completed_at,
+                     "account_id": ex.provider_account_id, "attempt_reason": ex.attempt_reason,
+                     "provider": ex.provider, "model": ex.model, "status": ex.status,
                      "source_id": source, "input_tokens": ex.input_tokens,
                      "output_tokens": ex.output_tokens, "total_tokens": ex.total_tokens,
                      "reason": ex.stop_reason or ex.attempt_reason, "started_at": ex.started_at})
