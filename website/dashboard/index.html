@@ -11303,7 +11303,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   }
   window.AIOL_JOB_STREAM = function (key, out, onEnd) {
     var L = live(); if (!L || !window.ReadableStream) { out.textContent = 'Live progress unavailable.'; return; }
-    var observedStatus;
+    var observedStatus, lastHandover;
     if (current) current.abort(); var ctrl = new AbortController(); current = ctrl;
     out.textContent = 'Connecting to live progress…';
     fetch(L.base + '/api/v1/ai-center/jobs/' + encodeURIComponent(key) + '/events', { headers: { Authorization: 'Bearer ' + L.token, Accept: 'text/event-stream' }, signal: ctrl.signal })
@@ -11313,6 +11313,13 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
           parts.forEach(function (blk) { var ev = (blk.match(/^event: (.*)$/m) || [])[1], dt = (blk.match(/^data: (.*)$/m) || [])[1]; if (!ev || !dt) return;
             var d = JSON.parse(dt);
             if (ev === 'progress' && !ctrl.signal.aborted) {
+              var handover = d.handover;
+              if (observedStatus && handover && lastHandover !== handover.id) {
+                var cause = handover.reason === 'QUOTA_EXHAUSTED' ? 'اتمام سهمیه' : handover.reason;
+                showJobNotice('ادامهٔ سفارش با ' + handover.after + ' | مدل قبلی: ' + handover.before +
+                  ' | علت: ' + (cause || 'ثبت نشده') + ' | آیتم‌های تکمیل‌شده: ' + d.completed);
+              }
+              lastHandover = handover && handover.id;
               if (observedStatus && observedStatus !== d.status) {
                 var prefix = document.documentElement.dir === 'rtl' ? 'وضعیت سفارش تغییر کرد: ' : 'Job status changed: ';
                 showJobNotice(prefix + observedStatus + ' → ' + d.status);
