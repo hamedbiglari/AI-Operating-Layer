@@ -11,10 +11,13 @@ has no Celery dependency of its own and is exercised directly by tests
 worker process at all.
 """
 
+import logging
 from uuid import UUID
 
 from app.db.session import SessionLocal
 from app.workers.celery_app import celery_app
+
+logger = logging.getLogger(__name__)
 
 
 @celery_app.task(name="research.execute_task")
@@ -214,6 +217,25 @@ def run_chat_research_request(request_id: str, organization_id: str) -> dict:
         return {"state": req.state, "sources_added": req.sources_added} if req else {"skipped": True}
     finally:
         db.close()
+
+
+@celery_app.task(name="chat.recover_research_requests")
+def recover_chat_research_requests() -> dict[str, int]:
+    """Redispatch approved or expired chat research work from durable request state."""
+    from app.services import chat_research_service
+
+    with SessionLocal() as db:
+        requests = chat_research_service.recover_requests(db)
+
+    dispatched = failed = 0
+    for request_id, organization_id in requests:
+        try:
+            run_chat_research_request.delay(str(request_id), str(organization_id))
+            dispatched += 1
+        except Exception:  # noqa: BLE001 - the durable timestamp makes the next sweep retry safely
+            failed += 1
+            logger.exception("Could not redispatch chat research request %s", request_id)
+    return {"dispatched": dispatched, "enqueue_failed": failed}
 
 
 @celery_app.task(name="chat.purge_expired_conversations")
