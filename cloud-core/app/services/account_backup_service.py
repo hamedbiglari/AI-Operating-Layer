@@ -447,9 +447,10 @@ def restore_account_backup(db: Session, user: User, uploaded: BinaryIO, *, mode:
                 raise HTTPException(422, "Backup row counts are invalid.")
             allowed_names = {table.name for table in Base.metadata.sorted_tables if _table_allowed(table)}
             manifest_tables = manifest.get("tables")
-            if (not isinstance(manifest_tables, dict) or set(manifest_tables) != allowed_names
-                    or set(table_rows) != allowed_names):
-                raise HTTPException(422, "Backup is incomplete: its account table inventory does not match this version.")
+            if not isinstance(manifest_tables, dict) or set(manifest_tables) != set(table_rows):
+                raise HTTPException(422, "Backup table inventory does not match its manifest.")
+            if mode == "replace" and set(table_rows) != allowed_names:
+                raise HTTPException(422, "Exact replace requires a full account snapshot from this schema version.")
             for table_name, values in table_rows.items():
                 if table_name not in allowed_names or not isinstance(values, list):
                     raise HTTPException(422, "Backup references an unsupported data table.")
