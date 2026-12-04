@@ -1048,6 +1048,12 @@ def knowledge_execution_report(knowledge_id: UUID, user: User = Depends(get_curr
         label = metadata[source_id].title if source_id in metadata else str(source_id)
         events.append({"at": first_seen, "action": "منبع وارد صف بررسی شد", "detail": label})
     for ex in executions:
+        prior = by_id.get(ex.previous_execution_id)
+        if prior and prior.ai_job_id == ex.ai_job_id and (
+                prior.provider, prior.model, prior.provider_account_id) != (
+                ex.provider, ex.model, ex.provider_account_id):
+            events.append({"at": ex.started_at, "action": "تغییر مسیر اجرا",
+                           "detail": f"{prior.provider} / {prior.model} → {ex.provider} / {ex.model}"})
         detail = f"{ex.provider} / {ex.model}"
         events.append({"at": ex.started_at, "action": "شروع اجرا", "detail": detail})
         if ex.completed_at:
