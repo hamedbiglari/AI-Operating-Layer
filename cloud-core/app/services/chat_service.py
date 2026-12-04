@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
@@ -44,7 +45,7 @@ from sqlalchemy.orm import Session
 from app.ai import context_assembly as ca
 from app.ai import prompt_safety
 from app.ai.pricing import ConfiguredPricing, reservation_upper_bound
-from app.models.ai_center import AIJobItem, AIProvider, AIRoutingPolicy
+from app.models.ai_center import AIJob, AIJobItem, AIProvider, AIRoutingPolicy
 from app.models.conversation import (
     ChatSettings, Conversation, ConversationCitation, ConversationFeedback, ConversationMessage,
     ConversationResearchRequest, SavedChatKnowledge,
@@ -296,10 +297,14 @@ def conversation_out(convo: Conversation) -> dict:
 
 
 def message_out(db: Session, msg: ConversationMessage, *, with_citations: bool = True) -> dict:
+    grounding = msg.grounding
+    if isinstance(grounding, dict):
+        grounding = {key: value for key, value in grounding.items()
+                     if key != "_aiol_chat_recovery_context"} or None
     out = {"id": str(msg.id), "position": msg.position, "role": msg.role, "text": msg.text,
            "answer_state": msg.answer_state, "limitation": msg.limitation,
            "attachments": [str(a) for a in (msg.attachments or [])],
-           "created_at": msg.created_at, "grounding": msg.grounding, "retrieval": msg.retrieval,
+           "created_at": msg.created_at, "grounding": grounding, "retrieval": msg.retrieval,
            "stop_reason": msg.stop_reason, "error": msg.error,
            "input_tokens": msg.input_tokens, "output_tokens": msg.output_tokens,
            "cost": float(msg.cost) if msg.cost is not None else None,
@@ -722,6 +727,7 @@ def find_replay(db: Session, *, convo: Conversation, client_request_id: str) -> 
 def ask(db: Session, *, convo: Conversation, user: User, question: str,
         attachments: list[UUID] | None = None, adapters: dict | None = None, pricing=None,  # noqa: ANN001
         client_request_id: str | None = None, graph_view_id: UUID | None = None,
+        existing_user_message: ConversationMessage | None = None,
         on_event=None, allow_online_research: bool = True) -> ConversationMessage:  # noqa: ANN001
     """`on_event(name, data)` is called at real pipeline points (question stored, evidence retrieved, model call
     starting) so a streaming client can show progress. It never receives model text before grounding has been
@@ -730,31 +736,52 @@ def ask(db: Session, *, convo: Conversation, user: User, question: str,
     org = convo.organization_id
     row = _require_enabled(db, org)
     graph_view = None
-    if graph_view_id is not None:
-        graph_view = relationship_service.get_owned_graph_view(
-            db, view_id=graph_view_id, organization_id=org, user_id=user.id,
-        )
+    if existing_user_message is not None:
+        if existing_user_message.role != "user" or existing_user_message.conversation_id != convo.id:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Message not found.")
+        if question != existing_user_message.text:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "The resumed question does not match the stored turn.")
+        user_msg = existing_user_message
+        saved = user_msg.grounding if isinstance(user_msg.grounding, dict) else {}
+        recovery_context = saved.get("_aiol_chat_recovery_context")
+        if recovery_context is not None:
+            return _resume_prepared_chat_job(
+                db, convo=convo, user=user, user_msg=user_msg, context=recovery_context,
+                adapters=adapters, pricing=pricing,
+            )
+        if attachments is None:
+            attachments = []
+            for value in (user_msg.attachments or []):
+                try:
+                    attachments.append(UUID(str(value)))
+                except (ValueError, TypeError):
+                    continue
+    else:
+        if graph_view_id is not None:
+            graph_view = relationship_service.get_owned_graph_view(
+                db, view_id=graph_view_id, organization_id=org, user_id=user.id,
+            )
 
-    limit = row.messages_per_user_per_day
-    if limit is not None and messages_used_today(db, organization_id=org, user_id=user.id) >= limit:
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
-                            f"Daily chat limit reached ({limit} answers in 24 hours).")
+        limit = row.messages_per_user_per_day
+        if limit is not None and messages_used_today(db, organization_id=org, user_id=user.id) >= limit:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                                f"Daily chat limit reached ({limit} answers in 24 hours).")
 
-    try:
-        user_msg = _add_message(db, convo, role="user", text=question,
-                                attachments=[str(a) for a in (attachments or [])],
-                                client_request_id=client_request_id)
-        db.commit()
-        emit("accepted", {"user_message_id": str(user_msg.id), "position": user_msg.position})
-    except IntegrityError:
-        db.rollback()
-        if client_request_id is None:
-            raise
-        # Two copies of the same keyed request raced; the other one is answering it.
-        raise HTTPException(status.HTTP_409_CONFLICT,
-                            {"code": "request_in_progress",
-                             "message": "This question is still being answered. Reload the conversation shortly."}
-                            ) from None
+        try:
+            user_msg = _add_message(db, convo, role="user", text=question,
+                                    attachments=[str(a) for a in (attachments or [])],
+                                    client_request_id=client_request_id)
+            db.commit()
+            emit("accepted", {"user_message_id": str(user_msg.id), "position": user_msg.position})
+        except IntegrityError:
+            db.rollback()
+            if client_request_id is None:
+                raise
+            # Two copies of the same keyed request raced; the other one is answering it.
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                {"code": "request_in_progress",
+                                 "message": "This question is still being answered. Reload the conversation shortly."}
+                                ) from None
 
     # ---- scope (§14): server-side, every time
     topic_ids = allowed_topic_ids(db, row, org, user.id)
@@ -841,6 +868,21 @@ def ask(db: Session, *, convo: Conversation, user: User, question: str,
                            ("The selected model has no configured price, and the chat refuses to spend "
                             "against an unknown cost. Set prices in the AI Center."))
 
+    # Keep the exact prompt and grounding map on the owner-private user turn. If the worker finishes the
+    # provider call but the request process dies before the chat answer is written, recovery can validate the
+    # stored result against the evidence the model actually saw, even if the knowledge base later changes.
+    user_msg.grounding = {**(user_msg.grounding or {}), "_aiol_chat_recovery_context": {
+        "version": 1, "prompt": prompt, "policy_id": str(policy.id),
+        "knowledge_object_id": str(convo.knowledge_object_id) if convo.knowledge_object_id else None,
+        "max_output_tokens": row.max_output_tokens,
+        "topic_ids": [str(topic_id) for topic_id in topic_ids],
+        "scope": scope, "owner": {str(key): value for key, value in owner.items()},
+        "units": [asdict(unit) for unit in consulted.units],
+        "grounding": grounding, "units_not_consulted": len(not_consulted),
+        "allow_online_research": allow_online_research,
+    }}
+    db.commit()
+    db.refresh(user_msg)
     emit("generating", {"units_consulted": len(offered), "units_not_consulted": len(not_consulted)})
     # ---- one ai_job, one item: the project's single AI execution path
     job_key = f"chat-{user_msg.id}"
@@ -887,6 +929,99 @@ def ask(db: Session, *, convo: Conversation, user: User, question: str,
     return _persist_answer(db, convo, user_msg, answer=answer, offered=offered, owner=owner, scope=scope,
                            grounding=grounding, execution_id=execution_id,
                            not_consulted=len(not_consulted), result=result)
+
+
+def _resume_prepared_chat_job(db: Session, *, convo: Conversation, user: User,
+                              user_msg: ConversationMessage, context: dict,
+                              adapters: dict | None, pricing) -> ConversationMessage:  # noqa: ANN001
+    """Finish an interrupted chat turn from its exact saved prompt and evidence map."""
+    try:
+        if context.get("version") != 1 or not isinstance(context.get("units"), list):
+            raise ValueError("unsupported recovery context")
+        prompt = context["prompt"]
+        if not isinstance(prompt, str) or not prompt:
+            raise ValueError("missing prompt")
+        policy_id = UUID(str(context["policy_id"]))
+        topic_ids = [UUID(str(value)) for value in context["topic_ids"]]
+        units = [ca.Unit(**unit) for unit in context["units"]]
+        scope = context["scope"]
+        grounding = context["grounding"]
+        if not isinstance(scope, dict) or not isinstance(grounding, dict):
+            raise ValueError("invalid scope")
+        owner = {int(key): str(value) for key, value in context["owner"].items()}
+        not_consulted = int(context["units_not_consulted"])
+        max_output_tokens = int(context["max_output_tokens"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "The saved chat recovery context is incomplete; start a new question instead.") from None
+
+    policy = db.get(AIRoutingPolicy, policy_id)
+    if policy is None or policy.organization_id != convo.organization_id:
+        raise HTTPException(status.HTTP_409_CONFLICT, "The original chat routing policy is unavailable.")
+
+    job_key = f"chat-{user_msg.id}"
+    get_conversation(db, organization_id=user.organization_id, user_id=user.id,
+                     conversation_id=convo.id, for_update=True)
+    try:
+        job, _created = ai_job_service.create_job(
+            db, organization_id=convo.organization_id, job_key=job_key, goal="chat answer",
+            policy_id=policy.id, items=[{"key": "answer", "prompt": prompt}], stage="chat", user_id=user.id,
+            knowledge_object_id=convo.knowledge_object_id, max_output_tokens=max_output_tokens,
+            chat_conversation_id=convo.id)
+    except IntegrityError:
+        db.rollback()
+        db.refresh(user_msg)
+        job = db.execute(select(AIJob).where(
+            AIJob.organization_id == convo.organization_id, AIJob.job_key == job_key,
+        )).scalar_one_or_none()
+        if job is None:
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                "Another recovery attempt is being created; retry shortly.") from None
+
+    if (job.chat_conversation_id != convo.id or job.created_by_user_id != user.id
+            or job.policy_id != policy.id or job.chat_deleted_at is not None):
+        raise HTTPException(status.HTTP_409_CONFLICT, "The original chat job cannot be resumed.")
+
+    result = ai_job_service.run_job(db, job, adapters=adapters, pricing=pricing)
+    if result.get("stop_reason") == "LEASED_BY_ANOTHER_WORKER":
+        raise HTTPException(status.HTTP_409_CONFLICT, {
+            "code": "request_in_progress",
+            "message": "This question is still being processed. Reload the conversation shortly.",
+        })
+
+    item = db.execute(select(AIJobItem).where(
+        AIJobItem.organization_id == convo.organization_id, AIJobItem.job_id == job.id,
+    )).scalars().first()
+    execution_id = item.last_execution_id if item is not None else None
+    found, _count = memory.list_items(db, organization_id=convo.organization_id, job_key=job_key,
+                                     kind="intermediate_finding", limit=1)
+    answer = ((found[0].content or {}).get("result") or "") if found else ""
+    grounding["ai_job_key"] = job_key
+    if not answer:
+        reason = result.get("stop_reason") or (item.failure_reason if item is not None else None)
+        return _finish(db, convo, user_msg, state="PROVIDER_UNAVAILABLE", retrieval=scope,
+                       grounding=grounding, ai_execution_id=execution_id,
+                       stop_reason=result.get("stop_reason"), error=reason,
+                       limitation="The model call did not produce an answer "
+                                  f"({reason or 'no reason reported'}). Nothing was invented in its "
+                                  "place; you can retry this question.")
+
+    marker_state, answer = _read_evidence_marker(answer)
+    offered = {unit.key: unit for unit in units}
+    has_valid_citation = any(int(key) in offered for key in ca.MARKER_RE.findall(answer))
+    if marker_state != "sufficient" or not answer.strip() or not has_valid_citation:
+        return _insufficient_evidence_reply(
+            db, convo=convo, user=user, user_msg=user_msg, settings=get_settings(db, user.organization_id),
+            scope=scope, topic_ids=topic_ids, question=user_msg.text,
+            grounding=grounding, marker_state=marker_state, units_not_consulted=not_consulted,
+            allow_online_research=bool(context.get("allow_online_research", True)),
+            preserve_graph_scope=bool(scope.get("graph_view_id")),
+        )
+
+    grounding.update({"evidence_sufficiency": "sufficient", "coverage_marker": marker_state})
+    return _persist_answer(db, convo, user_msg, answer=answer, offered=offered, owner=owner, scope=scope,
+                           grounding=grounding, execution_id=execution_id,
+                           not_consulted=not_consulted, result=result)
 
 
 def _persist_answer(db: Session, convo: Conversation, user_msg: ConversationMessage, *, answer: str,
@@ -967,56 +1102,41 @@ def _persist_answer(db: Session, convo: Conversation, user_msg: ConversationMess
 
 def resume_unanswered(db: Session, *, convo: Conversation, user: User,
                       message: ConversationMessage) -> ConversationMessage:
-    """Re-run an unanswered user turn after an interrupted request.
-
-    Recovery is idempotent while an attempt is active: each source question gets a durable client request key.
-    If the worker died after storing that retry question, a later explicit retry may create a new numbered attempt
-    only after the 15-minute recovery window. Completed attempts are returned instead of billed again.
-    """
+    """Resume the original chat job and exact evidence context; completed answers are returned idempotently."""
     if message.role != "user" or message.conversation_id != convo.id:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Only an unanswered user question can be resumed.")
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Only a user question in this conversation can be resumed.")
+    if convo.state == "archived":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Unarchive this conversation before resuming it.")
+
     answered = db.execute(select(ConversationMessage).where(
         ConversationMessage.conversation_id == convo.id,
         ConversationMessage.answers_message_id == message.id,
     ).order_by(ConversationMessage.position.desc()).limit(1)).scalars().first()
     if answered is not None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "This question already has a stored answer.")
+        return answered
 
-    prefix = f"recover:{message.id}:"
-    attempts = db.execute(select(ConversationMessage).where(
-        ConversationMessage.conversation_id == convo.id,
-        ConversationMessage.role == "user",
-        ConversationMessage.client_request_id.like(prefix + "%"),
-    ).order_by(ConversationMessage.position.desc()).limit(100)).scalars().all()
-    if attempts:
-        latest = attempts[0]
-        prior_answer = db.execute(select(ConversationMessage).where(
-            ConversationMessage.conversation_id == convo.id,
-            ConversationMessage.answers_message_id == latest.id,
-        ).order_by(ConversationMessage.position.desc()).limit(1)).scalars().first()
-        if prior_answer is not None:
-            return prior_answer
-        if latest.created_at and (_now() - latest.created_at) < timedelta(minutes=15):
+    job_key = f"chat-{message.id}"
+    job = db.execute(select(AIJob).where(
+        AIJob.organization_id == user.organization_id, AIJob.job_key == job_key,
+    )).scalar_one_or_none()
+    if job is not None:
+        if (job.created_by_user_id != user.id or job.chat_conversation_id != convo.id
+                or job.chat_deleted_at is not None):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Message not found.")
+        if job.lease_owner and job.lease_expires_at and job.lease_expires_at > _now():
             raise HTTPException(status.HTTP_409_CONFLICT, {
-                "code": "recovery_in_progress",
-                "message": "A recovery attempt is still active. Wait before trying again.",
+                "code": "request_in_progress",
+                "message": "This question is still being processed. Wait, then reload the conversation.",
             })
 
-    numbers = []
-    for attempt in attempts:
-        try:
-            numbers.append(int((attempt.client_request_id or "").rsplit(":", 1)[1]))
-        except (IndexError, ValueError):
-            continue
-    request_id = prefix + str(max(numbers, default=0) + 1)
     attachments = []
     for value in (message.attachments or []):
         try:
             attachments.append(UUID(str(value)))
         except (ValueError, TypeError):
             continue
-    return ask(db, convo=convo, user=user, question=message.text, attachments=attachments,
-               client_request_id=request_id)
+    return ask(db, convo=convo, user=user, question=message.text,
+               attachments=attachments, existing_user_message=message)
 
 
 def retry(db: Session, *, convo: Conversation, user: User, message: ConversationMessage,
