@@ -248,6 +248,8 @@ class ConversationResearchRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
                         name="a_started_request_has_a_decision"),
         CheckConstraint("state <> 'failed' OR error IS NOT NULL", name="a_failure_needs_a_reason"),
         Index("ix_conversation_research_requests_owner", "organization_id", "user_id", "state", "created_at"),
+        Index("ix_conversation_research_recovery", "state", "last_dispatched_at", "lease_expires_at"),
+        CheckConstraint("(lease_owner IS NULL) = (lease_expires_at IS NULL)", name="lease_pair"),
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -268,4 +270,8 @@ class ConversationResearchRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # Filled when the question is answered again after the knowledge changed (§13.6 step 9-10).
     reanswer_message_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("conversation_messages.id", ondelete="SET NULL"))
     sources_added: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=0)
+    # Worker recovery state; leases never grant user access and are cleared by account restore.
+    last_dispatched_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    lease_owner: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    lease_expires_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
     error: Mapped[str | None] = mapped_column(Text)
