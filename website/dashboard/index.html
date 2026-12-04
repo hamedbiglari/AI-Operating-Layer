@@ -11281,8 +11281,29 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   window.addEventListener('hashchange', function () { if (location.hash === '#screen-payment') loadWallet(); });
   /* ---------- SSE job progress (fetch stream so the bearer header is sent) ---------- */
   var current = null;
+  function showJobNotice(message) {
+    var dialog = document.createElement('dialog');
+    dialog.setAttribute('aria-label', document.documentElement.dir === 'rtl' ? 'اطلاعیه سفارش' : 'Job notification');
+    var note = document.createElement('p');
+    note.textContent = message;
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn';
+    button.textContent = document.documentElement.dir === 'rtl' ? 'تأیید' : 'OK';
+    button.onclick = function () { dialog.close(); };
+    dialog.onclick = function (event) {
+      var rect = dialog.getBoundingClientRect();
+      if (event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right ||
+          event.clientY < rect.top || event.clientY > rect.bottom)) dialog.close();
+    };
+    dialog.onclose = function () { dialog.remove(); };
+    dialog.append(note, button);
+    document.body.appendChild(dialog);
+    dialog.showModal();
+  }
   window.AIOL_JOB_STREAM = function (key, out, onEnd) {
     var L = live(); if (!L || !window.ReadableStream) { out.textContent = 'Live progress unavailable.'; return; }
+    var observedStatus;
     if (current) current.abort(); var ctrl = new AbortController(); current = ctrl;
     out.textContent = 'Connecting to live progress…';
     fetch(L.base + '/api/v1/ai-center/jobs/' + encodeURIComponent(key) + '/events', { headers: { Authorization: 'Bearer ' + L.token, Accept: 'text/event-stream' }, signal: ctrl.signal })
@@ -11291,6 +11312,13 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
           var parts = buf.split('\n\n'); buf = parts.pop();
           parts.forEach(function (blk) { var ev = (blk.match(/^event: (.*)$/m) || [])[1], dt = (blk.match(/^data: (.*)$/m) || [])[1]; if (!ev || !dt) return;
             var d = JSON.parse(dt);
+            if (ev === 'progress' && !ctrl.signal.aborted) {
+              if (observedStatus && observedStatus !== d.status) {
+                var prefix = document.documentElement.dir === 'rtl' ? 'وضعیت سفارش تغییر کرد: ' : 'Job status changed: ';
+                showJobNotice(prefix + observedStatus + ' → ' + d.status);
+              }
+              observedStatus = d.status;
+            }
             if (ev === 'progress') out.textContent = 'Live: ' + d.status + ' — ' + d.completed + ' done, ' + d.pending + ' pending, ' + d.failed + ' failed of ' + d.total + '.';
             if (ev === 'end') { out.textContent += ' Stream closed (' + d.status + ').'; if (onEnd && d.status !== 'stream_timeout') setTimeout(function () {}, 0); } });
           return pump(); }); }
