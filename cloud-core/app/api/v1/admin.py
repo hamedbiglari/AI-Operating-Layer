@@ -521,8 +521,9 @@ def list_owner_documents(owner_id: UUID, q: str = Query("", max_length=200), act
         Document.organization_id == owner.organization_id, Source.organization_id == owner.organization_id,
         Source.owner_user_id == owner.id, Source.archived_at.is_(None),
         or_(Document.title.ilike(f"%{q}%"), Source.title.ilike(f"%{q}%"))).order_by(Document.id).offset(offset).limit(limit)).all()
-    record_audit_log(db, organization_id=actor.organization_id, user_id=actor.id,
-                     action="admin.documents.list", resource_type="user", resource_id=owner.id)
+    record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
+                     action="admin.documents.list", resource_type="user", resource_id=owner.id,
+                     new_value={"owner_user_id": str(owner.id), "count": len(documents)})
     db.commit()
     return [{"id": doc.id, "source_id": doc.source_id, "title": doc.title} for doc in documents]
 
@@ -535,7 +536,7 @@ def download_owner_original(owner_id: UUID, document_id: UUID, actor: User = Pla
     if owner is None:
         raise HTTPException(404, "User not found")
     response = get_document_original(document_id=document_id, current_user=owner, db=db)
-    record_audit_log(db, organization_id=actor.organization_id, user_id=actor.id,
+    record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
                      action="admin.document.download", resource_type="document", resource_id=document_id,
                      new_value={"owner_user_id": str(owner.id), "owner_organization_id": str(owner.organization_id)})
     db.commit()
@@ -554,7 +555,7 @@ async def upload_owner_document(owner_id: UUID, source_id: UUID = Form(...), fil
         raise HTTPException(404, "User source not found")
     if source.archived_at:
         raise HTTPException(409, "Restore the source before uploading")
-    record_audit_log(db, organization_id=actor.organization_id, user_id=actor.id,
+    record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
                      action="admin.document.upload_requested", resource_type="source", resource_id=source_id,
                      new_value={"owner_user_id": str(owner.id)})
     return await upload_document(source_id=source_id, file=file, title=None, language="en",
@@ -767,13 +768,71 @@ def purge_owner_source(owner_id: UUID, source_id: UUID, actor: User = PlatformAd
     if source is None or source.archived_at is None or source.archive_reason != "private_trash":
         raise HTTPException(404, "Trash source not found")
     trash_paths = source_trash_files.purge_paths(db, source)
-    source_service.delete_source(db, source=source, actor_user_id=actor.id)
     record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
                      action="admin.source.purged", resource_type="source", resource_id=source_id,
                      new_value={"owner_user_id": str(owner.id)})
+    source_service.delete_source(db, source=source, actor_user_id=actor.id)
     for path in trash_paths:
         path.unlink(missing_ok=True)
     return Response(status_code=204)
+
+
+
+@router.post("/users/{owner_id}/knowledge", status_code=201)
+def create_owner_knowledge(owner_id: UUID, payload: dict, actor: User = PlatformAdmin,
+                           db: Session = Depends(get_db)):
+    from app.schemas.knowledge_object import KnowledgeObjectCreate, KnowledgeObjectRead
+    from app.services import knowledge_service
+
+    owner = db.get(User, owner_id)
+    if owner is None:
+        raise HTTPException(404, "User not found")
+    data = KnowledgeObjectCreate.model_validate(payload)
+    try:
+        item = knowledge_service.create_knowledge_object(
+            db, organization_id=owner.organization_id, canonical_name=data.canonical_name,
+            slug=data.slug, object_type=data.object_type, description=data.description,
+            language=data.language, confidence=data.confidence, actor_user_id=actor.id,
+            owner_user_id=owner.id,
+        )
+    except knowledge_service.SlugConflictError as exc:
+        raise HTTPException(409, f"Could not allocate a unique knowledge slug: {exc}") from None
+    record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
+                     action="admin.knowledge.created", resource_type="knowledge_object", resource_id=item.id,
+                     new_value={"owner_user_id": str(owner.id), "canonical_name": item.canonical_name})
+    db.commit()
+    return KnowledgeObjectRead.model_validate(item)
+
+
+@router.get("/users/{owner_id}/knowledge/{knowledge_id}/details")
+def read_owner_knowledge_details(owner_id: UUID, knowledge_id: UUID,
+                                 actor: User = PlatformAdmin, db: Session = Depends(get_db)):
+    from app.services import knowledge_service, provenance_service
+
+    owner = db.get(User, owner_id)
+    if owner is None:
+        raise HTTPException(404, "User not found")
+    item = knowledge_service.get_knowledge_object_or_404(
+        db, object_id=knowledge_id, organization_id=owner.organization_id, user_id=owner.id)
+    provenance = provenance_service.get_knowledge_provenance(
+        db, ko_id=item.id, org_id=owner.organization_id, user_id=owner.id, limit=500, offset=0)
+    versions = knowledge_service.list_knowledge_versions(
+        db, knowledge_object_id=item.id, organization_id=owner.organization_id, user_id=owner.id)
+    record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
+                     action="admin.knowledge_details.read", resource_type="knowledge_object",
+                     resource_id=item.id, new_value={"owner_user_id": str(owner.id),
+                                                     "claims": provenance.get("total_claims", 0)})
+    db.commit()
+    return {
+        "knowledge": {"id": item.id, "canonical_name": item.canonical_name, "slug": item.slug,
+                      "object_type": item.object_type, "description": item.description,
+                      "status": item.status, "language": item.language, "confidence": item.confidence,
+                      "version": item.version, "created_at": item.created_at, "updated_at": item.updated_at,
+                      "public_visibility": item.public_visibility, "ai_visibility": item.ai_visibility},
+        "provenance": provenance,
+        "versions": [{"version": v.version, "snapshot": v.snapshot, "change_summary": v.change_summary,
+                      "created_by": v.created_by, "created_at": v.created_at} for v in versions],
+    }
 
 
 @router.patch("/users/{owner_id}/knowledge/{knowledge_id}")
@@ -818,6 +877,8 @@ def control_owner_job(owner_id: UUID, job_key: str, payload: dict,
     if job is None:
         raise HTTPException(404, "Job not found")
     action = payload.get("action")
+    if action not in ("resume", "pause", "cancel", "switch"):
+        raise HTTPException(422, "Action must be resume, pause, cancel, or switch")
     if action == "resume":
         if job.status not in ("paused", "blocked"):
             raise HTTPException(409, f"Job is {job.status}; only paused or blocked jobs can resume")
@@ -827,7 +888,15 @@ def control_owner_job(owner_id: UUID, job_key: str, payload: dict,
         run_ai_job.delay(str(job.id))
     else:
         try:
-            ai_job_service.request_control(db, job, action, account_id=payload.get("account_id"))
+            account_id = payload.get("account_id")
+            if action == "switch":
+                if not account_id:
+                    raise HTTPException(422, "account_id is required when switching")
+                try:
+                    account_id = UUID(str(account_id))
+                except (TypeError, ValueError):
+                    raise HTTPException(422, "account_id must be a UUID") from None
+            ai_job_service.request_control(db, job, action, account_id=account_id)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
     record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
