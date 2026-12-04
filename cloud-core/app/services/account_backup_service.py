@@ -526,14 +526,21 @@ def restore_account_backup(db: Session, user: User, uploaded: BinaryIO, *, mode:
             ordered = [table for table in Base.metadata.sorted_tables if table.name in decoded]
             for table in ordered:
                 pk_columns = list(table.primary_key.columns)
+                lease_columns = {name for name in ("lease_owner", "lease_expires_at") if name in table.c}
                 for row in decoded[table.name]:
                     if not all(column.name in row for column in pk_columns):
                         raise HTTPException(422, "Backup record is missing its primary key.")
-                    statement = pg_insert(table).values(**row)
+                    # A backup is account data, not a live worker claim. Clear stale claims on inserts;
+                    # on merge, preserve any lease already held by the target worker.
+                    row_to_restore = dict(row)
+                    for name in lease_columns:
+                        row_to_restore[name] = None
+                    statement = pg_insert(table).values(**row_to_restore)
                     update_values = {
                         column.name: getattr(statement.excluded, column.name)
                         for column in table.columns
-                        if column.name in row and column not in pk_columns and column.computed is None
+                        if column.name in row and column.name not in lease_columns
+                        and column not in pk_columns and column.computed is None
                     }
                     if update_values:
                         statement = statement.on_conflict_do_update(
