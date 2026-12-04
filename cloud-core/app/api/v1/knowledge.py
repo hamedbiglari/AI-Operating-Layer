@@ -18,10 +18,14 @@ GET  /knowledge/{id}/gaps
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, EmailStr
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
+
+from app.models.source import Source
+from app.services.audit import record_audit_log
 
 from app.db.session import get_db
 from app.models.enums import GraphNodeType, KNOWLEDGE_EDITOR_ROLES, KnowledgeObjectStatus
@@ -548,3 +552,36 @@ def knowledge_json_ld(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail="Knowledge object not found")
     return document
+
+
+@router.get("/{object_id}/source-list")
+def knowledge_source_list(object_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    knowledge_service.get_knowledge_object_or_404(db, object_id=object_id, organization_id=user.organization_id,
+                                                 user_id=user.id)
+    return db.execute(text("""
+        SELECT s.id, s.title, l.added_at FROM knowledge_source_list l JOIN sources s ON s.id=l.source_id
+        WHERE l.knowledge_id=:topic AND s.organization_id=:org AND s.owner_user_id=:owner
+        ORDER BY l.added_at, s.id
+    """), {"topic": object_id, "org": user.organization_id, "owner": user.id}).mappings().all()
+
+
+@router.api_route("/{object_id}/source-list/{source_id}", methods=["PUT", "DELETE"])
+def change_knowledge_source(request: Request, object_id: UUID, source_id: UUID,
+                            user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)), db: Session = Depends(get_db)):
+    obj = knowledge_service.get_knowledge_object_or_404(db, object_id=object_id, organization_id=user.organization_id,
+                                                       user_id=user.id)
+    source = db.scalar(select(Source).where(Source.id == source_id, Source.organization_id == user.organization_id,
+                                             Source.owner_user_id == user.id))
+    if source is None or obj.owner_user_id != user.id:
+        raise HTTPException(404, "Not found")
+    adding = request.method == "PUT"
+    statement = ("INSERT INTO knowledge_source_list (knowledge_id,source_id) VALUES (:topic,:source) "
+                 "ON CONFLICT DO NOTHING RETURNING source_id" if adding else
+                 "DELETE FROM knowledge_source_list WHERE knowledge_id=:topic AND source_id=:source RETURNING source_id")
+    changed = db.scalar(text(statement), {"topic": object_id, "source": source_id}) is not None
+    if changed:
+        record_audit_log(db, organization_id=user.organization_id, user_id=user.id, resource_type="knowledge_object",
+                         resource_id=object_id, action="source_list.add" if adding else "source_list.remove",
+                         new_value={"source_id": str(source_id), "title": source.title})
+    db.commit()
+    return {"changed": changed}
