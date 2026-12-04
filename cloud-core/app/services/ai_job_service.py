@@ -453,6 +453,7 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
             else:
                 reason = AIAttemptReason.RETRY
         ctx = InvocationContext(organization_id=org, user_id=job.created_by_user_id,
+                                prompt_reference=f"job-item:{item.id}",
                                 parent_type=AIParentType.AI_JOB, parent_id=job.id,
                                 knowledge_object_id=job.knowledge_object_id, stage=job.stage, budget_cleared=True)
         out = invoke_once(db, ctx, ModelTarget(c.provider.adapter_key or c.provider.canonical_name, c.step.model),
