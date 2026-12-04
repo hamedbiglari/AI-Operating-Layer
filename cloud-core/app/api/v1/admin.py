@@ -589,15 +589,15 @@ def backup_owner_account(owner_id: UUID, actor: User = PlatformAdmin, db: Sessio
 
 
 @router.post("/users/{owner_id}/backup/restore")
-async def restore_owner_account(owner_id: UUID, file: UploadFile = File(...),
+async def restore_owner_account(owner_id: UUID, file: UploadFile = File(...), mode: str = Form("merge"),
                                 actor: User = PlatformAdmin, db: Session = Depends(get_db)):
-    """Restore a versioned account snapshot into the same user and organization by merge/upsert."""
+    """Restore a same-account snapshot by a guarded merge or exact replace of backup-managed rows."""
     from app.services.account_backup_service import restore_account_backup
 
     owner = db.get(User, owner_id)
     if owner is None:
         raise HTTPException(404, "User not found")
-    result = restore_account_backup(db, owner, file.file)
+    result = restore_account_backup(db, owner, file.file, mode=mode)
     record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
                      action="admin.account_backup.restored", resource_type="user", resource_id=owner.id,
                      new_value={"rows": result["rows_restored"], "tables": result["tables_restored"],
