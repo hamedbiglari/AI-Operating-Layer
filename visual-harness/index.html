@@ -4517,7 +4517,7 @@ button.card { color: inherit; font: inherit; }
 .knowledge-timeline time {display:block;font-size:.85em;opacity:.8}
 .knowledge-timeline p {margin:.3rem 0}
 </style>
-<section class="screen" id="screen-knowledge-log" dir="rtl" aria-label="لاگ دانش">
+<section class="screen" id="screen-knowledge-log" aria-label="لاگ دانش">
   <a href="#screen-knowledge">بازگشت به فهرست دانش</a><h1>لاگ دانش</h1>
   <div id="knowledge-log-content" aria-live="polite"></div>
 </section>
@@ -10261,7 +10261,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         });
         target.appendChild(el('h2', null, 'تاریخچهٔ دانش'));
         var timeline = target.appendChild(el('ol', 'knowledge-timeline'));
-        var dates = new Intl.DateTimeFormat('fa-IR', {dateStyle:'medium',timeStyle:'medium'});
+        var dates = new Intl.DateTimeFormat(document.documentElement.lang || undefined, {dateStyle:'medium',timeStyle:'medium'});
         data.events.forEach(function (event) {
           var entry = timeline.appendChild(el('li'));
           entry.appendChild(el('strong', null, event.action));
