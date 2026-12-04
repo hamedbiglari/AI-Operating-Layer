@@ -21,6 +21,15 @@ def upgrade() -> None:
         "conversation_research_requests",
         sa.Column("lease_expires_at", sa.TIMESTAMP(timezone=True), nullable=True),
     )
+    # Give pre-migration workers a bounded grace period before a new worker retries their RUNNING rows.
+    # The sentinel is intentionally not a live worker identity; old code does not inspect lease columns.
+    op.execute("""
+        UPDATE conversation_research_requests
+           SET lease_owner = '00000000-0000-0000-0000-000000000000'::uuid,
+               lease_expires_at = clock_timestamp() + interval '1 hour',
+               last_dispatched_at = COALESCE(last_dispatched_at, updated_at, clock_timestamp())
+         WHERE state = 'running'
+    """)
     op.create_check_constraint(
         "ck_conversation_research_requests_lease_pair",
         "conversation_research_requests",
