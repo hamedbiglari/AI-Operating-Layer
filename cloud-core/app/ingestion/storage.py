@@ -81,6 +81,16 @@ class OriginalSourceStore:
         slug = re.sub(r"[^a-z0-9_-]+", "-", local_part).strip("-_")[:48]
         return f"{slug or 'user'}--{owner_user_id}"
 
+    def ensure_account(self, *, organization_id: UUID, owner_user_id: UUID, owner_username: str) -> Path:
+        tenant = self._root / str(organization_id)
+        account = tenant / self._owner_directory(owner_username, owner_user_id)
+        for directory in (tenant, account, account / "trash"):
+            if directory.is_symlink():
+                raise PermissionError("Unexpected symbolic link in account storage")
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            directory.chmod(0o700)
+        return account
+
     def _path_for(
         self, organization_id: UUID, owner_user_id: UUID,
         owner_username: str, source_hash: str, suffix: str,
@@ -105,11 +115,9 @@ class OriginalSourceStore:
         target = self._path_for(
             organization_id, owner_user_id, owner_username, source_hash, suffix
         )
-        tenant_root = self._root / str(organization_id)
-        owner_root = target.parents[1]
-        for directory in (tenant_root, owner_root, target.parent):
-            directory.mkdir(parents=True, exist_ok=True)
-            os.chmod(directory, 0o700)
+        self.ensure_account(organization_id=organization_id, owner_user_id=owner_user_id,
+                            owner_username=owner_username)
+        target.parent.mkdir(mode=0o700, exist_ok=True)
 
         if target.exists() and target.stat().st_size == len(data):
             return StoredObject(str(target), source_hash, len(data), deduplicated=True)
