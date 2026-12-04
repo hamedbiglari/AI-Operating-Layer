@@ -9966,50 +9966,436 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     var body = el('div', 'live-body'); panel.appendChild(body);
     var detailBox = el('div', 'live-detail'); detailBox.hidden = true; panel.appendChild(detailBox);
     usersPanel.insertAdjacentElement('afterend', panel);
-    var library = el('section', 'card');
+    var library = el('section', 'card admin-owner-workspace');
+    library.id = 'admin-owner-workspace';
+    library.dir = document.documentElement.dir || 'auto';
+    var ownerIsPersian = /^fa(?:-|$)/i.test(document.documentElement.lang || '') || document.documentElement.dir === 'rtl';
+    function ownerText(fa, en) { return ownerIsPersian ? fa : en; }
     usersPanel.insertAdjacentElement('afterend', library);
-    library.appendChild(el('h2', 'card__title', 'مدیریت اسناد کاربران'));
-    var ownerField = library.appendChild(el('input')); ownerField.placeholder = 'شناسه کاربر';
-    var queryField = library.appendChild(el('input')); queryField.placeholder = 'عنوان سند یا منبع';
-    var findDocs = library.appendChild(el('button', 'btn', 'جست‌وجو'));
-    var resultBox = library.appendChild(el('div'));
-    var nextDocs = library.appendChild(el('button', 'btn', 'صفحه بعد')); nextDocs.hidden = true;
-    var docTicket = 0;
-    function listDocs(offset) {
-      var ticket = ++docTicket, owner = ownerField.value.trim();
-      var route = '/admin/users/' + encodeURIComponent(owner) + '/documents';
-      resultBox.textContent = ''; nextDocs.hidden = true;
-      api(route + '?limit=50&offset=' + offset + '&q=' + encodeURIComponent(queryField.value)).then(function (docs) {
-        if (docTicket !== ticket) return;
-        if (!docs.length) resultBox.textContent = 'سندی یافت نشد.';
-        nextDocs.hidden = docs.length < 50; nextDocs.onclick = function () { listDocs(offset + 50); };
-        docs.forEach(function (doc) {
-          var row = resultBox.appendChild(el('div', 'card'));
-          row.appendChild(el('bdi', null, doc.title || doc.id));
-          var download = row.appendChild(el('button', 'btn', 'دانلود اصل سند'));
-          download.onclick = async function () { try {
-            var response = await fetch(LIVE.base + '/api/v1' + route + '/' + doc.id + '/original', {headers:{Authorization:'Bearer ' + LIVE.token}});
-            if (!response.ok) throw Error('HTTP ' + response.status);
-            var url = URL.createObjectURL(await response.blob()), link = document.createElement('a');
-            link.href = url; link.download = doc.title || doc.id; link.click(); setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-          } catch (e) { row.appendChild(el('p', null, e.message)); }};
-          var input = row.appendChild(el('input')); input.type = 'file'; input.setAttribute('aria-label','فایل جدید برای همین منبع');
-          var upload = row.appendChild(el('button','btn','افزودن فایل به همین منبع'));
-          upload.onclick = async function () { if (!input.files.length) return;
-            upload.disabled = true;
-            try { var form = new FormData(); form.append('file',input.files[0]); form.append('source_id',doc.source_id);
-              var response = await fetch(LIVE.base + '/api/v1' + route, {method:'POST',headers:{Authorization:'Bearer ' + LIVE.token},body:form});
-              if (!response.ok) throw Error('HTTP ' + response.status); listDocs(offset);
-            } catch(e) { row.appendChild(el('p',null,e.message)); } finally { upload.disabled = false; }
-          };
-          var trash = row.appendChild(el('button','btn','انتقال کل منبع به سطل مالک'));
-          trash.onclick = function () { if (confirm('منبع و همهٔ اسناد آن به سطل این کاربر منتقل شوند؟'))
-            api('/sources/' + doc.source_id,{method:'DELETE'}).then(function(){listDocs(offset);}).catch(function(e){row.appendChild(el('p',null,e.message));}); };
-        });
-      }).catch(function(e){ if (docTicket === ticket) resultBox.textContent = e.message; });
+    var adminStyle = document.getElementById('admin-owner-workspace-style');
+    if (!adminStyle) {
+      adminStyle = el('style'); adminStyle.id = 'admin-owner-workspace-style';
+      adminStyle.textContent = [
+        '#admin-owner-workspace{direction:inherit;text-align:start;padding:clamp(18px,3vw,30px);margin-block:18px;border:1px solid rgba(148,163,184,.32);background:linear-gradient(145deg,rgba(16,28,47,.98),rgba(22,36,57,.95));box-shadow:0 18px 48px rgba(2,8,23,.18)}',
+        '#admin-owner-workspace .admin-owner__head{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;flex-wrap:wrap;margin-bottom:20px}',
+        '#admin-owner-workspace .admin-owner__title{margin:0 0 7px;font-size:clamp(1.25rem,2vw,1.65rem);letter-spacing:-.02em}',
+        '#admin-owner-workspace .admin-owner__note{max-width:76ch;color:#aab8ca;line-height:1.75;margin:0}',
+        '#admin-owner-workspace .admin-owner__badge{border:1px solid rgba(96,165,250,.4);background:rgba(37,99,235,.12);color:#bfdbfe;border-radius:999px;padding:7px 12px;font-size:.82rem}',
+        '#admin-owner-workspace .admin-owner__search{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end}',
+        '#admin-owner-workspace .admin-owner__manual{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end;margin-top:12px}',
+        '#admin-owner-workspace .admin-owner__field{display:grid;gap:6px;min-width:0}',
+        '#admin-owner-workspace .admin-owner__field span{font-size:.88rem;color:#cbd5e1;font-weight:650}',
+        '#admin-owner-workspace input,#admin-owner-workspace select,#admin-owner-workspace textarea{width:100%;min-height:44px;box-sizing:border-box;border:1px solid #475569;border-radius:11px;padding:10px 12px;background:#0b1422;color:#f8fafc;font:inherit;outline:none}',
+        '#admin-owner-workspace input:focus,#admin-owner-workspace select:focus,#admin-owner-workspace textarea:focus{border-color:#60a5fa;box-shadow:0 0 0 3px rgba(59,130,246,.2)}',
+        '#admin-owner-workspace .admin-owner__button{min-height:43px;border:1px solid rgba(96,165,250,.55);border-radius:11px;padding:9px 15px;background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;font:inherit;font-weight:700;cursor:pointer;transition:transform .16s ease,filter .16s ease,box-shadow .16s ease}',
+        '#admin-owner-workspace .admin-owner__button:hover{filter:brightness(1.12);transform:translateY(-1px);box-shadow:0 8px 18px rgba(37,99,235,.22)}',
+        '#admin-owner-workspace .admin-owner__button:disabled{opacity:.55;cursor:wait;transform:none}',
+        '#admin-owner-workspace .admin-owner__button--quiet{background:rgba(51,65,85,.55);border-color:#475569;color:#e2e8f0}',
+        '#admin-owner-workspace .admin-owner__button--danger{background:rgba(127,29,29,.55);border-color:#b91c1c;color:#fee2e2}',
+        '#admin-owner-workspace .admin-owner__status{min-height:24px;margin:12px 0;color:#cbd5e1}',
+        '#admin-owner-workspace .admin-owner__status[data-kind=error]{color:#fecaca}',
+        '#admin-owner-workspace .admin-owner__results{display:grid;gap:8px;margin-top:10px}',
+        '#admin-owner-workspace .admin-owner__result{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid rgba(148,163,184,.22);border-radius:12px;background:rgba(15,23,42,.58)}',
+        '#admin-owner-workspace .admin-owner__result-label{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}',
+        '#admin-owner-workspace .admin-owner__selected{margin-top:18px;padding:15px 17px;border-radius:14px;background:rgba(30,64,175,.15);border:1px solid rgba(96,165,250,.3)}',
+        '#admin-owner-workspace .admin-owner__summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px;margin:14px 0 20px}',
+        '#admin-owner-workspace .admin-owner__stat{padding:13px;border-radius:12px;background:rgba(15,23,42,.62);border:1px solid rgba(148,163,184,.17)}',
+        '#admin-owner-workspace .admin-owner__stat b{display:block;font-size:1.35rem;color:#f8fafc}',
+        '#admin-owner-workspace .admin-owner__stat span{color:#aab8ca;font-size:.84rem}',
+        '#admin-owner-workspace .admin-owner__grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}',
+        '#admin-owner-workspace .admin-owner__section{min-width:0;padding:16px;border:1px solid rgba(148,163,184,.22);border-radius:15px;background:rgba(9,17,30,.5)}',
+        '#admin-owner-workspace .admin-owner__section h3{margin:0 0 12px;font-size:1.05rem}',
+        '#admin-owner-workspace .admin-owner__section-note{color:#9eafc4;font-size:.84rem;line-height:1.6;margin:-5px 0 12px}',
+        '#admin-owner-workspace .admin-owner__form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:12px;margin:0 0 12px;border:1px solid rgba(148,163,184,.16);border-radius:12px;background:rgba(15,23,42,.4)}',
+        '#admin-owner-workspace .admin-owner__form .wide{grid-column:1/-1}',
+        '#admin-owner-workspace .admin-owner__list{display:grid;gap:9px}',
+        '#admin-owner-workspace .admin-owner__item{padding:12px;border:1px solid rgba(148,163,184,.17);border-radius:12px;background:rgba(15,23,42,.57);min-width:0}',
+        '#admin-owner-workspace .admin-owner__item-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}',
+        '#admin-owner-workspace .admin-owner__item-title{font-weight:750;overflow-wrap:anywhere}',
+        '#admin-owner-workspace .admin-owner__meta{color:#aab8ca;font-size:.84rem;line-height:1.6;overflow-wrap:anywhere;margin-top:5px}',
+        '#admin-owner-workspace .admin-owner__actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}',
+        '#admin-owner-workspace .admin-owner__actions .admin-owner__button{min-height:35px;padding:6px 10px;font-size:.82rem}',
+        '#admin-owner-workspace .admin-owner__empty{color:#9eafc4;padding:10px 2px}',
+        '#admin-owner-workspace .admin-owner__details{margin-top:10px;padding:12px;border-inline-start:3px solid #60a5fa;background:rgba(30,41,59,.55);border-radius:8px;white-space:normal}',
+        '#admin-owner-workspace .admin-owner__details pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto;color:#dbeafe}',
+        '#admin-owner-chat{max-width:min(900px,94vw);max-height:88vh;width:900px;border:1px solid #475569;border-radius:16px;background:#0b1422;color:#f8fafc;padding:20px}',
+        '#admin-owner-chat::backdrop{background:rgba(2,6,23,.75);backdrop-filter:blur(3px)}',
+        '#admin-owner-chat .admin-owner__messages{display:grid;gap:12px;overflow:auto;max-height:65vh}',
+        '#admin-owner-chat .admin-owner__message{padding:12px;border-radius:12px;border:1px solid #334155;background:#111e30}',
+        '#admin-owner-chat .admin-owner__message-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;margin-top:7px}',
+        '@media(max-width:720px){#admin-owner-workspace .admin-owner__grid{grid-template-columns:1fr}#admin-owner-workspace .admin-owner__search,#admin-owner-workspace .admin-owner__manual{grid-template-columns:1fr}#admin-owner-workspace .admin-owner__result{align-items:flex-start;flex-direction:column}#admin-owner-workspace .admin-owner__form{grid-template-columns:1fr}#admin-owner-workspace .admin-owner__form .wide{grid-column:auto}}'
+      ].join('\n');
+      document.head.appendChild(adminStyle);
     }
-    findDocs.onclick = function () { listDocs(0); };
-    var offset = 0, pageSize = 20, query = '', listTicket = 0, detailTicket = 0;
+    function ownerButton(label, fn, tone) {
+      var b = el('button', 'admin-owner__button' + (tone ? ' admin-owner__button--' + tone : ''), label);
+      b.type = 'button'; b.addEventListener('click', fn); return b;
+    }
+    function ownerField(label, placeholder, type) {
+      var wrap = el('label', 'admin-owner__field'), span = el('span', null, label);
+      var input = el('input'); input.type = type || 'text'; input.placeholder = placeholder || '';
+      wrap.appendChild(span); wrap.appendChild(input); return {wrap:wrap,input:input};
+    }
+    function ownerSection(title, note) {
+      var section = el('section', 'admin-owner__section');
+      section.appendChild(el('h3', null, title));
+      if (note) section.appendChild(el('p', 'admin-owner__section-note', note));
+      return section;
+    }
+    function ownerItem(title, meta) {
+      var row = el('article', 'admin-owner__item');
+      row.appendChild(el('div', 'admin-owner__item-title', title || '—'));
+      if (meta) row.appendChild(el('div', 'admin-owner__meta', meta));
+      return row;
+    }
+    var heading = el('div', 'admin-owner__head');
+    var headingCopy = el('div');
+    headingCopy.appendChild(el('h2', 'admin-owner__title', ownerText("مدیریت فضای کاربران","User workspace administration")));
+    headingCopy.appendChild(el('p', 'admin-owner__note', ownerText("با شناسه، ایمیل یا نام کاربر را پیدا کنید؛ سپس منابع، فایل‌ها، دانش‌ها، کارها و گفتگوهای همان حساب را مدیریت کنید. همهٔ عملیات مدیریتی در سرور ثبت ممیزی می‌شوند.","Find a user by ID, email, or name, then manage that account’s sources, files, knowledge, jobs, and conversations. All administrative actions are audited by the server.")));
+    heading.appendChild(headingCopy);
+    heading.appendChild(el('span', 'admin-owner__badge', ownerText("دسترسی مدیر اصلی","Platform administrator access")));
+    library.appendChild(heading);
+    var searchGrid = el('div', 'admin-owner__search');
+    var lookup = ownerField(ownerText("جست‌وجوی کاربر","Find a user"), ownerText("شناسه کاربر، ایمیل یا نام","User ID, email, or name"), 'search');
+    lookup.input.autocomplete = 'off'; searchGrid.appendChild(lookup.wrap);
+    var searchUsers = ownerButton(ownerText("جست‌وجوی کاربران","Search users"), function () { findUsers(); });
+    searchGrid.appendChild(searchUsers); library.appendChild(searchGrid);
+    var manualGrid = el('div', 'admin-owner__manual');
+    var ownerLookup = ownerField(ownerText("ورود مستقیم با شناسه کاربر","Open by user ID"), ownerText("شناسه کامل کاربر را وارد کنید","Enter the full user ID"), 'text');
+    ownerLookup.input.dir = 'ltr'; ownerLookup.input.autocomplete = 'off';
+    manualGrid.appendChild(ownerLookup.wrap);
+    var openOwner = ownerButton(ownerText("باز کردن فضای کاربر","Open user workspace"), function () { openById(); });
+    manualGrid.appendChild(openOwner); library.appendChild(manualGrid);
+    var lookupStatus = el('p', 'admin-owner__status'); lookupStatus.setAttribute('role','status');
+    lookupStatus.setAttribute('aria-live','polite'); library.appendChild(lookupStatus);
+    var lookupResults = el('div', 'admin-owner__results'); library.appendChild(lookupResults);
+    var selectedCard = el('div', 'admin-owner__selected'); selectedCard.hidden = true; library.appendChild(selectedCard);
+    var workspace = el('div', 'admin-owner__workspace'); workspace.hidden = true; library.appendChild(workspace);
+    var nextDocs = el('button', 'admin-owner__button admin-owner__button--quiet', ownerText("نمایش اسناد بیشتر","Load more documents"));
+    nextDocs.type = 'button'; nextDocs.hidden = true; library.appendChild(nextDocs);
+    var docSearch = ownerField(ownerText("جست‌وجوی سند","Search documents"), ownerText("عنوان سند یا منبع","Document or source title"), 'search');
+    docSearch.wrap.hidden = true; library.appendChild(docSearch.wrap);
+    var docsResults = el('div', 'admin-owner__results'); library.appendChild(docsResults);
+    var chatDialog = el('dialog'); chatDialog.id = 'admin-owner-chat';
+    var chatHead = el('div', 'admin-owner__head');
+    var chatTitle = el('h3', 'admin-owner__title', ownerText("گفت‌وگو","Conversation"));
+    chatHead.appendChild(chatTitle); chatHead.appendChild(ownerButton(ownerText("بستن","Close"), function(){chatDialog.close();}, 'quiet'));
+    chatDialog.appendChild(chatHead);
+    var chatMessages = el('div', 'admin-owner__messages'); chatDialog.appendChild(chatMessages);
+    library.appendChild(chatDialog);
+    var selectedId = '', workspaceData = null, lookupTicket = 0, workspaceTicket = 0, docsTicket = 0;
+    function setLookup(kind, text) {
+      lookupStatus.dataset.kind = kind || ''; lookupStatus.textContent = text || '';
+    }
+    function userBase() { return '/admin/users/' + encodeURIComponent(selectedId); }
+    function renderSearchResults(users) {
+      lookupResults.textContent = '';
+      if (!users.length) { lookupResults.appendChild(el('p', 'admin-owner__empty', ownerText("کاربری با این عبارت پیدا نشد.","No users matched this search."))); return; }
+      users.forEach(function (user) {
+        var row = el('div', 'admin-owner__result'), identity = el('div', 'admin-owner__result-label');
+        identity.appendChild(el('strong', null, user.name || ownerText("بدون نام","Unnamed user")));
+        identity.appendChild(el('span', 'admin-owner__meta', (user.email || ownerText("بدون ایمیل","No email")) + ' · ' + user.role + ' · ' + user.status));
+        identity.appendChild(el('bdi', 'admin-owner__meta', user.id));
+        row.appendChild(identity);
+        row.appendChild(ownerButton(ownerText("انتخاب و بازکردن","Select and open"), function () {
+          ownerLookup.input.value = user.id; selectUser(user.id, user);
+        }));
+        lookupResults.appendChild(row);
+      });
+    }
+    function findUsers() {
+      if (!LIVE) { setLookup('error', ownerText("ابتدا اتصال داشبورد به Cloud Core را برقرار کنید.","Connect the dashboard to Cloud Core first.")); return; }
+      var q = lookup.input.value.trim(), ticket = ++lookupTicket;
+      if (!q) { setLookup('error', ownerText("شناسه، ایمیل یا نام کاربر را وارد کنید.","Enter a user ID, email, or name.")); lookup.input.focus(); return; }
+      searchUsers.disabled = true; setLookup('loading', ownerText("در حال جست‌وجوی کاربران…","Searching users…")); lookupResults.textContent = '';
+      api('/admin/users/lookup/search?q=' + encodeURIComponent(q)).then(function(users) {
+        if (ticket !== lookupTicket) return;
+        renderSearchResults(users || []);
+        setLookup('ready', (users || []).length + ownerText(" نتیجه پیدا شد."," results found."));
+      }).catch(function(error) {
+        if (ticket === lookupTicket) { setLookup('error', error.message); lookupResults.textContent = ''; }
+      }).finally(function() { searchUsers.disabled = false; });
+    }
+    function openById() {
+      var id = ownerLookup.input.value.trim();
+      if (!id) { setLookup('error', ownerText("شناسهٔ کاربر را وارد کنید.","Enter the user ID.")); ownerLookup.input.focus(); return; }
+      selectUser(id, null);
+    }
+    function selectUser(id, knownUser) {
+      selectedId = id; ownerLookup.input.value = id; lookupResults.textContent = '';
+      selectedCard.hidden = false; workspace.hidden = true; docsResults.textContent = '';
+      docSearch.wrap.hidden = true; nextDocs.hidden = true;
+      selectedCard.textContent = ownerText("در حال بارگذاری فضای کاربر…","Loading the user workspace…");
+      loadWorkspace(knownUser);
+    }
+    function renderDetailValue(parent, label, value) {
+      var row = el('div', 'admin-owner__meta');
+      row.appendChild(el('strong', null, label + ': '));
+      row.appendChild(el('span', null, value === null || value === undefined || value === '' ? '—' : String(value)));
+      parent.appendChild(row);
+    }
+    function renderKnowledgeDetails(box, data) {
+      box.textContent = '';
+      var k = data.knowledge || {}, provenance = data.provenance || {};
+      box.appendChild(el('h4', null, ownerText("جزئیات دانش، شواهد و نسخه‌ها","Knowledge, evidence, and version details")));
+      renderDetailValue(box, ownerText("توضیح","Description"), k.description);
+      renderDetailValue(box, ownerText("نسخهٔ فعلی","Current version"), k.version);
+      renderDetailValue(box, ownerText("ادعاها","Claims"), provenance.total_claims);
+      renderDetailValue(box, ownerText("شواهد","Evidence"), provenance.total_evidence);
+      var claims = el('div', 'admin-owner__list');
+      (provenance.claims || []).forEach(function(claim) {
+        var item = ownerItem(claim.text || claim.predicate, ownerText("وضعیت: ","Status: ") + claim.status + ownerText(" · قدرت شواهد: "," · Evidence strength: ") + claim.evidence_strength + ownerText(" · پیوند شواهد: "," · Evidence links: ") + ((claim.links || []).length));
+        claims.appendChild(item);
+      });
+      if (!(provenance.claims || []).length) claims.appendChild(el('p', 'admin-owner__empty', ownerText("برای این دانش ادعایی ثبت نشده است.","No claims are recorded for this knowledge item.")));
+      box.appendChild(el('h5', null, ownerText("ادعاها","Claims"))); box.appendChild(claims);
+      var evidenceList = el('div', 'admin-owner__list'), evidenceMap = provenance.evidence || {};
+      Object.keys(evidenceMap).forEach(function(key) {
+        var evidence = evidenceMap[key], source = (provenance.sources || {})[evidence.source_id] || {};
+        var doc = (provenance.documents || {})[evidence.document_id] || {};
+        var label = source.title || String(evidence.source_id || '');
+        var meta = ownerText("منبع: ","Source: ") + label + ownerText(" · سند: "," · Document: ") + (doc.title || '—') + ownerText(" · صفحه: "," · Page: ") + (evidence.page_number || '—') +
+          ownerText(" · وضعیت شاهد: "," · Evidence status: ") + evidence.status + ' · ' + (evidence.summary || '');
+        evidenceList.appendChild(ownerItem(ownerText("شاهد ","Evidence ") + key, meta));
+      });
+      if (!Object.keys(evidenceMap).length) evidenceList.appendChild(el('p', 'admin-owner__empty', ownerText("شاهدی برای نمایش وجود ندارد.","No evidence is available.")));
+      box.appendChild(el('h5', null, ownerText("شواهد و منشأ","Evidence and provenance"))); box.appendChild(evidenceList);
+      var versions = el('details'), summary = el('summary', null, ownerText("تاریخچهٔ نسخه‌های دانش (","Knowledge version history (") + ((data.versions || []).length) + ')');
+      versions.appendChild(summary);
+      (data.versions || []).forEach(function(version) {
+        var v = ownerItem(ownerText("نسخه ","Version ") + version.version, (version.change_summary || ownerText("بدون توضیح","No summary")) + ' · ' + fmt(version.created_at, 'date'));
+        var pre = el('pre'); pre.textContent = JSON.stringify(version.snapshot || {}, null, 2); v.appendChild(pre); versions.appendChild(v);
+      });
+      box.appendChild(versions);
+    }
+    function loadWorkspace(knownUser) {
+      if (!LIVE) { selectedCard.textContent = ownerText("ابتدا اتصال داشبورد به Cloud Core را برقرار کنید.","Connect the dashboard to Cloud Core first."); setLookup('error', ownerText("Cloud Core متصل نیست.","Cloud Core is not connected.")); return; }
+      var ticket = ++workspaceTicket;
+      setLookup('loading', ownerText("در حال بارگذاری فضای کاربر…","Loading the user workspace…"));
+      api(userBase() + '/workspace').then(function(data) {
+        if (ticket !== workspaceTicket) return;
+        workspaceData = data; selectedCard.textContent = '';
+        var identity = el('div');
+        identity.appendChild(el('strong', null, (data.user.name || ownerText("بدون نام","Unnamed user")) + ' · ' + (data.user.email || ownerText("بدون ایمیل","No email"))));
+        identity.appendChild(el('div', 'admin-owner__meta', ownerText("شناسه: ","ID: ") + data.user.id + ownerText(" · نقش: "," · Role: ") + data.user.role + ownerText(" · وضعیت: "," · Status: ") + data.user.status));
+        identity.appendChild(el('div', 'admin-owner__meta', ownerText("سازمان: ","Organization: ") + data.user.organization_id + (knownUser && knownUser.organization_name ? ' · ' + knownUser.organization_name : '')));
+        selectedCard.appendChild(identity); workspace.textContent = '';
+        var summary = el('div', 'admin-owner__summary');
+        [[ownerText("منابع","Sources"),data.sources.length],[ownerText("فایل‌ها","Files"),data.documents.length],[ownerText("دانش‌ها","Knowledge"),data.knowledge.length],[ownerText("کارها","Jobs"),data.jobs.length],[ownerText("گفتگوها","Conversations"),data.conversations.length]].forEach(function(pair){
+          var stat=el('div','admin-owner__stat');stat.appendChild(el('b',null,String(pair[1])));stat.appendChild(el('span',null,pair[0]));summary.appendChild(stat);
+        });
+        workspace.appendChild(summary);
+        var grid = el('div','admin-owner__grid');
+        grid.appendChild(renderSources(data.sources || []));
+        grid.appendChild(renderKnowledge(data.knowledge || []));
+        grid.appendChild(renderDocuments(data.documents || []));
+        grid.appendChild(renderJobs(data.jobs || []));
+        grid.appendChild(renderConversations(data.conversations || []));
+        workspace.appendChild(grid); workspace.hidden = false;
+        docSearch.wrap.hidden = false;
+        setLookup('ready', ownerText("فضای کاربر بارگذاری شد. هر تغییر با حساب مدیر اصلی ثبت ممیزی می‌شود.","User workspace loaded. Every change is audited under the platform administrator."));
+      }).catch(function(error) {
+        if (ticket !== workspaceTicket) return;
+        selectedCard.textContent = ownerText("امکان بارگذاری این حساب وجود ندارد: ","Could not load this account: ") + error.message;
+        setLookup('error', error.message);
+      });
+    }
+    function refreshWorkspace() { if (selectedId) loadWorkspace(null); }
+    function renderSources(sources) {
+      var section = ownerSection(ownerText("منابع و سطل زباله (","Sources and trash (") + sources.length + ')', ownerText("ایجاد، ویرایش، بازیابی، انتقال به سطل خصوصی کاربر یا حذف دائمی منابع.","Create, edit, restore, move sources to the user’s private trash, or permanently delete them."));
+      var form = el('form','admin-owner__form'); form.addEventListener('submit', function(event) {
+        event.preventDefault();
+        var title = sourceTitle.input.value.trim();
+        if (!title) return;
+        sourceSubmit.disabled = true;
+        api(userBase() + '/sources',{method:'POST',body:{title:title,source_type:sourceType.input.value.trim() || 'website',url:sourceUrl.input.value.trim() || null}})
+          .then(function(){sourceTitle.input.value='';sourceUrl.input.value='';refreshWorkspace();})
+          .catch(function(error){setLookup('error',ownerText("ایجاد منبع ناموفق بود: ","Could not create source: ")+error.message);})
+          .finally(function(){sourceSubmit.disabled=false;});
+      });
+      var sourceTitle=ownerField(ownerText("عنوان منبع","Source title"),ownerText("مثلاً مقاله یا وب‌سایت","For example, an article or website"),'text');
+      var sourceType=ownerField(ownerText("نوع منبع","Source type"),'website، pdf، book…','text');
+      var sourceUrl=ownerField(ownerText("نشانی","URL"),'https://…','url');
+      form.appendChild(sourceTitle.wrap); form.appendChild(sourceType.wrap); form.appendChild(sourceUrl.wrap);
+      var sourceSubmit=ownerButton(ownerText("افزودن منبع","Add source"),function(){form.requestSubmit();});
+      form.appendChild(sourceSubmit); section.appendChild(form);
+      var list=el('div','admin-owner__list');
+      sources.forEach(function(source) {
+        var archived=!!source.archived_at, row=ownerItem(source.title,source.source_type+' · '+(source.url||ownerText("بدون نشانی","No URL"))+(archived?ownerText(" · داخل سطل کاربر"," · In user trash"):''));
+        var actions=el('div','admin-owner__actions');
+        if (archived) {
+          actions.appendChild(ownerButton(ownerText("بازیابی","Restore"),function(){api(userBase()+'/sources/'+source.id+'/restore',{method:'POST'}).then(refreshWorkspace).catch(function(e){setLookup('error',e.message);});}));
+          actions.appendChild(ownerButton(ownerText("حذف دائمی","Delete permanently"),function(){if(confirm(ownerText("این منبع و داده‌های وابستهٔ مجاز برای حذف، برای همیشه حذف شوند؟","Permanently delete this source and all dependent data that can be removed?")))api(userBase()+'/sources/'+source.id+'/trash',{method:'DELETE'}).then(refreshWorkspace).catch(function(e){setLookup('error',ownerText("حذف نشد: ","Could not delete: ")+e.message);});},'danger'));
+        } else {
+          actions.appendChild(ownerButton(ownerText("ویرایش","Edit"),function(){showSourceEditor(row,source);},'quiet'));
+          actions.appendChild(ownerButton(ownerText("انتقال به سطل","Move to trash"),function(){if(confirm(ownerText("این منبع به سطل خصوصی کاربر منتقل شود؟","Move this source to the user’s private trash?")))api(userBase()+'/sources/'+source.id+'/trash',{method:'POST'}).then(refreshWorkspace).catch(function(e){setLookup('error',e.message);});},'quiet'));
+          var fileInput=el('input');fileInput.type='file';fileInput.setAttribute('aria-label',ownerText("افزودن فایل به این منبع","Attach a file to this source"));
+          var upload=ownerButton(ownerText("بارگذاری فایل","Upload file"),async function(){
+            if(!fileInput.files||!fileInput.files.length){setLookup('error',ownerText("ابتدا فایل را انتخاب کنید.","Select a file first."));return;}
+            var formData=new FormData();formData.append('file',fileInput.files[0]);formData.append('source_id',source.id);
+            upload.disabled=true;
+            try{
+              var response=await fetch(LIVE.base+'/api/v1'+userBase()+'/documents',{method:'POST',headers:{Authorization:'Bearer '+LIVE.token},body:formData});
+              if(!response.ok)throw Error('HTTP '+response.status);
+              fileInput.value='';setLookup('ready',ownerText("فایل پذیرفته شد و وارد صف پردازش شد.","File accepted and added to the processing queue."));refreshWorkspace();
+            }catch(error){setLookup('error',ownerText("بارگذاری فایل ناموفق بود: ","File upload failed: ")+error.message);}
+            finally{upload.disabled=false;}
+          });
+          actions.appendChild(fileInput); actions.appendChild(upload);
+        }
+        row.appendChild(actions); list.appendChild(row);
+      });
+      if(!sources.length)list.appendChild(el('p','admin-owner__empty',ownerText("منبعی ثبت نشده است.","No sources are recorded.")));
+      section.appendChild(list);return section;
+    }
+    function showSourceEditor(row,source) {
+      var editor=el('div','admin-owner__form'), title=ownerField(ownerText("عنوان","Title"),source.title,'text'), url=ownerField(ownerText("نشانی","URL"),source.url||'','url');
+      editor.appendChild(title.wrap);editor.appendChild(url.wrap);
+      editor.appendChild(ownerButton(ownerText("ذخیره تغییرات","Save changes"),function(){
+        api(userBase()+'/sources/'+source.id,{method:'PATCH',body:{title:title.input.value.trim(),url:url.input.value.trim()||null}})
+          .then(refreshWorkspace).catch(function(error){setLookup('error',ownerText("ویرایش منبع ناموفق بود: ","Could not update source: ")+error.message);});
+      }));
+      editor.appendChild(ownerButton(ownerText("لغو","Cancel"),function(){editor.remove();},'quiet'));row.appendChild(editor);
+    }
+    function renderKnowledge(items) {
+      var section=ownerSection(ownerText("دانش‌ها (","Knowledge items (")+items.length+')',ownerText("ویرایش عنوان و توضیح، مشاهدهٔ ادعاها و شواهد، بایگانی یا بازگردانی دانش.","Edit titles and descriptions, inspect claims and evidence, archive or restore knowledge."));
+      var form=el('form','admin-owner__form');form.addEventListener('submit',function(event){
+        event.preventDefault();var name=knowledgeName.input.value.trim();if(!name)return;
+        knowledgeSubmit.disabled=true;
+        api(userBase()+'/knowledge',{method:'POST',body:{canonical_name:name,object_type:knowledgeType.input.value.trim()||'topic',description:knowledgeDescription.input.value.trim()||null,language:'fa'}})
+          .then(function(){knowledgeName.input.value='';knowledgeDescription.input.value='';refreshWorkspace();})
+          .catch(function(error){setLookup('error',ownerText("ایجاد دانش ناموفق بود: ","Could not create knowledge: ")+error.message);})
+          .finally(function(){knowledgeSubmit.disabled=false;});
+      });
+      var knowledgeName=ownerField(ownerText("نام دانش","Knowledge name"),ownerText("نام موضوع","Topic name"),'text'),knowledgeType=ownerField(ownerText("نوع","Type"),'topic، product…','text'),knowledgeDescription=ownerField(ownerText("توضیح","Description"),ownerText("شرح کوتاه","Short description"),'text');
+      form.appendChild(knowledgeName.wrap);form.appendChild(knowledgeType.wrap);knowledgeDescription.wrap.className+=' wide';form.appendChild(knowledgeDescription.wrap);
+      var knowledgeSubmit=ownerButton(ownerText("ایجاد دانش","Create knowledge"),function(){form.requestSubmit();});form.appendChild(knowledgeSubmit);section.appendChild(form);
+      var list=el('div','admin-owner__list');
+      items.forEach(function(item){
+        var row=ownerItem(item.canonical_name,item.object_type+' · '+item.status+ownerText(" · نسخه "," · Version ")+item.version);
+        var actions=el('div','admin-owner__actions');
+        var detail=el('div','admin-owner__details');detail.hidden=true;row.appendChild(detail);
+        actions.appendChild(ownerButton(ownerText("جزئیات و شواهد","Details and evidence"),function(){
+          detail.hidden=!detail.hidden;if(detail.dataset.loaded==='yes')return;
+          detail.textContent=ownerText("در حال بارگذاری…","Loading…");
+          api(userBase()+'/knowledge/'+item.id+'/details').then(function(data){detail.dataset.loaded='yes';renderKnowledgeDetails(detail,data);})
+            .catch(function(error){detail.textContent=ownerText("بارگذاری جزئیات ناموفق بود: ","Could not load details: ")+error.message;});
+        },'quiet'));
+        actions.appendChild(ownerButton(ownerText("ویرایش","Edit"),function(){showKnowledgeEditor(row,item);},'quiet'));
+        actions.appendChild(ownerButton(item.status==='archived'?ownerText("بازگردانی","Restore"):ownerText("بایگانی","Archive"),function(){
+          var status=item.status==='archived'?'draft':'archived';
+          api(userBase()+'/knowledge/'+item.id,{method:'PATCH',body:{status:status,change_summary:status==='archived'?'Archived by platform administrator':'Restored by platform administrator'}})
+            .then(refreshWorkspace).catch(function(error){setLookup('error',ownerText("تغییر وضعیت دانش ناموفق بود: ","Could not update knowledge status: ")+error.message);});
+        },'quiet'));
+        row.appendChild(actions);list.appendChild(row);
+      });
+      if(!items.length)list.appendChild(el('p','admin-owner__empty',ownerText("دانشی ثبت نشده است.","No knowledge items are recorded.")));
+      section.appendChild(list);return section;
+    }
+    function showKnowledgeEditor(row,item) {
+      var editor=el('div','admin-owner__form'),name=ownerField(ownerText("نام دانش","Knowledge name"),item.canonical_name,'text'),description=ownerField(ownerText("توضیح","Description"),ownerText("توضیح جدید","Updated description"),'text');
+      editor.appendChild(name.wrap);editor.appendChild(description.wrap);
+      editor.appendChild(ownerButton(ownerText("ذخیره","Save"),function(){
+        api(userBase()+'/knowledge/'+item.id,{method:'PATCH',body:{canonical_name:name.input.value.trim(),description:description.input.value,change_summary:'Updated by platform administrator'}})
+          .then(refreshWorkspace).catch(function(error){setLookup('error',ownerText("ذخیره دانش ناموفق بود: ","Could not save knowledge: ")+error.message);});
+      }));
+      editor.appendChild(ownerButton(ownerText("لغو","Cancel"),function(){editor.remove();},'quiet'));row.appendChild(editor);
+    }
+    function renderDocuments(items) {
+      var section=ownerSection(ownerText("فایل‌های منابع (","Source files (")+items.length+')',ownerText("دانلود اصل فایل‌ها؛ محتوای فایل در مرورگر به‌صورت ناامن اجرا نمی‌شود.","Download original files; files are not executed in the browser."));
+      var list=el('div','admin-owner__list');
+      items.forEach(function(doc){
+        var row=ownerItem(doc.title, (doc.mime_type||ownerText("نوع فایل نامشخص","Unknown file type"))+ownerText(" · منبع "," · Source ")+doc.source_id+' · '+fmt(doc.created_at,'date'));
+        row.appendChild(ownerButton(ownerText("دانلود اصل فایل","Download original file"),async function(){
+          var route=userBase()+'/documents/'+doc.id+'/original';
+          try{
+            var response=await fetch(LIVE.base+'/api/v1'+route,{headers:{Authorization:'Bearer '+LIVE.token}});
+            if(!response.ok)throw Error('HTTP '+response.status);
+            var fileUrl=URL.createObjectURL(await response.blob()),link=document.createElement('a');
+            link.href=fileUrl;link.download=doc.title||doc.id;link.click();setTimeout(function(){URL.revokeObjectURL(fileUrl);},1000);
+          }catch(error){setLookup('error',ownerText("دانلود فایل ناموفق بود: ","File download failed: ")+error.message);}
+        }));
+        list.appendChild(row);
+      });
+      if(!items.length)list.appendChild(el('p','admin-owner__empty',ownerText("فایلی برای این کاربر ثبت نشده است.","No files are recorded for this user.")));
+      section.appendChild(list);return section;
+    }
+    function listDocs(offset) {
+      if(!selectedId)return;
+      var ticket=++docsTicket,route=userBase()+'/documents';
+      docsResults.textContent='';nextDocs.hidden=true;
+      api(route+'?limit=50&offset='+offset+'&q='+encodeURIComponent(docSearch.input.value.trim())).then(function(docs){
+        if(ticket!==docsTicket)return;
+        if(!docs.length&&offset===0)docsResults.appendChild(el('p','admin-owner__empty',ownerText("سندی با این عبارت پیدا نشد.","No documents matched this search.")));
+        docs.forEach(function(doc){
+          var row=el('div','admin-owner__result'),title=el('div','admin-owner__result-label');
+          title.appendChild(el('strong',null,doc.title||doc.id));title.appendChild(el('bdi','admin-owner__meta',ownerText("شناسه ","ID ")+doc.id+ownerText(" · منبع "," · Source ")+doc.source_id));
+          row.appendChild(title);
+          row.appendChild(ownerButton(ownerText("دانلود اصل سند","Download original document"),async function(){
+            try{var response=await fetch(LIVE.base+'/api/v1'+route+'/'+doc.id+'/original',{headers:{Authorization:'Bearer '+LIVE.token}});
+              if(!response.ok)throw Error('HTTP '+response.status);var fileUrl=URL.createObjectURL(await response.blob()),link=document.createElement('a');
+              link.href=fileUrl;link.download=doc.title||doc.id;link.click();setTimeout(function(){URL.revokeObjectURL(fileUrl);},1000);
+            }catch(error){setLookup('error',error.message);}
+          }));
+          docsResults.appendChild(row);
+        });
+        nextDocs.hidden=docs.length<50;nextDocs.onclick=function(){listDocs(offset+50);};
+      }).catch(function(error){if(ticket===docsTicket)setLookup('error',error.message);});
+    }
+    function renderJobs(items) {
+      var section=ownerSection(ownerText("کارها و سفارش‌های پردازشی (","Processing jobs and orders (")+items.length+')',ownerText("وضعیت، مرحله، توقف و کنترل مجاز کارهای پردازش AI.","Status, stage, stop state, and available controls for AI jobs."));
+      var list=el('div','admin-owner__list');
+      items.forEach(function(job){
+        var row=ownerItem(job.goal||job.job_key,job.status+ownerText(" · مرحله "," · Stage ")+(job.stage||'—')+(job.stop_reason?' · '+job.stop_reason:''));
+        var actions=el('div','admin-owner__actions');
+        function control(action,accountId){
+          api(userBase()+'/jobs/'+encodeURIComponent(job.job_key)+'/control',{method:'POST',body:{action:action,account_id:accountId||undefined}})
+            .then(refreshWorkspace).catch(function(error){setLookup('error',ownerText("کنترل کار ناموفق بود: ","Could not control job: ")+error.message);});
+        }
+        if(job.status==='paused'||job.status==='blocked')actions.appendChild(ownerButton(ownerText("ادامه","Resume"),function(){control('resume');}));
+        if(job.status==='running'||job.status==='queued')actions.appendChild(ownerButton(ownerText("توقف","Pause"),function(){control('pause');},'quiet'));
+        if(job.status!=='completed'&&job.status!=='cancelled'&&job.status!=='failed')actions.appendChild(ownerButton(ownerText("لغو","Cancel"),function(){if(confirm(ownerText("این کار لغو شود؟","Cancel this job?")))control('cancel');},'danger'));
+        var account=ownerField(ownerText("شناسهٔ پروفایل برای تغییر هوش","Profile ID for model switch"),ownerText("UUID پروفایل","Profile UUID"),'text');account.input.dir='ltr';
+        var switchButton=ownerButton(ownerText("تغییر هوش","Switch model"),function(){if(!account.input.value.trim()){setLookup('error',ownerText("شناسهٔ پروفایل هوش را وارد کنید.","Enter the AI profile ID."));return;}control('switch',account.input.value.trim());},'quiet');
+        actions.appendChild(account.wrap);actions.appendChild(switchButton);row.appendChild(actions);list.appendChild(row);
+      });
+      if(!items.length)list.appendChild(el('p','admin-owner__empty',ownerText("کار پردازشی ثبت نشده است.","No processing jobs are recorded.")));
+      section.appendChild(list);return section;
+    }
+    function renderConversations(items) {
+      var section=ownerSection(ownerText("گفتگوها (","Conversations (")+items.length+')',ownerText("متن پیام‌ها، زمان و آمار توکن/هزینه در پنجرهٔ جداگانه دیده می‌شوند و مشاهده ممیزی می‌شود.","Messages, timestamps, and token/cost details appear in a separate audited view."));
+      var list=el('div','admin-owner__list');
+      items.forEach(function(chat){
+        var row=ownerItem(chat.title||ownerText("گفتگوی بدون عنوان","Untitled conversation"),(chat.state||'')+' · '+chat.message_count+ownerText(" پیام · "," messages · ")+fmt(chat.last_message_at,'date'));
+        row.appendChild(ownerButton(ownerText("مشاهدهٔ گفتگو","View conversation"),function(){showConversation(chat);}));
+        list.appendChild(row);
+      });
+      if(!items.length)list.appendChild(el('p','admin-owner__empty',ownerText("گفتگویی برای این کاربر ثبت نشده است.","No conversations are recorded for this user.")));
+      section.appendChild(list);return section;
+    }
+    function showConversation(chat) {
+      chatTitle.textContent=chat.title||ownerText('گفتگو','Conversation');
+      chatMessages.textContent=ownerText("در حال بارگذاری متن گفتگو…","Loading conversation…");
+      if(typeof chatDialog.showModal==='function')chatDialog.showModal();else chatDialog.setAttribute('open','');
+      api(userBase()+'/conversations/'+chat.id).then(function(data){
+        chatMessages.textContent='';
+        (data.messages||[]).forEach(function(message){
+          var item=el('article','admin-owner__message');
+          item.appendChild(el('strong',null,(message.role||ownerText("پیام","Message"))+' · '+fmt(message.created_at,'date')));
+          item.appendChild(el('div','admin-owner__meta',ownerText("ورودی: ","Input: ")+(message.input_tokens||0)+ownerText(" توکن · خروجی: "," tokens · Output: ")+(message.output_tokens||0)+ownerText(" توکن · هزینه: "," tokens · Cost: ")+(message.cost===null||message.cost===undefined?'—':message.cost)+' '+(message.cost_currency||'')));
+          item.appendChild(el('div','admin-owner__message-text',message.text||message.error||'—'));
+          chatMessages.appendChild(item);
+        });
+        if(!(data.messages||[]).length)chatMessages.textContent=ownerText("پیامی برای نمایش ثبت نشده است.","No messages are available.");
+      }).catch(function(error){chatMessages.textContent=ownerText("بارگذاری گفتگو ناموفق بود: ","Could not load conversation: ")+error.message;});
+    }
+    lookup.input.addEventListener('keydown',function(event){if(event.key==='Enter'){event.preventDefault();findUsers();}});
+    ownerLookup.input.addEventListener('keydown',function(event){if(event.key==='Enter'){event.preventDefault();openById();}});
+    docSearch.input.addEventListener('keydown',function(event){if(event.key==='Enter'){event.preventDefault();listDocs(0);}});
+    docSearch.input.addEventListener('input',function(){if(docSearch.input.value.trim()==='')listDocs(0);});
+    nextDocs.addEventListener('click',function(){listDocs(50);});
+    if(!LIVE)setLookup('idle',ownerText("برای جست‌وجو، ابتدا اتصال امن داشبورد به Cloud Core را برقرار کنید.","Connect the dashboard securely to Cloud Core before searching."));
+    document.addEventListener('aiol:live',function(){setLookup('ready',ownerText("اتصال Cloud Core برقرار است. جست‌وجوی مدیر اصلی آماده است.","Cloud Core is connected. Administrator search is ready."));});var offset = 0, pageSize = 20, query = '', listTicket = 0, detailTicket = 0;
 
     function showDetails(user) {
       var ticket = ++detailTicket;
