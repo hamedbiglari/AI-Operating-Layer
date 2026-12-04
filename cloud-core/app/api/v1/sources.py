@@ -4,7 +4,8 @@ Source endpoints — tenant-scoped, writes require KNOWLEDGE_EDITOR_ROLES.
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -20,7 +21,7 @@ from app.schemas.source_overview import (
     SourceOverviewPage,
     SourceOverviewSort,
 )
-from app.security.dependencies import get_current_user, require_roles
+from app.security.dependencies import get_current_user, is_platform_admin, require_roles
 from app.services import document_service, source_overview_service, source_service
 
 router = APIRouter(prefix="/sources", tags=["sources"])
@@ -226,17 +227,48 @@ def unarchive_source(
     return source_service.set_archived(db, source=source, actor_user_id=current_user.id, archived=False)
 
 
+def _trash_source(db, user, source_id):
+    query = select(Source).where(Source.id == source_id)
+    if not is_platform_admin(db, user.id):
+        query = query.where(Source.organization_id == user.organization_id, Source.owner_user_id == user.id)
+    source = db.scalar(query.with_for_update())
+    if source is None:
+        raise HTTPException(404, "Source not found")
+    return source
+
+
 @router.delete("/{source_id}", status_code=204)
-def delete_source(
-    source_id: UUID,
-    current_user: User = Depends(require_roles(UserRole.OWNER, UserRole.ADMIN)),
-    db: Session = Depends(get_db),
-) -> Response:
-    """Delete a source and its documents; owner or admin only. 409 while evidence, publication citations or research
-    dependencies use it (V5-source-detail-delete)."""
-    source = source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id,
-                                             user_id=current_user.id)
-    source_service.delete_source(db, source=source, actor_user_id=current_user.id)
+def trash_source(source_id: UUID, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    source = _trash_source(db, current_user, source_id)
+    if source.archive_reason != "private_trash":
+        source_service.set_archived(db, source=source, actor_user_id=current_user.id,
+                                    archived=True, reason="private_trash")
+    return Response(status_code=204)
+
+
+@router.get("/trash/items")
+def trash_items(owner_id: UUID | None = None, current_user: User = Depends(get_current_user),
+                db: Session = Depends(get_db)):
+    owner = owner_id or current_user.id
+    query = select(Source).where(Source.owner_user_id == owner, Source.archive_reason == "private_trash",
+                                 Source.archived_at.is_not(None))
+    if not is_platform_admin(db, current_user.id):
+        query = query.where(Source.owner_user_id == current_user.id, Source.organization_id == current_user.organization_id)
+    return [{"id": s.id, "title": s.title, "deleted_at": s.archived_at}
+            for s in db.scalars(query.order_by(Source.archived_at.desc()))]
+
+
+@router.post("/{source_id}/trash/restore", status_code=204)
+@router.delete("/{source_id}/trash/purge", status_code=204)
+def resolve_trash(source_id: UUID, request: Request, current_user: User = Depends(get_current_user),
+                  db: Session = Depends(get_db)):
+    source = _trash_source(db, current_user, source_id)
+    if source.archived_at is None or source.archive_reason != "private_trash":
+        raise HTTPException(409, "Source is not in the trash")
+    if request.method == "DELETE":
+        source_service.delete_source(db, source=source, actor_user_id=current_user.id)
+    else:
+        source_service.set_archived(db, source=source, actor_user_id=current_user.id, archived=False)
     return Response(status_code=204)
 
 
