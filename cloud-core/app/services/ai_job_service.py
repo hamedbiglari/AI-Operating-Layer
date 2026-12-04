@@ -170,7 +170,7 @@ def build_handoff(db: Session, job: AIJob, *, last: AIExecution | None, failure_
     c = _counts(db, job)
     done = {i.item_key for i in items if i.status == "completed"}
     return {
-        "goal": job.goal, "current_stage": job.stage,
+        "goal": job.goal, "current_stage": job.stage, "job_status": job.status,
         "completed_items": [i.item_key for i in items if i.status == "completed"],
         "pending_items": [i.item_key for i in items if i.status == "pending"],
         # ADR-135: which pending items still wait for which dependencies (only those that have any).
