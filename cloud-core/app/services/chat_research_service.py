@@ -29,13 +29,16 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from datetime import datetime, timezone
-from uuid import UUID
+from datetime import datetime, timedelta, timezone
+from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from fastapi import HTTPException
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
-from app.models.conversation import Conversation, ConversationCitation, ConversationResearchRequest
+from app.models.conversation import (
+    Conversation, ConversationCitation, ConversationMessage, ConversationResearchRequest,
+)
 from app.models.enums import (
     ResearchMode, ResearchProjectStatus, ResearchReferenceType, ResearchTaskStatus,
 )
@@ -60,6 +63,15 @@ class _ConversationDeleted(Exception):
 
 class _OnlineResearchRevoked(Exception):
     """Online research consent was revoked while this request was queued or running."""
+
+
+class _ResearchLeaseLost(Exception):
+    """A newer worker acquired the request lease."""
+
+
+class _ResearchRetryLater(Exception):
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
 
 
 def _now() -> datetime:
@@ -129,25 +141,132 @@ def redact_conversation_project_text(db: Session, *, organization_id: UUID, user
     return len(redacted)
 
 
+# A running request is owned by one worker lease. Expired leases are retried by the beat sweeper.
+LEASE_SECONDS = 60 * 60
+DISPATCH_RETRY_SECONDS = 60
+MAX_RECOVERY_BATCH = 100
+
+
+def _current_request(db: Session, *, request_id: UUID, organization_id: UUID) -> ConversationResearchRequest | None:
+    return db.execute(select(ConversationResearchRequest).where(
+        ConversationResearchRequest.id == request_id,
+        ConversationResearchRequest.organization_id == organization_id,
+    )).scalar_one_or_none()
+
+
+def recover_requests(db: Session, *, limit: int = MAX_RECOVERY_BATCH) -> list[tuple[UUID, UUID]]:
+    """Atomically claim a bounded batch for redispatch.
+
+    Approved requests with a lost enqueue and running requests whose worker lease expired are eligible.
+    Updating last_dispatched_at before leaving the transaction makes multiple beat processes safe.
+    """
+    now = _now()
+    dispatch_cutoff = now - timedelta(seconds=DISPATCH_RETRY_SECONDS)
+    eligible = or_(
+        and_(
+            ConversationResearchRequest.state == "approved",
+            or_(
+                ConversationResearchRequest.last_dispatched_at.is_(None),
+                ConversationResearchRequest.last_dispatched_at <= dispatch_cutoff,
+            ),
+        ),
+        and_(
+            ConversationResearchRequest.state == "running",
+            or_(
+                ConversationResearchRequest.lease_expires_at.is_(None),
+                ConversationResearchRequest.lease_expires_at <= now,
+            ),
+            or_(
+                ConversationResearchRequest.last_dispatched_at.is_(None),
+                ConversationResearchRequest.last_dispatched_at <= dispatch_cutoff,
+            ),
+        ),
+    )
+    requests = db.execute(
+        select(ConversationResearchRequest)
+        .where(eligible)
+        .order_by(ConversationResearchRequest.created_at, ConversationResearchRequest.id)
+        .limit(max(1, min(int(limit), MAX_RECOVERY_BATCH)))
+        .with_for_update(skip_locked=True)
+    ).scalars().all()
+    for req in requests:
+        req.last_dispatched_at = now
+    db.commit()
+    return [(req.id, req.organization_id) for req in requests]
+
+
 def run(db: Session, *, req: ConversationResearchRequest, actor: User | None = None,
         provider=None) -> ConversationResearchRequest | None:  # noqa: ANN001
-    """Carry out one approved request. Safe to call once; a request already past `approved` is left
-    alone rather than run twice."""
-    if req.state != "approved":
-        logger.info("chat research %s is %s, not approved — nothing to run", req.id, req.state)
-        return req
-
+    """Claim and carry out one approved request, or resume one after its worker lease expired."""
+    request_id, organization_id = req.id, req.organization_id
     actor_user_id = actor.id if actor is not None else req.user_id
-    conversation_id, organization_id, request_id = req.conversation_id, req.organization_id, req.id
+    initial_state = req.state
+    lease_owner = uuid4()
+    now = _now()
+    claim = db.execute(
+        update(ConversationResearchRequest)
+        .where(
+            ConversationResearchRequest.id == request_id,
+            ConversationResearchRequest.organization_id == organization_id,
+            or_(
+                ConversationResearchRequest.state == "approved",
+                and_(
+                    ConversationResearchRequest.state == "running",
+                    or_(
+                        ConversationResearchRequest.lease_expires_at.is_(None),
+                        ConversationResearchRequest.lease_expires_at <= now,
+                    ),
+                ),
+            ),
+        )
+        .values(
+            state="running",
+            lease_owner=lease_owner,
+            lease_expires_at=now + timedelta(seconds=LEASE_SECONDS),
+        )
+        .returning(ConversationResearchRequest)
+        .execution_options(synchronize_session=False)
+    ).scalar_one_or_none()
+    if claim is None:
+        db.rollback()
+        return _current_request(db, request_id=request_id, organization_id=organization_id)
+
+    record_audit_log(
+        db, organization_id=organization_id, user_id=req.user_id,
+        action="chat.research_started", resource_type="conversation_research_request",
+        resource_id=request_id,
+        new_value={"state": "running", "recovered": initial_state == "running"},
+    )
+    db.commit()
+    db.refresh(claim)
+    req = claim
 
     def check_write_allowed() -> None:
-        existing = db.execute(
-            select(Conversation.id).where(
-                Conversation.id == conversation_id,
-                Conversation.organization_id == organization_id,
-            ).with_for_update()
+        # Renew and fence the lease before every durable phase and immediately after provider work.
+        renewed = db.execute(
+            update(ConversationResearchRequest)
+            .where(
+                ConversationResearchRequest.id == request_id,
+                ConversationResearchRequest.organization_id == organization_id,
+                ConversationResearchRequest.state == "running",
+                ConversationResearchRequest.lease_owner == lease_owner,
+            )
+            .values(lease_expires_at=_now() + timedelta(seconds=LEASE_SECONDS))
+            .returning(ConversationResearchRequest.id)
         ).scalar_one_or_none()
-        if existing is None:
+        if renewed is None:
+            db.rollback()
+            raise _ResearchLeaseLost
+        db.commit()
+
+        conversation_exists = db.execute(
+            select(Conversation.id).where(
+                Conversation.id == req.conversation_id,
+                Conversation.organization_id == organization_id,
+                Conversation.user_id == req.user_id,
+            )
+        ).scalar_one_or_none()
+        if conversation_exists is None:
             raise _ConversationDeleted
         settings = chat_service.get_settings(db, organization_id)
         if (settings is None or settings.online_research == "disabled"
@@ -155,7 +274,10 @@ def run(db: Session, *, req: ConversationResearchRequest, actor: User | None = N
             raise _OnlineResearchRevoked
 
     try:
-        return _run_active(db, req, actor_user_id, provider, check_write_allowed)
+        return _run_active(db, req, actor_user_id, provider, check_write_allowed, lease_owner)
+    except _ResearchLeaseLost:
+        db.rollback()
+        return _current_request(db, request_id=request_id, organization_id=organization_id)
     except _ConversationDeleted:
         db.rollback()
         logger.info("chat research %s stopped because its conversation was deleted", request_id)
@@ -170,6 +292,8 @@ def run(db: Session, *, req: ConversationResearchRequest, actor: User | None = N
             return None
         if current.state in ("approved", "running"):
             current.state = "cancelled"
+            current.lease_owner = None
+            current.lease_expires_at = None
             current.decided_at = current.decided_at or _now()
             current.decided_by_user_id = current.user_id
             record_audit_log(db, organization_id=organization_id, user_id=current.user_id,
@@ -178,78 +302,130 @@ def run(db: Session, *, req: ConversationResearchRequest, actor: User | None = N
             db.commit()
             db.refresh(current)
         return current
+    except _ResearchRetryLater as exc:
+        db.rollback()
+        current = db.execute(select(ConversationResearchRequest).where(
+            ConversationResearchRequest.id == request_id,
+            ConversationResearchRequest.organization_id == organization_id,
+        ).with_for_update()).scalar_one_or_none()
+        if current is None:
+            return None
+        if current.state == "running" and current.lease_owner == lease_owner:
+            current.lease_owner = None
+            current.lease_expires_at = None
+            record_audit_log(
+                db, organization_id=organization_id, user_id=current.user_id,
+                action="chat.research_waiting", resource_type="conversation_research_request",
+                resource_id=current.id,
+                new_value={"state": "running", "reason": exc.reason},
+            )
+            db.commit()
+            db.refresh(current)
+        return current
 
 
 def _run_active(db: Session, req: ConversationResearchRequest, actor_user_id: UUID, provider,
-                check_write_allowed: Callable[[], None]) -> ConversationResearchRequest:  # noqa: ANN001
-    check_write_allowed()
-    db.refresh(req)
-    if req.state != "approved":
-        db.rollback()
-        return req
-    req.state = "running"
-    db.commit()
-
-    # --- step 5: perform, through the one research engine this project has -------------------
-    try:
-        check_write_allowed()
-        project = research_project_service.create_research_project(
-            db, organization_id=req.organization_id,
-            name=_project_name(req),
-            objective=_objective(req),
-            # `gap_driven` is only honest when a gap was actually recorded — the schema refuses it
-            # otherwise. A question with no topic pinned produced no gap row, and the reason the
-            # investigation exists is then the user's own question.
-            mode=ResearchMode.GAP_DRIVEN if req.knowledge_gap_id else ResearchMode.USER_DRIVEN,
-            knowledge_gap_id=req.knowledge_gap_id, actor_user_id=actor_user_id, commit=False,
-            owner_user_id=req.user_id)
-        req.research_project_id = project.id
-        db.commit()
-
-        check_write_allowed()
-        research_project_service.transition_research_project(
-            db, project=project, new_status=ResearchProjectStatus.ACTIVE, actor_user_id=actor_user_id)
-
-        check_write_allowed()
-        task = research_task_service.create_research_task(
-            db, organization_id=req.organization_id, research_project_id=project.id,
-            task_type=TASK_TYPE, query=req.question, actor_user_id=actor_user_id,
-            origin_chat_request_id=req.id)
-
-        # The task lifecycle is pending -> queued -> running; execution refuses to start from
-        # pending, which is what stops two callers racing the same task into RUNNING.
-        check_write_allowed()
-        task = research_task_service.queue_research_task(db, task=task, actor_user_id=actor_user_id)
-
-        task = research_task_service.execute_research_task(
-            db, task_id=task.id, organization_id=req.organization_id,
-            actor_user_id=actor_user_id, provider=provider, check_write_allowed=check_write_allowed)
-    except _ConversationDeleted:
-        raise
-    except Exception as exc:                       # noqa: BLE001 - the reason is reported, not swallowed
-        logger.warning("chat research %s could not be executed (%s)", req.id, type(exc).__name__)
-        # An error before the project/provenance commit must not be followed by
-        # _fail's commit, which would publish an unlinked private project.
-        db.rollback()
+                check_write_allowed: Callable[[], None], lease_owner: UUID) -> ConversationResearchRequest:  # noqa: ANN001
+    def check_claimed() -> None:
         check_write_allowed()
         db.refresh(req)
-        return _fail(db, req, f"Research could not be started: {exc}")
+        if req.state != "running" or req.lease_owner != lease_owner:
+            raise _ResearchLeaseLost
 
-    check_write_allowed()
+    # --- step 5: resume the existing project/task or create the first attempt ----------------
+    try:
+        check_claimed()
+        project = None
+        if req.research_project_id is not None:
+            project = db.execute(select(ResearchProject).where(
+                ResearchProject.id == req.research_project_id,
+                ResearchProject.organization_id == req.organization_id,
+            )).scalar_one_or_none()
+        if project is None:
+            project = research_project_service.create_research_project(
+                db, organization_id=req.organization_id,
+                name=_project_name(req),
+                objective=_objective(req),
+                mode=ResearchMode.GAP_DRIVEN if req.knowledge_gap_id else ResearchMode.USER_DRIVEN,
+                knowledge_gap_id=req.knowledge_gap_id, actor_user_id=actor_user_id, commit=False,
+                owner_user_id=req.user_id,
+            )
+            req.research_project_id = project.id
+            db.commit()
+            db.refresh(req)
+            db.refresh(project)
+
+        check_claimed()
+        if project.status != ResearchProjectStatus.ACTIVE:
+            research_project_service.transition_research_project(
+                db, project=project, new_status=ResearchProjectStatus.ACTIVE, actor_user_id=actor_user_id,
+            )
+
+        check_claimed()
+        task = db.execute(
+            select(ResearchTask)
+            .where(
+                ResearchTask.organization_id == req.organization_id,
+                ResearchTask.origin_chat_request_id == req.id,
+                ResearchTask.research_project_id == project.id,
+            )
+            .order_by(ResearchTask.created_at.desc(), ResearchTask.id.desc())
+            .limit(1)
+            .with_for_update()
+        ).scalar_one_or_none()
+
+        if task is not None and task.status == ResearchTaskStatus.RUNNING:
+            # The provider may have completed remotely, but no durable result exists; record that
+            # uncertainty and create a fresh, auditable attempt.
+            research_task_service.fail_interrupted_chat_task(
+                db, task_id=task.id, organization_id=req.organization_id,
+            )
+            task = None
+
+        if task is None:
+            check_claimed()
+            task = research_task_service.create_research_task(
+                db, organization_id=req.organization_id, research_project_id=project.id,
+                task_type=TASK_TYPE, query=req.question, actor_user_id=actor_user_id,
+                origin_chat_request_id=req.id,
+            )
+
+        if task.status == ResearchTaskStatus.PENDING:
+            check_claimed()
+            task = research_task_service.queue_research_task(db, task=task, actor_user_id=actor_user_id)
+
+        if task.status == ResearchTaskStatus.QUEUED:
+            check_claimed()
+            task = research_task_service.execute_research_task(
+                db, task_id=task.id, organization_id=req.organization_id,
+                actor_user_id=actor_user_id, provider=provider, check_write_allowed=check_claimed,
+            )
+    except (_ResearchLeaseLost, _OnlineResearchRevoked, _ConversationDeleted):
+        raise
+    except Exception as exc:                       # noqa: BLE001 - record a durable reason for real failures
+        logger.warning("chat research %s could not be executed (%s)", req.id, type(exc).__name__)
+        db.rollback()
+        check_claimed()
+        db.refresh(req)
+        return _fail(db, req, f"Research could not be resumed: {type(exc).__name__}")
+
+    check_claimed()
     if task.status != ResearchTaskStatus.COMPLETED:
-        # The commonest case in a deployment with no provider configured. The research layer already
-        # recorded exactly why; it is repeated here so the chat user sees it without a second lookup.
         reason = (task.result or {}).get("summary") or f"The research task ended {task.status.value}."
         return _fail(db, req, reason)
 
     # --- step 6: register what it found -------------------------------------------------------
     req.sources_added = _source_count(db, task)
     db.commit()
+    db.refresh(req)
 
-    # --- step 7 & 8: reconcile, and re-answer only if the knowledge actually changed -----------
+    # --- step 7 & 8: reconcile and re-answer only if the knowledge actually changed ------------
     if req.sources_added == 0:
-        check_write_allowed()
+        check_claimed()
         req.state = "completed"
+        req.error = None
+        req.lease_owner = None
+        req.lease_expires_at = None
         record_audit_log(db, organization_id=req.organization_id, user_id=req.user_id,
                          action="chat.research_completed", resource_type="conversation_research_request",
                          resource_id=req.id,
@@ -258,25 +434,57 @@ def _run_active(db: Session, req: ConversationResearchRequest, actor_user_id: UU
         db.refresh(req)
         return req
 
-    convo = db.get(Conversation, req.conversation_id)
-    user = db.get(User, req.user_id)
+    convo = db.execute(select(Conversation).where(
+        Conversation.id == req.conversation_id,
+        Conversation.organization_id == req.organization_id,
+        Conversation.user_id == req.user_id,
+    )).scalar_one_or_none()
+    user = db.execute(select(User).where(
+        User.id == req.user_id, User.organization_id == req.organization_id,
+    )).scalar_one_or_none()
     if convo is None or user is None:
         return _fail(db, req, "The conversation this request belongs to no longer exists.")
 
     try:
-        # A completed research request gets one re-answer pass. If its evidence is still insufficient,
-        # report that outcome instead of recursively queuing another web search from the worker.
-        answer = chat_service.ask(db, convo=convo, user=user, question=req.question,
-                                  allow_online_research=False)
+        check_claimed()
+        # The stable key makes a crash after the answer write idempotent. If the question turn exists
+        # without an answer, resume its stored AIJob and original grounding context.
+        client_request_id = f"chat-reanswer-{req.id}"
+        user_turn = db.execute(select(ConversationMessage).where(
+            ConversationMessage.conversation_id == convo.id,
+            ConversationMessage.client_request_id == client_request_id,
+        )).scalar_one_or_none()
+        if user_turn is not None:
+            answer = chat_service.resume_unanswered(
+                db, convo=convo, user=user, message=user_turn,
+            )
+        else:
+            answer = chat_service.ask(
+                db, convo=convo, user=user, question=req.question,
+                client_request_id=client_request_id, allow_online_research=False,
+            )
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, dict) else {}
+        code = detail.get("code")
+        if exc.status_code == 409 and code in {
+            "request_in_progress", "LEASED_BY_ANOTHER_WORKER", "LEASE_LOST",
+        }:
+            raise _ResearchRetryLater(str(code)) from exc
+        db.rollback()
+        check_claimed()
+        db.refresh(req)
+        logger.warning("chat research %s: re-answer failed (%s)", req.id, type(exc).__name__)
+        return _fail(db, req, f"Research added {req.sources_added} source(s), but the question could not be answered again.")
+    except (_ResearchLeaseLost, _OnlineResearchRevoked, _ConversationDeleted):
+        raise
     except Exception as exc:                       # noqa: BLE001
         db.rollback()
-        check_write_allowed()
+        check_claimed()
+        db.refresh(req)
         logger.warning("chat research %s: re-answer failed (%s)", req.id, type(exc).__name__)
-        # The research itself succeeded; only the re-answer did not. Both facts are recorded.
-        return _fail(db, req, f"Research added {req.sources_added} source(s), but the question could "
-                              f"not be answered again: {exc}")
+        return _fail(db, req, f"Research added {req.sources_added} source(s), but the question could not be answered again.")
 
-    check_write_allowed()
+    check_claimed()
     saved_as_knowledge = False
     if chat_service.can_save_chat_knowledge(answer):
         cited_source_exists = select(ConversationCitation.id).join(Source, (
@@ -290,8 +498,12 @@ def _run_active(db: Session, req: ConversationResearchRequest, actor_user_id: UU
         if db.scalar(select(cited_source_exists)):
             chat_service.save_chat_knowledge(db, message=answer, user=user)
             saved_as_knowledge = True
+
     req.reanswer_message_id = answer.id
     req.state = "completed"
+    req.error = None
+    req.lease_owner = None
+    req.lease_expires_at = None
     record_audit_log(db, organization_id=req.organization_id, user_id=req.user_id,
                      action="chat.research_completed", resource_type="conversation_research_request",
                      resource_id=req.id,
