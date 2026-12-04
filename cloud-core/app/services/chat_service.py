@@ -1254,6 +1254,8 @@ def cancel_research_request(db: Session, *, req: ConversationResearchRequest,
         raise HTTPException(status.HTTP_409_CONFLICT,
                             f"This request is already {req.state.replace('_', ' ')}.")
     req.state = "cancelled"
+    req.lease_owner = None
+    req.lease_expires_at = None
     req.decided_at = req.decided_at or _now()
     req.decided_by_user_id = user.id
     record_audit_log(db, organization_id=req.organization_id, user_id=user.id,
