@@ -568,7 +568,7 @@ def recover_jobs(db: Session) -> dict:
         memory.write(db, organization_id=job.organization_id, job_key=job.job_key, kind="job_state",
                      created_by="system:recovery", commit=False,
                      content={"status": "queued", "reason": "worker lease expired", "previous_lease_owner": job.lease_owner,
-                              "lease_expired_at": job.lease_expires_at.isoformat(), "at": now.isoformat()})
+                              "lease_expired_at": job.lease_expires_at.isoformat() if job.lease_expires_at else None, "at": now.isoformat()})
         job.status, job.lease_owner, job.lease_expires_at = "queued", None, None
         job.retry_count = (job.retry_count or 0) + 1
         requeue.append(job.id)
