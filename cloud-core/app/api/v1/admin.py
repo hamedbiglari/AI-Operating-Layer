@@ -896,7 +896,7 @@ def control_owner_job(owner_id: UUID, job_key: str, payload: dict,
                     account_id = UUID(str(account_id))
                 except (TypeError, ValueError):
                     raise HTTPException(422, "account_id must be a UUID") from None
-            ai_job_service.request_control(db, job, action, account_id=account_id)
+            ai_job_service.request_control(db, job, action, account_id=account_id, actor_user_id=actor.id)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
     record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
