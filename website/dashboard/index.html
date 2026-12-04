@@ -11317,7 +11317,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
               if (observedStatus && handover && lastHandover !== handover.id) {
                 var cause = handover.reason === 'QUOTA_EXHAUSTED' ? 'اتمام سهمیه' : handover.reason;
                 showJobNotice('ادامهٔ سفارش با ' + handover.after + ' | مدل قبلی: ' + handover.before +
-                  ' | علت: ' + (cause || 'ثبت نشده') + ' | آیتم‌های تکمیل‌شده: ' + d.completed);
+                  ' | علت: ' + (cause || 'ثبت نشده') + ' | منابع بررسی‌شده: ' + (d.reviewed_sources ?? '—'));
               }
               lastHandover = handover && handover.id;
               if (observedStatus && observedStatus !== d.status) {
