@@ -20,6 +20,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import and_, delete, or_, select, tuple_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.types import Date, DateTime, Enum as SAEnum, JSON, LargeBinary, Numeric, Uuid
 from sqlalchemy.orm import Session
@@ -395,6 +396,8 @@ def restore_account_backup(db: Session, user: User, uploaded: BinaryIO, *, mode:
     try:
         with zipfile.ZipFile(uploaded, mode="r") as bundle:
             entries = _safe_zip_names(bundle)
+            if entries["manifest.json"].file_size > 1024 * 1024 or entries["rows.json"].file_size > MAX_ROWS_JSON_BYTES:
+                raise HTTPException(413, "Backup manifest or records exceed the maximum size.")
             try:
                 manifest = json.loads(bundle.read(entries["manifest.json"]))
                 rows_payload = bundle.read(entries["rows.json"])
@@ -443,6 +446,10 @@ def restore_account_backup(db: Session, user: User, uploaded: BinaryIO, *, mode:
             if total_rows > MAX_ROWS or total_rows != manifest.get("row_count"):
                 raise HTTPException(422, "Backup row counts are invalid.")
             allowed_names = {table.name for table in Base.metadata.sorted_tables if _table_allowed(table)}
+            manifest_tables = manifest.get("tables")
+            if (not isinstance(manifest_tables, dict) or set(manifest_tables) != allowed_names
+                    or set(table_rows) != allowed_names):
+                raise HTTPException(422, "Backup is incomplete: its account table inventory does not match this version.")
             for table_name, values in table_rows.items():
                 if table_name not in allowed_names or not isinstance(values, list):
                     raise HTTPException(422, "Backup references an unsupported data table.")
@@ -452,9 +459,11 @@ def restore_account_backup(db: Session, user: User, uploaded: BinaryIO, *, mode:
                 for row in values:
                     if not isinstance(row, dict) or any(key not in table.c for key in row):
                         raise HTTPException(422, "Backup contains an invalid database record.")
+                    if any(column.name not in row for column in table.primary_key.columns):
+                        raise HTTPException(422, "Backup record is missing its primary key.")
                     if row.get("organization_id") not in (None, str(user.organization_id)):
                         raise HTTPException(409, "Backup contains data from another organization.")
-                    for owner_col in ("owner_user_id", "user_id"):
+                    for owner_col in ("owner_user_id", "user_id", "created_by_user_id"):
                         if row.get(owner_col) not in (None, str(user.id)):
                             raise HTTPException(409, "Backup contains data owned by another user.")
 
@@ -482,10 +491,10 @@ def restore_account_backup(db: Session, user: User, uploaded: BinaryIO, *, mode:
                         candidates[table_name] = removed
 
                 # Never remove a snapshot row that an account outside this restore still references.
-                allowed_tables = [table for table in Base.metadata.sorted_tables if _table_allowed(table)]
+                all_tables = list(Base.metadata.tables.values())
                 candidate_keys = {name: set(records) for name, records in candidates.items()}
                 for parent_name, records in candidates.items():
-                    for child in allowed_tables:
+                    for child in all_tables:
                         for fk in child.foreign_key_constraints:
                             if fk.referred_table.name != parent_name:
                                 continue
@@ -547,6 +556,11 @@ def restore_account_backup(db: Session, user: User, uploaded: BinaryIO, *, mode:
         for path in created_paths:
             path.unlink(missing_ok=True)
         raise HTTPException(422, f"Backup could not be restored: {type(exc).__name__}.") from None
+    except IntegrityError:
+        db.rollback()
+        for path in created_paths:
+            path.unlink(missing_ok=True)
+        raise HTTPException(409, "Restore conflicts with a record outside this account or a database constraint.") from None
     except Exception:
         db.rollback()
         for path in created_paths:
