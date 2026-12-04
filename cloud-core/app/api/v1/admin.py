@@ -588,7 +588,7 @@ def backup_owner_account(owner_id: UUID, actor: User = PlatformAdmin, db: Sessio
         background=BackgroundTask(archive.close))
 
 
-@router.post("/users/{owner_id}/restore")
+@router.post("/users/{owner_id}/backup/restore")
 async def restore_owner_account(owner_id: UUID, file: UploadFile = File(...),
                                 actor: User = PlatformAdmin, db: Session = Depends(get_db)):
     """Restore a versioned account snapshot into the same user and organization by merge/upsert."""
