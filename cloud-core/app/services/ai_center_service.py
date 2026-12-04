@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.integrations.llm.antigravity import AntigravityAdapter
 from app.integrations.llm.anthropic import AnthropicAdapter
+from app.integrations.llm.openai import DeepSeekAdapter, MistralAdapter, GroqAdapter, GrokAdapter, TogetherAdapter, FireworksAdapter
 from app.integrations.llm.openai import KimiAdapter, OpenAIAdapter
 from app.models.ai_center import AIHealthEvent, AIModel, AIProvider, AIProviderAccount
 from app.models.ai_execution import AIExecution
@@ -18,7 +19,14 @@ from app.security import credential_crypto
 # Adapters actually implemented in app/integrations/llm/. A provider whose
 # adapter_key is not here can be registered and routed to, but routing will
 # skip it with the reason "no adapter implemented" — never a fake call.
-IMPLEMENTED_ADAPTERS = {"antigravity": AntigravityAdapter, "anthropic": AnthropicAdapter, "openai": OpenAIAdapter, "kimi": KimiAdapter}
+IMPLEMENTED_ADAPTERS = {
+    "deepseek": DeepSeekAdapter,
+    "mistral": MistralAdapter,
+    "groq": GroqAdapter,
+    "xai": GrokAdapter,
+    "together": TogetherAdapter,
+    "fireworks": FireworksAdapter,
+"antigravity": AntigravityAdapter, "anthropic": AnthropicAdapter, "openai": OpenAIAdapter, "kimi": KimiAdapter}
 
 
 def adapter_class(adapter_key: str | None):  # noqa: ANN201
