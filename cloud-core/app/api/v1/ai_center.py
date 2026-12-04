@@ -1091,7 +1091,11 @@ def knowledge_execution_report(knowledge_id: UUID, user: User = Depends(get_curr
     rows = []
     for ex in executions:
         source = item_sources.get((ex.ai_job_id, ex.prompt_reference), sources.get(ex.id))
-        rows.append({"execution_id": ex.id, "previous_execution_id": ex.previous_execution_id,
+        from decimal import Decimal
+        token_cost = ex.estimated_provider_cost
+        paid_quote = token_cost * Decimal("1.03") if token_cost is not None else None
+        rows.append({"paid_token_quote": str(paid_quote) if paid_quote is not None else None,
+                     "quote_currency": ex.currency, "execution_id": ex.id, "previous_execution_id": ex.previous_execution_id,
                      "stage": ex.stage, "operation": ex.operation_type, "completed_at": ex.completed_at,
                      "account_id": ex.provider_account_id, "attempt_reason": ex.attempt_reason,
                      "provider": ex.provider, "model": ex.model, "status": ex.status,
