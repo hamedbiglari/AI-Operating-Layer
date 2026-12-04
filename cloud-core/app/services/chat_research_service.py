@@ -78,15 +78,80 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _fail(db: Session, req: ConversationResearchRequest, reason: str) -> ConversationResearchRequest:
-    """A failure always carries its reason — the schema refuses `failed` with a null `error`."""
-    req.state = "failed"
-    req.error = reason
-    req.lease_owner = None
-    req.lease_expires_at = None
+def _fail(
+    db: Session,
+    req: ConversationResearchRequest,
+    reason: str,
+    *,
+    lease_owner: UUID,
+) -> ConversationResearchRequest:
+    """Record a terminal failure only while this worker still owns the request lease."""
+    changed = db.execute(
+        update(ConversationResearchRequest)
+        .where(
+            ConversationResearchRequest.id == req.id,
+            ConversationResearchRequest.organization_id == req.organization_id,
+            ConversationResearchRequest.state == "running",
+            ConversationResearchRequest.lease_owner == lease_owner,
+        )
+        .values(state="failed", error=reason, lease_owner=None, lease_expires_at=None)
+        .returning(ConversationResearchRequest.id)
+    ).scalar_one_or_none()
+    if changed is None:
+        db.rollback()
+        raise _ResearchLeaseLost
     record_audit_log(db, organization_id=req.organization_id, user_id=req.user_id,
                      action="chat.research_failed", resource_type="conversation_research_request",
-                     resource_id=req.id, new_value={"state": req.state, "error": "[private]"})
+                     resource_id=req.id, new_value={"state": "failed", "error": "[private]"})
+    db.commit()
+    db.refresh(req)
+    return req
+
+
+def _complete(
+    db: Session,
+    req: ConversationResearchRequest,
+    *,
+    lease_owner: UUID,
+    sources_added: int,
+    reanswer_message_id: UUID | None = None,
+    answer_state: str | None = None,
+    saved_as_knowledge: bool = False,
+) -> ConversationResearchRequest:
+    """Complete only if cancellation or a newer lease has not won the race."""
+    changed = db.execute(
+        update(ConversationResearchRequest)
+        .where(
+            ConversationResearchRequest.id == req.id,
+            ConversationResearchRequest.organization_id == req.organization_id,
+            ConversationResearchRequest.state == "running",
+            ConversationResearchRequest.lease_owner == lease_owner,
+        )
+        .values(
+            state="completed",
+            error=None,
+            sources_added=sources_added,
+            reanswer_message_id=reanswer_message_id,
+            lease_owner=None,
+            lease_expires_at=None,
+        )
+        .returning(ConversationResearchRequest.id)
+    ).scalar_one_or_none()
+    if changed is None:
+        db.rollback()
+        raise _ResearchLeaseLost
+    record_audit_log(
+        db, organization_id=req.organization_id, user_id=req.user_id,
+        action="chat.research_completed", resource_type="conversation_research_request",
+        resource_id=req.id,
+        new_value={
+            "state": "completed",
+            "sources_added": sources_added,
+            "reanswered": reanswer_message_id is not None,
+            "answer_state": answer_state,
+            "saved_as_knowledge": saved_as_knowledge,
+        },
+    )
     db.commit()
     db.refresh(req)
     return req
@@ -411,12 +476,12 @@ def _run_active(db: Session, req: ConversationResearchRequest, actor_user_id: UU
         db.rollback()
         check_claimed()
         db.refresh(req)
-        return _fail(db, req, f"Research could not be resumed: {type(exc).__name__}")
+        return _fail(db, req, f"Research could not be resumed: {type(exc).__name__}", lease_owner=lease_owner)
 
     check_claimed()
     if task.status != ResearchTaskStatus.COMPLETED:
         reason = (task.result or {}).get("summary") or f"The research task ended {task.status.value}."
-        return _fail(db, req, reason)
+        return _fail(db, req, reason, lease_owner=lease_owner)
 
     # --- step 6: register what it found -------------------------------------------------------
     req.sources_added = _source_count(db, task)
@@ -426,17 +491,7 @@ def _run_active(db: Session, req: ConversationResearchRequest, actor_user_id: UU
     # --- step 7 & 8: reconcile and re-answer only if the knowledge actually changed ------------
     if req.sources_added == 0:
         check_claimed()
-        req.state = "completed"
-        req.error = None
-        req.lease_owner = None
-        req.lease_expires_at = None
-        record_audit_log(db, organization_id=req.organization_id, user_id=req.user_id,
-                         action="chat.research_completed", resource_type="conversation_research_request",
-                         resource_id=req.id,
-                         new_value={"state": req.state, "sources_added": 0, "reanswered": False})
-        db.commit()
-        db.refresh(req)
-        return req
+        return _complete(db, req, lease_owner=lease_owner, sources_added=0)
 
     convo = db.execute(select(Conversation).where(
         Conversation.id == req.conversation_id,
@@ -447,7 +502,7 @@ def _run_active(db: Session, req: ConversationResearchRequest, actor_user_id: UU
         User.id == req.user_id, User.organization_id == req.organization_id,
     )).scalar_one_or_none()
     if convo is None or user is None:
-        return _fail(db, req, "The conversation this request belongs to no longer exists.")
+        return _fail(db, req, "The conversation this request belongs to no longer exists.", lease_owner=lease_owner)
 
     try:
         check_claimed()
@@ -483,7 +538,7 @@ def _run_active(db: Session, req: ConversationResearchRequest, actor_user_id: UU
         check_claimed()
         db.refresh(req)
         logger.warning("chat research %s: re-answer failed (%s)", req.id, type(exc).__name__)
-        return _fail(db, req, f"Research added {req.sources_added} source(s), but the question could not be answered again.")
+        return _fail(db, req, f"Research added {req.sources_added} source(s), but the question could not be answered again.", lease_owner=lease_owner)
     except (_ResearchLeaseLost, _OnlineResearchRevoked, _ConversationDeleted):
         raise
     except Exception as exc:                       # noqa: BLE001
@@ -491,7 +546,7 @@ def _run_active(db: Session, req: ConversationResearchRequest, actor_user_id: UU
         check_claimed()
         db.refresh(req)
         logger.warning("chat research %s: re-answer failed (%s)", req.id, type(exc).__name__)
-        return _fail(db, req, f"Research added {req.sources_added} source(s), but the question could not be answered again.")
+        return _fail(db, req, f"Research added {req.sources_added} source(s), but the question could not be answered again.", lease_owner=lease_owner)
 
     check_claimed()
     saved_as_knowledge = False
@@ -508,20 +563,11 @@ def _run_active(db: Session, req: ConversationResearchRequest, actor_user_id: UU
             chat_service.save_chat_knowledge(db, message=answer, user=user)
             saved_as_knowledge = True
 
-    req.reanswer_message_id = answer.id
-    req.state = "completed"
-    req.error = None
-    req.lease_owner = None
-    req.lease_expires_at = None
-    record_audit_log(db, organization_id=req.organization_id, user_id=req.user_id,
-                     action="chat.research_completed", resource_type="conversation_research_request",
-                     resource_id=req.id,
-                     new_value={"state": req.state, "sources_added": req.sources_added,
-                                "reanswered": True, "answer_state": answer.answer_state,
-                                "saved_as_knowledge": saved_as_knowledge})
-    db.commit()
-    db.refresh(req)
-    return req
+    return _complete(
+        db, req, lease_owner=lease_owner, sources_added=req.sources_added,
+        reanswer_message_id=answer.id, answer_state=answer.answer_state,
+        saved_as_knowledge=saved_as_knowledge,
+    )
 
 
 def run_by_id(db: Session, *, request_id: UUID, organization_id: UUID,
