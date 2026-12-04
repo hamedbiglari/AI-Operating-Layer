@@ -164,6 +164,16 @@ export class Conversations {
     return this.ask(id, local.text, { ...opts, retryOf: local });
   }
 
+  /** Resume a stored unanswered turn; the server reuses its checkpoint and evidence context. */
+  async resumeUnanswered(id, messageId) {
+    const answer = await this.http.post(
+      `/chat/conversations/${id}/messages/${messageId}/resume`, {},
+      { retries: 0, timeoutMs: 180000 },
+    );
+    await this.loadThread(id).catch(() => {});
+    return answer;
+  }
+
   /** Server-side retry of an answered question (a new assistant turn; the server decides the cost). */
   async regenerate(id, messageId) {
     const m = await this.http.post(`/chat/messages/${messageId}/retry`, {}, { retries: 0, timeoutMs: 180000 });
