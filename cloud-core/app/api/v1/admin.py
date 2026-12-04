@@ -560,3 +560,278 @@ async def upload_owner_document(owner_id: UUID, source_id: UUID = Form(...), fil
     return await upload_document(source_id=source_id, file=file, title=None, language="en",
                                  ocr_languages="eng", enable_ocr=True, idempotency_key=None,
                                  current_user=owner, db=db)
+
+
+# Owner-selected workspace access. All routes below require a platform-admin grant.
+@router.get("/users/lookup/search")
+def search_users_for_admin(q: str = Query(..., min_length=1, max_length=320),
+                           actor: User = PlatformAdmin, db: Session = Depends(get_db)):
+    query = q.strip()
+    if not query:
+        return []
+    conditions = [User.email.ilike(f"%{query}%"), User.name.ilike(f"%{query}%")]
+    try:
+        conditions.append(User.id == UUID(query))
+    except ValueError:
+        pass
+    rows = db.execute(select(User, Organization.name).join(
+        Organization, Organization.id == User.organization_id
+    ).where(or_(*conditions)).order_by(User.name, User.id).limit(25)).all()
+    record_audit_log(db, organization_id=actor.organization_id, user_id=actor.id,
+                     action="admin.users.search", resource_type="user_directory",
+                     resource_id=None, new_value={"query": query, "matches": len(rows)})
+    db.commit()
+    return [{"id": user.id, "name": user.name, "email": user.email, "role": user.role,
+             "status": user.status, "organization_id": user.organization_id,
+             "organization_name": organization_name, "deleted_at": user.deleted_at}
+            for user, organization_name in rows]
+
+
+@router.get("/users/{owner_id}/workspace")
+def owner_workspace(owner_id: UUID, actor: User = PlatformAdmin, db: Session = Depends(get_db)):
+    from app.models.ai_center import AIJob
+    from app.models.conversation import Conversation
+    from app.models.document import Document
+    from app.models.knowledge_object import KnowledgeObject
+    from app.models.source import Source
+
+    owner = db.get(User, owner_id)
+    if owner is None:
+        raise HTTPException(404, "User not found")
+    org_id = owner.organization_id
+    sources = db.scalars(select(Source).where(Source.organization_id == org_id,
+        Source.owner_user_id == owner.id).order_by(Source.updated_at.desc()).limit(500)).all()
+    documents = db.execute(select(Document.id, Document.source_id, Document.title, Document.mime_type,
+        Document.created_at).join(Source, Source.id == Document.source_id).where(
+        Document.organization_id == org_id, Source.owner_user_id == owner.id
+    ).order_by(Document.created_at.desc()).limit(500)).all()
+    knowledge = db.scalars(select(KnowledgeObject).where(KnowledgeObject.organization_id == org_id,
+        KnowledgeObject.owner_user_id == owner.id).order_by(KnowledgeObject.updated_at.desc()).limit(500)).all()
+    jobs = db.scalars(select(AIJob).where(AIJob.organization_id == org_id,
+        AIJob.created_by_user_id == owner.id, AIJob.chat_deleted_at.is_(None)
+    ).order_by(AIJob.created_at.desc()).limit(200)).all()
+    conversations = db.scalars(select(Conversation).where(Conversation.organization_id == org_id,
+        Conversation.user_id == owner.id).order_by(Conversation.updated_at.desc()).limit(200)).all()
+    record_audit_log(db, organization_id=org_id, user_id=actor.id, action="admin.user_workspace.read",
+                     resource_type="user", resource_id=owner.id,
+                     new_value={"sources": len(sources), "documents": len(documents),
+                                "knowledge": len(knowledge), "jobs": len(jobs),
+                                "conversations": len(conversations)})
+    db.commit()
+    return {
+        "user": {"id": owner.id, "name": owner.name, "email": owner.email, "role": owner.role,
+                 "status": owner.status, "organization_id": org_id},
+        "sources": [{"id": s.id, "title": s.title, "source_type": s.source_type, "url": s.url,
+                     "archived_at": s.archived_at, "archive_reason": s.archive_reason,
+                     "created_at": s.created_at, "updated_at": s.updated_at} for s in sources],
+        "documents": [{"id": d.id, "source_id": d.source_id, "title": d.title,
+                       "mime_type": d.mime_type, "created_at": d.created_at} for d in documents],
+        "knowledge": [{"id": k.id, "canonical_name": k.canonical_name, "object_type": k.object_type,
+                       "status": k.status, "version": k.version, "updated_at": k.updated_at} for k in knowledge],
+        "jobs": [{"id": j.id, "job_key": j.job_key, "goal": j.goal, "status": j.status,
+                  "stop_reason": j.stop_reason, "created_at": j.created_at, "stage": j.stage} for j in jobs],
+        "conversations": [{"id": chat.id, "title": chat.title, "state": chat.state,
+                           "message_count": chat.message_count, "last_message_at": chat.last_message_at,
+                           "knowledge_object_id": chat.knowledge_object_id}
+                          for chat in conversations],
+    }
+
+
+@router.get("/users/{owner_id}/conversations/{conversation_id}")
+def owner_conversation(owner_id: UUID, conversation_id: UUID, actor: User = PlatformAdmin,
+                       db: Session = Depends(get_db)):
+    from app.models.conversation import Conversation, ConversationMessage
+
+    owner = db.get(User, owner_id)
+    if owner is None:
+        raise HTTPException(404, "User not found")
+    chat = db.scalar(select(Conversation).where(Conversation.id == conversation_id,
+        Conversation.organization_id == owner.organization_id, Conversation.user_id == owner.id))
+    if chat is None:
+        raise HTTPException(404, "Conversation not found")
+    messages = db.scalars(select(ConversationMessage).where(
+        ConversationMessage.organization_id == owner.organization_id,
+        ConversationMessage.conversation_id == chat.id
+    ).order_by(ConversationMessage.position).limit(1000)).all()
+    record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
+                     action="admin.conversation.read", resource_type="conversation", resource_id=chat.id,
+                     new_value={"owner_user_id": str(owner.id), "messages": len(messages)})
+    db.commit()
+    return {"id": chat.id, "title": chat.title, "state": chat.state,
+            "messages": [{"id": m.id, "position": m.position, "role": m.role, "text": m.text,
+                          "answer_state": m.answer_state, "created_at": m.created_at,
+                          "input_tokens": m.input_tokens, "output_tokens": m.output_tokens,
+                          "cost": m.cost, "cost_currency": m.cost_currency, "stop_reason": m.stop_reason,
+                          "error": m.error} for m in messages]}
+
+
+@router.post("/users/{owner_id}/sources")
+def create_owner_source(owner_id: UUID, payload: dict, actor: User = PlatformAdmin,
+                        db: Session = Depends(get_db)):
+    from app.schemas.source import SourceCreate, SourceRead
+    from app.services import source_service
+
+    owner = db.get(User, owner_id)
+    if owner is None:
+        raise HTTPException(404, "User not found")
+    data = SourceCreate.model_validate(payload)
+    source = source_service.create_source(db, organization_id=owner.organization_id,
+        actor_user_id=actor.id, owner_user_id=owner.id, **data.model_dump())
+    record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
+                     action="admin.source.created", resource_type="source", resource_id=source.id,
+                     new_value={"owner_user_id": str(owner.id), "title": source.title})
+    db.commit()
+    return SourceRead.model_validate(source)
+
+
+@router.patch("/users/{owner_id}/sources/{source_id}")
+def update_owner_source(owner_id: UUID, source_id: UUID, payload: dict, actor: User = PlatformAdmin,
+                        db: Session = Depends(get_db)):
+    from app.models.source import Source
+    from app.schemas.source import SourceRead, SourceUpdate
+    from app.services import source_service
+
+    owner = db.get(User, owner_id)
+    if owner is None:
+        raise HTTPException(404, "User not found")
+    source = db.scalar(select(Source).where(Source.id == source_id,
+        Source.organization_id == owner.organization_id, Source.owner_user_id == owner.id))
+    if source is None:
+        raise HTTPException(404, "Source not found")
+    data = SourceUpdate.model_validate(payload).model_dump(exclude_unset=True)
+    source_service.update_source(db, source=source, actor_user_id=actor.id, **data)
+    record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
+                     action="admin.source.updated", resource_type="source", resource_id=source.id,
+                     new_value={"owner_user_id": str(owner.id), "fields": sorted(data)})
+    db.commit()
+    return SourceRead.model_validate(source)
+
+
+@router.post("/users/{owner_id}/sources/{source_id}/trash")
+def trash_owner_source(owner_id: UUID, source_id: UUID, actor: User = PlatformAdmin,
+                       db: Session = Depends(get_db)):
+    from app.models.source import Source
+    from app.services import source_service, source_trash_files
+
+    owner = db.get(User, owner_id)
+    if owner is None:
+        raise HTTPException(404, "User not found")
+    source = db.scalar(select(Source).where(Source.id == source_id,
+        Source.organization_id == owner.organization_id, Source.owner_user_id == owner.id).with_for_update())
+    if source is None:
+        raise HTTPException(404, "Source not found")
+    if source.archive_reason != "private_trash":
+        source_trash_files.relocate(db, source)
+        source_service.set_archived(db, source=source, actor_user_id=actor.id,
+                                    archived=True, reason="private_trash")
+    record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
+                     action="admin.source.trashed", resource_type="source", resource_id=source.id,
+                     new_value={"owner_user_id": str(owner.id)})
+    db.commit()
+    return {"id": source.id, "archived_at": source.archived_at}
+
+
+@router.post("/users/{owner_id}/sources/{source_id}/restore")
+def restore_owner_source(owner_id: UUID, source_id: UUID, actor: User = PlatformAdmin,
+                         db: Session = Depends(get_db)):
+    from app.models.source import Source
+    from app.services import source_service, source_trash_files
+
+    owner = db.get(User, owner_id)
+    if owner is None:
+        raise HTTPException(404, "User not found")
+    source = db.scalar(select(Source).where(Source.id == source_id,
+        Source.organization_id == owner.organization_id, Source.owner_user_id == owner.id).with_for_update())
+    if source is None or source.archived_at is None or source.archive_reason != "private_trash":
+        raise HTTPException(404, "Trash source not found")
+    source_trash_files.relocate(db, source, restoring=True)
+    source_service.set_archived(db, source=source, actor_user_id=actor.id, archived=False)
+    record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
+                     action="admin.source.restored", resource_type="source", resource_id=source.id,
+                     new_value={"owner_user_id": str(owner.id)})
+    db.commit()
+    return {"id": source.id, "restored": True}
+
+
+@router.delete("/users/{owner_id}/sources/{source_id}/trash", status_code=204)
+def purge_owner_source(owner_id: UUID, source_id: UUID, actor: User = PlatformAdmin,
+                       db: Session = Depends(get_db)) -> Response:
+    from app.models.source import Source
+    from app.services import source_service, source_trash_files
+
+    owner = db.get(User, owner_id)
+    if owner is None:
+        raise HTTPException(404, "User not found")
+    source = db.scalar(select(Source).where(Source.id == source_id,
+        Source.organization_id == owner.organization_id, Source.owner_user_id == owner.id).with_for_update())
+    if source is None or source.archived_at is None or source.archive_reason != "private_trash":
+        raise HTTPException(404, "Trash source not found")
+    trash_paths = source_trash_files.purge_paths(db, source)
+    source_service.delete_source(db, source=source, actor_user_id=actor.id)
+    record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
+                     action="admin.source.purged", resource_type="source", resource_id=source_id,
+                     new_value={"owner_user_id": str(owner.id)})
+    for path in trash_paths:
+        path.unlink(missing_ok=True)
+    return Response(status_code=204)
+
+
+@router.patch("/users/{owner_id}/knowledge/{knowledge_id}")
+def update_owner_knowledge(owner_id: UUID, knowledge_id: UUID, payload: dict,
+                           actor: User = PlatformAdmin, db: Session = Depends(get_db)):
+    from app.models.knowledge_object import KnowledgeObject
+    from app.schemas.knowledge_object import KnowledgeObjectUpdate
+    from app.services import knowledge_service
+
+    owner = db.get(User, owner_id)
+    if owner is None:
+        raise HTTPException(404, "User not found")
+    item = db.scalar(select(KnowledgeObject).where(KnowledgeObject.id == knowledge_id,
+        KnowledgeObject.organization_id == owner.organization_id, KnowledgeObject.owner_user_id == owner.id))
+    if item is None:
+        raise HTTPException(404, "Knowledge object not found")
+    data = KnowledgeObjectUpdate.model_validate(payload).model_dump(exclude_unset=True)
+    knowledge_service.update_knowledge_object(db, obj=item,
+        canonical_name=data.get("canonical_name"), description=data.get("description"),
+        status=data.get("status"), language=data.get("language"), confidence=data.get("confidence"),
+        public_visibility=data.get("public_visibility"), ai_visibility=data.get("ai_visibility"),
+        change_summary=data.get("change_summary"), category_id=data.get("category_id"), actor_user_id=actor.id)
+    record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
+                     action="admin.knowledge.updated", resource_type="knowledge_object", resource_id=item.id,
+                     new_value={"owner_user_id": str(owner.id), "fields": sorted(data)})
+    db.commit()
+    return {"id": item.id, "canonical_name": item.canonical_name, "status": item.status, "version": item.version}
+
+
+@router.post("/users/{owner_id}/jobs/{job_key}/control")
+def control_owner_job(owner_id: UUID, job_key: str, payload: dict,
+                      actor: User = PlatformAdmin, db: Session = Depends(get_db)):
+    from app.models.ai_center import AIJob
+    from app.services import ai_job_service
+
+    owner = db.get(User, owner_id)
+    if owner is None:
+        raise HTTPException(404, "User not found")
+    job = db.scalar(select(AIJob).where(AIJob.organization_id == owner.organization_id,
+        AIJob.created_by_user_id == owner.id, AIJob.job_key == job_key,
+        AIJob.chat_deleted_at.is_(None)).with_for_update())
+    if job is None:
+        raise HTTPException(404, "Job not found")
+    action = payload.get("action")
+    if action == "resume":
+        if job.status not in ("paused", "blocked"):
+            raise HTTPException(409, f"Job is {job.status}; only paused or blocked jobs can resume")
+        job.status, job.resume_after, job.auto_resume_count = "queued", None, 0
+        db.commit()
+        from app.workers.tasks import run_ai_job
+        run_ai_job.delay(str(job.id))
+    else:
+        try:
+            ai_job_service.request_control(db, job, action, account_id=payload.get("account_id"))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+    record_audit_log(db, organization_id=owner.organization_id, user_id=actor.id,
+                     action="admin.job.control", resource_type="ai_job", resource_id=job.id,
+                     new_value={"owner_user_id": str(owner.id), "action": action})
+    db.commit()
+    return {"job_key": job.job_key, "status": job.status, "stop_reason": job.stop_reason}
