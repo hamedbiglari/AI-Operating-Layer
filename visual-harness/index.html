@@ -10229,7 +10229,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     }
     // A name opens the object's own page (8B-3); the inline panel below now serves only the Research workspace.
     function logLink(it) {
-      var link = el('a', 'btn btn--quiet', 'لاگ');
+      var link = el('a', 'btn btn--quiet', 'گزارش (لاگ)');
       link.href = '#screen-knowledge-log?id=' + encodeURIComponent(it.id);
       link.setAttribute('aria-label', 'لاگ ' + it.canonical_name);
       return link;
@@ -10245,11 +10245,15 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         target.textContent = '';
         target.appendChild(el('p', null, 'منابع بررسی‌شده: ' + data.reviewed_sources));
         var table = target.appendChild(el('table')), header = table.appendChild(el('tr'));
-        var columns = {started_at:'شروع',completed_at:'پایان یا توقف',source_id:'شناسه منبع',provider:'ارائه‌دهنده',model:'مدل',operation:'عملیات',stage:'مرحله',input_tokens:'توکن ورودی',output_tokens:'توکن خروجی',total_tokens:'مجموع توکن',status:'وضعیت',reason:'علت توقف یا تغییر'};
+        var columns = {started_at:'شروع',completed_at:'پایان یا توقف',source_title:'عنوان منبع',source_url:'نشانی وب',source_id:'شناسه منبع',provider:'ارائه‌دهنده',model:'مدل',operation:'عملیات',stage:'مرحله',input_tokens:'توکن ورودی',output_tokens:'توکن خروجی',total_tokens:'مجموع توکن',status:'وضعیت',reason:'علت توقف یا تغییر'};
         Object.values(columns).forEach(function (label) { header.appendChild(el('th', null, label)); });
         data.executions.forEach(function (record) {
           var row = table.appendChild(el('tr'));
           Object.keys(columns).forEach(function (key) { row.appendChild(el('td', null, String(record[key] ?? '—'))); });
+        });
+        var timeline = target.appendChild(el('ol'));
+        data.events.forEach(function (event) {
+          timeline.appendChild(el('li', null, [event.at, event.action, event.detail].filter(Boolean).join(' · ')));
         });
         if (!data.executions.length) target.appendChild(el('p', null, 'هنوز اجرایی ثبت نشده است.'));
       }).catch(function (error) { if (location.hash === route) target.textContent = error.message; });
