@@ -701,7 +701,7 @@ def _insufficient_evidence_reply(db: Session, *, convo: Conversation, user: User
     if on_event:
         on_event("research_requested", {"state": req.state})
     if req.state == "approved":
-        _start_research(req)
+        _start_research(db, req)
     return msg
 
 
@@ -1227,16 +1227,21 @@ def decide_research_request(db: Session, *, req: ConversationResearchRequest, us
     db.commit()
     db.refresh(req)
     if approve:
-        _start_research(req)
+        _start_research(db, req)
     return req
 
 
-def _start_research(req: ConversationResearchRequest) -> None:
-    """Hand an approved request to the worker (ADR-130). A broker that is not reachable must not undo
-    the approval the user just gave: the decision is already committed, the request stays `approved`,
-    and it can be run again later."""
+def _start_research(db: Session, req: ConversationResearchRequest) -> None:
+    """Dispatch an approved request without making the approval depend on broker availability.
+
+    The dispatch timestamp is durable and rate-limits the periodic recovery sweep. If enqueue fails,
+    the row stays approved and the sweeper retries it after its stale-dispatch window.
+    """
     from app.workers.tasks import run_chat_research_request
 
+    req.last_dispatched_at = _now()
+    db.commit()
+    db.refresh(req)
     try:
         run_chat_research_request.delay(str(req.id), str(req.organization_id))
     except Exception:                              # noqa: BLE001 - queueing is not the decision
