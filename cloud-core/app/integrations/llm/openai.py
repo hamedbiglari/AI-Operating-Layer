@@ -36,6 +36,7 @@ from app.models.enums import AIExecutionStatus
 
 class OpenAIAdapter:
     provider = "openai"
+    token_limit_field = "max_completion_tokens"
     api_origin: str | None = None
 
     def __init__(self, *, transport: httpx.BaseTransport | None = None, api_key: str | None = None) -> None:
@@ -59,7 +60,7 @@ class OpenAIAdapter:
                                retryable=False, safe_message="Provider credential is not configured")
         body = {
             "model": model,
-            "max_completion_tokens": request.max_output_tokens,
+            self.token_limit_field: request.max_output_tokens,
             "messages": [{"role": "user", "content": request.prompt}],
         }
         if request.system:
@@ -151,6 +152,60 @@ class OpenAIAdapter:
 class KimiAdapter(OpenAIAdapter):
     provider = "kimi"
     api_origin = "https://api.moonshot.ai"
+
+    def _api_key(self) -> str | None:
+        return self._api_key_override
+
+
+class DeepSeekAdapter(OpenAIAdapter):
+    provider = "deepseek"
+    api_origin = "https://api.deepseek.com"
+    token_limit_field = "max_tokens"
+
+    def _api_key(self) -> str | None:
+        return self._api_key_override
+
+
+class MistralAdapter(OpenAIAdapter):
+    provider = "mistral"
+    api_origin = "https://api.mistral.ai"
+    token_limit_field = "max_tokens"
+
+    def _api_key(self) -> str | None:
+        return self._api_key_override
+
+
+class GroqAdapter(OpenAIAdapter):
+    provider = "groq"
+    api_origin = "https://api.groq.com/openai"
+    token_limit_field = "max_completion_tokens"
+
+    def _api_key(self) -> str | None:
+        return self._api_key_override
+
+
+class GrokAdapter(OpenAIAdapter):
+    provider = "xai"
+    api_origin = "https://api.x.ai"
+    token_limit_field = "max_tokens"
+
+    def _api_key(self) -> str | None:
+        return self._api_key_override
+
+
+class TogetherAdapter(OpenAIAdapter):
+    provider = "together"
+    api_origin = "https://api.together.xyz"
+    token_limit_field = "max_tokens"
+
+    def _api_key(self) -> str | None:
+        return self._api_key_override
+
+
+class FireworksAdapter(OpenAIAdapter):
+    provider = "fireworks"
+    api_origin = "https://api.fireworks.ai/inference"
+    token_limit_field = "max_tokens"
 
     def _api_key(self) -> str | None:
         return self._api_key_override
