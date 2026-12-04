@@ -148,6 +148,7 @@ def create_knowledge_object(
     language: str,
     confidence: float | None,
     actor_user_id: UUID,
+    owner_user_id: UUID | None = None,
 ) -> KnowledgeObject:
     base_slug = slugify(slug or canonical_name)
     candidate = base_slug
@@ -162,7 +163,7 @@ def create_knowledge_object(
 
     obj = KnowledgeObject(
         organization_id=organization_id,
-        owner_user_id=actor_user_id,
+        owner_user_id=owner_user_id or actor_user_id,
         canonical_name=canonical_name,
         slug=candidate,
         object_type=object_type,
