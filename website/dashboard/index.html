@@ -10811,6 +10811,33 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     var b = el('tbody'); rows.forEach(function (r) { var tr = el('tr'); cols.forEach(function (c) { var td = el('td'); td.setAttribute('data-label', c[0]); var v = c[1](r);
       if (v instanceof Node) td.appendChild(v); else { var bd = el('bdi'); bd.textContent = v === null || v === undefined || v === '' ? '—' : String(v); td.appendChild(bd); } tr.appendChild(td); }); b.appendChild(tr); });
     t.appendChild(b); w.appendChild(t); return w; }
+  var trashPanel = el('details'), trashSummary = el('summary', null, 'سطل زبالهٔ منابع / Source trash');
+  trashPanel.appendChild(trashSummary);
+  var trashList = trashPanel.appendChild(el('div'));
+  $('rq-msg').before(trashPanel);
+  function refreshTrash() {
+    trashList.textContent = '';
+    if (!live()) return;
+    api('/sources/trash/items').then(function (items) {
+      if (!items.length) trashList.textContent = 'سطل زباله خالی است.';
+      items.forEach(function (item) {
+        var row = trashList.appendChild(el('p'));
+        row.appendChild(el('bdi', null, item.title));
+        ['restore', 'purge'].forEach(function (action) {
+          var purge = action === 'purge';
+          var button = row.appendChild(el('button', 'btn', purge ? 'حذف برای همیشه' : 'بازیابی'));
+          button.type = 'button';
+          button.onclick = function () {
+            if (purge && !confirm('«' + item.title + '» برای همیشه حذف شود؟')) return;
+            button.disabled = true;
+            api('/sources/' + encodeURIComponent(item.id) + '/trash/' + action, purge ? 'DELETE' : 'POST')
+              .then(refreshTrash).catch(function (e) { button.disabled = false; msg(e.message); });
+          };
+        });
+      });
+    }).catch(function (e) { trashList.textContent = e.message; });
+  }
+  trashPanel.addEventListener('toggle', function () { if (trashPanel.open) refreshTrash(); else trashList.textContent = ''; });
   function loadKOs() { return api('/knowledge?limit=100').then(function (r) { var s = $('rq-ko'); s.textContent = '';
     r.items.forEach(function (k) { var o = el('option', null, k.canonical_name); o.value = k.id; s.appendChild(o); }); return loadKws(); }); }
   function loadKws() { var ko = $('rq-ko').value; var s = $('rq-kws'); s.textContent = ''; if (!ko) return Promise.resolve();
