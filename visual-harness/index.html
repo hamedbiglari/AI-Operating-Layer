@@ -4509,6 +4509,10 @@ button.card { color: inherit; font: inherit; }
   </p>
 </section>
 
+<section class="screen" id="screen-knowledge-log" dir="rtl" aria-label="لاگ دانش">
+  <a href="#screen-knowledge">بازگشت به فهرست دانش</a><h1>لاگ دانش</h1>
+  <div id="knowledge-log-content" aria-live="polite"></div>
+</section>
 <section class="screen" id="screen-knowledge-detail" aria-labelledby="h-know-detail">
   <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="#screen-knowledge">Knowledge</a><span class="breadcrumbs__sep" aria-hidden="true"><svg aria-hidden="true" class="icon icon--mirror" focusable="false" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></span><span lang="fa" dir="rtl"><span lang="fa" dir="rtl">ترنجبین</span></span></nav>
   <div class="page-header">
@@ -10224,6 +10228,34 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       });
     }
     // A name opens the object's own page (8B-3); the inline panel below now serves only the Research workspace.
+    function logLink(it) {
+      var link = el('a', 'btn btn--quiet', 'لاگ');
+      link.href = '#screen-knowledge-log?id=' + encodeURIComponent(it.id);
+      link.setAttribute('aria-label', 'لاگ ' + it.canonical_name);
+      return link;
+    }
+    function renderLog() {
+      var route = location.hash;
+      if (!route.startsWith('#screen-knowledge-log?')) return;
+      var id = new URLSearchParams(route.split('?')[1]).get('id');
+      var target = document.getElementById('knowledge-log-content');
+      target.textContent = 'در حال دریافت گزارش…';
+      api('/ai-center/knowledge/' + encodeURIComponent(id) + '/execution-report').then(function (data) {
+        if (route !== location.hash) return;
+        target.textContent = '';
+        target.appendChild(el('p', null, 'منابع بررسی‌شده: ' + data.reviewed_sources));
+        var table = target.appendChild(el('table')), header = table.appendChild(el('tr'));
+        var columns = {started_at:'شروع',completed_at:'پایان یا توقف',source_id:'شناسه منبع',provider:'ارائه‌دهنده',model:'مدل',operation:'عملیات',stage:'مرحله',input_tokens:'توکن ورودی',output_tokens:'توکن خروجی',total_tokens:'مجموع توکن',status:'وضعیت',reason:'علت توقف یا تغییر'};
+        Object.values(columns).forEach(function (label) { header.appendChild(el('th', null, label)); });
+        data.executions.forEach(function (record) {
+          var row = table.appendChild(el('tr'));
+          Object.keys(columns).forEach(function (key) { row.appendChild(el('td', null, String(record[key] ?? '—'))); });
+        });
+        if (!data.executions.length) target.appendChild(el('p', null, 'هنوز اجرایی ثبت نشده است.'));
+      }).catch(function (error) { if (location.hash === route) target.textContent = error.message; });
+    }
+    window.addEventListener('hashchange', renderLog);
+    renderLog();
     function detailHref(it) { return '#screen-knowledge-detail?id=' + encodeURIComponent(it.id); }
     function openDetail(it) {
       detail(panel, 'knowledge', it);
@@ -10266,7 +10298,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       var act = el('td'); act.dataset.label = 'Action needed'; action(act, it.counts);
       var upd = el('td', 'updated-cell'); upd.dataset.label = 'Updated'; AIOL_I18N.set(upd, '{d}', { d: { date: it.updated_at, style: 'date' } });
       var res = el('td', 'td--center'); res.dataset.label = 'Research workspace';
-      res.appendChild(workspaceButton(it));
+      res.appendChild(workspaceButton(it)); res.appendChild(logLink(it));
       [name, sources, appr, act, upd, res].forEach(function (td) { tr.appendChild(td); });
       return tr;
     }
@@ -10283,7 +10315,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
        ['Updated', function (dd) { AIOL_I18N.set(dd, '{d}', { d: { date: it.updated_at, style: 'date' } }); }]].forEach(function (p) {
         dl.appendChild(el('dt', null, p[0])); var dd = dl.appendChild(el('dd')); p[1](dd);
       });
-      c.appendChild(workspaceButton(it));
+      c.appendChild(workspaceButton(it)); c.appendChild(logLink(it));
       return c;
     }
     // Same visible label on every row, so the accessible name carries the object's name too.
