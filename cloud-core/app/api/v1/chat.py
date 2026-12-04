@@ -349,6 +349,17 @@ def ask_stream(conversation_id: UUID, body: Ask, user: User = Reader, db: Sessio
     return StreamingResponse(stream(), media_type="text/event-stream", headers=headers)
 
 
+@router.post("/conversations/{conversation_id}/messages/{message_id}/resume")
+def resume_unanswered_message(conversation_id: UUID, message_id: UUID,
+                              user: User = Reader, db: Session = Depends(get_db)) -> dict:
+    """Resume a user question that was stored before a worker or connection interruption."""
+    convo = _mine(db, user, conversation_id)
+    msg = _my_message(db, user, message_id)
+    if msg.conversation_id != convo.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Message not found.")
+    return svc.message_out(db, svc.resume_unanswered(db, convo=convo, user=user, message=msg))
+
+
 @router.post("/messages/{message_id}/retry", status_code=status.HTTP_201_CREATED)
 def retry(message_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> dict:
     msg = _my_message(db, user, message_id)
