@@ -19,7 +19,7 @@ from typing import BinaryIO
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, delete, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.types import Date, DateTime, Enum as SAEnum, JSON, LargeBinary, Numeric, Uuid
 from sqlalchemy.orm import Session
@@ -93,8 +93,10 @@ def _collect_rows(db: Session, user: User) -> dict[str, list[dict]]:
     tables = [table for table in Base.metadata.sorted_tables if _table_allowed(table)]
     selected: dict[str, dict[tuple, dict]] = {}
     pending: dict[str, list[dict]] = {}
+    selected_count = 0
 
     def add(table, records, next_pending) -> None:  # noqa: ANN001
+        nonlocal selected_count
         if not records:
             return
         bucket = selected.setdefault(table.name, {})
@@ -104,7 +106,8 @@ def _collect_rows(db: Session, user: User) -> dict[str, list[dict]]:
             if key not in bucket:
                 bucket[key] = row
                 next_pending.setdefault(table.name, []).append(row)
-                if sum(len(items) for items in selected.values()) > MAX_ROWS:
+                selected_count += 1
+                if selected_count > MAX_ROWS:
                     raise HTTPException(413, "Account backup contains too many database records.")
 
     for table in tables:
@@ -226,12 +229,14 @@ def create_account_backup(db: Session, user: User):
     """Build a signed-by-digest ZIP snapshot in a spooled temp file; never export credentials or auth rows."""
     rows = _collect_rows(db, user)
     files: dict[str, bytes] = {}
+    table_names = [table.name for table in Base.metadata.sorted_tables if _table_allowed(table)]
     encoded_rows = {
-        name: [_encode_row(Base.metadata.tables[name], row, user, files) for row in table_rows]
-        for name, table_rows in sorted(rows.items())
+        name: [_encode_row(Base.metadata.tables[name], row, user, files) for row in rows.get(name, [])]
+        for name in table_names
     }
     rows_bytes = json.dumps({"tables": encoded_rows}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    if len(rows_bytes) > MAX_ROWS_JSON_BYTES or len(files) > MAX_FILES:
+    if (len(rows_bytes) > MAX_ROWS_JSON_BYTES or len(files) > MAX_FILES or
+            sum(len(payload) for payload in files.values()) > MAX_ARCHIVE_BYTES):
         raise HTTPException(413, "Account backup exceeds configured size or file-count limits.")
 
     manifest = {
@@ -339,8 +344,44 @@ def _decode_column(value, column, files: dict[str, str]):  # noqa: ANN001
     return _decode_json(value)
 
 
-def restore_account_backup(db: Session, user: User, uploaded: BinaryIO) -> dict:
-    """Validate and merge a snapshot into its original account. Existing rows are upserted by primary key."""
+
+def _purge_unreferenced_storage(db: Session, user: User, paths: set[str]) -> None:
+    """Remove only content-addressed files with no remaining database reference for this account."""
+    store = get_store()
+    for raw_value in paths:
+        try:
+            canonical = _canonical_storage_path(user, raw_value)
+        except HTTPException:
+            continue
+        referenced = False
+        for table in Base.metadata.tables.values():
+            if "storage_path" not in table.c:
+                continue
+            if db.execute(select(table.c.storage_path).where(
+                table.c.storage_path.in_({raw_value, canonical})).limit(1)).first():
+                referenced = True
+                break
+        if referenced:
+            continue
+        canonical_path = Path(canonical)
+        if store.is_user_path(organization_id=user.organization_id, owner_user_id=user.id,
+                              storage_path=canonical):
+            canonical_path.unlink(missing_ok=True)
+        raw_path = Path(raw_value)
+        if raw_path != canonical_path and raw_path.parent.parent.name == "trash":
+            source_id = raw_path.parent.name
+            expected = canonical_path.parents[1] / "trash" / source_id / canonical_path.name
+            try:
+                if raw_path.resolve() == expected.resolve():
+                    raw_path.unlink(missing_ok=True)
+            except (OSError, IndexError):
+                continue
+
+
+def restore_account_backup(db: Session, user: User, uploaded: BinaryIO, *, mode: str = "merge") -> dict:
+    """Validate and restore a snapshot into its original account using merge or exact replace semantics."""
+    if mode not in ("merge", "replace"):
+        raise HTTPException(422, "Restore mode must be merge or replace.")
     try:
         uploaded.seek(0, 2)
         compressed_size = uploaded.tell()
@@ -359,6 +400,8 @@ def restore_account_backup(db: Session, user: User, uploaded: BinaryIO) -> dict:
                 rows_payload = bundle.read(entries["rows.json"])
             except (KeyError, json.JSONDecodeError, OSError, zipfile.BadZipFile):
                 raise HTTPException(422, "Backup manifest or records are invalid.") from None
+            if not isinstance(manifest, dict):
+                raise HTTPException(422, "Backup manifest is invalid.")
             if manifest.get("format") != BACKUP_FORMAT or manifest.get("version") != BACKUP_VERSION:
                 raise HTTPException(422, "Backup format or version is unsupported.")
             if manifest.get("user_id") != str(user.id) or manifest.get("organization_id") != str(user.organization_id):
@@ -375,6 +418,8 @@ def restore_account_backup(db: Session, user: User, uploaded: BinaryIO) -> dict:
             file_paths: dict[str, str] = {}
             store = get_store()
             for name, metadata in file_manifest.items():
+                if not isinstance(metadata, dict):
+                    raise HTTPException(422, "Backup file metadata is invalid.")
                 payload = bundle.read(entries[name])
                 if (len(payload) != metadata.get("size") or
                         hashlib.sha256(payload).hexdigest() != metadata.get("sha256")):
@@ -422,6 +467,52 @@ def restore_account_backup(db: Session, user: User, uploaded: BinaryIO) -> dict:
                     for row in values
                 ]
 
+            rows_removed = 0
+            deleted_storage_paths: set[str] = set()
+            if mode == "replace":
+                current = _collect_rows(db, user)
+                candidates: dict[str, dict[tuple, dict]] = {}
+                archived_keys = {name: {_pk_key(Base.metadata.tables[name], row) for row in values}
+                                 for name, values in decoded.items()}
+                for table_name, current_records in current.items():
+                    table = Base.metadata.tables[table_name]
+                    keep = archived_keys.get(table_name, set())
+                    removed = {_pk_key(table, row): row for row in current_records if _pk_key(table, row) not in keep}
+                    if removed:
+                        candidates[table_name] = removed
+
+                # Never remove a snapshot row that an account outside this restore still references.
+                allowed_tables = [table for table in Base.metadata.sorted_tables if _table_allowed(table)]
+                candidate_keys = {name: set(records) for name, records in candidates.items()}
+                for parent_name, records in candidates.items():
+                    for child in allowed_tables:
+                        for fk in child.foreign_key_constraints:
+                            if fk.referred_table.name != parent_name:
+                                continue
+                            for row in records.values():
+                                refs = db.execute(select(child).where(_reference_clause(fk, [row]))).mappings().all()
+                                for ref in refs:
+                                    if _pk_key(child, _row_dict(ref)) not in candidate_keys.get(child.name, set()):
+                                        raise HTTPException(409, "Replace is blocked because data outside this account references a record to remove.")
+
+                for table_name, records in candidates.items():
+                    table = Base.metadata.tables[table_name]
+                    if "storage_path" in table.c:
+                        deleted_storage_paths.update(str(row["storage_path"]) for row in records.values()
+                                                     if row.get("storage_path"))
+                for table in reversed(Base.metadata.sorted_tables):
+                    records = candidates.get(table.name)
+                    if not records:
+                        continue
+                    keys = list(records)
+                    pk_columns = list(table.primary_key.columns)
+                    for start in range(0, len(keys), 500):
+                        batch = keys[start:start + 500]
+                        condition = (pk_columns[0].in_([key[0] for key in batch]) if len(pk_columns) == 1
+                                     else tuple_(*pk_columns).in_(batch))
+                        result = db.execute(delete(table).where(condition))
+                        rows_removed += max(0, result.rowcount or 0)
+
             ordered = [table for table in Base.metadata.sorted_tables if table.name in decoded]
             for table in ordered:
                 pk_columns = list(table.primary_key.columns)
@@ -441,9 +532,11 @@ def restore_account_backup(db: Session, user: User, uploaded: BinaryIO) -> dict:
                         statement = statement.on_conflict_do_nothing(index_elements=pk_columns)
                     db.execute(statement)
             db.commit()
+            if mode == "replace":
+                _purge_unreferenced_storage(db, user, deleted_storage_paths)
             return {"user_id": str(user.id), "organization_id": str(user.organization_id),
-                    "rows_restored": total_rows, "tables_restored": len(decoded),
-                    "files_restored": len(file_paths), "mode": "merge"}
+                    "rows_restored": total_rows, "rows_removed": rows_removed,
+                    "tables_restored": len(decoded), "files_restored": len(file_paths), "mode": mode}
     except HTTPException:
         db.rollback()
         for path in created_paths:
