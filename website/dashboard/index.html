@@ -9966,6 +9966,49 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     var body = el('div', 'live-body'); panel.appendChild(body);
     var detailBox = el('div', 'live-detail'); detailBox.hidden = true; panel.appendChild(detailBox);
     usersPanel.insertAdjacentElement('afterend', panel);
+    var library = el('section', 'card');
+    usersPanel.insertAdjacentElement('afterend', library);
+    library.appendChild(el('h2', 'card__title', 'مدیریت اسناد کاربران'));
+    var ownerField = library.appendChild(el('input')); ownerField.placeholder = 'شناسه کاربر';
+    var queryField = library.appendChild(el('input')); queryField.placeholder = 'عنوان سند یا منبع';
+    var findDocs = library.appendChild(el('button', 'btn', 'جست‌وجو'));
+    var resultBox = library.appendChild(el('div'));
+    var nextDocs = library.appendChild(el('button', 'btn', 'صفحه بعد')); nextDocs.hidden = true;
+    var docTicket = 0;
+    function listDocs(offset) {
+      var ticket = ++docTicket, owner = ownerField.value.trim();
+      var route = '/admin/users/' + encodeURIComponent(owner) + '/documents';
+      resultBox.textContent = ''; nextDocs.hidden = true;
+      api(route + '?limit=50&offset=' + offset + '&q=' + encodeURIComponent(queryField.value)).then(function (docs) {
+        if (docTicket !== ticket) return;
+        if (!docs.length) resultBox.textContent = 'سندی یافت نشد.';
+        nextDocs.hidden = docs.length < 50; nextDocs.onclick = function () { listDocs(offset + 50); };
+        docs.forEach(function (doc) {
+          var row = resultBox.appendChild(el('div', 'card'));
+          row.appendChild(el('bdi', null, doc.title || doc.id));
+          var download = row.appendChild(el('button', 'btn', 'دانلود اصل سند'));
+          download.onclick = async function () { try {
+            var response = await fetch(LIVE.base + '/api/v1' + route + '/' + doc.id + '/original', {headers:{Authorization:'Bearer ' + LIVE.token}});
+            if (!response.ok) throw Error('HTTP ' + response.status);
+            var url = URL.createObjectURL(await response.blob()), link = document.createElement('a');
+            link.href = url; link.download = doc.title || doc.id; link.click(); setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+          } catch (e) { row.appendChild(el('p', null, e.message)); }};
+          var input = row.appendChild(el('input')); input.type = 'file'; input.setAttribute('aria-label','فایل جدید برای همین منبع');
+          var upload = row.appendChild(el('button','btn','افزودن فایل به همین منبع'));
+          upload.onclick = async function () { if (!input.files.length) return;
+            upload.disabled = true;
+            try { var form = new FormData(); form.append('file',input.files[0]); form.append('source_id',doc.source_id);
+              var response = await fetch(LIVE.base + '/api/v1' + route, {method:'POST',headers:{Authorization:'Bearer ' + LIVE.token},body:form});
+              if (!response.ok) throw Error('HTTP ' + response.status); listDocs(offset);
+            } catch(e) { row.appendChild(el('p',null,e.message)); } finally { upload.disabled = false; }
+          };
+          var trash = row.appendChild(el('button','btn','انتقال کل منبع به سطل مالک'));
+          trash.onclick = function () { if (confirm('منبع و همهٔ اسناد آن به سطل این کاربر منتقل شوند؟'))
+            api('/sources/' + doc.source_id,{method:'DELETE'}).then(function(){listDocs(offset);}).catch(function(e){row.appendChild(el('p',null,e.message));}); };
+        });
+      }).catch(function(e){ if (docTicket === ticket) resultBox.textContent = e.message; });
+    }
+    findDocs.onclick = function () { listDocs(0); };
     var offset = 0, pageSize = 20, query = '', listTicket = 0, detailTicket = 0;
 
     function showDetails(user) {
