@@ -1043,8 +1043,20 @@ def knowledge_execution_report(knowledge_id: UUID, user: User = Depends(get_curr
         if action in labels:
             events.append({"at": control.created_at, "action": labels[action],
                            "detail": str(control.content.get("account_id") or "")})
-    for source_id, first_seen in db.execute(select(AIJobItem.source_id, func.min(AIJobItem.created_at)).where(
-            AIJobItem.job_id.in_(jobs), AIJobItem.source_id.is_not(None)).group_by(AIJobItem.source_id)):
+    for job in db.scalars(select(AIJob).where(AIJob.id.in_(jobs))):
+        events.append({"at": job.created_at, "action": "ثبت سفارش پردازش دانش", "detail": job.task_type or job.stage or ""})
+    checkpoints = db.scalars(select(AIWorkingMemory).where(
+        AIWorkingMemory.organization_id == user.organization_id,
+        AIWorkingMemory.job_key.in_(job_keys), AIWorkingMemory.kind == "processing_checkpoint"))
+    for checkpoint in checkpoints:
+        state = checkpoint.content.get("job_status")
+        reason = checkpoint.content.get("failure_reason")
+        if state == "blocked" or reason in ("user paused", "user cancelled"):
+            events.append({"at": checkpoint.created_at,
+                           "action": "توقف خودکار" if state == "blocked" else "توقف دستی",
+                           "detail": reason or ""})
+    for _, source_id, first_seen in db.execute(select(AIJobItem.job_id, AIJobItem.source_id, func.min(AIJobItem.created_at)).where(
+            AIJobItem.job_id.in_(jobs), AIJobItem.source_id.is_not(None)).group_by(AIJobItem.job_id, AIJobItem.source_id)):
         label = metadata[source_id].title if source_id in metadata else str(source_id)
         events.append({"at": first_seen, "action": "منبع وارد صف بررسی شد", "detail": label})
     for ex in executions:
