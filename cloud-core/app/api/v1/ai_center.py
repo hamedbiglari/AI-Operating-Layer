@@ -1032,6 +1032,27 @@ def knowledge_execution_report(knowledge_id: UUID, user: User = Depends(get_curr
         Source.organization_id == user.organization_id, Source.owner_user_id == user.id,
         Source.id.in_(set(item_sources.values()) - {None})))}
     events = []
+    job_keys = select(AIJob.job_key).where(AIJob.id.in_(jobs))
+    controls = db.scalars(select(AIWorkingMemory).where(
+        AIWorkingMemory.organization_id == user.organization_id,
+        AIWorkingMemory.job_key.in_(job_keys), AIWorkingMemory.kind == "next_action",
+        AIWorkingMemory.created_by == "user"))
+    labels = {"pause": "درخواست مکث", "cancel": "درخواست لغو", "switch": "درخواست تغییر حساب"}
+    for control in controls:
+        action = control.content.get("action")
+        if action in labels:
+            events.append({"at": control.created_at, "action": labels[action],
+                           "detail": str(control.content.get("account_id") or "")})
+    for source_id, first_seen in db.execute(select(AIJobItem.source_id, func.min(AIJobItem.created_at)).where(
+            AIJobItem.job_id.in_(jobs), AIJobItem.source_id.is_not(None)).group_by(AIJobItem.source_id)):
+        label = metadata[source_id].title if source_id in metadata else str(source_id)
+        events.append({"at": first_seen, "action": "منبع وارد صف بررسی شد", "detail": label})
+    for ex in executions:
+        detail = f"{ex.provider} / {ex.model}"
+        events.append({"at": ex.started_at, "action": "شروع اجرا", "detail": detail})
+        if ex.completed_at:
+            events.append({"at": ex.completed_at, "action": "پایان اجرا",
+                           "detail": f"{detail} · {ex.stop_reason or ex.status}"})
     owned = db.scalar(select(KnowledgeObject.id).where(KnowledgeObject.id == knowledge_id,
         KnowledgeObject.organization_id == user.organization_id, KnowledgeObject.owner_user_id == user.id))
     if owned:
