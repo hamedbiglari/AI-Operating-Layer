@@ -36,6 +36,7 @@ from app.models.enums import AIExecutionStatus
 
 class OpenAIAdapter:
     provider = "openai"
+    api_origin: str | None = None
 
     def __init__(self, *, transport: httpx.BaseTransport | None = None, api_key: str | None = None) -> None:
         self._transport = transport
@@ -65,7 +66,7 @@ class OpenAIAdapter:
             # separate channel: outranks anything in the user turn
             body["messages"].insert(0, {"role": "system", "content": request.system})
         headers = {"Authorization": f"Bearer {key}", "content-type": "application/json"}
-        url = settings.OPENAI_API_BASE_URL.rstrip("/") + "/v1/chat/completions"
+        url = (self.api_origin or settings.OPENAI_API_BASE_URL).rstrip("/") + "/v1/chat/completions"
         cap = settings.AI_MAX_RESPONSE_BYTES
         try:
             with httpx.Client(timeout=settings.AI_PROVIDER_TIMEOUT_SECONDS, transport=self._transport) as client:
@@ -130,7 +131,7 @@ class OpenAIAdapter:
         key = self._api_key()
         if not key:
             return "BLOCKED_EXTERNAL_DEPENDENCY", None, "No credential configured"
-        url = settings.OPENAI_API_BASE_URL.rstrip("/") + "/v1/models"
+        url = (self.api_origin or settings.OPENAI_API_BASE_URL).rstrip("/") + "/v1/models"
         try:
             with httpx.Client(timeout=settings.AI_PROVIDER_TIMEOUT_SECONDS, transport=self._transport) as c:
                 r = c.get(url, headers={"Authorization": f"Bearer {key}"})
@@ -145,6 +146,14 @@ class OpenAIAdapter:
                 return "PARTIAL", 200, "Authenticated, but the model list was unreadable"
             return "PASS", 200, f"Authenticated; {n} models listed"
         return "FAIL", r.status_code, f"Provider answered HTTP {r.status_code}"
+
+
+class KimiAdapter(OpenAIAdapter):
+    provider = "kimi"
+    api_origin = "https://api.moonshot.ai"
+
+    def _api_key(self) -> str | None:
+        return self._api_key_override
 
 
 def _int_or_none(value) -> int | None:  # noqa: ANN001
