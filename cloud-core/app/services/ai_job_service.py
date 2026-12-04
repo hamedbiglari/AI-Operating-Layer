@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import and_, case, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.ai import prompt_safety
@@ -558,8 +558,12 @@ def recover_jobs(db: Session) -> dict:
     Every transition is written to the job's memory, so the history says why it moved."""
     now = _now()
     requeue: list[UUID] = []
-    stale = db.execute(select(AIJob).where(AIJob.status == "running", AIJob.lease_expires_at < now)
-                       .with_for_update(skip_locked=True)).scalars().all()
+    expired_lease = or_(AIJob.lease_expires_at.is_(None), AIJob.lease_expires_at < now)
+    stale = db.execute(select(AIJob).where(or_(
+        and_(AIJob.status == "running", expired_lease),
+        # A worker can die after claiming its lease but before it changes a queued job to running.
+        and_(AIJob.status == "queued", AIJob.lease_owner.is_not(None), expired_lease),
+    )).with_for_update(skip_locked=True)).scalars().all()
     for job in stale:
         memory.write(db, organization_id=job.organization_id, job_key=job.job_key, kind="job_state",
                      created_by="system:recovery", commit=False,
