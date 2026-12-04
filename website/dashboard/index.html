@@ -11546,16 +11546,20 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
             dialog.appendChild(el('h3', null, tp.name));
             dialog.appendChild(el('p', null, 'منابع بررسی‌شده: ' + data.reviewed_sources));
             var table = el('table'), header = el('tr');
-            ['سرویس', 'مدل', 'شناسه منبع', 'ورودی', 'خروجی', 'کل توکن', 'وضعیت', 'علت'].forEach(function (label) { header.appendChild(el('th', null, label)); });
+            ['سرویس', 'مدل', 'عنوان منبع', 'نشانی وب', 'شناسه منبع', 'ورودی', 'خروجی', 'کل توکن', 'وضعیت', 'علت'].forEach(function (label) { header.appendChild(el('th', null, label)); });
             table.appendChild(header);
             data.executions.forEach(function (x) {
               var row = el('tr');
-              ['provider','model','source_id','input_tokens','output_tokens','total_tokens','status','reason'].forEach(function (key) {
+              ['provider','model','source_title','source_url','source_id','input_tokens','output_tokens','total_tokens','status','reason'].forEach(function (key) {
                 row.appendChild(el('td', null, x[key] == null ? '—' : String(x[key])));
               });
               table.appendChild(row);
             });
             dialog.appendChild(table);
+            var timeline = dialog.appendChild(document.createElement('ol'));
+            data.events.forEach(function (event) {
+              timeline.appendChild(el('li', null, [event.at, event.action, event.detail].filter(Boolean).join(' · ')));
+            });
             var done = el('button', 'btn', 'تأیید / OK'); done.onclick = function () { dialog.close(); };
             dialog.appendChild(done);
             dialog.onclick = function (event) { var r = dialog.getBoundingClientRect();
