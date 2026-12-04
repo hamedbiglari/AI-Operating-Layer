@@ -4509,6 +4509,14 @@ button.card { color: inherit; font: inherit; }
   </p>
 </section>
 
+<style>
+#screen-knowledge-log {overflow-x:auto}
+.knowledge-timeline {list-style:none;padding-inline-start:1rem;margin-inline-start:.5rem;border-inline-start:2px solid currentColor}
+.knowledge-timeline li {position:relative;padding:.5rem .75rem 1rem;overflow-wrap:anywhere}
+.knowledge-timeline li::before {content:"";position:absolute;inset-inline-start:-1.32rem;top:.9rem;width:.55rem;height:.55rem;border-radius:50%;background:currentColor}
+.knowledge-timeline time {display:block;font-size:.85em;opacity:.8}
+.knowledge-timeline p {margin:.3rem 0}
+</style>
 <section class="screen" id="screen-knowledge-log" dir="rtl" aria-label="لاگ دانش">
   <a href="#screen-knowledge">بازگشت به فهرست دانش</a><h1>لاگ دانش</h1>
   <div id="knowledge-log-content" aria-live="polite"></div>
@@ -10251,9 +10259,15 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
           var row = table.appendChild(el('tr'));
           Object.keys(columns).forEach(function (key) { row.appendChild(el('td', null, String(record[key] ?? '—'))); });
         });
-        var timeline = target.appendChild(el('ol'));
+        target.appendChild(el('h2', null, 'تاریخچهٔ دانش'));
+        var timeline = target.appendChild(el('ol', 'knowledge-timeline'));
+        var dates = new Intl.DateTimeFormat('fa-IR', {dateStyle:'medium',timeStyle:'medium'});
         data.events.forEach(function (event) {
-          timeline.appendChild(el('li', null, [event.at, event.action, event.detail].filter(Boolean).join(' · ')));
+          var entry = timeline.appendChild(el('li'));
+          entry.appendChild(el('strong', null, event.action));
+          var stamp = entry.appendChild(el('time', null, dates.format(new Date(event.at))));
+          stamp.dateTime = event.at;
+          if (event.detail) entry.appendChild(el('p', null, event.detail));
         });
         if (!data.executions.length) target.appendChild(el('p', null, 'هنوز اجرایی ثبت نشده است.'));
       }).catch(function (error) { if (location.hash === route) target.textContent = error.message; });
