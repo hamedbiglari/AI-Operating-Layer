@@ -9,7 +9,7 @@ Tenant routes are unchanged, so organization isolation everywhere else still hol
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import File, Form, UploadFile, APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, EmailStr, model_validator
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
@@ -510,7 +510,7 @@ def get_support_structure(user_id: UUID, actor: User = PlatformAdmin,
 
 
 @router.get("/users/{owner_id}/documents")
-def list_owner_documents(owner_id: UUID, actor: User = PlatformAdmin, db: Session = Depends(get_db),
+def list_owner_documents(owner_id: UUID, q: str = Query("", max_length=200), actor: User = PlatformAdmin, db: Session = Depends(get_db),
                          offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200)):
     from app.models.document import Document
     from app.models.source import Source
@@ -519,7 +519,8 @@ def list_owner_documents(owner_id: UUID, actor: User = PlatformAdmin, db: Sessio
         raise HTTPException(404, "User not found")
     documents = db.scalars(select(Document).join(Source, Document.source_id == Source.id).where(
         Document.organization_id == owner.organization_id, Source.organization_id == owner.organization_id,
-        Source.owner_user_id == owner.id).order_by(Document.id).offset(offset).limit(limit)).all()
+        Source.owner_user_id == owner.id, Source.archived_at.is_(None),
+        or_(Document.title.ilike(f"%{q}%"), Source.title.ilike(f"%{q}%"))).order_by(Document.id).offset(offset).limit(limit)).all()
     record_audit_log(db, organization_id=actor.organization_id, user_id=actor.id,
                      action="admin.documents.list", resource_type="user", resource_id=owner.id)
     db.commit()
@@ -540,3 +541,22 @@ def download_owner_original(owner_id: UUID, document_id: UUID, actor: User = Pla
     db.commit()
     response.headers["Cache-Control"] = "private, no-store"
     return response
+
+
+@router.post("/users/{owner_id}/documents", status_code=202)
+async def upload_owner_document(owner_id: UUID, source_id: UUID = Form(...), file: UploadFile = File(...),
+                                actor: User = PlatformAdmin, db: Session = Depends(get_db)):
+    from app.api.v1.documents import upload_document
+    from app.models.source import Source
+    owner = db.get(User, owner_id)
+    source = db.get(Source, source_id)
+    if owner is None or source is None or source.owner_user_id != owner.id or source.organization_id != owner.organization_id:
+        raise HTTPException(404, "User source not found")
+    if source.archived_at:
+        raise HTTPException(409, "Restore the source before uploading")
+    record_audit_log(db, organization_id=actor.organization_id, user_id=actor.id,
+                     action="admin.document.upload_requested", resource_type="source", resource_id=source_id,
+                     new_value={"owner_user_id": str(owner.id)})
+    return await upload_document(source_id=source_id, file=file, title=None, language="en",
+                                 ocr_languages="eng", enable_ocr=True, idempotency_key=None,
+                                 current_user=owner, db=db)
