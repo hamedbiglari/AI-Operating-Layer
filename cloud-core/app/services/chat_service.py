@@ -965,6 +965,60 @@ def _persist_answer(db: Session, convo: Conversation, user_msg: ConversationMess
     return msg
 
 
+def resume_unanswered(db: Session, *, convo: Conversation, user: User,
+                      message: ConversationMessage) -> ConversationMessage:
+    """Re-run an unanswered user turn after an interrupted request.
+
+    Recovery is idempotent while an attempt is active: each source question gets a durable client request key.
+    If the worker died after storing that retry question, a later explicit retry may create a new numbered attempt
+    only after the 15-minute recovery window. Completed attempts are returned instead of billed again.
+    """
+    if message.role != "user" or message.conversation_id != convo.id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Only an unanswered user question can be resumed.")
+    answered = db.execute(select(ConversationMessage).where(
+        ConversationMessage.conversation_id == convo.id,
+        ConversationMessage.answers_message_id == message.id,
+    ).order_by(ConversationMessage.position.desc()).limit(1)).scalars().first()
+    if answered is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This question already has a stored answer.")
+
+    prefix = f"recover:{message.id}:"
+    attempts = db.execute(select(ConversationMessage).where(
+        ConversationMessage.conversation_id == convo.id,
+        ConversationMessage.role == "user",
+        ConversationMessage.client_request_id.like(prefix + "%"),
+    ).order_by(ConversationMessage.position.desc()).limit(100)).scalars().all()
+    if attempts:
+        latest = attempts[0]
+        prior_answer = db.execute(select(ConversationMessage).where(
+            ConversationMessage.conversation_id == convo.id,
+            ConversationMessage.answers_message_id == latest.id,
+        ).order_by(ConversationMessage.position.desc()).limit(1)).scalars().first()
+        if prior_answer is not None:
+            return prior_answer
+        if latest.created_at and (_now() - latest.created_at) < timedelta(minutes=15):
+            raise HTTPException(status.HTTP_409_CONFLICT, {
+                "code": "recovery_in_progress",
+                "message": "A recovery attempt is still active. Wait before trying again.",
+            })
+
+    numbers = []
+    for attempt in attempts:
+        try:
+            numbers.append(int((attempt.client_request_id or "").rsplit(":", 1)[1]))
+        except (IndexError, ValueError):
+            continue
+    request_id = prefix + str(max(numbers, default=0) + 1)
+    attachments = []
+    for value in (message.attachments or []):
+        try:
+            attachments.append(UUID(str(value)))
+        except (ValueError, TypeError):
+            continue
+    return ask(db, convo=convo, user=user, question=message.text, attachments=attachments,
+               client_request_id=request_id)
+
+
 def retry(db: Session, *, convo: Conversation, user: User, message: ConversationMessage,
           adapters: dict | None = None, pricing=None) -> ConversationMessage:  # noqa: ANN001
     """Ask the same question again as a new turn. The failed answer is kept: a conversation is a record of
