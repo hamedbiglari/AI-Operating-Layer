@@ -10184,6 +10184,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         identity.appendChild(el('div', 'admin-owner__meta', ownerText("شناسه: ","ID: ") + data.user.id + ownerText(" · نقش: "," · Role: ") + data.user.role + ownerText(" · وضعیت: "," · Status: ") + data.user.status));
         identity.appendChild(el('div', 'admin-owner__meta', ownerText("سازمان: ","Organization: ") + data.user.organization_id + (knownUser && knownUser.organization_name ? ' · ' + knownUser.organization_name : '')));
         selectedCard.appendChild(identity);
+        document.dispatchEvent(new CustomEvent('aiol:admin-user-selected',{detail:{id:data.user.id}}));
         var backupTools = el('div','admin-owner__actions');
         var downloadBackup = ownerButton(ownerText('دانلود پشتیبان حساب','Download account backup'),async function(){
           downloadBackup.disabled=true;

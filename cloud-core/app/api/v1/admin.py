@@ -1,5 +1,5 @@
 """
-Platform admin API (Step 14B): read-only views across organizations, for platform administrators only.
+Platform admin API: audited views and guarded actions across organizations, for platform administrators only.
 
 Every route depends on `require_platform_admin` (a platform_admins row, read from the database on each
 request). These are the only routes that do not filter by the caller's organization; each names what it reads.
@@ -10,13 +10,14 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import File, Form, UploadFile, APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, EmailStr, model_validator
+from pydantic import BaseModel, EmailStr, Field, model_validator
 from sqlalchemy import String, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.ai_center import AIJob
 from app.models.ai_execution import AIExecution
+from app.models.auth_session import AuthSession
 from app.models.audit_log import ArchivedAuditLog, AuditLog
 from app.models.billing_wallet import (
     SETTLEMENT_RELEASE_NOTE, Payment, Wallet, WalletLedgerEntry, WalletReservation,
@@ -1013,16 +1014,16 @@ def platform_billing(q: str = Query("", max_length=200), limit: int = Query(20, 
     db.commit()
     return {
         "as_of": datetime.now(timezone.utc), "total": count, "limit": limit, "offset": offset,
-        "wallet_count": sum(int(row.wallet_count) for row in totals),
+        "wallet_count": sum(int(row["wallet_count"]) for row in totals),
         "currency_totals": [
             {key: (int(row[key]) if key != "currency" else row[key])
              for key in ("currency", "wallet_count", "available_cents", "reserved_cents", "consumed_cents")}
             for row in totals],
         "items": [
-            {**dict(row), "available_cents": int(row.available_cents),
-             "reserved_cents": int(row.reserved_cents),
-             "consumed_cents": int(row.consumed_cents),
-             "pending_payments": int(row.pending_payments)}
+            {**dict(row), "available_cents": int(row["available_cents"]),
+             "reserved_cents": int(row["reserved_cents"]),
+             "consumed_cents": int(row["consumed_cents"]),
+             "pending_payments": int(row["pending_payments"])}
             for row in page],
         "payment_provider": provider_status(),
     }
@@ -1047,4 +1048,95 @@ def platform_billing_ledger(organization_id: UUID, p: PaginationParams = Depends
             "items": [{"id": row.id, "entry_type": row.entry_type, "amount_cents": row.amount_cents,
                        "reference": row.reference, "payment_id": row.payment_id,
                        "created_at": row.created_at} for row in records]}
+
+
+class AdminAdjustmentIn(BaseModel):
+    amount_cents: int = Field(ge=-10_000_000, le=10_000_000)
+    currency: str = Field(min_length=3, max_length=3, pattern="^[A-Z]{3}$")
+    reason: str = Field(min_length=10, max_length=200)
+    idempotency_key: str = Field(min_length=8, max_length=200)
+
+    @model_validator(mode="after")
+    def nonzero(self) -> "AdminAdjustmentIn":
+        if self.amount_cents == 0 or not self.reason.strip():
+            raise ValueError("A nonzero adjustment and a reason are required.")
+        return self
+
+
+@router.post("/billing/{organization_id}/adjustments")
+def platform_adjust_credit(organization_id: UUID, body: AdminAdjustmentIn,
+                           actor: User = PlatformAdmin, db: Session = Depends(get_db)):
+    """Grant or remove platform credit, never represent a provider refund.
+
+    The wallet row lock serializes this operation with reservations. The ledger row
+    and the audit record commit together. A retried request returns the first result.
+    """
+    from app.services import billing_service
+
+    org = db.get(Organization, organization_id)
+    if org is None:
+        raise HTTPException(404, "Organization not found")
+    wallet = billing_service.wallet(db, organization_id, lock=True)
+    if wallet.currency != body.currency:
+        raise HTTPException(409, "Currency does not match the organization's wallet.")
+    existing = db.scalar(select(WalletLedgerEntry).where(
+        WalletLedgerEntry.organization_id == organization_id,
+        WalletLedgerEntry.idempotency_key == body.idempotency_key))
+    expected_type = "credit_granted" if body.amount_cents > 0 else "manual_adjustment"
+    if existing is not None:
+        if (existing.entry_type != expected_type or existing.amount_cents != body.amount_cents
+                or existing.reference != body.reason.strip()):
+            raise HTTPException(409, "Idempotency key belongs to a different adjustment.")
+        result = {**billing_service.balances(db, wallet), "entry_id": existing.id,
+                  "idempotent_replay": True}
+        db.commit()
+        return result
+    if body.amount_cents < 0 and billing_service.balances(db, wallet)["available_cents"] < -body.amount_cents:
+        raise HTTPException(409, "Manual debit exceeds available credit.")
+    entry = WalletLedgerEntry(
+        organization_id=organization_id, wallet_id=wallet.id, entry_type=expected_type,
+        amount_cents=body.amount_cents, idempotency_key=body.idempotency_key,
+        reference=body.reason.strip(),
+    )
+    db.add(entry)
+    db.flush()
+    record_audit_log(db, organization_id=organization_id, user_id=actor.id,
+                     action="admin.billing.credit_adjusted", resource_type="wallet_ledger",
+                     resource_id=entry.id,
+                     new_value={"amount_cents": body.amount_cents, "currency": wallet.currency,
+                                "reason": body.reason.strip(), "organization_id": str(organization_id)})
+    result = {**billing_service.balances(db, wallet), "entry_id": entry.id, "idempotent_replay": False}
+    db.commit()
+    return result
+
+
+@router.get("/users/{user_id}/activity")
+def platform_user_activity(user_id: UUID, p: PaginationParams = Depends(),
+                           actor: User = PlatformAdmin, db: Session = Depends(get_db)):
+    """Bounded audit and sign-in session history for one identified user."""
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(404, "User not found")
+    events = select(AuditLog).where(AuditLog.user_id == user_id,
+                                    AuditLog.organization_id == user.organization_id)
+    sessions = select(AuthSession).where(AuthSession.user_id == user_id,
+                                         AuthSession.organization_id == user.organization_id)
+    event_count = db.scalar(select(func.count()).select_from(events.subquery())) or 0
+    session_count = db.scalar(select(func.count()).select_from(sessions.subquery())) or 0
+    event_rows = db.scalars(events.order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+                            .limit(p.limit).offset(p.offset)).all()
+    session_rows = db.scalars(sessions.order_by(AuthSession.created_at.desc(), AuthSession.id.desc())
+                              .limit(p.limit).offset(p.offset)).all()
+    record_audit_log(db, organization_id=user.organization_id, user_id=actor.id,
+                     action="admin.user.activity_read", resource_type="user", resource_id=user.id,
+                     new_value={"offset": p.offset, "limit": p.limit})
+    db.commit()
+    return {"limit": p.limit, "offset": p.offset,
+            "events_total": event_count, "sessions_total": session_count,
+            "events": [{"id": row.id, "action": row.action, "resource_type": row.resource_type,
+                        "created_at": row.created_at} for row in event_rows],
+            "sessions": [{"id": row.id, "kind": row.session_kind, "started_at": row.created_at,
+                          "last_used_at": row.last_used_at, "expires_at": row.expires_at,
+                          "revoked_at": row.revoked_at, "revoked_reason": row.revoked_reason}
+                         for row in session_rows]}
 

@@ -10,8 +10,8 @@
     'screen-inbox': ['Inbox unavailable', 'صندوق پیام در دسترس نیست'],
     'screen-payment': ['Wallet', 'کیف پول']
   };
-  var views = {}, offsets = { ledger: 0, payments: 0, billing: 0, demand: 0 };
-  var search = '', serial = 0;
+  var views = {}, offsets = { ledger: 0, payments: 0, billing: 0, demand: 0, activity: 0 };
+  var search = '', serial = 0, billingNotice = '';
   function fa() { return document.documentElement.lang === 'fa' || document.documentElement.dir === 'rtl'; }
   function tr(en, persian) { return fa() ? persian : en; }
   function el(tag, cls, value) {
@@ -31,10 +31,12 @@
     var a = el('a', 'btn', label); a.href = '#' + target; return a;
   }
   function button(label, fn) { var b = el('button', 'btn', label); b.type = 'button'; b.addEventListener('click', fn); return b; }
-  function api(path) {
+  function api(path, method, body) {
     var state = window.AIOL_LIVE_STATE && window.AIOL_LIVE_STATE();
     if (!state) return Promise.reject(new Error(tr('Connect to Cloud Core first.', 'ابتدا به Cloud Core متصل شوید.')));
-    return fetch(state.base + '/api/v1' + path, { cache: 'no-store', headers: { Authorization: 'Bearer ' + state.token } })
+    return fetch(state.base + '/api/v1' + path, { cache: 'no-store', method: method || 'GET',
+      headers: Object.assign({ Authorization: 'Bearer ' + state.token }, body ? { 'Content-Type': 'application/json' } : {}),
+      body: body ? JSON.stringify(body) : undefined })
       .then(function (response) { return response.json().catch(function () { return {}; }).then(function (body) {
         if (!response.ok) throw new Error(response.status === 403 ? tr('Access denied.', 'دسترسی مجاز نیست.') :
           ((body.error && body.error.message) || body.detail || 'HTTP ' + response.status));
@@ -107,7 +109,7 @@
       panel.appendChild(link(tr('Wallets', 'کیف پول‌ها'), 'screen-admin-billing'));
     }).catch(function (error) { fail(id, error); });
   }
-  function ledgerFor(org, name, panel) {
+  function ledgerFor(org, name, currency, panel) {
     var box = el('section', 'card'); panel.appendChild(box);
     box.appendChild(el('h2', null, name));
     var message = el('p', 'remaining-status', tr('Loading ledger…', 'در حال بارگذاری دفتر کل…')); box.appendChild(message);
@@ -117,6 +119,43 @@
         data.items, [function (x) { return date(x.created_at); }, function (x) { return x.entry_type; },
           function (x) { return x.amount_cents; }, function (x) { return x.reference; }]);
     }).catch(function (error) { message.textContent = error.message; });
+    box.appendChild(el('p', 'subtle', tr('Manual credit adjustments change the shared organization wallet. They are audited and are not refunds to a payment method.',
+      'اصلاح دستی، کیف پول مشترک حساب را تغییر می‌دهد و ممیزی می‌شود؛ بازپرداخت به روش پرداخت نیست.')));
+    var form = el('form', 'remaining-search'), direction = el('select'), amount = el('input'), reason = el('input');
+    [['credit', tr('Grant credit', 'افزودن اعتبار')], ['debit', tr('Remove credit', 'کسر اعتبار')]].forEach(function (item) {
+      var option = el('option', null, item[1]); option.value = item[0]; direction.appendChild(option);
+    });
+    direction.setAttribute('aria-label', tr('Adjustment type', 'نوع اصلاح'));
+    amount.type = 'text'; amount.inputMode = 'decimal'; amount.placeholder = tr('Amount in ' + currency, 'مبلغ به ' + currency);
+    amount.setAttribute('aria-label', amount.placeholder);
+    reason.type = 'text'; reason.maxLength = 200; reason.minLength = 10;
+    reason.placeholder = tr('Reason (at least 10 characters)', 'دلیل (حداقل ۱۰ نویسه)');
+    reason.setAttribute('aria-label', reason.placeholder);
+    var submit = el('button', 'btn btn--primary', tr('Record adjustment', 'ثبت اصلاح')); submit.type = 'submit';
+    form.appendChild(direction); form.appendChild(amount); form.appendChild(reason); form.appendChild(submit);
+    var result = el('p', 'remaining-status'); result.setAttribute('role', 'status'); form.appendChild(result);
+    var idempotency = '';
+    [direction, amount, reason].forEach(function (field) { field.addEventListener('input', function () { idempotency = ''; }); });
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var match = amount.value.trim().match(/^(\d{1,6})(?:\.(\d{1,2}))?$/);
+      if (!match) { result.textContent = tr('Enter a positive amount with at most two decimals.', 'مبلغ مثبت با حداکثر دو رقم اعشار وارد کنید.'); return; }
+      var cents = Number(match[1]) * 100 + Number((match[2] || '').padEnd(2, '0'));
+      if (!cents || cents > 10000000 || reason.value.trim().length < 10) {
+        result.textContent = tr('Check the amount and the reason.', 'مبلغ و دلیل را بررسی کنید.'); return;
+      }
+      if (direction.value === 'debit') cents = -cents;
+      if (!window.confirm(tr('Record ' + cents + ' cents for ' + name + '?', 'اصلاح ' + cents + ' سنت برای «' + name + '» ثبت شود؟'))) return;
+      if (!idempotency) idempotency = 'admin-ui-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+      submit.disabled = true; result.textContent = tr('Recording…', 'در حال ثبت…');
+      api('/admin/billing/' + encodeURIComponent(org) + '/adjustments', 'POST', {
+        amount_cents: cents, currency: currency, reason: reason.value.trim(), idempotency_key: idempotency
+      }).then(function (updated) {
+        billingNotice = tr('Adjustment recorded. Available: ', 'اصلاح ثبت شد. قابل استفاده: ') + money(updated.available_cents, currency);
+        idempotency = ''; billing();
+      }).catch(function (error) { result.textContent = error.message; }).finally(function () { submit.disabled = false; });
+    });
+    box.appendChild(form);
   }
   function billing() {
     var id = 'screen-admin-billing', panel = reset(id), ticket = ++serial;
@@ -127,7 +166,8 @@
     panel.appendChild(form);
     api('/admin/billing?limit=20&offset=' + offsets.billing + '&q=' + encodeURIComponent(search)).then(function (data) {
       if (ticket !== serial) return;
-      note(id, tr('Live balances · ', 'موجودی زنده · ') + date(data.as_of));
+      note(id, billingNotice || tr('Live balances · ', 'موجودی زنده · ') + date(data.as_of));
+      billingNotice = '';
       var provider = data.payment_provider || {};
       panel.appendChild(el('p', 'callout', provider.status === 'SANDBOX' ?
         tr('Sandbox only: no real funds move.', 'فقط محیط آزمایشی؛ پول واقعی جابه‌جا نمی‌شود.') :
@@ -146,7 +186,7 @@
       [function (x) { return x.organization_name; }, function (x) { return x.currency; },
         function (x) { return money(x.available_cents, x.currency); }, function (x) { return money(x.reserved_cents, x.currency); },
         function (x) { return money(x.consumed_cents, x.currency); }, function (x) { return x.pending_payments; },
-        function (x) { return button(tr('Ledger', 'دفتر کل'), function () { ledgerFor(x.organization_id, x.organization_name, panel); }); }]);
+        function (x) { return button(tr('Ledger', 'دفتر کل'), function () { ledgerFor(x.organization_id, x.organization_name, x.currency, panel); }); }]);
       pager(panel, data.total, 'billing', billing);
     }).catch(function (error) { fail(id, error); });
   }
@@ -187,6 +227,37 @@
       pager(panel, r[0].total, 'demand', demand);
     }).catch(function (error) { fail(id, error); });
   }
+  document.addEventListener('aiol:admin-user-selected', function (event) {
+    var selected = document.querySelector('#admin-owner-workspace .admin-owner__selected');
+    var userId = event.detail && event.detail.id;
+    if (!selected || !userId) return;
+    offsets.activity = 0;
+    var section = el('section', 'admin-owner__section');
+    section.appendChild(el('h3', null, tr('Account and sign-in activity', 'فعالیت حساب و ورودها')));
+    selected.appendChild(section);
+    function load() {
+      Array.prototype.slice.call(section.children).forEach(function (child) { if (child.tagName !== 'H3') child.remove(); });
+      var message = el('p', 'remaining-status', tr('Loading…', 'در حال بارگذاری…')); section.appendChild(message);
+      api('/admin/users/' + encodeURIComponent(userId) + '/activity?limit=20&offset=' + offsets.activity)
+        .then(function (data) {
+          message.textContent = tr('Recorded events: ', 'رویدادهای ثبت‌شده: ') + data.events_total;
+          section.appendChild(el('h4', null, tr('Account events', 'رویدادهای حساب')));
+          table(section, [tr('Date', 'تاریخ'), tr('Action', 'عملیات'), tr('Resource', 'منبع')],
+            data.events, [function (x) { return date(x.created_at); }, function (x) { return x.action; },
+              function (x) { return x.resource_type; }]);
+          section.appendChild(el('h4', null, tr('Sign-in sessions', 'نشست‌های ورود')));
+          table(section, [tr('Started', 'شروع'), tr('Last used', 'آخرین استفاده'), tr('Kind', 'نوع'), tr('End', 'پایان')],
+            data.sessions, [function (x) { return date(x.started_at); }, function (x) { return date(x.last_used_at); },
+              function (x) { return x.kind; }, function (x) { return x.revoked_reason || date(x.expires_at); }]);
+          pager(section, Math.max(data.events_total, data.sessions_total), 'activity', load);
+          section.appendChild(button(tr('Refresh activity', 'تازه‌سازی فعالیت'), load));
+        }).catch(function (error) {
+          message.textContent = error.message;
+          section.appendChild(button(tr('Retry', 'تلاش دوباره'), load));
+        });
+    }
+    load();
+  });
   function render(id) {
     if (!views[id]) return;
     if (id === 'screen-admin-overview') overview();
