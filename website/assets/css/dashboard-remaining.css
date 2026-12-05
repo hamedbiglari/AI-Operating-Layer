@@ -16,4 +16,14 @@
 .remaining-live .remaining-facts dt { color: var(--text-muted); }
 .source-live-row { cursor: pointer; }
 .source-live-row:hover, .source-live-row:focus-visible { background: var(--surface-sunken); outline: 2px solid var(--primary); outline-offset: -2px; }
+.remaining-live .remaining-compose { display: grid; gap: var(--space-2, .5rem); }
+.remaining-live .remaining-compose input, .remaining-live .remaining-compose textarea { width: 100%; max-width: 46rem; font: inherit; }
+.remaining-live .remaining-compose button { width: fit-content; }
+.remaining-live .remaining-thread { display: grid; gap: var(--space-3, .75rem); min-width: 0; }
+.remaining-live .remaining-thread > h2 { overflow-wrap: anywhere; }
+.remaining-live .remaining-messages { display: grid; gap: var(--space-2, .5rem); }
+.remaining-live .remaining-message { border: 1px solid var(--border, #636a75); border-radius: .75rem; padding: .8rem 1rem; min-width: 0; }
+.remaining-live .remaining-message time { margin-inline-start: .75rem; }
+.remaining-live .remaining-message p { white-space: pre-wrap; overflow-wrap: anywhere; margin-block-end: 0; }
+.remaining-live [aria-pressed="true"] { outline: 2px solid var(--primary); outline-offset: 2px; }
 

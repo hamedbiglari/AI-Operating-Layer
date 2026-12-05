@@ -7,12 +7,13 @@
     'screen-admin-billing': ['Wallets across organizations', 'کیف پول حساب‌ها'],
     'screen-transactions': ['Transactions', 'تراکنش‌ها'],
     'screen-analytics': ['Demand intelligence', 'تحلیل تقاضا'],
-    'screen-inbox': ['Inbox unavailable', 'صندوق پیام در دسترس نیست'],
+    'screen-inbox': ['Support inbox', 'صندوق پشتیبانی'],
     'screen-payment': ['Wallet', 'کیف پول'],
     'screen-detail': ['Source detail', 'جزئیات منبع']
   };
-  var views = {}, offsets = { ledger: 0, payments: 0, billing: 0, demand: 0, activity: 0 };
+  var views = {}, offsets = { ledger: 0, payments: 0, billing: 0, demand: 0, activity: 0, inbox: 0, inboxMessages: 0 };
   var search = '', serial = 0, billingNotice = '', selectedSource = null;
+  var inboxMode = 'admin', inboxQuery = '', inboxStatus = '', selectedInbox = null;
   function fa() { return document.documentElement.lang === 'fa' || document.documentElement.dir === 'rtl'; }
   function tr(en, persian) { return fa() ? persian : en; }
   function el(tag, cls, value) {
@@ -84,6 +85,25 @@
     }); body.appendChild(row); });
     tbl.appendChild(body); wrap.appendChild(tbl); panel.appendChild(wrap);
   }
+  function appendPaged(panel, headings, initial, endpoint, columns) {
+    var loaded = 0, total = initial.total || 0;
+    function add(page) {
+      table(panel, headings, page.items || [], columns);
+      loaded += (page.items || []).length;
+      if (loaded >= total || !(page.items || []).length) return;
+      var more = button(tr('Load more', 'نمایش بیشتر'), function () {
+        more.disabled = true;
+        api(endpoint + (endpoint.indexOf('?') < 0 ? '?' : '&') + 'limit=20&offset=' + loaded)
+          .then(function (next) { more.remove(); total = next.total; add(next); })
+          .catch(function (error) {
+            more.disabled = false;
+            more.textContent = tr('Retry: ', 'تلاش دوباره: ') + error.message;
+          });
+      });
+      panel.appendChild(more);
+    }
+    add(initial);
+  }
   function pager(panel, total, key, load) {
     var nav = el('div', 'remaining-pager'), start = offsets[key] + 1, end = Math.min(offsets[key] + 20, total);
     nav.appendChild(el('span', null, total ? start + '–' + end + ' / ' + total : '0'));
@@ -116,9 +136,10 @@
     var message = el('p', 'remaining-status', tr('Loading ledger…', 'در حال بارگذاری دفتر کل…')); box.appendChild(message);
     api('/admin/billing/' + encodeURIComponent(org) + '/ledger?limit=20').then(function (data) {
       message.textContent = tr('Entries: ', 'تعداد رکوردها: ') + data.total;
-      table(box, [tr('Date', 'تاریخ'), tr('Entry', 'نوع'), tr('Amount (cents)', 'مبلغ (سنت)'), tr('Reference', 'ارجاع')],
-        data.items, [function (x) { return date(x.created_at); }, function (x) { return x.entry_type; },
-          function (x) { return x.amount_cents; }, function (x) { return x.reference; }]);
+      appendPaged(box, [tr('Date', 'تاریخ'), tr('Entry', 'نوع'), tr('Amount', 'مبلغ'), tr('Reference', 'ارجاع')],
+        data, '/admin/billing/' + encodeURIComponent(org) + '/ledger',
+        [function (x) { return date(x.created_at); }, function (x) { return x.entry_type; },
+          function (x) { return money(x.amount_cents, currency); }, function (x) { return x.reference; }]);
     }).catch(function (error) { message.textContent = error.message; });
     box.appendChild(el('p', 'subtle', tr('Manual credit adjustments change the shared organization wallet. They are audited and are not refunds to a payment method.',
       'اصلاح دستی، کیف پول مشترک حساب را تغییر می‌دهد و ممیزی می‌شود؛ بازپرداخت به روش پرداخت نیست.')));
@@ -267,6 +288,137 @@
       pager(panel, r[0].total, 'demand', demand);
     }).catch(function (error) { fail(id, error); });
   }
+  function requestId() {
+    if (window.crypto && window.crypto.randomUUID) return 'web-' + window.crypto.randomUUID();
+    var bytes = new Uint8Array(20);
+    window.crypto.getRandomValues(bytes);
+    return 'web-' + Array.prototype.map.call(bytes, function (x) { return x.toString(16).padStart(2, '0'); }).join('');
+  }
+  function inboxPath(mode) { return mode === 'admin' ? '/support/admin/threads' : '/support/threads'; }
+  function inboxDetail(panel, mode, ticket) {
+    if (!selectedInbox) return;
+    var section = el('section', 'card remaining-thread'), message = el('p', 'remaining-status', tr('Loading conversation…', 'در حال بارگذاری گفتگو…'));
+    panel.appendChild(section); section.appendChild(message);
+    var path = inboxPath(mode) + '/' + encodeURIComponent(selectedInbox);
+    api(path + '?limit=20&offset=' + offsets.inboxMessages).then(function (data) {
+      if (ticket !== serial || !section.isConnected) return;
+      section.replaceChildren();
+      section.appendChild(el('h2', null, data.thread.subject));
+      section.appendChild(el('p', 'subtle', (data.thread.owner_email ? data.thread.owner_name + ' · ' + data.thread.owner_email + ' · ' + data.thread.organization_name + ' · ' : '') +
+        (data.thread.status === 'open' ? tr('Open', 'باز') : tr('Closed', 'بسته'))));
+      var actions = el('div', 'remaining-pager'), status = el('p', 'remaining-status');
+      actions.appendChild(button(data.thread.status === 'open' ? tr('Close conversation', 'بستن گفتگو') : tr('Reopen conversation', 'بازگشایی گفتگو'), function () {
+        var next = data.thread.status === 'open' ? 'closed' : 'open';
+        api(path + '/status', 'POST', { status: next }).then(inbox).catch(function (error) { status.textContent = error.message; });
+      }));
+      section.appendChild(actions); section.appendChild(status);
+      var messages = el('div', 'remaining-messages'); section.appendChild(messages);
+      (data.messages.items || []).forEach(function (item) {
+        var card = el('article', 'remaining-message');
+        card.appendChild(el('strong', null, item.author_kind === 'platform_admin' ? tr('Support', 'پشتیبانی') : tr('User', 'کاربر')));
+        card.appendChild(el('time', 'subtle', date(item.created_at)));
+        card.appendChild(el('p', null, item.body));
+        messages.appendChild(card);
+      });
+      if (!data.messages.items.length) messages.appendChild(el('p', 'aic-empty', tr('No messages.', 'پیامی ثبت نشده است.')));
+      pager(section, data.messages.total, 'inboxMessages', inbox);
+      if (data.thread.status !== 'open') return;
+      var form = el('form', 'remaining-compose'), body = el('textarea'), send = el('button', 'btn btn--primary', tr('Send reply', 'ارسال پاسخ'));
+      body.required = true; body.maxLength = 10000; body.rows = 4;
+      body.setAttribute('aria-label', tr('Reply', 'پاسخ')); send.type = 'submit';
+      form.appendChild(body); form.appendChild(send); section.appendChild(form);
+      var outcome = el('p', 'remaining-status'); outcome.setAttribute('role', 'status'); section.appendChild(outcome);
+      var key = '';
+      body.addEventListener('input', function () { key = ''; });
+      form.addEventListener('submit', function (event) {
+        event.preventDefault();
+        if (!body.value.trim()) return;
+        if (!key) key = requestId();
+        send.disabled = true; outcome.textContent = tr('Sending…', 'در حال ارسال…');
+        api(path + '/messages', 'POST', { body: body.value.trim(), request_id: key })
+          .then(function () { offsets.inboxMessages = Math.floor(data.messages.total / 20) * 20; inbox(); })
+          .catch(function (error) { outcome.textContent = error.message; })
+          .finally(function () { send.disabled = false; });
+      });
+    }).catch(function (error) { message.textContent = error.message; });
+  }
+  function inbox() {
+    var id = 'screen-inbox', panel = reset(id), ticket = ++serial;
+    api('/auth/me').then(function (me) {
+      if (ticket !== serial) return;
+      var isAdmin = !!me.is_platform_admin;
+      if (!isAdmin) inboxMode = 'mine';
+      var mode = inboxMode;
+      note(id, tr('Private in-app support messages. Email replies and messages from visitors are not connected.',
+        'پیام‌های خصوصی داخل برنامه. پاسخ‌های ایمیلی و پیام بازدیدکنندگان هنوز متصل نیستند.'));
+      if (isAdmin) {
+        var tabs = el('div', 'remaining-pager');
+        [['admin', tr('Incoming support', 'پیام‌های پشتیبانی')], ['mine', tr('My conversations', 'گفتگوهای من')]].forEach(function (entry) {
+          var tab = button(entry[1], function () {
+            inboxMode = entry[0]; inboxQuery = ''; inboxStatus = ''; selectedInbox = null;
+            offsets.inbox = 0; offsets.inboxMessages = 0; inbox();
+          });
+          tab.setAttribute('aria-pressed', mode === entry[0] ? 'true' : 'false'); tabs.appendChild(tab);
+        });
+        panel.appendChild(tabs);
+      }
+      if (mode === 'mine') {
+        var compose = el('form', 'remaining-compose card'), subject = el('input'), body = el('textarea');
+        compose.appendChild(el('h2', null, tr('New support conversation', 'گفتگوی تازه با پشتیبانی')));
+        subject.type = 'text'; subject.required = true; subject.maxLength = 200;
+        subject.placeholder = tr('Subject', 'موضوع'); subject.setAttribute('aria-label', subject.placeholder);
+        body.required = true; body.maxLength = 10000; body.rows = 4;
+        body.placeholder = tr('Describe the request', 'درخواست خود را بنویسید'); body.setAttribute('aria-label', body.placeholder);
+        var submit = el('button', 'btn btn--primary', tr('Send to support', 'ارسال به پشتیبانی')); submit.type = 'submit';
+        var result = el('p', 'remaining-status'); result.setAttribute('role', 'status');
+        compose.appendChild(subject); compose.appendChild(body); compose.appendChild(submit); compose.appendChild(result);
+        panel.appendChild(compose);
+        var key = '';
+        [subject, body].forEach(function (field) { field.addEventListener('input', function () { key = ''; }); });
+        compose.addEventListener('submit', function (event) {
+          event.preventDefault();
+          if (!subject.value.trim() || !body.value.trim()) return;
+          if (!key) key = requestId();
+          submit.disabled = true; result.textContent = tr('Sending…', 'در حال ارسال…');
+          api('/support/threads', 'POST', { subject: subject.value.trim(), body: body.value.trim(), request_id: key })
+            .then(function (created) { selectedInbox = created.id; offsets.inbox = 0; offsets.inboxMessages = 0; inbox(); })
+            .catch(function (error) { result.textContent = error.message; })
+            .finally(function () { submit.disabled = false; });
+        });
+      }
+      var searchForm = el('form', 'remaining-search'), searchBox = el('input');
+      searchBox.type = 'search'; searchBox.maxLength = 100; searchBox.value = inboxQuery;
+      searchBox.placeholder = mode === 'admin' ? tr('Subject, name or email', 'موضوع، نام یا ایمیل') : tr('Search subject', 'جست‌وجوی موضوع');
+      searchBox.setAttribute('aria-label', searchBox.placeholder); searchForm.appendChild(searchBox);
+      if (mode === 'admin') {
+        var state = el('select'); state.setAttribute('aria-label', tr('Conversation status', 'وضعیت گفتگو'));
+        [['', tr('All statuses', 'همهٔ وضعیت‌ها')], ['open', tr('Open', 'باز')], ['closed', tr('Closed', 'بسته')]].forEach(function (entry) {
+          var option = el('option', null, entry[1]); option.value = entry[0]; state.appendChild(option);
+        });
+        state.value = inboxStatus; searchForm.appendChild(state);
+      }
+      var searchButton = el('button', 'btn', tr('Search', 'جست‌وجو')); searchButton.type = 'submit'; searchForm.appendChild(searchButton);
+      searchForm.addEventListener('submit', function (event) {
+        event.preventDefault(); inboxQuery = searchBox.value.trim(); if (state) inboxStatus = state.value;
+        offsets.inbox = 0; selectedInbox = null; inbox();
+      });
+      panel.appendChild(searchForm);
+      var listStatus = el('p', 'remaining-status', tr('Loading conversations…', 'در حال بارگذاری گفتگوها…')); panel.appendChild(listStatus);
+      var path = inboxPath(mode) + '?limit=20&offset=' + offsets.inbox + '&q=' + encodeURIComponent(inboxQuery);
+      if (mode === 'admin' && inboxStatus) path += '&status=' + encodeURIComponent(inboxStatus);
+      api(path).then(function (data) {
+        if (ticket !== serial) return;
+        listStatus.textContent = tr('Conversations: ', 'تعداد گفتگوها: ') + data.total;
+        table(panel, [tr('Subject', 'موضوع'), tr('Status', 'وضعیت'), tr('Latest message', 'آخرین پیام'), tr('Account', 'حساب'), ''], data.items,
+          [function (x) { return x.subject; }, function (x) { return x.status === 'open' ? tr('Open', 'باز') : tr('Closed', 'بسته'); },
+            function (x) { return date(x.last_message_at); },
+            function (x) { return mode === 'admin' ? x.owner_name + ' · ' + x.owner_email + ' · ' + x.organization_name : tr('My account', 'حساب من'); },
+            function (x) { return button(tr('Open', 'نمایش'), function () { selectedInbox = x.id; offsets.inboxMessages = 0; inbox(); }); }]);
+        pager(panel, data.total, 'inbox', inbox);
+        inboxDetail(panel, mode, ticket);
+      }).catch(function (error) { listStatus.textContent = error.message; });
+    }).catch(function (error) { fail(id, error); });
+  }
   function sourceDetail() {
     var id = 'screen-detail', panel = reset(id), ticket = ++serial;
     if (!selectedSource) {
@@ -315,7 +467,8 @@
       }
       panel.appendChild(actions); panel.appendChild(actionMessage);
       panel.appendChild(el('h2', null, tr('Documents', 'اسناد')));
-      table(panel, [tr('Title', 'عنوان'), tr('Conversion', 'تبدیل'), tr('Artifacts', 'مصنوعات'), tr('Retry', 'تلاش دوباره')], docs.items,
+      appendPaged(panel, [tr('Title', 'عنوان'), tr('Conversion', 'تبدیل'), tr('Artifacts', 'مصنوعات'), tr('Retry', 'تلاش دوباره')],
+        docs, base + '/documents',
         [function (x) { return x.title; }, function (x) { return x.current_conversion ? x.current_conversion.status : tr('Unknown', 'نامشخص'); },
           function (x) { return button(tr('Inspect', 'بررسی'), function () {
             var box = el('section', 'card'); panel.appendChild(box);
@@ -325,6 +478,9 @@
               status.textContent = tr('Tables: ', 'جدول‌ها: ') + data.tables.length + tr(' · Assets: ', ' · دارایی‌ها: ') + data.assets.length;
               table(box, [tr('Page', 'صفحه'), tr('Rows', 'ردیف'), tr('Columns', 'ستون')], data.tables,
                 [function (a) { return a.page_number; }, function (a) { return a.row_count; }, function (a) { return a.column_count; }]);
+              table(box, [tr('Asset', 'دارایی'), tr('Page', 'صفحه'), tr('Status', 'وضعیت'), tr('OCR', 'بازشناسی متن')], data.assets,
+                [function (a) { return a.asset_id; }, function (a) { return a.page_number; },
+                  function (a) { return a.status; }, function (a) { return a.ocr_status; }]);
             }).catch(function (error) { status.textContent = error.message; });
           }); }, function (x) {
             if (!['owner', 'admin', 'editor'].includes(role) || source.is_archived || !x.current_conversion || x.current_conversion.status !== 'failed') return '—';
@@ -338,19 +494,24 @@
               }).then(function () { sourceDetail(); }).catch(function (error) { msg.textContent = error.message; });
             });
           }]);
-      panel.appendChild(el('p', 'subtle', tr('Only the first 20 documents are shown here.', 'در اینجا فقط ۲۰ سند نخست نمایش داده می‌شود.')));
       panel.appendChild(el('h2', null, tr('Evidence and claims', 'شواهد و ادعاها')));
       panel.appendChild(el('p', 'subtle', tr('Evidence: ', 'شواهد: ') + evidence.total +
         tr(' · Claims: ', ' · ادعاها: ') + claims.total + tr(' · Knowledge objects: ', ' · دانش‌ها: ') + knowledge.total));
-      table(panel, [tr('Evidence', 'شاهد'), tr('Status', 'وضعیت')], evidence.items,
+      appendPaged(panel, [tr('Evidence', 'شاهد'), tr('Status', 'وضعیت')], evidence,
+        '/evidence?source_id=' + encodeURIComponent(selectedSource),
         [function (x) { return x.summary; }, function (x) { return x.status; }]);
-      table(panel, [tr('Claim', 'ادعا'), tr('Knowledge ID', 'شناسهٔ دانش')], claims.items,
+      appendPaged(panel, [tr('Claim', 'ادعا'), tr('Knowledge ID', 'شناسهٔ دانش')], claims,
+        '/claims?source_id=' + encodeURIComponent(selectedSource),
         [function (x) { return x.text || [x.predicate, x.object_value].filter(Boolean).join(' '); },
           function (x) { return x.knowledge_object_id; }]);
+      panel.appendChild(el('h2', null, tr('Knowledge objects', 'موضوع‌های دانش')));
+      appendPaged(panel, [tr('Name', 'نام'), tr('Status', 'وضعیت')], knowledge,
+        '/knowledge?source_id=' + encodeURIComponent(selectedSource),
+        [function (x) { return x.canonical_name; }, function (x) { return x.status; }]);
       panel.appendChild(el('h2', null, tr('Recorded source actions', 'عملیات ثبت‌شدهٔ منبع')));
       panel.appendChild(el('p', 'subtle', tr('This is an action history, not a reconstruction of past document contents.',
         'این تاریخچهٔ عملیات است، نه بازسازی محتوای نسخه‌های پیشین سند.')));
-      table(panel, [tr('Date', 'تاریخ'), tr('Action', 'عملیات')], history.items,
+      appendPaged(panel, [tr('Date', 'تاریخ'), tr('Action', 'عملیات')], history, base + '/history',
         [function (x) { return date(x.at); }, function (x) { return x.action; }]);
     }).catch(function (error) { fail(id, error); });
   }
@@ -416,6 +577,7 @@
     if (id === 'screen-admin-billing') billing();
     if (id === 'screen-transactions') transactions();
     if (id === 'screen-analytics') demand();
+    if (id === 'screen-inbox') inbox();
     if (id === 'screen-detail') sourceDetail();
   }
   function connected() {
@@ -424,9 +586,6 @@
     var payment = views['screen-payment'];
     if (payment) { payment.panel.appendChild(el('p', 'callout', tr('The wallet below is live. Top-ups are sandbox-only until a real payment provider is configured.',
       'کیف پول زیر زنده است. شارژ تا اتصال درگاه واقعی فقط آزمایشی است.'))); }
-    var inbox = views['screen-inbox'];
-    if (inbox) inbox.status.textContent = tr('Support messaging is not available in Cloud Core. No sample messages are shown.',
-      'سامانهٔ پیام پشتیبانی در Cloud Core وجود ندارد؛ پیام نمونه نمایش داده نمی‌شود.');
     render(location.hash.slice(1));
   }
   document.addEventListener('aiol:live', connected);

@@ -55,6 +55,7 @@ from app.models.knowledge_object import KnowledgeObject
 from app.models.knowledge_version import KnowledgeVersion
 from app.models.knowledge_object_share import KnowledgeObjectShare
 from app.models.support_access_grant import SupportAccessGrant
+from app.models.support_inbox import SupportMessage, SupportThread
 from app.models.offer import Offer
 from app.models.organization import Organization
 from app.models.product import Product
@@ -127,6 +128,8 @@ __all__ = [
     "KnowledgeVersion",
     "KnowledgeObjectShare",
     "SupportAccessGrant",
+    "SupportThread",
+    "SupportMessage",
     "KnowledgeGap",
     "Source",
     "Document",
@@ -192,3 +195,4 @@ __all__ = [
     "ContentViewDaily",
     "SearchDemandEvent",
 ]
+
