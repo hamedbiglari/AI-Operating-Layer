@@ -236,6 +236,8 @@ async function appendAiProfiles(ctx, body) {
       SPEND_CURRENCY_MISMATCH: 'ai.switch_reason.spend_currency_mismatch',
       CREDIT_PRICE_UNKNOWN: 'ai.switch_reason.price_unknown', CREDIT_CURRENCY_MISMATCH: 'ai.switch_reason.currency',
       INSUFFICIENT_CREDIT: 'ai.switch_reason.credit',
+      CONTEXT_OVERFLOW: 'ai.switch_reason.context_overflow',
+      OUTPUT_EXCEEDS_MODEL_LIMIT: 'ai.switch_reason.output_limit',
     })[reason];
     return key ? t(key) : reason;
   };

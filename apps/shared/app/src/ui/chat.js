@@ -116,7 +116,9 @@ export function createChatView(ctx) {
       SPEND_LIMIT: 'ai.switch_reason.spend_limit', CREDIT_PRICE_UNKNOWN: 'ai.switch_reason.price_unknown',
       CREDIT_CURRENCY_MISMATCH: 'ai.switch_reason.currency', INSUFFICIENT_CREDIT: 'ai.switch_reason.credit',
       SPEND_PRICE_UNKNOWN: 'ai.switch_reason.spend_price_unknown',
-      SPEND_CURRENCY_MISMATCH: 'ai.switch_reason.spend_currency_mismatch' })[data?.reason];
+      SPEND_CURRENCY_MISMATCH: 'ai.switch_reason.spend_currency_mismatch',
+      CONTEXT_OVERFLOW: 'ai.switch_reason.context_overflow',
+      OUTPUT_EXCEEDS_MODEL_LIMIT: 'ai.switch_reason.output_limit' })[data?.reason];
     const reason = reasonKey ? t(reasonKey) : (data?.reason || t('ai.switch_reason.fallback'));
     toast(t('ai.source_switched', { provider, model, reason }));
   }
