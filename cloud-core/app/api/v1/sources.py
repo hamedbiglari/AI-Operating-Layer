@@ -11,6 +11,10 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.models.enums import KNOWLEDGE_EDITOR_ROLES, UserRole
 from app.models.audit_log import AuditLog
+from app.models.claim import Claim
+from app.models.claim_evidence import ClaimEvidence
+from app.models.document import Document
+from app.models.evidence import Evidence
 from app.models.source import Source
 from app.models.user import User
 from app.schemas.common import Page, PaginationParams, SortParams
@@ -200,6 +204,60 @@ def source_history(source_id: UUID, pagination: PaginationParams = Depends(),
     return {"total": total, "limit": pagination.limit, "offset": pagination.offset,
             "items": [{"id": row.id, "action": row.action, "at": row.created_at}
                       for row in records]}
+
+
+@router.get("/{source_id}/provenance")
+def source_provenance(source_id: UUID, pagination: PaginationParams = Depends(),
+                      current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Evidence locations for one owned source, with bounded claim-link counts."""
+    source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id,
+                                    user_id=current_user.id)
+    scope = Evidence.organization_id == current_user.organization_id, Evidence.source_id == source_id
+    total = db.scalar(select(func.count()).select_from(Evidence).where(*scope)) or 0
+    rows = db.execute(select(Evidence, Document.title).outerjoin(
+        Document, (Document.id == Evidence.document_id) &
+                  (Document.organization_id == Evidence.organization_id) &
+                  (Document.source_id == Evidence.source_id))
+        .where(*scope).order_by(Evidence.created_at.desc(), Evidence.id.desc())
+        .limit(pagination.limit).offset(pagination.offset)).all()
+    ids = [evidence.id for evidence, _ in rows]
+    counts = dict(db.execute(select(ClaimEvidence.evidence_id, func.count()).where(
+        ClaimEvidence.organization_id == current_user.organization_id,
+        ClaimEvidence.evidence_id.in_(ids)).group_by(ClaimEvidence.evidence_id)).all()) if ids else {}
+    return {"total": total, "limit": pagination.limit, "offset": pagination.offset,
+            "items": [{"id": e.id, "summary": e.summary, "status": e.status.value,
+                       "strength": e.evidence_strength.value, "source_generated": e.source_generated,
+                       "human_reviewed": e.human_reviewed, "document_title": title,
+                       "document_id": e.document_id, "document_chunk_id": e.document_chunk_id,
+                       "document_element_id": e.document_element_id, "page_number": e.page_number,
+                       "location": e.location, "claim_links_count": counts.get(e.id, 0)}
+                      for e, title in rows]}
+
+
+@router.get("/{source_id}/provenance/{evidence_id}/claims")
+def source_provenance_claims(source_id: UUID, evidence_id: UUID, pagination: PaginationParams = Depends(),
+                             current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Claim links for one evidence row, fetched only when the reader expands it."""
+    source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id,
+                                    user_id=current_user.id)
+    evidence = db.scalar(select(Evidence.id).where(Evidence.id == evidence_id,
+                                                  Evidence.source_id == source_id,
+                                                  Evidence.organization_id == current_user.organization_id))
+    if evidence is None:
+        raise HTTPException(404, "Evidence not found")
+    scope = (ClaimEvidence.organization_id == current_user.organization_id,
+             ClaimEvidence.evidence_id == evidence_id, Claim.organization_id == current_user.organization_id)
+    total = db.scalar(select(func.count()).select_from(ClaimEvidence).join(
+        Claim, Claim.id == ClaimEvidence.claim_id).where(*scope)) or 0
+    rows = db.execute(select(ClaimEvidence, Claim).join(Claim, Claim.id == ClaimEvidence.claim_id)
+                      .where(*scope).order_by(ClaimEvidence.created_at, ClaimEvidence.id)
+                      .limit(pagination.limit).offset(pagination.offset)).all()
+    return {"total": total, "limit": pagination.limit, "offset": pagination.offset,
+            "items": [{"claim_id": claim.id, "knowledge_object_id": claim.knowledge_object_id,
+                       "predicate": claim.predicate, "object_value": claim.object_value,
+                       "object_entity_id": claim.object_entity_id, "claim_status": claim.status.value,
+                       "relation": link.relation.value, "weight": str(link.weight) if link.weight is not None else None}
+                      for link, claim in rows]}
 
 
 @router.patch("/{source_id}", response_model=SourceRead)

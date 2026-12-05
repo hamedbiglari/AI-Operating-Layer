@@ -9,7 +9,8 @@
     'screen-analytics': ['Demand intelligence', 'تحلیل تقاضا'],
     'screen-inbox': ['Support inbox', 'صندوق پشتیبانی'],
     'screen-payment': ['Wallet', 'کیف پول'],
-    'screen-detail': ['Source detail', 'جزئیات منبع']
+    'screen-detail': ['Source detail', 'جزئیات منبع'],
+    'screen-provenance': ['Source provenance', 'منشأ شواهد منبع']
   };
   var views = {}, offsets = { ledger: 0, payments: 0, billing: 0, demand: 0, activity: 0, inbox: 0, inboxMessages: 0 };
   var search = '', serial = 0, billingNotice = '', selectedSource = null;
@@ -437,6 +438,7 @@
       var role = parts[6].user && parts[6].user.role;
       note(id, source.is_archived ? tr('Archived source', 'منبع بایگانی‌شده') : tr('Recorded source', 'منبع ثبت‌شده'));
       panel.appendChild(el('h2', null, source.title));
+      panel.appendChild(link(tr('View evidence provenance', 'نمایش منشأ شواهد'), 'screen-provenance'));
       var facts = el('dl', 'remaining-facts');
       [[tr('Type', 'نوع'), source.source_type], [tr('Author', 'نویسنده'), source.author],
         [tr('DOI', 'شناسه DOI'), source.doi], [tr('Access', 'دسترسی'), source.access_status],
@@ -515,6 +517,48 @@
         [function (x) { return date(x.at); }, function (x) { return x.action; }]);
     }).catch(function (error) { fail(id, error); });
   }
+  function provenance() {
+    var id = 'screen-provenance', panel = reset(id), ticket = ++serial;
+    if (!selectedSource) {
+      note(id, tr('Choose a source first.', 'ابتدا یک منبع را انتخاب کنید.'));
+      panel.appendChild(link(tr('Browse sources', 'نمایش منابع'), 'screen-sources')); return;
+    }
+    var base = '/sources/' + encodeURIComponent(selectedSource);
+    Promise.all([api(base), api(base + '/provenance?limit=20')]).then(function (parts) {
+      if (ticket !== serial) return;
+      var source = parts[0], records = parts[1];
+      note(id, tr('Evidence: ', 'تعداد شواهد: ') + records.total);
+      panel.appendChild(el('h2', null, source.title));
+      panel.appendChild(el('p', 'subtle', tr('A missing page or location means no precise locator was recorded.',
+        'نبود شمارهٔ صفحه یا محل یعنی مکان دقیق هنوز ثبت نشده است.')));
+      panel.appendChild(link(tr('Back to source', 'بازگشت به منبع'), 'screen-detail'));
+      appendPaged(panel, [tr('Finding', 'یافته'), tr('Review', 'بررسی'), tr('Location', 'محل'), tr('Claims', 'ادعاها')],
+        records, base + '/provenance', [function (x) { return x.summary; },
+          function (x) { return x.status + ' · ' + x.strength + (x.human_reviewed ? tr(' · human reviewed', ' · بازبینی انسانی') : ''); },
+          function (x) {
+            var parts = [];
+            if (x.document_title) parts.push(x.document_title);
+            if (x.page_number != null) parts.push(tr('page ', 'صفحهٔ ') + x.page_number);
+            if (x.location) parts.push(JSON.stringify(x.location));
+            return parts.join(' · ') || tr('Location not recorded', 'محل ثبت نشده است');
+          }, function (x) {
+            return button(tr('Show claims (', 'نمایش ادعاها (') + x.claim_links_count + ')', function () {
+              var box = el('section', 'card'); panel.appendChild(box);
+              box.appendChild(el('h3', null, tr('Claims linked to: ', 'ادعاهای مرتبط با: ') + x.summary));
+              var status = el('p', 'remaining-status', tr('Loading…', 'در حال بارگذاری…')); box.appendChild(status);
+              var endpoint = base + '/provenance/' + encodeURIComponent(x.id) + '/claims';
+              api(endpoint + '?limit=20').then(function (page) {
+                status.textContent = tr('Claim links: ', 'پیوندهای ادعا: ') + page.total;
+                appendPaged(box, [tr('Relation', 'رابطه'), tr('Claim', 'ادعا'), tr('Status', 'وضعیت'), tr('Knowledge ID', 'شناسهٔ دانش')],
+                  page, endpoint, [function (row) { return row.relation; },
+                    function (row) { return row.predicate + (row.object_value ? ' · ' + row.object_value :
+                      row.object_entity_id ? ' · ' + row.object_entity_id : ''); },
+                    function (row) { return row.claim_status; }, function (row) { return row.knowledge_object_id; }]);
+              }).catch(function (error) { status.textContent = error.message; });
+            });
+          }]);
+    }).catch(function (error) { fail(id, error); });
+  }
   document.getElementById('screen-sources')?.addEventListener('click', function (event) {
     var row = event.target.closest('tr[data-source-id]'); if (!row) return;
     selectedSource = row.dataset.sourceId;
@@ -590,6 +634,7 @@
     if (id === 'screen-analytics') demand();
     if (id === 'screen-inbox') inbox();
     if (id === 'screen-detail') sourceDetail();
+    if (id === 'screen-provenance') provenance();
   }
   function connected() {
     Object.keys(titles).forEach(setup);
