@@ -120,6 +120,10 @@ def _verified_session(db: Session, *, cookie: str | None, now: datetime, lock: b
 
 def _active_user(db: Session, session: AuthSession, *, now: datetime) -> User | None:
     user = db.get(User, session.user_id)
+    if user is not None and session.token_generation != user.token_generation:
+        _revoke(db, session, "admin_forced", now=now)
+        db.commit()
+        return None
     organization = db.get(Organization, session.organization_id) if user is not None else None
     if (user is None or user.status != UserStatus.ACTIVE or user.deleted_at is not None or organization is None
             or organization.status not in (OrganizationStatus.ACTIVE, OrganizationStatus.PENDING)):
@@ -139,6 +143,7 @@ def start(db: Session, *, user: User, user_agent: str | None = None, ip: str | N
         id=uuid.uuid4(),
         organization_id=user.organization_id,
         user_id=user.id,
+        token_generation=user.token_generation,
         token_hash="",  # replaced by _issue below, which needs the id
         expires_at=(now + _BROWSER_SESSION_LIFETIME if session_kind == "browser"
                     else now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)),
@@ -193,7 +198,7 @@ def rotate(db: Session, *, cookie: str | None, user_agent: str | None = None, ip
     # The session proves the cookie is current; it does not prove the account still is.
     user = _active_user(db, session, now=now)
     if user is None:
-        return Outcome("user_inactive")
+        return Outcome("revoked" if session.revoked_reason == "admin_forced" else "user_inactive")
 
     cookie_value = _issue(session, now=now)
     session.rotations += 1
@@ -215,7 +220,7 @@ def read_persistence(db: Session, *, cookie: str | None) -> Outcome:
         return Outcome("invalid")
     user = _active_user(db, session, now=now)
     if user is None:
-        return Outcome("user_inactive")
+        return Outcome("revoked" if session.revoked_reason == "admin_forced" else "user_inactive")
     return Outcome("ok", user=user, session=session)
 
 
@@ -230,7 +235,7 @@ def choose_persistence(db: Session, *, cookie: str | None, keep_signed_in: bool)
         return Outcome("invalid")
     user = _active_user(db, session, now=now)
     if user is None:
-        return Outcome("user_inactive")
+        return Outcome("revoked" if session.revoked_reason == "admin_forced" else "user_inactive")
 
     if session.persistence_decided_at is not None:
         if session.keep_signed_in != keep_signed_in:
@@ -281,3 +286,4 @@ def end(db: Session, *, cookie: str | None) -> None:
     record_audit_log(db, organization_id=session.organization_id, user_id=session.user_id,
                      action="auth.session_ended", resource_type="auth_session", resource_id=session.id)
     db.commit()
+

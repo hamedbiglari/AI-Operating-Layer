@@ -33,7 +33,8 @@ class TokenError(Exception):
 
 
 def create_access_token(
-    *, user_id: str, organization_id: str, role: str, expires_delta: timedelta | None = None
+    *, user_id: str, organization_id: str, role: str, expires_delta: timedelta | None = None,
+    token_generation: int = 0,
 ) -> str:
     expire = datetime.now(timezone.utc) + (
         expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -45,6 +46,7 @@ def create_access_token(
         "type": TOKEN_TYPE_ACCESS,
         "exp": expire,
         "iat": datetime.now(timezone.utc),
+        "gen": token_generation,
     }
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
@@ -59,3 +61,4 @@ def decode_access_token(token: str) -> dict[str, Any]:
         raise TokenError("Unexpected token type")
 
     return payload
+

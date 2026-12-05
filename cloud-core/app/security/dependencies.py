@@ -50,6 +50,8 @@ def get_current_user(
     user = db.get(User, user_id)
     if user is None or user.deleted_at is not None:   # a deleted user's tokens stop working (V5-admin-trash)
         raise _CREDENTIALS_EXCEPTION
+    if payload.get("org") != str(user.organization_id) or payload.get("gen", 0) != user.token_generation:
+        raise _CREDENTIALS_EXCEPTION
 
     if user.status != UserStatus.ACTIVE:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User account is not active")
@@ -99,3 +101,4 @@ def require_platform_admin(
     if not is_platform_admin(db, current_user.id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Platform administrators only")
     return current_user
+

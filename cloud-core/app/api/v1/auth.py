@@ -49,6 +49,7 @@ def _issue_token(user: User) -> TokenResponse:
         user_id=str(user.id),
         organization_id=str(user.organization_id),
         role=user.role.value,
+        token_generation=user.token_generation,
     )
     return TokenResponse(access_token=token, expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
 
@@ -292,6 +293,7 @@ def _browser_token(user: User, expires_at: datetime) -> BrowserTokenResponse:
         organization_id=str(user.organization_id),
         role=user.role.value,
         expires_delta=timedelta(seconds=seconds),
+        token_generation=user.token_generation,
     )
     return BrowserTokenResponse(access_token=token, expires_in_minutes=max(1, (seconds + 59) // 60),
                                 expires_in_seconds=seconds, session_expires_at=expires_at)
@@ -488,7 +490,8 @@ def _native_response(outcome) -> NativeSessionResponse:  # noqa: ANN001
     minutes = settings.NATIVE_ACCESS_TOKEN_EXPIRE_MINUTES
     user = outcome.user
     token = create_access_token(user_id=str(user.id), organization_id=str(user.organization_id),
-                                role=user.role.value, expires_delta=timedelta(minutes=minutes))
+                                role=user.role.value, expires_delta=timedelta(minutes=minutes),
+                                token_generation=user.token_generation)
     return NativeSessionResponse(access_token=token, expires_in_minutes=minutes, refresh_token=outcome.cookie,
                                  refresh_expires_at=outcome.session.expires_at)
 
@@ -545,3 +548,4 @@ def refresh_native_session(payload: NativeRefresh, request: Request,
 def end_native_session(payload: NativeRefresh, db: Session = Depends(get_db)) -> None:
     """Sign out. Idempotent and silent, exactly like DELETE /auth/session."""
     auth_session_service.end(db, cookie=payload.refresh_token)
+

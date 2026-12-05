@@ -41,7 +41,7 @@ from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 # Why a session stopped being usable. Recorded rather than inferred, because "the user signed out" and
 # "someone replayed a rotated cookie" need different answers from support.
-REVOKED_REASONS = ("logout", "reuse_detected", "expired")
+REVOKED_REASONS = ("logout", "reuse_detected", "expired", "admin_forced")
 
 
 class AuthSession(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -71,6 +71,8 @@ class AuthSession(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
     )
     user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    # A refresh opened before an admin sign-out cannot mint a new access token afterward.
+    token_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     # HMAC-SHA256 of the current secret. Replaced on every rotation.
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     # The secret the last rotation replaced, honoured only until `previous_until`.
@@ -89,3 +91,4 @@ class AuthSession(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # because both values are attacker-controlled.
     user_agent: Mapped[str | None] = mapped_column(String(200), nullable=True)
     ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+

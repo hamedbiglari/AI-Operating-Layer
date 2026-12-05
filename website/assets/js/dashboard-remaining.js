@@ -373,6 +373,19 @@
     var section = el('section', 'admin-owner__section');
     section.appendChild(el('h3', null, tr('Account and sign-in activity', 'فعالیت حساب و ورودها')));
     selected.appendChild(section);
+    function forceControl() {
+      var force = button(tr('Sign out all devices', 'خروج از همهٔ دستگاه‌ها'), function () {
+        if (!window.confirm(tr('Immediately invalidate all access and refresh tokens for this user?',
+          'همهٔ توکن‌های دسترسی و نشست‌های این کاربر فوراً باطل شوند؟'))) return;
+        force.disabled = true;
+        var outcome = el('p', 'remaining-status', tr('Signing out…', 'در حال خروج…')); section.appendChild(outcome);
+        api('/admin/users/' + encodeURIComponent(userId) + '/force-signout', 'POST', {})
+          .then(function (data) { load(); })
+          .catch(function (error) { outcome.textContent = error.message; })
+          .finally(function () { force.disabled = false; });
+      });
+      section.appendChild(force);
+    }
     function load() {
       Array.prototype.slice.call(section.children).forEach(function (child) { if (child.tagName !== 'H3') child.remove(); });
       var message = el('p', 'remaining-status', tr('Loading…', 'در حال بارگذاری…')); section.appendChild(message);
@@ -389,6 +402,7 @@
               function (x) { return x.kind; }, function (x) { return x.revoked_reason || date(x.expires_at); }]);
           pager(section, Math.max(data.events_total, data.sessions_total), 'activity', load);
           section.appendChild(button(tr('Refresh activity', 'تازه‌سازی فعالیت'), load));
+          forceControl();
         }).catch(function (error) {
           message.textContent = error.message;
           section.appendChild(button(tr('Retry', 'تلاش دوباره'), load));

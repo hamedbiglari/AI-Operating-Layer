@@ -1140,3 +1140,26 @@ def platform_user_activity(user_id: UUID, p: PaginationParams = Depends(),
                           "revoked_at": row.revoked_at, "revoked_reason": row.revoked_reason}
                          for row in session_rows]}
 
+
+@router.post("/users/{user_id}/force-signout")
+def platform_force_signout(user_id: UUID, actor: User = PlatformAdmin,
+                           db: Session = Depends(get_db)):
+    """Immediately invalidate access JWTs and all browser/native refresh sessions."""
+    if user_id == actor.id:
+        raise HTTPException(409, "A platform administrator cannot force-sign-out themselves.")
+    target = db.scalar(select(User).where(User.id == user_id).with_for_update())
+    if target is None:
+        raise HTTPException(404, "User not found")
+    now = datetime.now(timezone.utc)
+    target.token_generation += 1
+    result = db.execute(update(AuthSession).where(
+        AuthSession.user_id == user_id, AuthSession.organization_id == target.organization_id,
+        AuthSession.revoked_at.is_(None)).values(
+            revoked_at=now, revoked_reason="admin_forced",
+            previous_token_hash=None, previous_until=None))
+    record_audit_log(db, organization_id=target.organization_id, user_id=actor.id,
+                     action="admin.user.force_signout", resource_type="user", resource_id=target.id,
+                     new_value={"sessions_revoked": result.rowcount, "token_generation": target.token_generation})
+    db.commit()
+    return {"sessions_revoked": result.rowcount}
+
