@@ -9625,6 +9625,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       th.appendChild(tr); tb.appendChild(th); var bd = el('tbody');
       page.items.forEach(function (it) {
         var r = el('tr');
+        if (cfg.endpoint === '/sources') { r.dataset.sourceId = it.id; r.tabIndex = 0; r.classList.add('source-live-row'); }
         cfg.cols.forEach(function (c) {
           var td = el('td'); td.setAttribute('data-label', c[0]);
           if (c[2] === 'badge' && it[c[1]]) td.appendChild(el('span', 'badge ' + (BADGE[it[c[1]]] || 'badge--unknown'), it[c[1]]));

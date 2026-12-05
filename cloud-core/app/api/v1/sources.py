@@ -5,11 +5,12 @@ Source endpoints — tenant-scoped, writes require KNOWLEDGE_EDITOR_ROLES.
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.enums import KNOWLEDGE_EDITOR_ROLES, UserRole
+from app.models.audit_log import AuditLog
 from app.models.source import Source
 from app.models.user import User
 from app.schemas.common import Page, PaginationParams, SortParams
@@ -184,6 +185,23 @@ def get_source(
     )
 
 
+@router.get("/{source_id}/history")
+def source_history(source_id: UUID, pagination: PaginationParams = Depends(),
+                   current_user: User = Depends(get_current_user),
+                   db: Session = Depends(get_db)):
+    """Recorded source actions, not a reconstruction of past source contents."""
+    source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id,
+                                    user_id=current_user.id)
+    stmt = select(AuditLog).where(AuditLog.organization_id == current_user.organization_id,
+                                  AuditLog.resource_type == "source", AuditLog.resource_id == source_id)
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    records = db.scalars(stmt.order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+                         .limit(pagination.limit).offset(pagination.offset)).all()
+    return {"total": total, "limit": pagination.limit, "offset": pagination.offset,
+            "items": [{"id": row.id, "action": row.action, "at": row.created_at}
+                      for row in records]}
+
+
 @router.patch("/{source_id}", response_model=SourceRead)
 def update_source(
     source_id: UUID,
@@ -310,3 +328,4 @@ def list_documents_for_source(
         for r in rows
     ]
     return Page(items=items, total=total, limit=pagination.limit, offset=pagination.offset)
+

@@ -11,4 +11,9 @@
 .remaining-live .remaining-pager { justify-content: flex-end; }
 .remaining-live .remaining-pager span { margin-inline-end: auto; }
 .remaining-live a.btn { width: fit-content; }
+.remaining-live .remaining-facts { display: grid; grid-template-columns: minmax(7rem, max-content) 1fr; gap: .35rem 1rem; margin: 0; }
+.remaining-live .remaining-facts dd { margin: 0; overflow-wrap: anywhere; }
+.remaining-live .remaining-facts dt { color: var(--text-muted); }
+.source-live-row { cursor: pointer; }
+.source-live-row:hover, .source-live-row:focus-visible { background: var(--surface-sunken); outline: 2px solid var(--primary); outline-offset: -2px; }
 

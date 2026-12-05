@@ -8,10 +8,11 @@
     'screen-transactions': ['Transactions', 'تراکنش‌ها'],
     'screen-analytics': ['Demand intelligence', 'تحلیل تقاضا'],
     'screen-inbox': ['Inbox unavailable', 'صندوق پیام در دسترس نیست'],
-    'screen-payment': ['Wallet', 'کیف پول']
+    'screen-payment': ['Wallet', 'کیف پول'],
+    'screen-detail': ['Source detail', 'جزئیات منبع']
   };
   var views = {}, offsets = { ledger: 0, payments: 0, billing: 0, demand: 0, activity: 0 };
-  var search = '', serial = 0, billingNotice = '';
+  var search = '', serial = 0, billingNotice = '', selectedSource = null;
   function fa() { return document.documentElement.lang === 'fa' || document.documentElement.dir === 'rtl'; }
   function tr(en, persian) { return fa() ? persian : en; }
   function el(tag, cls, value) {
@@ -227,6 +228,104 @@
       pager(panel, r[0].total, 'demand', demand);
     }).catch(function (error) { fail(id, error); });
   }
+  function sourceDetail() {
+    var id = 'screen-detail', panel = reset(id), ticket = ++serial;
+    if (!selectedSource) {
+      note(id, tr('Choose a row in Sources & Documents to view its live details.',
+        'برای دیدن جزئیات زنده، یک ردیف از «منابع و اسناد» انتخاب کنید.'));
+      panel.appendChild(link(tr('Browse sources', 'نمایش منابع'), 'screen-sources'));
+      return;
+    }
+    var base = '/sources/' + encodeURIComponent(selectedSource);
+    Promise.all([api(base), api(base + '/documents?limit=20'), api('/claims?source_id=' + encodeURIComponent(selectedSource) + '&limit=20'),
+      api('/evidence?source_id=' + encodeURIComponent(selectedSource) + '&limit=20'),
+      api('/knowledge?source_id=' + encodeURIComponent(selectedSource) + '&limit=20'),
+      api(base + '/history?limit=20'), api('/auth/me')]).then(function (parts) {
+      if (ticket !== serial) return;
+      var source = parts[0], docs = parts[1], claims = parts[2], evidence = parts[3], knowledge = parts[4], history = parts[5];
+      var role = parts[6].user && parts[6].user.role;
+      note(id, source.is_archived ? tr('Archived source', 'منبع بایگانی‌شده') : tr('Recorded source', 'منبع ثبت‌شده'));
+      panel.appendChild(el('h2', null, source.title));
+      var facts = el('dl', 'remaining-facts');
+      [[tr('Type', 'نوع'), source.source_type], [tr('Author', 'نویسنده'), source.author],
+        [tr('DOI', 'شناسه DOI'), source.doi], [tr('Access', 'دسترسی'), source.access_status],
+        [tr('Rights', 'حقوق'), source.rights_status], [tr('Updated', 'به‌روزرسانی'), date(source.updated_at)]]
+        .forEach(function (pair) { facts.appendChild(el('dt', null, pair[0])); facts.appendChild(el('dd', null, value(pair[1]))); });
+      panel.appendChild(facts);
+      if (source.url) {
+        try {
+          var safeUrl = new URL(source.url);
+          if (safeUrl.protocol === 'https:' || safeUrl.protocol === 'http:') {
+            var url = el('a', 'btn', tr('Open source URL', 'باز کردن نشانی منبع'));
+            url.href = safeUrl.href; url.target = '_blank'; url.rel = 'noopener noreferrer'; panel.appendChild(url);
+          }
+        } catch (_) { /* Invalid stored URLs are rendered as facts only. */ }
+      }
+      var actions = el('div', 'remaining-pager'), actionMessage = el('p', 'remaining-status');
+      if (role === 'owner' || role === 'admin' || parts[6].is_platform_admin) {
+      actions.appendChild(button(source.is_archived ? tr('Unarchive', 'خروج از بایگانی') : tr('Archive', 'بایگانی'), function () {
+        if (!window.confirm(tr('Change the archive state of this source?', 'وضعیت بایگانی این منبع تغییر کند؟'))) return;
+        api(base + (source.is_archived ? '/unarchive' : '/archive'), 'POST', {}).then(sourceDetail)
+          .catch(function (error) { actionMessage.textContent = error.message; });
+      }));
+      actions.appendChild(button(tr('Move to trash', 'انتقال به سطل'), function () {
+        if (!window.confirm(tr('Move this source to trash?', 'این منبع به سطل منتقل شود؟'))) return;
+        api(base, 'DELETE').then(function () { selectedSource = null; location.hash = '#screen-sources'; })
+          .catch(function (error) { actionMessage.textContent = error.message; });
+      }));
+      }
+      panel.appendChild(actions); panel.appendChild(actionMessage);
+      panel.appendChild(el('h2', null, tr('Documents', 'اسناد')));
+      table(panel, [tr('Title', 'عنوان'), tr('Conversion', 'تبدیل'), tr('Artifacts', 'مصنوعات'), tr('Retry', 'تلاش دوباره')], docs.items,
+        [function (x) { return x.title; }, function (x) { return x.current_conversion ? x.current_conversion.status : tr('Unknown', 'نامشخص'); },
+          function (x) { return button(tr('Inspect', 'بررسی'), function () {
+            var box = el('section', 'card'); panel.appendChild(box);
+            box.appendChild(el('h3', null, x.title));
+            var status = el('p', 'remaining-status', tr('Loading artifacts…', 'در حال بارگذاری مصنوعات…')); box.appendChild(status);
+            api('/documents/' + encodeURIComponent(x.id) + '/artifacts').then(function (data) {
+              status.textContent = tr('Tables: ', 'جدول‌ها: ') + data.tables.length + tr(' · Assets: ', ' · دارایی‌ها: ') + data.assets.length;
+              table(box, [tr('Page', 'صفحه'), tr('Rows', 'ردیف'), tr('Columns', 'ستون')], data.tables,
+                [function (a) { return a.page_number; }, function (a) { return a.row_count; }, function (a) { return a.column_count; }]);
+            }).catch(function (error) { status.textContent = error.message; });
+          }); }, function (x) {
+            if (!['owner', 'admin', 'editor'].includes(role) || source.is_archived || !x.current_conversion || x.current_conversion.status !== 'failed') return '—';
+            return button(tr('Retry failed job', 'تکرار کار ناموفق'), function () {
+              if (!window.confirm(tr('Retry the failed ingestion job for this document?', 'کار ناموفق این سند دوباره اجرا شود؟'))) return;
+              var msg = el('p', 'remaining-status', tr('Checking the job…', 'در حال بررسی کار…')); panel.appendChild(msg);
+              api('/documents/' + encodeURIComponent(x.id) + '/processing').then(function (state) {
+                if (!state.job || !['failed', 'dead_letter'].includes(state.job.status)) throw new Error(
+                  tr('No failed ingestion job can be retried.', 'کار ناموفق قابل تکراری ثبت نشده است.'));
+                return api('/documents/ingestion-jobs/' + encodeURIComponent(state.job.id) + '/retry', 'POST');
+              }).then(function () { sourceDetail(); }).catch(function (error) { msg.textContent = error.message; });
+            });
+          }]);
+      panel.appendChild(el('p', 'subtle', tr('Only the first 20 documents are shown here.', 'در اینجا فقط ۲۰ سند نخست نمایش داده می‌شود.')));
+      panel.appendChild(el('h2', null, tr('Evidence and claims', 'شواهد و ادعاها')));
+      panel.appendChild(el('p', 'subtle', tr('Evidence: ', 'شواهد: ') + evidence.total +
+        tr(' · Claims: ', ' · ادعاها: ') + claims.total + tr(' · Knowledge objects: ', ' · دانش‌ها: ') + knowledge.total));
+      table(panel, [tr('Evidence', 'شاهد'), tr('Status', 'وضعیت')], evidence.items,
+        [function (x) { return x.summary; }, function (x) { return x.status; }]);
+      table(panel, [tr('Claim', 'ادعا'), tr('Knowledge ID', 'شناسهٔ دانش')], claims.items,
+        [function (x) { return x.text || [x.predicate, x.object_value].filter(Boolean).join(' '); },
+          function (x) { return x.knowledge_object_id; }]);
+      panel.appendChild(el('h2', null, tr('Recorded source actions', 'عملیات ثبت‌شدهٔ منبع')));
+      panel.appendChild(el('p', 'subtle', tr('This is an action history, not a reconstruction of past document contents.',
+        'این تاریخچهٔ عملیات است، نه بازسازی محتوای نسخه‌های پیشین سند.')));
+      table(panel, [tr('Date', 'تاریخ'), tr('Action', 'عملیات')], history.items,
+        [function (x) { return date(x.at); }, function (x) { return x.action; }]);
+    }).catch(function (error) { fail(id, error); });
+  }
+  document.getElementById('screen-sources')?.addEventListener('click', function (event) {
+    var row = event.target.closest('tr[data-source-id]'); if (!row) return;
+    selectedSource = row.dataset.sourceId;
+    if (location.hash === '#screen-detail') sourceDetail(); else location.hash = '#screen-detail';
+  });
+  document.getElementById('screen-sources')?.addEventListener('keydown', function (event) {
+    if (event.key !== 'Enter') return;
+    var row = event.target.closest('tr[data-source-id]'); if (!row) return;
+    event.preventDefault(); selectedSource = row.dataset.sourceId;
+    if (location.hash === '#screen-detail') sourceDetail(); else location.hash = '#screen-detail';
+  });
   document.addEventListener('aiol:admin-user-selected', function (event) {
     var selected = document.querySelector('#admin-owner-workspace .admin-owner__selected');
     var userId = event.detail && event.detail.id;
@@ -264,6 +363,7 @@
     if (id === 'screen-admin-billing') billing();
     if (id === 'screen-transactions') transactions();
     if (id === 'screen-analytics') demand();
+    if (id === 'screen-detail') sourceDetail();
   }
   function connected() {
     Object.keys(titles).forEach(setup);

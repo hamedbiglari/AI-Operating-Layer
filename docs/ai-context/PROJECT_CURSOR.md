@@ -3,6 +3,15 @@
 **Last updated:** 2026-12-05 (Asia/Tehran)
 **Purpose:** the short, current handoff for Codex and Claude. This file records the latest known work and must be updated at each meaningful handoff. It does not replace the historical memory, debt register, ADRs, or phase gates.
 
+## Dashboard menu continuation — 2026-12-05
+
+- Branch: `feat/platform-ai-orchestration-credit-20261203`, PR #17. Do not equate committed code with tested behavior or merged production functionality.
+- Added platform-admin-only cross-organization wallet read models, currency-separated totals, a bounded audited ledger view, and manual credit/debit with an idempotency key, wallet lock, reason, available-balance guard, and audit record in the same transaction. Manual debits are not refunds to a payment method.
+- Replaced dashboard design fixtures with live API panels for admin overview, admin wallets, user wallet transactions/payments, and demand signals. A connected inbox explicitly says messaging is unavailable. The Payment screen retains the existing wallet; real top-ups remain blocked without a configured provider, and sandbox payments move no real money.
+- Added bounded platform-admin account activity and sign-in session history, wired to the user workspace selection. Added a source action timeline, a live source-detail view with documents, artifacts, claims, evidence and knowledge counts, archive/trash controls, and retry of a failed ingestion job when one exists. The action timeline is not a full historical document reconstruction.
+- Validation in this continuation: Python compilation and Node syntax checks only. No project tests, database, migration, browser, real provider, CI or deployment run, per the owner's laptop deferral.
+- Still open: real payment provider and subscription plans; provider refund; support messaging; immediate force sign-out and password reset administration; full per-source version reconstruction and longer-page navigation. Verify UI/API authorization, wallet concurrency/idempotency and source detail in a disposable Postgres/browser environment before merge.
+
 ## Current remote-only handoff — interruption recovery and account restore (2026-12-05)
 
 - **Repository branch:** `feat/platform-ai-orchestration-credit-20261203`. This continuation used the GitHub connector because no local checkout is present in the current workspace. The changes are committed on this feature branch and are not merged to `main`.
