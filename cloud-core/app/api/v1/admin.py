@@ -1163,3 +1163,22 @@ def platform_force_signout(user_id: UUID, actor: User = PlatformAdmin,
     db.commit()
     return {"sessions_revoked": result.rowcount}
 
+
+@router.post("/users/{user_id}/password-reset", status_code=202)
+def platform_request_password_reset(user_id: UUID, actor: User = PlatformAdmin,
+                                    db: Session = Depends(get_db)) -> dict:
+    """Send a one-use recovery link to the user's registered email; never expose it to the administrator."""
+    from app.services import password_reset_service
+
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(404, "User not found")
+    outcome = password_reset_service.issue(db, target, admin=actor)
+    if outcome == "unavailable":
+        raise HTTPException(503, "Recovery email is not configured or could not be sent")
+    if outcome == "rate_limited":
+        raise HTTPException(429, "Recovery emails for this account are temporarily limited")
+    if outcome == "inactive":
+        raise HTTPException(409, "Restore and activate the account before recovery")
+    return {"status": "sent", "email": target.email}
+

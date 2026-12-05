@@ -120,4 +120,7 @@ api_router.include_router(admin_router)
 from app.api.v1.support_inbox import router as support_inbox_router  # noqa: E402
 
 api_router.include_router(support_inbox_router)
+from app.api.v1.password_recovery import router as password_recovery_router  # noqa: E402
+
+api_router.include_router(password_recovery_router)
 

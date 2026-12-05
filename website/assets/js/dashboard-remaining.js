@@ -546,6 +546,17 @@
           .finally(function () { force.disabled = false; });
       });
       section.appendChild(force);
+      var recovery = button(tr('Email password recovery link', 'ارسال لینک بازیابی گذرواژه'), function () {
+        if (!window.confirm(tr('Send a one-use recovery link to this user’s registered email?',
+          'لینک یک‌بارمصرف بازیابی به ایمیل ثبت‌شدهٔ این کاربر ارسال شود؟'))) return;
+        recovery.disabled = true;
+        var outcome = el('p', 'remaining-status', tr('Sending…', 'در حال ارسال…')); section.appendChild(outcome);
+        api('/admin/users/' + encodeURIComponent(userId) + '/password-reset', 'POST', {})
+          .then(function (data) { outcome.textContent = tr('Recovery email sent to ', 'ایمیل بازیابی ارسال شد به ') + data.email; })
+          .catch(function (error) { outcome.textContent = error.message; })
+          .finally(function () { recovery.disabled = false; });
+      });
+      section.appendChild(recovery);
     }
     function load() {
       Array.prototype.slice.call(section.children).forEach(function (child) { if (child.tagName !== 'H3') child.remove(); });
@@ -594,6 +605,31 @@
     Object.keys(views).forEach(function (id) { views[id].screen.setAttribute('aria-label', (titles[id] || [id, id])[fa() ? 1 : 0]); });
     render(location.hash.slice(1));
   } });
+  var loginForm = document.querySelector('#screen-login form[data-auth-step="email"]');
+  if (loginForm) {
+    var recovery = button(tr('Forgot your password?', 'گذرواژه را فراموش کرده‌اید؟'), function () {
+      var email = document.getElementById('login-email');
+      if (!email || !email.value.trim() || !email.checkValidity()) {
+        recoveryStatus.textContent = tr('Enter your email first.', 'ابتدا ایمیل خود را وارد کنید.'); return;
+      }
+      var site = window.AIOL_SITE || {}, local = ['localhost', '127.0.0.1'].includes(location.hostname);
+      var base = String(site.api || document.documentElement.getAttribute('data-core-url') ||
+        (local ? 'http://localhost:8000' : '')).replace(/\/+$/, '');
+      if (!base) { recoveryStatus.textContent = tr('The sign-in service is not configured.', 'سرویس ورود پیکربندی نشده است.'); return; }
+      recovery.disabled = true; recoveryStatus.textContent = tr('Requesting…', 'در حال درخواست…');
+      fetch(base + '/api/v1/auth/password-reset/request', { method: 'POST', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email.value.trim() }) })
+        .then(function (response) { return response.json().catch(function () { return {}; }).then(function (body) {
+          if (!response.ok) throw new Error(body.detail || 'HTTP ' + response.status);
+          recoveryStatus.textContent = tr('If this email has an account, a recovery link is on its way.',
+            'اگر این ایمیل حساب داشته باشد، لینک بازیابی ارسال می‌شود.');
+        }); }).catch(function (error) { recoveryStatus.textContent = error.message; })
+        .finally(function () { recovery.disabled = false; });
+    });
+    recovery.type = 'button';
+    var recoveryStatus = el('p', 'remaining-status'); recoveryStatus.setAttribute('role', 'status');
+    loginForm.appendChild(recovery); loginForm.appendChild(recoveryStatus);
+  }
   if (window.AIOL_LIVE_STATE && window.AIOL_LIVE_STATE()) connected();
 })();
 

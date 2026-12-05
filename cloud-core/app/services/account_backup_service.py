@@ -39,6 +39,7 @@ MAX_FILES = 50_000
 _EXCLUDED_TABLES = {
     "users", "organizations", "platform_admins", "audit_logs", "archived_audit_logs",
     "support_access_grants", "auth_sessions", "login_codes", "login_code_throttles",
+    "password_reset_requests",
     "signup_codes", "email_change_requests", "wallets", "wallet_ledger_entries",
     "wallet_reservations", "payments", "payment_webhook_events",
     "ai_providers", "ai_models", "ai_health_events", "installation_credentials",

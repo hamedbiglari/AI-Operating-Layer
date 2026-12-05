@@ -147,6 +147,9 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: SecretStr | None = None
     SMTP_STARTTLS: bool = True
     SMTP_FROM: str = "no-reply@localhost"
+    # Exact public URL of GET /api/v1/auth/password-reset (no query or fragment).
+    # Unset = password recovery email is unavailable; production requires HTTPS.
+    PASSWORD_RESET_PUBLIC_URL: str | None = None
 
     # --- Demand Intelligence connectors (REQ-DI). Unset = BLOCKED_EXTERNAL_DEPENDENCY. ---
     GSC_OAUTH_CLIENT_ID: str | None = None
@@ -330,3 +333,4 @@ def get_settings() -> Settings:
 
 
 settings = get_settings()
+
