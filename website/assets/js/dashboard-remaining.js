@@ -215,16 +215,55 @@
   }
   function demand() {
     var id = 'screen-analytics', panel = reset(id), ticket = ++serial;
-    Promise.all([api('/demand/signals?limit=20&offset=' + offsets.demand), api('/demand/connections')]).then(function (r) {
+    Promise.all([api('/demand/signals?limit=20&offset=' + offsets.demand), api('/demand/connections'), api('/auth/me')]).then(function (r) {
       if (ticket !== serial) return;
       note(id, tr('Recorded demand signals only; unknown traffic is not estimated.', 'فقط سیگنال‌های ثبت‌شده نمایش داده می‌شوند؛ ترافیک نامعلوم تخمین زده نمی‌شود.'));
+      var role = r[2].user && r[2].user.role, canEdit = ['owner', 'admin', 'editor'].includes(role);
       panel.appendChild(el('h2', null, tr('Connections', 'اتصال‌ها')));
       table(panel, [tr('Source', 'منبع'), tr('Status', 'وضعیت')], r[1],
         [function (x) { return x.source_type || x.source || x.name; }, function (x) { return x.status; }]);
+      panel.appendChild(el('p', 'subtle', tr('Live GSC and GA4 connections require external authorization. An uploaded export is recorded separately from a live connection.',
+        'اتصال زندهٔ GSC و GA4 به مجوز بیرونی نیاز دارد. فایل خروجیِ بارگذاری‌شده جدا از اتصال زنده ثبت می‌شود.')));
+      var actionStatus = el('p', 'remaining-status'); actionStatus.setAttribute('role', 'status'); panel.appendChild(actionStatus);
+      if (canEdit) {
+        var actions = el('div', 'remaining-pager');
+        var sync = button(tr('Sync internal searches', 'همگام‌سازی جست‌وجوهای داخلی'), function () {
+          sync.disabled = true; actionStatus.textContent = tr('Syncing…', 'در حال همگام‌سازی…');
+          api('/demand/sync/internal-search', 'POST', {}).then(function () { demand(); })
+            .catch(function (error) { actionStatus.textContent = error.message; }).finally(function () { sync.disabled = false; });
+        });
+        actions.appendChild(sync); panel.appendChild(actions);
+        var form = el('form', 'remaining-search'), file = el('input');
+        file.type = 'file'; file.accept = '.csv,text/csv'; file.setAttribute('aria-label', tr('Search Console CSV export', 'فایل CSV خروجی Search Console'));
+        var importButton = el('button', 'btn', tr('Import export', 'وارد کردن خروجی')); importButton.type = 'submit';
+        form.appendChild(file); form.appendChild(importButton); panel.appendChild(form);
+        form.addEventListener('submit', function (event) {
+          event.preventDefault();
+          if (!file.files || !file.files[0]) { actionStatus.textContent = tr('Choose a CSV file.', 'فایل CSV را انتخاب کنید.'); return; }
+          if (file.files[0].size > 10 * 1024 * 1024) { actionStatus.textContent = tr('The file is larger than 10 MB.', 'حجم فایل بیش از ۱۰ مگابایت است.'); return; }
+          var state = window.AIOL_LIVE_STATE(), formData = new FormData(); formData.append('file', file.files[0]);
+          importButton.disabled = true; actionStatus.textContent = tr('Importing…', 'در حال وارد کردن…');
+          fetch(state.base + '/api/v1/demand/import/gsc-export', { method: 'POST', cache: 'no-store',
+            headers: { Authorization: 'Bearer ' + state.token }, body: formData })
+            .then(function (response) { return response.json().catch(function () { return {}; }).then(function (body) {
+              if (!response.ok) throw new Error(body.detail || 'HTTP ' + response.status); return body;
+            }); }).then(function () { demand(); }).catch(function (error) { actionStatus.textContent = error.message; })
+            .finally(function () { importButton.disabled = false; });
+        });
+      }
       panel.appendChild(el('h2', null, tr('Search demand', 'تقاضای جست‌وجو')));
-      table(panel, [tr('Query', 'عبارت'), tr('Source', 'منبع'), tr('Impressions', 'نمایش'), tr('Clicks', 'کلیک'), tr('Searches', 'جست‌وجو'), tr('Status', 'وضعیت')], r[0].items,
-        [function (x) { return x.query_text; }, function (x) { return x.source_type; }, function (x) { return x.impressions; },
+      table(panel, [tr('Select', 'انتخاب'), tr('Query', 'عبارت'), tr('Source', 'منبع'), tr('Impressions', 'نمایش'), tr('Clicks', 'کلیک'), tr('Searches', 'جست‌وجو'), tr('Status', 'وضعیت')], r[0].items,
+        [function (x) { if (!canEdit || x.status !== 'new') return '—';
+          var pick = el('input'); pick.type = 'checkbox'; pick.name = 'demand-select'; pick.value = x.id;
+          pick.setAttribute('aria-label', tr('Select ', 'انتخاب ') + x.query_text); return pick; },
+          function (x) { return x.query_text; }, function (x) { return x.source_type; }, function (x) { return x.impressions; },
           function (x) { return x.clicks; }, function (x) { return x.searches; }, function (x) { return x.status; }]);
+      if (canEdit) panel.appendChild(button(tr('Promote selected to research', 'تبدیل موارد منتخب به پژوهش'), function () {
+        var ids = Array.prototype.map.call(panel.querySelectorAll('input[name="demand-select"]:checked'), function (x) { return x.value; });
+        if (!ids.length) { actionStatus.textContent = tr('Select a new signal first.', 'ابتدا سیگنال جدیدی را انتخاب کنید.'); return; }
+        api('/demand/signals/promote', 'POST', { signal_ids: ids }).then(function () { demand(); })
+          .catch(function (error) { actionStatus.textContent = error.message; });
+      }));
       pager(panel, r[0].total, 'demand', demand);
     }).catch(function (error) { fail(id, error); });
   }
