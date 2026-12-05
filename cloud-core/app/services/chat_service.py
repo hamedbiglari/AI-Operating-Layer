@@ -148,10 +148,14 @@ def save_settings(db: Session, *, organization_id: UUID, actor: User, fields: di
                                 f"unknown knowledge object(s): {', '.join(sorted(missing))}")
     policy_id = fields.get("routing_policy_id")
     if policy_id:
-        if db.execute(select(AIRoutingPolicy.id).where(
+        policy = db.execute(select(AIRoutingPolicy).where(
                 AIRoutingPolicy.organization_id == organization_id,
-                AIRoutingPolicy.id == policy_id)).scalar_one_or_none() is None:
+                AIRoutingPolicy.id == policy_id)).scalar_one_or_none()
+        if policy is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown routing policy")
+        if policy.owner_user_id is not None or policy.funding_source == "personal":
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                "The workspace chat default must use an organization-owned AI policy")
 
     row = get_settings(db, organization_id)
     before = _audit_view(row)
@@ -242,9 +246,16 @@ def config_for(db: Session, user: User) -> dict:
     limit = out["messages_per_user_per_day"]
     used = messages_used_today(db, organization_id=user.organization_id, user_id=user.id) if enabled else 0
     scope_notice, scope_notice_fa = _response_scope_notice(db, user.id, research_mode=out["online_research"])
+    try:
+        active_policy = ai_job_service.resolve_policy_for_user(
+            db, organization_id=user.organization_id, user_id=user.id,
+            fallback_policy_id=row.routing_policy_id if row else None,
+        )
+    except ValueError:
+        active_policy = None
     return {"enabled": enabled, "online_research": out["online_research"],
             "show_citations": out["show_citations"], "collect_feedback": out["collect_feedback"],
-            "model_configured": bool(row and row.routing_policy_id),
+            "model_configured": active_policy is not None,
             "online_search_enabled": online_search_enabled(db, user.id),
             "response_scope_notice": scope_notice,
             "response_scope_notice_fa": scope_notice_fa,
@@ -747,7 +758,7 @@ def ask(db: Session, *, convo: Conversation, user: User, question: str,
         if recovery_context is not None:
             return _resume_prepared_chat_job(
                 db, convo=convo, user=user, user_msg=user_msg, context=recovery_context,
-                adapters=adapters, pricing=pricing,
+                adapters=adapters, pricing=pricing, on_event=emit,
             )
         if attachments is None:
             attachments = []
@@ -829,14 +840,18 @@ def ask(db: Session, *, convo: Conversation, user: User, question: str,
                  "history_turns": turns, "context_token_budget": row.context_token_budget,
                  "unit_tokens": consulted.tokens}
 
-    # ---- route (§13.4): no policy means no model, stated plainly
-    if row.routing_policy_id is None:
+    # ---- route (§13.4): honor the user's saved source before falling back to the workspace policy
+    try:
+        policy = ai_job_service.resolve_policy_for_user(
+            db, organization_id=org, user_id=user.id, fallback_policy_id=row.routing_policy_id,
+        )
+    except ValueError as exc:
+        return _finish(db, convo, user_msg, state="PROVIDER_UNAVAILABLE", retrieval=scope,
+                       grounding=grounding, stop_reason="POLICY_UNAVAILABLE", limitation=str(exc))
+    if policy is None:
         return _finish(db, convo, user_msg, state="PROVIDER_UNAVAILABLE", retrieval=scope,
                        grounding=grounding,
-                       limitation="No AI routing policy is configured for the chat, so no model can be "
-                                  "called. An administrator can choose one in the dashboard's chat "
-                                  "settings.")
-    policy = db.get(AIRoutingPolicy, row.routing_policy_id)
+                       limitation="No AI source is selected and no workspace AI routing policy is configured.")
     decision = ai_routing_service.decide(db, organization_id=org, policy=policy, stage="chat",
                                          trigger="chat", persist=False)
     if decision.chosen is None:
@@ -892,10 +907,13 @@ def ask(db: Session, *, convo: Conversation, user: User, question: str,
         db, organization_id=org, job_key=job_key, goal="chat answer",
         policy_id=policy.id, items=[{"key": "answer", "prompt": prompt}], stage="chat", user_id=user.id,
         knowledge_object_id=convo.knowledge_object_id, max_output_tokens=row.max_output_tokens,
-        chat_conversation_id=convo.id)
+        chat_conversation_id=convo.id, use_user_selection=False)
     if job.chat_conversation_id != convo.id or job.created_by_user_id != user.id:
         raise HTTPException(status.HTTP_409_CONFLICT, "Chat job key already in use.")
-    result = ai_job_service.run_job(db, job, adapters=adapters, pricing=pricing)
+    result = ai_job_service.run_job(
+        db, job, adapters=adapters, pricing=pricing,
+        on_route_event=lambda event: emit("ai_provider_switched", event),
+    )
     if result.get("stop_reason") in ("LEASED_BY_ANOTHER_WORKER", "LEASE_LOST"):
         raise HTTPException(status.HTTP_409_CONFLICT, {
             "code": "request_in_progress",
@@ -938,7 +956,7 @@ def ask(db: Session, *, convo: Conversation, user: User, question: str,
 
 def _resume_prepared_chat_job(db: Session, *, convo: Conversation, user: User,
                               user_msg: ConversationMessage, context: dict,
-                              adapters: dict | None, pricing) -> ConversationMessage:  # noqa: ANN001
+                              adapters: dict | None, pricing, on_event=None) -> ConversationMessage:  # noqa: ANN001
     """Finish an interrupted chat turn from its exact saved prompt and evidence map."""
     try:
         if context.get("version") != 1 or not isinstance(context.get("units"), list):
@@ -972,7 +990,7 @@ def _resume_prepared_chat_job(db: Session, *, convo: Conversation, user: User,
             db, organization_id=convo.organization_id, job_key=job_key, goal="chat answer",
             policy_id=policy.id, items=[{"key": "answer", "prompt": prompt}], stage="chat", user_id=user.id,
             knowledge_object_id=convo.knowledge_object_id, max_output_tokens=max_output_tokens,
-            chat_conversation_id=convo.id)
+            chat_conversation_id=convo.id, use_user_selection=False)
     except IntegrityError:
         db.rollback()
         db.refresh(user_msg)
@@ -987,7 +1005,10 @@ def _resume_prepared_chat_job(db: Session, *, convo: Conversation, user: User,
             or job.policy_id != policy.id or job.chat_deleted_at is not None):
         raise HTTPException(status.HTTP_409_CONFLICT, "The original chat job cannot be resumed.")
 
-    result = ai_job_service.run_job(db, job, adapters=adapters, pricing=pricing)
+    result = ai_job_service.run_job(
+        db, job, adapters=adapters, pricing=pricing,
+        on_route_event=lambda event: on_event("ai_provider_switched", event) if on_event else None,
+    )
     if result.get("stop_reason") in ("LEASED_BY_ANOTHER_WORKER", "LEASE_LOST"):
         raise HTTPException(status.HTTP_409_CONFLICT, {
             "code": "request_in_progress",
@@ -1150,7 +1171,7 @@ def resume_unanswered(db: Session, *, convo: Conversation, user: User,
 
 
 def retry(db: Session, *, convo: Conversation, user: User, message: ConversationMessage,
-          adapters: dict | None = None, pricing=None) -> ConversationMessage:  # noqa: ANN001
+          adapters: dict | None = None, pricing=None, on_event=None) -> ConversationMessage:  # noqa: ANN001
     """Ask the same question again as a new turn. The failed answer is kept: a conversation is a record of
     what happened, not a tidied transcript."""
     if message.role != "assistant" or message.answers_message_id is None:
@@ -1158,7 +1179,8 @@ def retry(db: Session, *, convo: Conversation, user: User, message: Conversation
     asked = db.get(ConversationMessage, message.answers_message_id)
     if asked is None or asked.conversation_id != convo.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "The question this answer replies to is gone.")
-    return ask(db, convo=convo, user=user, question=asked.text, adapters=adapters, pricing=pricing)
+    return ask(db, convo=convo, user=user, question=asked.text, adapters=adapters, pricing=pricing,
+               on_event=on_event)
 
 
 # ============================================================ feedback (§13.2)

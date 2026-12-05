@@ -58,6 +58,7 @@ from sqlalchemy import (
     TIMESTAMP,
     CheckConstraint,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -90,6 +91,9 @@ class AIExecution(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "ai_executions"
     __table_args__ = (
         UniqueConstraint("id", "organization_id", name="uq_ai_executions_id_organization_id"),
+        ForeignKeyConstraint(["wallet_reservation_id", "organization_id"],
+                             ["wallet_reservations.id", "wallet_reservations.organization_id"],
+                             ondelete="SET NULL (wallet_reservation_id)", name="fk_ai_executions_wallet_reservation"),
         CheckConstraint(
             f"parent_type IN ({_in_list(AIParentType)})", name="parent_type_known"
         ),
@@ -117,6 +121,10 @@ class AIExecution(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint(
             "(estimated_provider_cost IS NULL AND actual_provider_cost IS NULL) OR currency IS NOT NULL",
             name="cost_currency",
+        ),
+        CheckConstraint(
+            "account_spend_hold IS NULL OR (account_spend_hold >= 0 AND provider_account_id IS NOT NULL AND currency IS NOT NULL)",
+            name="account_spend_hold_valid",
         ),
         CheckConstraint(
             "(input_tokens IS NULL OR input_tokens >= 0) AND (output_tokens IS NULL OR output_tokens >= 0)",
@@ -181,6 +189,11 @@ class AIExecution(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # NULL = UNKNOWN. Never 0 unless the cost truly is 0; actual is never
     # copied from estimated.
     estimated_provider_cost: Mapped[float | None] = mapped_column(Numeric(12, 6), nullable=True)
+    # Worst-case reservation for an account-level monthly cap. It is an
+    # immutable creation fact; RUNNING calls count it until reported/estimated
+    # cost is available, while terminal calls with unknown usage keep it for
+    # the month unless the provider reported a no-charge stop.
+    account_spend_hold: Mapped[float | None] = mapped_column(Numeric(12, 6), nullable=True)
     actual_provider_cost: Mapped[float | None] = mapped_column(Numeric(12, 6), nullable=True)
     currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
 
@@ -193,6 +206,7 @@ class AIExecution(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # AI Center (REQ-AIC-001/007): the provider ACCOUNT that served this call
     # (provider ≠ account ≠ model) and the normalised stop reason.
     provider_account_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
+    wallet_reservation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     stop_reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     # HTTP-originated calls only; not propagated into Celery (Phase 16 §12).
@@ -267,7 +281,7 @@ def composite_fk_statements() -> list[str]:
 CREATION_FACT_COLUMNS = (
     "id", "created_at", "organization_id", "parent_type", "operation_type", "provider", "model", "stage",
     "started_at", "prompt_reference", "input_hash", "previous_execution_id",
-    "attempt_reason", "request_id",
+    "attempt_reason", "request_id", "account_spend_hold",
 )
 OUTCOME_FACT_COLUMNS = (
     "status", "completed_at", "duration_ms", "error_code", "error_message",
@@ -351,6 +365,23 @@ TRIGGER_STATEMENTS: list[str] = [
     CREATE TRIGGER trg_ai_executions_immutable_terminal
         BEFORE UPDATE ON ai_executions
         FOR EACH ROW EXECUTE FUNCTION ai_executions_immutable_terminal()
+    """,
+    """
+    CREATE OR REPLACE FUNCTION ai_executions_spend_hold_immutable() RETURNS trigger AS $$
+    BEGIN
+        IF NEW.account_spend_hold IS DISTINCT FROM OLD.account_spend_hold THEN
+            RAISE EXCEPTION 'ai_executions: account spend holds are immutable creation facts'
+                USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN NEW;
+    END;
+    $$ LANGUAGE plpgsql
+    """,
+    "DROP TRIGGER IF EXISTS trg_ai_executions_spend_hold_immutable ON ai_executions",
+    """
+    CREATE TRIGGER trg_ai_executions_spend_hold_immutable
+        BEFORE UPDATE ON ai_executions
+        FOR EACH ROW EXECUTE FUNCTION ai_executions_spend_hold_immutable()
     """,
     """
     CREATE OR REPLACE FUNCTION ai_executions_guard_delete() RETURNS trigger AS $$

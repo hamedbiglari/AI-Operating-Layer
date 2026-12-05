@@ -106,6 +106,21 @@ export function createChatView(ctx) {
     return c.id;
   }
 
+  function onProviderEvent(name, data) {
+    if (name !== 'ai_provider_switched') return;
+    const provider = data?.provider || t('ai.source_unknown_provider');
+    const model = data?.model || '';
+    const reasonKey = ({ RATE_LIMIT: 'ai.switch_reason.rate_limit', QUOTA_EXHAUSTED: 'ai.switch_reason.quota',
+      AUTHENTICATION_FAILED: 'ai.switch_reason.auth', PROVIDER_UNAVAILABLE: 'ai.switch_reason.unavailable',
+      PROVIDER_TIMEOUT: 'ai.switch_reason.timeout', PROVIDER_INTERNAL_ERROR: 'ai.switch_reason.provider_error',
+      SPEND_LIMIT: 'ai.switch_reason.spend_limit', CREDIT_PRICE_UNKNOWN: 'ai.switch_reason.price_unknown',
+      CREDIT_CURRENCY_MISMATCH: 'ai.switch_reason.currency', INSUFFICIENT_CREDIT: 'ai.switch_reason.credit',
+      SPEND_PRICE_UNKNOWN: 'ai.switch_reason.spend_price_unknown',
+      SPEND_CURRENCY_MISMATCH: 'ai.switch_reason.spend_currency_mismatch' })[data?.reason];
+    const reason = reasonKey ? t(reasonKey) : (data?.reason || t('ai.switch_reason.fallback'));
+    toast(t('ai.source_switched', { provider, model, reason }));
+  }
+
   async function ask(text, retryOf) {
     const ac = new AbortController();
     inflight = ac;
@@ -113,8 +128,9 @@ export function createChatView(ctx) {
     try {
       const id = await ensureConversation();
       stickToBottom = true;
-      const answer = retryOf ? await store.retry(id, retryOf, { signal: ac.signal })
-        : await store.ask(id, text, { signal: ac.signal });
+      const onEvent = onProviderEvent;
+      const answer = retryOf ? await store.retry(id, retryOf, { signal: ac.signal, onEvent })
+        : await store.ask(id, text, { signal: ac.signal, onEvent });
       if (answer?.id) fresh_ids.add(answer.id);
       await refreshResearch();
       ctx.onAnswered?.();
@@ -236,7 +252,7 @@ export function createChatView(ctx) {
       citations(m), researchCard(m),
       h('div', { class: 'msg__actions' }, m.text ? copyBtn : null, saveBtn, ...feedbackButtons(m),
         m.answers_message_id ? h('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => {
-          try { await store.regenerate(conversationId, m.answers_message_id); render(); }
+          try { await store.regenerate(conversationId, m.answers_message_id, { onEvent: onProviderEvent }); render(); }
           catch (err) { toast(err.message); }
         } }, icon('action-reprocess'), t('chat.regenerate')) : null));
   }

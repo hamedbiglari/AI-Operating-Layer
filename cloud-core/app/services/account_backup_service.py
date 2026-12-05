@@ -41,8 +41,7 @@ _EXCLUDED_TABLES = {
     "support_access_grants", "auth_sessions", "login_codes", "login_code_throttles",
     "signup_codes", "email_change_requests", "wallets", "wallet_ledger_entries",
     "wallet_reservations", "payments", "payment_webhook_events",
-    "ai_providers", "ai_provider_accounts", "ai_models", "ai_health_events",
-    "ai_routing_policies", "ai_routing_steps", "installation_credentials",
+    "ai_providers", "ai_models", "ai_health_events", "installation_credentials",
     "device_credentials", "device_challenges",
 }
 _SENSITIVE_COLUMNS = {
@@ -56,7 +55,8 @@ _FILE_MARKER = "__aiol_backup_file_v1__"
 def _table_allowed(table) -> bool:  # noqa: ANN001
     if table.name in _EXCLUDED_TABLES or not table.primary_key.columns:
         return False
-    return not any(column.name.lower() in _SENSITIVE_COLUMNS for column in table.columns)
+    sensitive = _SENSITIVE_COLUMNS - ({"credential_ciphertext"} if table.name == "ai_provider_accounts" else set())
+    return not any(column.name.lower() in sensitive for column in table.columns)
 
 
 def _pk_key(table, row: dict) -> tuple:  # noqa: ANN001
@@ -204,6 +204,20 @@ def _encode_row(table, row: dict, user: User, files: dict[str, bytes]) -> dict: 
         if column.computed is not None:
             continue
         value = row.get(column.name)
+        if table.name == "ai_provider_accounts":
+            # Preserve the user's private account and profile references, never the secret or stale health data.
+            redacted = {
+                "credential_ciphertext": None, "credential_last4": None,
+                "credential_set_at": None, "credential_last_tested_at": None,
+                "health_status": "disconnected", "health_checked_at": None,
+                "unavailable_until": None, "failure_count": 0, "last_used_at": None,
+                "remaining_requests": None, "remaining_tokens": None, "quota_reset_at": None,
+            }
+            if column.name in redacted:
+                value = redacted[column.name]
+        if table.name == "ai_executions" and column.name == "wallet_reservation_id":
+            # Wallet reservations are intentionally omitted from account backups.
+            value = None
         if column.name == "storage_path" and value:
             canonical = _canonical_storage_path(user, str(value))
             try:

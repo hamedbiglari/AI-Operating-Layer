@@ -30,10 +30,53 @@ class AntigravityAdapter:
     def is_configured(self):
         return bool(self.key)
 
-    def test_connection(self):
+    @staticmethod
+    def _connection_result(
+        result: str, http_status: int | None, message: str, model_count: int | None,
+        selected_models: list[str] | None,
+    ) -> dict:
+        selected = [{"model": model, "status": "unverified"} for model in selected_models or []]
+        return {
+            "result": result,
+            "http_status": http_status,
+            "message": message,
+            "model_count": model_count,
+            "model_compatibility": "unverified" if selected else "no_models_selected",
+            "selected_models": selected,
+        }
+
+    def check_connection(self, selected_models: list[str] | None = None) -> dict:
         if not self.key:
-            return "BLOCKED_EXTERNAL_DEPENDENCY", None, "Missing Gemini API key"
-        return "PARTIAL", None, "Credential present; agent access requires an interaction"
+            return self._connection_result("BLOCKED_EXTERNAL_DEPENDENCY", None,
+                                           "Missing Gemini API key", None, selected_models)
+        # Listing Gemini models is a read-only authenticated API call. It does
+        # not invoke a model or prove access to a separately named agent.
+        url = "https://generativelanguage.googleapis.com/v1beta/models"
+        try:
+            with httpx.Client(timeout=settings.AI_PROVIDER_TIMEOUT_SECONDS, transport=self._transport) as client:
+                response = client.get(url, headers={"x-goog-api-key": self.key}, params={"pageSize": 100})
+        except httpx.TimeoutException:
+            return self._connection_result("FAIL", None, "Provider request timed out", None, selected_models)
+        except httpx.HTTPError as exc:
+            return self._connection_result("FAIL", None, f"Network error ({type(exc).__name__})", None, selected_models)
+        if response.status_code != 200:
+            return self._connection_result("FAIL", response.status_code,
+                                           f"Provider answered HTTP {response.status_code}", None, selected_models)
+        try:
+            models = response.json().get("models")
+        except (ValueError, AttributeError):
+            models = None
+        if not isinstance(models, list):
+            result, message, count = "PARTIAL", "Authenticated, but the model catalog was unreadable", None
+        else:
+            qualifier = "at least " if response.json().get("nextPageToken") else ""
+            result, message, count = "PASS", f"Authenticated; {qualifier}{len(models)} Gemini models listed", len(models)
+        return self._connection_result(result, 200, message, count, selected_models)
+
+    def test_connection(self) -> tuple[str, int | None, str]:
+        """Backward-compatible connection check for callers without selections."""
+        result = self.check_connection()
+        return result["result"], result["http_status"], result["message"]
 
     def invoke(self, request: ModelRequest, *, model: str, execution) -> AdapterResult:
         require_invocation_permit(execution)

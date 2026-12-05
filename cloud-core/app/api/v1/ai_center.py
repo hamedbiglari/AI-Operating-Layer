@@ -5,23 +5,27 @@ Credentials are write-only: no response model contains the secret or its
 ciphertext — only `credential_set`, `credential_last4` and timestamps.
 """
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select, or_, exists
+from sqlalchemy import and_, case, func, select, or_, exists
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.integrations.memory import walrus
 from app.models.ai_center import (
-    CAPABILITY_SOURCES, DISCOVERY_STATUSES, ROUTING_MODES, AIDiscoveryEntry, AIHealthEvent, AIJob, AIJobItem, AIModel, AIProvider,
+    CAPABILITY_SOURCES, DISCOVERY_STATUSES, ROUTING_MODES, SPEED_MODES,
+    AIDiscoveryEntry, AIHealthEvent, AIJob, AIJobItem, AIModel, AIProvider,
     AIProviderAccount, AIRoutingDecision, AIRoutingPolicy, AIRoutingStep, AIWorkingMemory, KnowledgeKeyword,
 )
+from app.models.billing_wallet import WalletReservation
 from app.models.enums import ADMIN_ROLES, KNOWLEDGE_EDITOR_ROLES
 from app.models.user import User
+from app.models.user_preferences import UserPreferences
 from app.schemas.common import Page, PaginationParams, SortDirection, SortParams, apply_sort
 from app.security.chat_ownership import (
     readable_memory_clause,
@@ -34,6 +38,7 @@ from app.services import ai_center_service as svc
 from app.services import ai_job_service, ai_memory_service, keyword_service
 from app.services.ai_discovery_seed import BASIS, ENTRIES, SOURCE
 from app.services.ai_routing_service import decide
+from app.services import billing_service
 from app.services.audit import record_audit_log
 
 router = APIRouter(prefix="/ai-center", tags=["ai-center"])
@@ -132,9 +137,11 @@ class AccountIn(BaseModel):
 
 
 class AccountPatch(BaseModel):
+    label: str | None = Field(default=None, min_length=1, max_length=120)
     enabled: bool | None = None
     plan_name: str | None = None
     spend_limit: float | None = Field(default=None, ge=0)
+    spend_limit_currency: str | None = Field(default=None, min_length=3, max_length=3)
 
 
 class AccountOut(_Out):
@@ -142,12 +149,49 @@ class AccountOut(_Out):
     credential_set: bool = False; credential_last4: str | None; credential_set_at: datetime | None
     credential_last_tested_at: datetime | None
     spend_limit: float | None; spend_limit_currency: str | None; created_at: datetime
+    health_status: str = "unknown"; remaining_tokens: int | None = None; remaining_requests: int | None = None
+    quota_reset_at: datetime | None = None; provider_name: str | None = None
 
 
-def _account_out(a: AIProviderAccount) -> AccountOut:
+def _account_out(a: AIProviderAccount, *, provider_name: str | None = None) -> AccountOut:
     o = AccountOut.model_validate(a)
     o.credential_set = bool(a.credential_ciphertext)
+    o.provider_name = provider_name
     return o
+
+
+def _account_values(changes: dict, account: AIProviderAccount | None = None) -> dict:
+    """Normalize and validate user-visible account fields before either admin or self-service writes."""
+    if "label" in changes:
+        changes["label"] = (changes["label"] or "").strip()
+        if not changes["label"]:
+            raise HTTPException(status_code=422, detail="Account label cannot be blank")
+    if "spend_limit_currency" in changes and changes["spend_limit_currency"] is not None:
+        currency = changes["spend_limit_currency"].strip().upper()
+        if len(currency) != 3 or not currency.isascii() or not currency.isalpha():
+            raise HTTPException(status_code=422, detail="Spend limit currency must be a three-letter code")
+        changes["spend_limit_currency"] = currency
+    limit = changes.get("spend_limit", getattr(account, "spend_limit", None))
+    currency = changes.get("spend_limit_currency", getattr(account, "spend_limit_currency", None))
+    if limit is not None and not currency:
+        raise HTTPException(status_code=422, detail="A spend limit requires its currency")
+    return changes
+
+
+def _normalized_currency(value: str | None) -> str | None:
+    if value is None:
+        return None
+    currency = value.strip().upper()
+    if len(currency) != 3 or not currency.isascii() or not currency.isalpha():
+        raise HTTPException(status_code=422, detail="Currency must be a three-letter code")
+    return currency
+
+
+def _visible_account(db: Session, account_id: UUID, user: User) -> AIProviderAccount:
+    account = svc.get_or_404(db, AIProviderAccount, account_id, user.organization_id)
+    if account.owner_user_id is not None and account.owner_user_id != user.id and user.role not in ADMIN_ROLES:
+        raise HTTPException(status_code=404, detail="AI provider account not found")
+    return account
 
 
 @router.get("/accounts", response_model=Page[AccountOut])
@@ -164,7 +208,8 @@ def list_accounts(p: PaginationParams = Depends(), sort: SortParams = Depends(),
 @router.post("/accounts", response_model=AccountOut, status_code=201)
 def create_account(body: AccountIn, user: User = Admin, db: Session = Depends(get_db)):
     svc.get_or_404(db, AIProvider, body.provider_id, user.organization_id)
-    row = AIProviderAccount(organization_id=user.organization_id, health_status="unknown", **body.model_dump())
+    values = _account_values(body.model_dump())
+    row = AIProviderAccount(organization_id=user.organization_id, health_status="unknown", **values)
     db.add(row)
     try:
         db.commit()
@@ -182,7 +227,7 @@ def get_account(account_id: UUID, user: User = Admin, db: Session = Depends(get_
 @router.patch("/accounts/{account_id}", response_model=AccountOut)
 def patch_account(account_id: UUID, body: AccountPatch, user: User = Admin, db: Session = Depends(get_db)):
     a = svc.get_or_404(db, AIProviderAccount, account_id, user.organization_id)
-    for k, v in body.model_dump(exclude_unset=True).items():
+    for k, v in _account_values(body.model_dump(exclude_unset=True), a).items():
         setattr(a, k, v)
     db.commit()
     return _account_out(a)
@@ -246,7 +291,7 @@ class HealthOut(_Out):
 
 @router.get("/accounts/{account_id}/health-events", response_model=Page[HealthOut])
 def health_events(account_id: UUID, p: PaginationParams = Depends(), sort: SortParams = Depends(), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    svc.get_or_404(db, AIProviderAccount, account_id, user.organization_id)
+    _visible_account(db, account_id, user)
     from app.models.ai_execution import AIExecution
     readable_event = or_(
         AIHealthEvent.execution_id.is_(None),
@@ -264,15 +309,131 @@ def health_events(account_id: UUID, p: PaginationParams = Depends(), sort: SortP
 @router.get("/accounts/{account_id}/usage")
 def account_usage(account_id: UUID, period: Literal["today", "7d", "30d", "all"] = "30d",
                   user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
-    a = svc.get_or_404(db, AIProviderAccount, account_id, user.organization_id)
+    a = _visible_account(db, account_id, user)
     now = datetime.now(timezone.utc)
     since = {"today": now.replace(hour=0, minute=0, second=0, microsecond=0), "7d": now - timedelta(days=7),
              "30d": now - timedelta(days=30), "all": None}[period]
     u = svc.usage(db, a, since=since, user_id=user.id)
-    if user.role not in ADMIN_ROLES:
+    if user.role not in ADMIN_ROLES and a.owner_user_id != user.id:
         u["estimated_cost"] = None
         u["cost_visible"] = False
     return {"period": period, **u}
+
+
+# ---------------- self-service, owner-private provider accounts ----------------
+class PersonalAccountIn(BaseModel):
+    provider_id: UUID
+    label: str = Field(min_length=1, max_length=120)
+    secret: str = Field(min_length=8, max_length=4096)
+    plan_name: str | None = Field(default=None, max_length=120)
+    spend_limit: float | None = Field(default=None, ge=0)
+    spend_limit_currency: str | None = Field(default=None, min_length=3, max_length=3)
+
+
+@router.get("/me/accounts", response_model=list[AccountOut])
+def my_accounts(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[AccountOut]:
+    rows = db.execute(select(AIProviderAccount, AIProvider.name).join(
+        AIProvider, AIProvider.id == AIProviderAccount.provider_id).where(
+            AIProviderAccount.organization_id == user.organization_id,
+            AIProviderAccount.owner_user_id == user.id).order_by(AIProvider.name, AIProviderAccount.label)
+    ).all()
+    return [_account_out(account, provider_name=provider_name) for account, provider_name in rows]
+
+
+@router.post("/me/accounts", response_model=AccountOut, status_code=201)
+def create_my_account(body: PersonalAccountIn, user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db)) -> AccountOut:
+    provider = svc.get_or_404(db, AIProvider, body.provider_id, user.organization_id)
+    if svc.adapter_class(provider.adapter_key) is None:
+        raise HTTPException(status_code=422, detail="This provider has no supported API adapter yet")
+    values = _account_values({
+        "label": body.label, "plan_name": body.plan_name,
+        "spend_limit": body.spend_limit, "spend_limit_currency": body.spend_limit_currency,
+    })
+    row = AIProviderAccount(
+        organization_id=user.organization_id, owner_user_id=user.id, provider_id=provider.id,
+        **values, health_status="unknown",
+    )
+    db.add(row)
+    try:
+        db.flush()
+        record_audit_log(db, organization_id=user.organization_id, user_id=user.id,
+                         action="ai_personal_account.created", resource_type="ai_provider_account",
+                         resource_id=row.id, new_value={"provider": provider.canonical_name, "label": row.label})
+        svc.set_credential(db, row, body.secret)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="You already have an account with this label for that provider") from None
+    except HTTPException:
+        db.rollback()
+        raise
+    return _account_out(row, provider_name=provider.name)
+
+
+@router.patch("/me/accounts/{account_id}", response_model=AccountOut)
+def patch_my_account(account_id: UUID, body: AccountPatch, user: User = Depends(get_current_user),
+                     db: Session = Depends(get_db)) -> AccountOut:
+    account = _visible_account(db, account_id, user)
+    if account.owner_user_id != user.id:
+        raise HTTPException(status_code=404, detail="AI provider account not found")
+    changes = _account_values(body.model_dump(exclude_unset=True), account)
+    old_value = {}
+    for key in changes:
+        value = getattr(account, key)
+        old_value[key] = str(value) if isinstance(value, Decimal) else value
+    for key, value in changes.items():
+        setattr(account, key, value)
+    record_audit_log(db, organization_id=user.organization_id, user_id=user.id,
+                     action="ai_personal_account.updated", resource_type="ai_provider_account",
+                     resource_id=account.id, old_value=old_value, new_value=changes)
+    db.commit()
+    provider = db.get(AIProvider, account.provider_id)
+    return _account_out(account, provider_name=provider.name if provider else None)
+
+
+@router.put("/me/accounts/{account_id}/credential", response_model=AccountOut)
+def rotate_my_credential(account_id: UUID, body: CredentialIn, user: User = Depends(get_current_user),
+                         db: Session = Depends(get_db)) -> AccountOut:
+    account = _visible_account(db, account_id, user)
+    if account.owner_user_id != user.id:
+        raise HTTPException(status_code=404, detail="AI provider account not found")
+    svc.set_credential(db, account, body.secret)
+    record_audit_log(db, organization_id=user.organization_id, user_id=user.id,
+                     action="ai_personal_account.credential_rotated", resource_type="ai_provider_account",
+                     resource_id=account.id, new_value={"provider_id": str(account.provider_id), "label": account.label})
+    db.commit()
+    provider = db.get(AIProvider, account.provider_id)
+    return _account_out(account, provider_name=provider.name if provider else None)
+
+
+@router.post("/me/accounts/{account_id}/test")
+def test_my_account(account_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    account = _visible_account(db, account_id, user)
+    if account.owner_user_id != user.id:
+        raise HTTPException(status_code=404, detail="AI provider account not found")
+    return svc.test_connection(db, account)
+
+
+@router.delete("/me/accounts/{account_id}", status_code=204)
+def delete_my_account(account_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Response:
+    account = _visible_account(db, account_id, user)
+    if account.owner_user_id != user.id:
+        raise HTTPException(status_code=404, detail="AI provider account not found")
+    n_steps = _count(db, select(AIRoutingStep.id).where(
+        AIRoutingStep.organization_id == user.organization_id, AIRoutingStep.account_id == account.id))
+    if n_steps:
+        raise HTTPException(status_code=409, detail="Remove this account from your AI profiles before deleting it")
+    active_jobs = _count(db, select(AIJob.id).where(
+        AIJob.organization_id == user.organization_id, AIJob.forced_account_id == account.id,
+        AIJob.status.in_(ACTIVE_JOB_STATUSES)))
+    if active_jobs:
+        raise HTTPException(status_code=409, detail="Wait for active work using this account to finish")
+    record_audit_log(db, organization_id=user.organization_id, user_id=user.id,
+                     action="ai_personal_account.deleted", resource_type="ai_provider_account",
+                     resource_id=account.id, old_value={"provider_id": str(account.provider_id), "label": account.label})
+    db.delete(account)
+    db.commit()
+    return Response(status_code=204)
 
 
 # ---------------- models ----------------
@@ -389,6 +550,8 @@ class PolicyIn(BaseModel):
     steps: list[StepIn] = Field(min_length=1, max_length=50)
     max_cost_per_job: float | None = Field(default=None, ge=0)
     currency: str | None = Field(default=None, min_length=3, max_length=3)
+    funding_source: Literal["legacy", "central_free", "central_credit"] = "legacy"
+    speed_mode: Literal[SPEED_MODES] = "balanced"  # type: ignore[valid-type]
 
 
 class StepOut(_Out):
@@ -396,7 +559,8 @@ class StepOut(_Out):
 
 
 class PolicyOut(_Out):
-    id: UUID; name: str; mode: str; max_cost_per_job: float | None; currency: str | None; steps: list[StepOut] = []
+    id: UUID; name: str; mode: str; funding_source: str; speed_mode: str
+    max_cost_per_job: float | None; currency: str | None; steps: list[StepOut] = []
 
 
 def _policy_out(db: Session, pol: AIRoutingPolicy) -> PolicyOut:
@@ -404,6 +568,32 @@ def _policy_out(db: Session, pol: AIRoutingPolicy) -> PolicyOut:
     o.steps = [StepOut.model_validate(s) for s in db.execute(select(AIRoutingStep).where(
         AIRoutingStep.policy_id == pol.id).order_by(AIRoutingStep.position)).scalars()]
     return o
+
+
+def _policies_out(db: Session, policies: list[AIRoutingPolicy]) -> list[PolicyOut]:
+    """Serialize a profile collection with one step query, not one query per profile."""
+    if not policies:
+        return []
+    policy_ids = [policy.id for policy in policies]
+    steps = db.execute(select(AIRoutingStep).where(
+        AIRoutingStep.policy_id.in_(policy_ids)
+    ).order_by(AIRoutingStep.policy_id, AIRoutingStep.position)).scalars().all()
+    by_policy: dict[UUID, list[StepOut]] = {}
+    for step in steps:
+        by_policy.setdefault(step.policy_id, []).append(StepOut.model_validate(step))
+    outputs = []
+    for policy in policies:
+        out = PolicyOut.model_validate(policy)
+        out.steps = by_policy.get(policy.id, [])
+        outputs.append(out)
+    return outputs
+
+
+def _visible_policy(db: Session, policy_id: UUID, user: User) -> AIRoutingPolicy:
+    policy = svc.get_or_404(db, AIRoutingPolicy, policy_id, user.organization_id)
+    if policy.owner_user_id is not None and policy.owner_user_id != user.id and user.role not in ADMIN_ROLES:
+        raise HTTPException(status_code=404, detail="AI routing policy not found")
+    return policy
 
 
 def _validate_policy(mode: str, steps: list) -> None:
@@ -439,10 +629,16 @@ def _renumber(db: Session, steps: list[AIRoutingStep]) -> None:
 @router.post("/routing-policies", response_model=PolicyOut, status_code=201)
 def create_policy(body: PolicyIn, user: User = Admin, db: Session = Depends(get_db)):
     _validate_policy(body.mode, body.steps)
+    currency = _normalized_currency(body.currency)
+    if body.max_cost_per_job is not None and currency is None:
+        raise HTTPException(status_code=422, detail="A per-job cost limit requires its currency")
     for s in body.steps:
-        svc.get_or_404(db, AIProviderAccount, s.account_id, user.organization_id)
+        account = svc.get_or_404(db, AIProviderAccount, s.account_id, user.organization_id)
+        if account.owner_user_id is not None:
+            raise HTTPException(status_code=422, detail="Organization policies can only use organization-owned accounts")
     pol = AIRoutingPolicy(organization_id=user.organization_id, name=body.name, mode=body.mode,
-                          max_cost_per_job=body.max_cost_per_job, currency=body.currency)
+                          funding_source=body.funding_source, speed_mode=body.speed_mode,
+                          max_cost_per_job=body.max_cost_per_job, currency=currency)
     db.add(pol)
     try:
         db.flush()
@@ -450,7 +646,8 @@ def create_policy(body: PolicyIn, user: User = Admin, db: Session = Depends(get_
         db.rollback()
         raise HTTPException(status_code=409, detail="A routing policy with this name already exists") from None
     for i, s in enumerate(body.steps):
-        db.add(AIRoutingStep(organization_id=user.organization_id, policy_id=pol.id, position=i, **s.model_dump()))
+        db.add(AIRoutingStep(organization_id=user.organization_id, policy_id=pol.id, owner_user_id=None,
+                             position=i, **s.model_dump()))
     db.commit()
     return _policy_out(db, pol)
 
@@ -458,9 +655,355 @@ def create_policy(body: PolicyIn, user: User = Admin, db: Session = Depends(get_
 @router.get("/routing-policies", response_model=Page[PolicyOut])
 def list_policies(p: PaginationParams = Depends(), sort: SortParams = Depends(), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     q = select(AIRoutingPolicy).where(AIRoutingPolicy.organization_id == user.organization_id)
+    if user.role not in ADMIN_ROLES:
+        q = q.where(or_(AIRoutingPolicy.owner_user_id.is_(None), AIRoutingPolicy.owner_user_id == user.id))
     total = db.execute(select(func.count()).select_from(q.subquery())).scalar_one()
     rows = db.execute(apply_sort(q, AIRoutingPolicy, sort, default_field="name", default_dir=SortDirection.ASC).limit(p.limit).offset(p.offset)).scalars().all()
     return Page[PolicyOut](items=[_policy_out(db, r) for r in rows], total=total, limit=p.limit, offset=p.offset)
+
+
+# ---------------- self-service AI profiles and source selection ----------------
+class PersonalProfileIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    mode: Literal[ROUTING_MODES]  # type: ignore[valid-type]
+    speed_mode: Literal[SPEED_MODES] = "balanced"  # type: ignore[valid-type]
+    steps: list[StepIn] = Field(min_length=1, max_length=50)
+    max_cost_per_job: float | None = Field(default=None, ge=0)
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
+
+
+class PersonalProfilePatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    mode: Literal[ROUTING_MODES] | None = None  # type: ignore[valid-type]
+    speed_mode: Literal[SPEED_MODES] | None = None  # type: ignore[valid-type]
+    steps: list[StepIn] | None = Field(default=None, min_length=1, max_length=50)
+    max_cost_per_job: float | None = Field(default=None, ge=0)
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
+    clear_max_cost: bool = False
+
+
+class SourceSelectionIn(BaseModel):
+    policy_id: UUID | None
+
+
+@router.get("/me/config")
+def my_ai_config(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    providers = db.execute(select(AIProvider).where(
+        AIProvider.organization_id == user.organization_id).order_by(AIProvider.name)).scalars().all()
+    accounts = db.execute(select(AIProviderAccount, AIProvider.name).join(
+        AIProvider, AIProvider.id == AIProviderAccount.provider_id).where(
+            AIProviderAccount.organization_id == user.organization_id,
+            AIProviderAccount.owner_user_id == user.id).order_by(AIProvider.name, AIProviderAccount.label)
+    ).all()
+    personal = db.execute(select(AIRoutingPolicy).where(
+        AIRoutingPolicy.organization_id == user.organization_id,
+        AIRoutingPolicy.owner_user_id == user.id).order_by(AIRoutingPolicy.name)).scalars().all()
+    central = db.execute(select(AIRoutingPolicy).where(
+        AIRoutingPolicy.organization_id == user.organization_id,
+        AIRoutingPolicy.owner_user_id.is_(None),
+        AIRoutingPolicy.funding_source.in_(("central_free", "central_credit"))
+    ).order_by(AIRoutingPolicy.funding_source, AIRoutingPolicy.name)).scalars().all()
+    pref = db.execute(select(UserPreferences).where(
+        UserPreferences.organization_id == user.organization_id,
+        UserPreferences.user_id == user.id)).scalar_one_or_none()
+    wallet = billing_service.wallet(db, user.organization_id)
+    wallet_view = billing_service.balances(db, wallet)
+    provider_rows = [_provider_out(row) for row in providers]
+    account_rows = [_account_out(row, provider_name=name) for row, name in accounts]
+    personal_profiles = [row.model_dump(mode="json") for row in _policies_out(db, personal)]
+    shared_sources = [row.model_dump(mode="json") for row in _policies_out(db, central)]
+    shared_account_ids = {UUID(step["account_id"]) for source in shared_sources for step in source["steps"]}
+    shared_accounts = {}
+    if shared_account_ids:
+        rows = db.execute(select(AIProviderAccount, AIProvider.name).join(
+            AIProvider, AIProvider.id == AIProviderAccount.provider_id).where(
+                AIProviderAccount.organization_id == user.organization_id,
+                AIProviderAccount.owner_user_id.is_(None),
+                AIProviderAccount.id.in_(shared_account_ids),
+            )).all()
+        shared_accounts = {
+            str(account.id): {
+                "id": str(account.id), "provider": provider_name, "label": account.label,
+                "enabled": account.enabled, "health_status": account.health_status,
+                "remaining_tokens": account.remaining_tokens, "remaining_requests": account.remaining_requests,
+                "quota_reset_at": account.quota_reset_at,
+            }
+            for account, provider_name in rows
+        }
+    for source in shared_sources:
+        source["resources"] = [shared_accounts[step["account_id"]]
+                               for step in source["steps"] if step["account_id"] in shared_accounts]
+
+    account_ids = [account.id for account, _name in accounts]
+    account_usage: dict[str, dict] = {}
+    usage_month_start = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    if account_ids:
+        from app.models.ai_execution import AIExecution
+
+        usage_currency = func.upper(AIExecution.currency)
+        unreported_terminal_usage = and_(
+            AIExecution.status != "running",
+            AIExecution.estimated_provider_cost.is_(None),
+            AIExecution.actual_provider_cost.is_(None),
+            or_(AIExecution.stop_reason.is_(None), AIExecution.stop_reason.not_in(
+                ("RATE_LIMIT", "QUOTA_EXHAUSTED", "AUTHENTICATION_FAILED")
+            )),
+        )
+        held_cost = case(
+            (AIExecution.status == "running", AIExecution.account_spend_hold),
+            (unreported_terminal_usage, AIExecution.account_spend_hold),
+            else_=0,
+        )
+        recorded_cost = func.coalesce(AIExecution.actual_provider_cost, AIExecution.estimated_provider_cost)
+        usage_rows = db.execute(select(
+            AIExecution.provider_account_id, usage_currency, func.count(AIExecution.id),
+            func.count(AIExecution.input_tokens), func.sum(AIExecution.input_tokens),
+            func.sum(AIExecution.output_tokens), func.count(recorded_cost),
+            func.sum(recorded_cost), func.sum(held_cost),
+        ).where(
+            AIExecution.organization_id == user.organization_id,
+            AIExecution.user_id == user.id,
+            AIExecution.provider_account_id.in_(account_ids),
+            AIExecution.started_at >= usage_month_start,
+        ).group_by(AIExecution.provider_account_id, usage_currency)).all()
+        for account_id, currency, requests, token_reports, input_tokens, output_tokens, cost_reports, cost, reserved in usage_rows:
+            row = account_usage.setdefault(str(account_id), {
+                "requests": 0, "input_tokens": 0, "output_tokens": 0, "token_reports": 0,
+                "costs_by_currency": [], "reserved_costs_by_currency": [],
+            })
+            row["requests"] += requests
+            row["token_reports"] += token_reports
+            row["input_tokens"] += int(input_tokens or 0)
+            row["output_tokens"] += int(output_tokens or 0)
+            if cost_reports:
+                row["costs_by_currency"].append({"currency": currency, "estimated_cost": float(cost)})
+            if reserved:
+                row["reserved_costs_by_currency"].append({"currency": currency, "amount": float(reserved)})
+        for row in account_usage.values():
+            if row["token_reports"] == 0:
+                row["input_tokens"] = row["output_tokens"] = None
+            if len(row["costs_by_currency"]) == 1:
+                cost_row = row["costs_by_currency"][0]
+                row["currency"], row["estimated_cost"] = cost_row["currency"], cost_row["estimated_cost"]
+            else:
+                row["currency"], row["estimated_cost"] = None, None
+    db.commit()
+    return {
+        "providers": [row.model_dump(mode="json") for row in provider_rows],
+        "accounts": [{**row.model_dump(mode="json"),
+                      "monthly_usage": account_usage.get(str(row.id), {
+                          "requests": 0, "input_tokens": None, "output_tokens": None,
+                          "estimated_cost": None, "currency": None, "costs_by_currency": [],
+                          "reserved_costs_by_currency": [],
+                      })} for row in account_rows],
+        "usage_month_start": usage_month_start,
+        "personal_profiles": personal_profiles,
+        "shared_sources": shared_sources,
+        "selection": {
+            "policy_id": str(pref.selected_ai_policy_id) if pref and pref.selected_ai_policy_id else None,
+            "funding_source": next((row.funding_source for row in [*personal, *central]
+                                     if pref and row.id == pref.selected_ai_policy_id), None),
+        },
+        "wallet": {**wallet_view, "payment_provider": billing_service.provider_status()},
+    }
+
+
+@router.post("/me/profiles", response_model=PolicyOut, status_code=201)
+def create_my_profile(body: PersonalProfileIn, user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db)) -> PolicyOut:
+    _validate_policy(body.mode, body.steps)
+    currency = _normalized_currency(body.currency)
+    if body.max_cost_per_job is not None and currency is None:
+        raise HTTPException(status_code=422, detail="A per-job cost limit requires its currency")
+    accounts: list[AIProviderAccount] = []
+    for step in body.steps:
+        account = _visible_account(db, step.account_id, user)
+        if account.owner_user_id != user.id:
+            raise HTTPException(status_code=422, detail="Personal profiles can only use your own provider accounts")
+        accounts.append(account)
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Profile name cannot be blank")
+    policy = AIRoutingPolicy(
+        organization_id=user.organization_id, owner_user_id=user.id, name=name, mode=body.mode,
+        funding_source="personal", speed_mode=body.speed_mode,
+        max_cost_per_job=body.max_cost_per_job, currency=currency,
+    )
+    db.add(policy)
+    try:
+        db.flush()
+        for position, step in enumerate(body.steps):
+            db.add(AIRoutingStep(organization_id=user.organization_id, policy_id=policy.id,
+                                 owner_user_id=user.id, position=position, **step.model_dump()))
+        record_audit_log(db, organization_id=user.organization_id, user_id=user.id,
+                         action="ai_personal_profile.created", resource_type="ai_routing_policy",
+                         resource_id=policy.id, new_value={"name": name, "mode": body.mode,
+                                                           "speed_mode": body.speed_mode,
+                                                           "step_count": len(accounts)})
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="You already have a profile with this name") from None
+    return _policy_out(db, policy)
+
+
+@router.patch("/me/profiles/{policy_id}", response_model=PolicyOut)
+def update_my_profile(policy_id: UUID, body: PersonalProfilePatch, user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db)) -> PolicyOut:
+    policy = _visible_policy(db, policy_id, user)
+    if policy.owner_user_id != user.id or policy.funding_source != "personal":
+        raise HTTPException(status_code=404, detail="Personal AI profile not found")
+    active_jobs = _count(db, select(AIJob.id).where(
+        AIJob.organization_id == user.organization_id, AIJob.policy_id == policy.id,
+        AIJob.status.in_(ACTIVE_JOB_STATUSES)))
+    if active_jobs:
+        raise HTTPException(status_code=409, detail="Wait for active work using this profile to finish before editing it")
+    data = body.model_dump(exclude_unset=True)
+    clear = data.pop("clear_max_cost", False)
+    if "currency" in data and data["currency"] is not None:
+        data["currency"] = _normalized_currency(data["currency"])
+    effective_limit = None if clear else data.get("max_cost_per_job", policy.max_cost_per_job)
+    effective_currency = data.get("currency", policy.currency)
+    if effective_limit is not None and effective_currency is None and (
+        "max_cost_per_job" in data or "currency" in data
+    ):
+        raise HTTPException(status_code=422, detail="A per-job cost limit requires its currency")
+    new_steps = data.pop("steps", None)
+    effective_steps = new_steps if new_steps is not None else _steps_of(db, policy.id)
+    effective_mode = data.get("mode") or policy.mode
+    _validate_policy(effective_mode, effective_steps)
+    if new_steps is not None:
+        for step in new_steps:
+            account = _visible_account(db, step.account_id, user)
+            if account.owner_user_id != user.id:
+                raise HTTPException(status_code=422, detail="Personal profiles can only use your own provider accounts")
+    if "name" in data:
+        data["name"] = data["name"].strip()
+        if not data["name"]:
+            raise HTTPException(status_code=422, detail="Profile name cannot be blank")
+    old_value = {"name": policy.name, "mode": policy.mode, "speed_mode": policy.speed_mode,
+                 "max_cost_per_job": str(policy.max_cost_per_job) if policy.max_cost_per_job is not None else None,
+                 "currency": policy.currency, "step_count": len(_steps_of(db, policy.id))}
+    if "mode" in data and data["mode"] is not None:
+        policy.mode = data.pop("mode")
+    for field in ("name", "speed_mode", "max_cost_per_job", "currency"):
+        if field in data and data[field] is not None:
+            setattr(policy, field, data[field])
+    if new_steps is not None:
+        for old_step in _steps_of(db, policy.id):
+            db.delete(old_step)
+        db.flush()
+        for position, step in enumerate(new_steps):
+            db.add(AIRoutingStep(organization_id=user.organization_id, policy_id=policy.id,
+                                 owner_user_id=user.id, position=position, **step.model_dump()))
+    if clear:
+        policy.max_cost_per_job = None
+    try:
+        record_audit_log(db, organization_id=user.organization_id, user_id=user.id,
+                         action="ai_personal_profile.updated", resource_type="ai_routing_policy",
+                         resource_id=policy.id, old_value=old_value,
+                         new_value={"name": policy.name, "mode": policy.mode, "speed_mode": policy.speed_mode,
+                                    "max_cost_per_job": str(policy.max_cost_per_job) if policy.max_cost_per_job is not None else None,
+                                    "currency": policy.currency,
+                                    "step_count": len(effective_steps)})
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="You already have a profile with this name") from None
+    return _policy_out(db, policy)
+
+
+@router.delete("/me/profiles/{policy_id}", status_code=204)
+def delete_my_profile(policy_id: UUID, user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db)) -> Response:
+    policy = _visible_policy(db, policy_id, user)
+    if policy.owner_user_id != user.id or policy.funding_source != "personal":
+        raise HTTPException(status_code=404, detail="Personal AI profile not found")
+    if db.scalar(select(func.count()).select_from(AIJob).where(AIJob.policy_id == policy.id)):
+        raise HTTPException(status_code=409, detail="This profile has execution history; it is kept for audit records")
+    pref = db.scalar(select(UserPreferences).where(
+        UserPreferences.organization_id == user.organization_id,
+        UserPreferences.user_id == user.id).with_for_update())
+    if pref and pref.selected_ai_policy_id == policy.id:
+        pref.selected_ai_policy_id = None
+        pref.selected_ai_policy_owner_user_id = None
+    record_audit_log(db, organization_id=user.organization_id, user_id=user.id,
+                     action="ai_personal_profile.deleted", resource_type="ai_routing_policy",
+                     resource_id=policy.id, old_value={"name": policy.name})
+    db.delete(policy)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.put("/me/selection")
+def select_ai_source(body: SourceSelectionIn, user: User = Depends(get_current_user),
+                     db: Session = Depends(get_db)) -> dict:
+    policy = _visible_policy(db, body.policy_id, user) if body.policy_id else None
+    if policy is not None:
+        if policy.funding_source not in ("personal", "central_free", "central_credit"):
+            raise HTTPException(status_code=422, detail="This routing policy is not a selectable AI source")
+        if policy.funding_source == "personal" and policy.owner_user_id != user.id:
+            raise HTTPException(status_code=404, detail="Personal AI profile not found")
+        if policy.funding_source != "personal" and policy.owner_user_id is not None:
+            raise HTTPException(status_code=422, detail="Shared AI sources must be organization-owned")
+    pref = db.scalar(select(UserPreferences).where(
+        UserPreferences.organization_id == user.organization_id,
+        UserPreferences.user_id == user.id).with_for_update())
+    if pref is None:
+        pref = UserPreferences(organization_id=user.organization_id, user_id=user.id,
+                              language="en", theme="system", usage_alert_threshold=80)
+        db.add(pref)
+    pref.selected_ai_policy_id = policy.id if policy else None
+    pref.selected_ai_policy_owner_user_id = policy.owner_user_id if policy else None
+    db.flush()
+    record_audit_log(db, organization_id=user.organization_id, user_id=user.id,
+                     action="ai_source.selected", resource_type="user_preferences", resource_id=pref.id,
+                     new_value={"policy_id": str(policy.id) if policy else None,
+                                "funding_source": policy.funding_source if policy else None})
+    db.commit()
+    return {"policy_id": str(policy.id) if policy else None,
+            "funding_source": policy.funding_source if policy else None,
+            "name": policy.name if policy else None}
+
+
+@router.get("/me/executions")
+def my_ai_executions(p: PaginationParams = Depends(), user: User = Depends(get_current_user),
+                     db: Session = Depends(get_db)) -> dict:
+    from app.models.ai_execution import AIExecution
+
+    stmt = select(AIExecution, AIJob.job_key, AIProviderAccount.label, AIProvider.name,
+                  AIRoutingPolicy.funding_source, WalletReservation).join(
+        AIJob, and_(AIJob.id == AIExecution.ai_job_id, AIJob.organization_id == AIExecution.organization_id)
+    ).join(AIRoutingPolicy, and_(AIRoutingPolicy.id == AIJob.policy_id,
+                                 AIRoutingPolicy.organization_id == AIJob.organization_id)
+    ).outerjoin(AIProviderAccount, and_(AIProviderAccount.id == AIExecution.provider_account_id,
+                                        AIProviderAccount.organization_id == AIExecution.organization_id)
+    ).outerjoin(AIProvider, and_(AIProvider.id == AIProviderAccount.provider_id,
+                                 AIProvider.organization_id == AIProviderAccount.organization_id)
+    ).outerjoin(WalletReservation, and_(WalletReservation.id == AIExecution.wallet_reservation_id,
+                                        WalletReservation.organization_id == AIExecution.organization_id)).where(
+        AIExecution.organization_id == user.organization_id, AIExecution.user_id == user.id,
+        AIJob.created_by_user_id == user.id,
+    )
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.execute(stmt.order_by(AIExecution.started_at.desc(), AIExecution.id.desc())
+                      .limit(p.limit).offset(p.offset)).all()
+    items = []
+    for execution, job_key, account_label, provider_name, funding_source, reservation in rows:
+        items.append({
+            "id": str(execution.id), "job_key": job_key, "provider": provider_name or execution.provider,
+            "account": account_label, "model": execution.model, "funding_source": funding_source,
+            "status": execution.status, "operation_type": execution.operation_type,
+            "started_at": execution.started_at, "completed_at": execution.completed_at,
+            "duration_ms": execution.duration_ms, "input_tokens": execution.input_tokens,
+            "output_tokens": execution.output_tokens, "actual_provider_cost": execution.actual_provider_cost,
+            "estimated_provider_cost": execution.estimated_provider_cost,
+            "currency": execution.currency, "attempt_reason": execution.attempt_reason,
+            "stop_reason": execution.stop_reason or execution.error_code,
+            "wallet_charge_cents": reservation.settled_cents if reservation and reservation.status == "settled" else None,
+            "wallet_hold_cents": reservation.amount_cents if reservation and reservation.status == "held" else 0,
+        })
+    return {"items": items, "total": total, "limit": p.limit, "offset": p.offset}
 
 
 class PolicyPatch(BaseModel):
@@ -468,6 +1011,8 @@ class PolicyPatch(BaseModel):
     endpoints, so an edit cannot silently discard them."""
     name: str | None = Field(default=None, min_length=1, max_length=120)
     mode: Literal[ROUTING_MODES] | None = None  # type: ignore[valid-type]
+    funding_source: Literal["legacy", "central_free", "central_credit"] | None = None
+    speed_mode: Literal[SPEED_MODES] | None = None  # type: ignore[valid-type]
     max_cost_per_job: float | None = Field(default=None, ge=0)
     currency: str | None = Field(default=None, min_length=3, max_length=3)
     clear_max_cost: bool = False
@@ -479,7 +1024,7 @@ class StepMove(BaseModel):
 
 @router.get("/routing-policies/{policy_id}", response_model=PolicyOut)
 def get_policy(policy_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    return _policy_out(db, svc.get_or_404(db, AIRoutingPolicy, policy_id, user.organization_id))
+    return _policy_out(db, _visible_policy(db, policy_id, user))
 
 
 @router.patch("/routing-policies/{policy_id}", response_model=PolicyOut)
@@ -487,9 +1032,25 @@ def update_policy(policy_id: UUID, body: PolicyPatch, user: User = Admin, db: Se
     pol = svc.get_or_404(db, AIRoutingPolicy, policy_id, user.organization_id)
     data = body.model_dump(exclude_unset=True)
     clear = data.pop("clear_max_cost", False)
+    if "currency" in data and data["currency"] is not None:
+        data["currency"] = _normalized_currency(data["currency"])
+    effective_limit = None if clear else data.get("max_cost_per_job", pol.max_cost_per_job)
+    effective_currency = data.get("currency", pol.currency)
+    if effective_limit is not None and effective_currency is None and (
+        "max_cost_per_job" in data or "currency" in data
+    ):
+        raise HTTPException(status_code=422, detail="A per-job cost limit requires its currency")
     if "mode" in data and data["mode"] is not None:
         _validate_policy(data["mode"], _steps_of(db, pol.id))     # the new mode must fit the steps it already has
         pol.mode = data["mode"]
+    if "funding_source" in data and data["funding_source"] is not None:
+        if data["funding_source"] != pol.funding_source and db.scalar(
+            select(func.count()).select_from(AIJob).where(AIJob.policy_id == pol.id)
+        ):
+            raise HTTPException(status_code=409, detail="Funding source is fixed after a policy has been used; create a new policy")
+        pol.funding_source = data["funding_source"]
+    if "speed_mode" in data and data["speed_mode"] is not None:
+        pol.speed_mode = data["speed_mode"]
     for field in ("name", "max_cost_per_job", "currency"):
         if field in data and data[field] is not None:
             setattr(pol, field, data[field])
@@ -519,10 +1080,13 @@ def delete_policy(policy_id: UUID, user: User = Admin, db: Session = Depends(get
 def add_step(policy_id: UUID, body: StepIn, user: User = Admin, db: Session = Depends(get_db)):
     """Appends a step at the end of the order."""
     pol = svc.get_or_404(db, AIRoutingPolicy, policy_id, user.organization_id)
-    svc.get_or_404(db, AIProviderAccount, body.account_id, user.organization_id)
+    account = svc.get_or_404(db, AIProviderAccount, body.account_id, user.organization_id)
+    if account.owner_user_id != pol.owner_user_id:
+        raise HTTPException(status_code=422, detail="A routing profile can only use accounts with the same owner")
     steps = _steps_of(db, pol.id)
     _validate_policy(pol.mode, steps + [body])
-    db.add(AIRoutingStep(organization_id=user.organization_id, policy_id=pol.id, position=len(steps), **body.model_dump()))
+    db.add(AIRoutingStep(organization_id=user.organization_id, policy_id=pol.id,
+                         owner_user_id=pol.owner_user_id, position=len(steps), **body.model_dump()))
     db.commit()
     return _policy_out(db, pol)
 
@@ -530,7 +1094,9 @@ def add_step(policy_id: UUID, body: StepIn, user: User = Admin, db: Session = De
 @router.patch("/routing-policies/{policy_id}/steps/{position}", response_model=PolicyOut)
 def update_step(policy_id: UUID, position: int, body: StepIn, user: User = Admin, db: Session = Depends(get_db)):
     pol = svc.get_or_404(db, AIRoutingPolicy, policy_id, user.organization_id)
-    svc.get_or_404(db, AIProviderAccount, body.account_id, user.organization_id)
+    account = svc.get_or_404(db, AIProviderAccount, body.account_id, user.organization_id)
+    if account.owner_user_id != pol.owner_user_id:
+        raise HTTPException(status_code=422, detail="A routing profile can only use accounts with the same owner")
     steps = _steps_of(db, pol.id)
     step = next((s for s in steps if s.position == position), None)
     if step is None:
@@ -1091,10 +1657,13 @@ def knowledge_execution_report(knowledge_id: UUID, user: User = Depends(get_curr
     rows = []
     for ex in executions:
         source = item_sources.get((ex.ai_job_id, ex.prompt_reference), sources.get(ex.id))
-        from decimal import Decimal
-        token_cost = ex.estimated_provider_cost
-        paid_quote = token_cost * Decimal("1.03") if token_cost is not None else None
+        from decimal import Decimal, ROUND_CEILING
+        token_cost = ex.actual_provider_cost if ex.actual_provider_cost is not None else ex.estimated_provider_cost
+        paid_quote = ((token_cost * Decimal("1.03") * 100).to_integral_value(rounding=ROUND_CEILING) / 100
+                      if token_cost is not None else None)
         rows.append({"paid_token_quote": str(paid_quote) if paid_quote is not None else None,
+                     "paid_quote_basis": "provider_reported" if ex.actual_provider_cost is not None
+                     else "token_estimate" if ex.estimated_provider_cost is not None else None,
                      "quote_currency": ex.currency, "execution_id": ex.id, "previous_execution_id": ex.previous_execution_id,
                      "stage": ex.stage, "operation": ex.operation_type, "completed_at": ex.completed_at,
                      "account_id": ex.provider_account_id, "attempt_reason": ex.attempt_reason,

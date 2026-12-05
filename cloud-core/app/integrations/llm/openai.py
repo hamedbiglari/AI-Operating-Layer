@@ -5,7 +5,7 @@ Mirrors app/integrations/llm/anthropic.py exactly in behaviour: the non-bypass r
 honest token reporting, and a `safe_message` that never carries the prompt, the response body or a credential.
 What differs is only what the provider's own API differs in:
 
-  * endpoint            /v1/chat/completions   (vs /v1/messages)
+  * endpoint            /v1/chat/completions   (DeepSeek uses its documented /chat/completions path)
   * authentication      Authorization: Bearer  (vs x-api-key + a version header)
   * output limit        max_completion_tokens  (the current field; max_tokens is the older name)
   * the answer          choices[0].message.content   (vs a list of content blocks)
@@ -23,6 +23,7 @@ import json
 import httpx
 
 from app.core.config import settings
+from app.integrations.llm.catalog import check_selected_models, fetch_cursor_model_catalog
 from app.integrations.llm.base import (
     AdapterError,
     AdapterResult,
@@ -38,6 +39,9 @@ class OpenAIAdapter:
     provider = "openai"
     token_limit_field = "max_completion_tokens"
     api_origin: str | None = None
+    model_catalog_path = "/v1/models"
+    catalog_cursor_param = "after"
+    chat_completions_path = "/v1/chat/completions"
 
     def __init__(self, *, transport: httpx.BaseTransport | None = None, api_key: str | None = None) -> None:
         self._transport = transport
@@ -67,7 +71,7 @@ class OpenAIAdapter:
             # separate channel: outranks anything in the user turn
             body["messages"].insert(0, {"role": "system", "content": request.system})
         headers = {"Authorization": f"Bearer {key}", "content-type": "application/json"}
-        url = (self.api_origin or settings.OPENAI_API_BASE_URL).rstrip("/") + "/v1/chat/completions"
+        url = (self.api_origin or settings.OPENAI_API_BASE_URL).rstrip("/") + self.chat_completions_path
         cap = settings.AI_MAX_RESPONSE_BYTES
         try:
             with httpx.Client(timeout=settings.AI_PROVIDER_TIMEOUT_SECONDS, transport=self._transport) as client:
@@ -126,27 +130,45 @@ class OpenAIAdapter:
                 choice.get("finish_reason"), "COMPLETED"),
         )
 
-    def test_connection(self) -> tuple[str, int | None, str]:
-        """Connectivity + authentication + model listing, WITHOUT a model invocation (no tokens, no cost):
-        GET /v1/models. Returns (PASS|FAIL|PARTIAL|BLOCKED_EXTERNAL_DEPENDENCY, http_status, message)."""
+    def check_connection(self, selected_models: list[str] | None = None) -> dict:
+        """Check auth and selected model IDs through the provider catalog only.
+
+        This makes no inference request, so it consumes no model tokens and
+        cannot incur an inference charge.
+        """
         key = self._api_key()
         if not key:
-            return "BLOCKED_EXTERNAL_DEPENDENCY", None, "No credential configured"
-        url = (self.api_origin or settings.OPENAI_API_BASE_URL).rstrip("/") + "/v1/models"
-        try:
-            with httpx.Client(timeout=settings.AI_PROVIDER_TIMEOUT_SECONDS, transport=self._transport) as c:
-                r = c.get(url, headers={"Authorization": f"Bearer {key}"})
-        except httpx.TimeoutException:
-            return "FAIL", None, "Provider request timed out"
-        except httpx.HTTPError as exc:
-            return "FAIL", None, f"Network error ({type(exc).__name__})"
-        if r.status_code == 200:
+            catalog = {"result": "BLOCKED_EXTERNAL_DEPENDENCY", "http_status": None,
+                       "message": "No credential configured", "model_ids": set(), "complete": False}
+        else:
+            url = (self.api_origin or settings.OPENAI_API_BASE_URL).rstrip("/") + self.model_catalog_path
             try:
-                n = len(r.json().get("data", []))
-            except ValueError:
-                return "PARTIAL", 200, "Authenticated, but the model list was unreadable"
-            return "PASS", 200, f"Authenticated; {n} models listed"
-        return "FAIL", r.status_code, f"Provider answered HTTP {r.status_code}"
+                with httpx.Client(timeout=settings.AI_PROVIDER_TIMEOUT_SECONDS, transport=self._transport) as client:
+                    catalog = fetch_cursor_model_catalog(
+                        client, url, {"Authorization": f"Bearer {key}"},
+                        cursor_param=self.catalog_cursor_param,
+                    )
+            except httpx.TimeoutException:
+                catalog = {"result": "FAIL", "http_status": None,
+                           "message": "Provider request timed out", "model_ids": set(), "complete": False}
+            except httpx.HTTPError as exc:
+                catalog = {"result": "FAIL", "http_status": None,
+                           "message": f"Network error ({type(exc).__name__})", "model_ids": set(), "complete": False}
+
+        checks, compatibility = check_selected_models(catalog, selected_models or [])
+        return {
+            "result": catalog["result"],
+            "http_status": catalog["http_status"],
+            "message": catalog["message"],
+            "model_count": len(catalog["model_ids"]) if catalog["http_status"] == 200 else None,
+            "model_compatibility": compatibility,
+            "selected_models": checks,
+        }
+
+    def test_connection(self) -> tuple[str, int | None, str]:
+        """Backward-compatible connection check for callers without selections."""
+        result = self.check_connection()
+        return result["result"], result["http_status"], result["message"]
 
 
 class KimiAdapter(OpenAIAdapter):
@@ -160,6 +182,8 @@ class KimiAdapter(OpenAIAdapter):
 class DeepSeekAdapter(OpenAIAdapter):
     provider = "deepseek"
     api_origin = "https://api.deepseek.com"
+    model_catalog_path = "/models"
+    chat_completions_path = "/chat/completions"
     token_limit_field = "max_tokens"
 
     def _api_key(self) -> str | None:

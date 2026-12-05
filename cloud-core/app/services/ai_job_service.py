@@ -13,13 +13,15 @@ from __future__ import annotations
 
 import os
 import socket
+import logging
 import uuid as _uuid
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_CEILING
 from uuid import UUID
 
 from sqlalchemy import and_, case, delete, func, or_, select, update
 from sqlalchemy.orm import Session
+from fastapi import HTTPException, status
 
 from app.ai import prompt_safety
 from app.core.config import settings
@@ -30,13 +32,18 @@ from app.integrations.llm.base import ModelRequest
 from app.models.ai_center import AIJob, AIJobItem, AIProvider, AIProviderAccount, AIRoutingPolicy, AIRoutingStep, AIWorkingMemory
 from app.models.ai_execution import AIExecution
 from app.models.enums import AIAttemptReason, AIParentType
+from app.models.user_preferences import UserPreferences
 from app.services import ai_center_service, ai_memory_service as memory
-from app.services.ai_routing_service import decide, request_fit
+from app.services import billing_service
+from app.services.ai_routing_service import _month_spend, decide, request_fit
 from app.ai.context_assembly import estimate_tokens
 
 # A stop that means "this resource can't continue" -> checkpoint, handoff, switch.
 SWITCH_STOPS = {"RATE_LIMIT", "QUOTA_EXHAUSTED", "AUTHENTICATION_FAILED", "PROVIDER_UNAVAILABLE",
                 "PROVIDER_TIMEOUT", "PROVIDER_INTERNAL_ERROR", "SPEND_LIMIT"}
+CENTRAL_CREDIT_MARKUP = Decimal("1.03")
+NO_CHARGE_PROVIDER_STOPS = {"RATE_LIMIT", "QUOTA_EXHAUSTED", "AUTHENTICATION_FAILED"}
+logger = logging.getLogger("app.ai_job_service")
 
 
 
@@ -44,10 +51,128 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def resolve_policy_for_user(db: Session, *, organization_id: UUID, user_id: UUID,
+                            fallback_policy_id: UUID | None) -> AIRoutingPolicy | None:
+    """Resolve the user's saved source, falling back to the workspace chat policy."""
+    pref = db.execute(select(UserPreferences).where(
+        UserPreferences.organization_id == organization_id,
+        UserPreferences.user_id == user_id)).scalar_one_or_none()
+    if pref and pref.selected_ai_policy_id is not None:
+        policy = db.execute(select(AIRoutingPolicy).where(
+            AIRoutingPolicy.id == pref.selected_ai_policy_id,
+            AIRoutingPolicy.organization_id == organization_id,
+            or_(AIRoutingPolicy.owner_user_id.is_(None), AIRoutingPolicy.owner_user_id == user_id),
+        )).scalar_one_or_none()
+        if policy is None or policy.funding_source not in ("personal", "central_free", "central_credit"):
+            raise ValueError("the selected AI source is no longer available; choose another source in Settings")
+        if ((policy.funding_source == "personal" and policy.owner_user_id != user_id)
+                or (policy.funding_source != "personal" and policy.owner_user_id is not None)):
+            raise ValueError("the selected AI profile is not available to this user")
+        return policy
+    if fallback_policy_id is None:
+        return None
+    policy = db.execute(select(AIRoutingPolicy).where(
+        AIRoutingPolicy.id == fallback_policy_id,
+        AIRoutingPolicy.organization_id == organization_id,
+    )).scalar_one_or_none()
+    if policy is None:
+        raise ValueError("the workspace AI routing policy is no longer available")
+    if policy.owner_user_id is not None and policy.owner_user_id != user_id:
+        raise ValueError("the AI profile is private to another user")
+    return policy
+
+
+def _reserve_central_credit(db: Session, job: AIJob, item: AIJobItem, candidate, prompt: str,
+                            pricing) -> tuple[object | None, str | None]:  # noqa: ANN001
+    """Reserve a priced, markup-inclusive upper bound before a shared paid call."""
+    from app.ai.pricing import reservation_upper_bound
+
+    provider = candidate.provider.adapter_key or candidate.provider.canonical_name
+    price = (pricing or ConfiguredPricing()).price(provider, candidate.step.model)
+    if price is None:
+        return None, "CREDIT_PRICE_UNKNOWN"
+    wallet = billing_service.wallet(db, job.organization_id)
+    if price.currency != wallet.currency:
+        return None, "CREDIT_CURRENCY_MISMATCH"
+    bound = reservation_upper_bound(price, prompt=prompt, max_output_tokens=job.max_output_tokens, attempts=1)
+    if bound is None:
+        return None, "CREDIT_PRICE_UNKNOWN"
+    amount_cents = int((bound * CENTRAL_CREDIT_MARKUP * 100).to_integral_value(rounding=ROUND_CEILING))
+    if amount_cents <= 0:
+        return None, None
+    reference = f"AI job {job.id} item {item.id}"
+    try:
+        reservation = billing_service.reserve(
+            db, organization_id=job.organization_id, amount_cents=amount_cents,
+            reference=reference, idempotency_key=f"ai-call:{_uuid.uuid4()}",
+        )
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_402_PAYMENT_REQUIRED:
+            return None, "INSUFFICIENT_CREDIT"
+        raise
+    return reservation, None
+
+
+def _settle_central_credit(db: Session, job: AIJob, reservation, execution: AIExecution) -> None:  # noqa: ANN001
+    if reservation is None:
+        return
+    wallet = billing_service.wallet(db, job.organization_id)
+    provider_cost = (execution.actual_provider_cost if execution.actual_provider_cost is not None
+                     else execution.estimated_provider_cost)
+    if provider_cost is not None and execution.currency == wallet.currency:
+        charge_cents = int((Decimal(str(provider_cost)) * CENTRAL_CREDIT_MARKUP * 100)
+                           .to_integral_value(rounding=ROUND_CEILING))
+        if charge_cents > reservation.amount_cents:
+            additional_cents = charge_cents - reservation.amount_cents
+            try:
+                reservation = billing_service.increase_reservation(
+                    db, organization_id=job.organization_id, reservation_id=reservation.id,
+                    additional_cents=additional_cents,
+                    idempotency_key=f"ai-call-overage:{reservation.id}",
+                )
+            except HTTPException as exc:
+                if exc.status_code not in (status.HTTP_402_PAYMENT_REQUIRED, status.HTTP_422_UNPROCESSABLE_ENTITY):
+                    raise
+                # The provider has already completed work. Settle the original authorized hold and
+                # make an unfunded/inordinately large overage visible for operator reconciliation.
+                record_audit_log(db, organization_id=job.organization_id, user_id=job.created_by_user_id,
+                                 action="billing.ai_usage_overage_unfunded", resource_type="wallet_reservation",
+                                 resource_id=reservation.id,
+                                 new_value={"execution_id": str(execution.id),
+                                            "reserved_cents": reservation.amount_cents,
+                                            "reported_charge_cents": charge_cents,
+                                            "unfunded_cents": additional_cents,
+                                            "reason": "insufficient_credit" if exc.status_code == status.HTTP_402_PAYMENT_REQUIRED
+                                            else "operation_limit"})
+                charge_cents = reservation.amount_cents
+            else:
+                record_audit_log(db, organization_id=job.organization_id, user_id=job.created_by_user_id,
+                                 action="billing.ai_usage_reservation_extended", resource_type="wallet_reservation",
+                                 resource_id=reservation.id,
+                                 new_value={"execution_id": str(execution.id),
+                                            "previous_cents": reservation.amount_cents - additional_cents,
+                                            "reported_charge_cents": charge_cents,
+                                            "additional_cents": additional_cents})
+        else:
+            billing_service.settle(db, organization_id=job.organization_id,
+                                   reservation_id=reservation.id, actual_cents=charge_cents)
+            return
+        charge_cents = min(charge_cents, reservation.amount_cents)
+        billing_service.settle(db, organization_id=job.organization_id,
+                               reservation_id=reservation.id, actual_cents=charge_cents)
+    elif execution.status != "succeeded" and execution.stop_reason in NO_CHARGE_PROVIDER_STOPS:
+        billing_service.release(db, organization_id=job.organization_id, reservation_id=reservation.id)
+    else:
+        # If a provider accepted work but did not report billable usage, settle the disclosed maximum hold.
+        billing_service.settle(db, organization_id=job.organization_id,
+                               reservation_id=reservation.id, actual_cents=reservation.amount_cents)
+
+
 def create_job(db: Session, *, organization_id: UUID, job_key: str, goal: str, policy_id: UUID, items: list[dict],
                stage: str | None = None, user_id: UUID | None = None, knowledge_object_id: UUID | None = None,
                max_output_tokens: int = 400, task_type: str | None = None,
-               output_contract: str | None = None, chat_conversation_id: UUID | None = None) -> tuple[AIJob, bool]:
+               output_contract: str | None = None, chat_conversation_id: UUID | None = None,
+               use_user_selection: bool = True) -> tuple[AIJob, bool]:
     """Idempotent on (organization, job_key)."""
     existing = db.execute(select(AIJob).where(AIJob.organization_id == organization_id, AIJob.job_key == job_key)).scalar_one_or_none()
     if existing is not None:
@@ -55,11 +180,22 @@ def create_job(db: Session, *, organization_id: UUID, job_key: str, goal: str, p
     if output_contract is not None and knowledge_object_id is None:
         raise ValueError("a job with an output contract must name the knowledge object its findings belong to")
     validate_dependencies(items)
-    ai_center_service.get_or_404(db, AIRoutingPolicy, policy_id, organization_id)
-    job = AIJob(organization_id=organization_id, job_key=job_key, goal=goal, stage=stage, policy_id=policy_id,
+    if user_id is not None and task_type is None and use_user_selection:
+        policy = resolve_policy_for_user(db, organization_id=organization_id, user_id=user_id,
+                                         fallback_policy_id=policy_id)
+        if policy is None:
+            raise ValueError("no AI source is configured; choose one in Settings or ask an administrator")
+    else:
+        policy = ai_center_service.get_or_404(db, AIRoutingPolicy, policy_id, organization_id)
+    if policy.owner_user_id is not None and policy.owner_user_id != user_id:
+        raise ValueError("the AI profile is private to another user")
+    if task_type is not None and policy.owner_user_id is not None:
+        raise ValueError("background jobs cannot use a personal AI profile")
+    job = AIJob(organization_id=organization_id, job_key=job_key, goal=goal, stage=stage, policy_id=policy.id,
                 task_type=task_type, output_contract=output_contract,
                 status="queued", created_by_user_id=user_id, knowledge_object_id=knowledge_object_id,
-                max_output_tokens=max_output_tokens, chat_conversation_id=chat_conversation_id)
+                max_output_tokens=max_output_tokens, chat_conversation_id=chat_conversation_id,
+                routing_owner_user_id=policy.owner_user_id)
     db.add(job)
     db.flush()
     for i, it in enumerate(items):
@@ -156,9 +292,12 @@ def _counts(db: Session, job: AIJob) -> dict:
     return c
 
 
-def _job_cost(db: Session, job: AIJob) -> Decimal:
-    return Decimal(db.execute(select(func.sum(AIExecution.estimated_provider_cost)).where(
-        AIExecution.organization_id == job.organization_id, AIExecution.ai_job_id == job.id)).scalar_one() or 0)
+def _job_cost(db: Session, job: AIJob, *, currency: str | None = None) -> Decimal:
+    q = select(func.sum(AIExecution.estimated_provider_cost)).where(
+        AIExecution.organization_id == job.organization_id, AIExecution.ai_job_id == job.id)
+    if currency:
+        q = q.where(func.upper(AIExecution.currency) == currency.upper())
+    return Decimal(db.execute(q).scalar_one() or 0)
 
 
 def build_handoff(db: Session, job: AIJob, *, last: AIExecution | None, failure_reason: str | None,
@@ -273,7 +412,7 @@ def _capacity_resume_time(db: Session, policy: AIRoutingPolicy, forbidden: set) 
 
 
 def run_job(db: Session, job: AIJob, *, adapters: dict | None = None, pricing=None,  # noqa: ANN001
-            restrict_to_accounts: set | None = None) -> dict:
+            restrict_to_accounts: set | None = None, on_route_event=None) -> dict:  # noqa: ANN001
     """Process pending items until done, blocked, paused or cancelled.
     `adapters` maps account_id -> adapter (tests only); production resolves
     each account's own encrypted credential.
@@ -288,7 +427,7 @@ def run_job(db: Session, job: AIJob, *, adapters: dict | None = None, pricing=No
                 **_counts(db, job)}
     try:
         result = _run_leased(db, job, owner, adapters=adapters, pricing=pricing,
-                             restrict_to_accounts=restrict_to_accounts)
+                             restrict_to_accounts=restrict_to_accounts, on_route_event=on_route_event)
     except BaseException as exc:
         db.rollback()   # never commit a crashed item's half-done work along with the release
         if job.chat_conversation_id is not None:
@@ -317,7 +456,7 @@ def _deleted_conversation_result(db: Session, job: AIJob) -> dict:
 
 
 def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, pricing,  # noqa: ANN001
-                restrict_to_accounts: set | None) -> dict:
+                restrict_to_accounts: set | None, on_route_event=None) -> dict:  # noqa: ANN001
     linked_chat = job.chat_conversation_id is not None
     if linked_chat:
         db.refresh(job, with_for_update=True)
@@ -325,6 +464,14 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
             return _deleted_conversation_result(db, job)
     org = job.organization_id
     policy = db.get(AIRoutingPolicy, job.policy_id)
+    if policy is None or policy.organization_id != org or policy.owner_user_id != job.routing_owner_user_id:
+        job.status, job.stop_reason = "blocked", "POLICY_OWNERSHIP_MISMATCH"
+        db.commit()
+        return {"status": job.status, "stop_reason": job.stop_reason, **_counts(db, job)}
+    if policy.owner_user_id is not None and policy.owner_user_id != job.created_by_user_id:
+        job.status, job.stop_reason = "blocked", "POLICY_OWNERSHIP_MISMATCH"
+        db.commit()
+        return {"status": job.status, "stop_reason": job.stop_reason, **_counts(db, job)}
     ckpt = memory.latest(db, organization_id=org, job_key=job.job_key, kind="processing_checkpoint")
     # On resume, an account stays excluded only while it is still unusable
     # (e.g. a rotated credential or an elapsed rate-limit window re-admits it).
@@ -354,6 +501,14 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
         if bgp.routing_policy_id is not None:
             chosen_policy = db.get(AIRoutingPolicy, bgp.routing_policy_id)
             if chosen_policy is not None and chosen_policy.organization_id == org:
+                if chosen_policy.owner_user_id is not None or chosen_policy.funding_source == "personal":
+                    job.status, job.stop_reason = "blocked", "BACKGROUND_PERSONAL_PROFILE_DISALLOWED"
+                    memory.write(db, organization_id=org, job_key=job.job_key, kind="job_state", commit=False,
+                                 created_by="worker:background_policy",
+                                 content={"status": "blocked", "stop_reason": job.stop_reason,
+                                          "task_type": job.task_type})
+                    db.commit()
+                    return {"status": job.status, "stop_reason": job.stop_reason, **_counts(db, job)}
                 policy = chosen_policy          # the tenant's background routing choice wins
         if bgp.max_cost_per_run is not None:
             bg_cost_cap = Decimal(str(bgp.max_cost_per_run))
@@ -372,11 +527,29 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
     trigger = "resume" if ckpt else "initial"
     last: AIExecution | None = None
 
+    def notify_route(decision_, trigger_: str) -> None:  # noqa: ANN001
+        if not on_route_event or not decision_.chosen:
+            return
+        if not (trigger_.startswith("switch:") or trigger_ == "manual_switch"):
+            return
+        chosen = decision_.chosen
+        try:
+            on_route_event({
+                "provider": chosen.provider.name, "account": chosen.account.label,
+                "model": chosen.step.model, "reason": trigger_.partition(":")[2] or "manual_switch",
+                "funding_source": policy.funding_source,
+            })
+        except Exception:  # notification delivery must never change routing or job state
+            logger.exception("ai_job route notification failed for job %s", job.id)
+
     def route(trigger_: str):  # noqa: ANN202
-        return decide(db, organization_id=org, policy=policy, stage=job.stage, excluded=excluded, job_key=job.job_key,
-                      job_cost_so_far=_job_cost(db, job), trigger=trigger_, forbidden=forbidden)
+        result = decide(db, organization_id=org, policy=policy, stage=job.stage, excluded=excluded, job_key=job.job_key,
+                        job_cost_so_far=_job_cost(db, job, currency=policy.currency), trigger=trigger_, forbidden=forbidden)
+        notify_route(result, trigger_)
+        return result
 
     decision = route(trigger)
+    funding_stop_reason: str | None = None
     while True:
         db.refresh(job, with_for_update=True)
         if job.lease_owner != owner:
@@ -397,25 +570,48 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
             others = {s.account_id for s in db.execute(select(AIRoutingStep).where(
                 AIRoutingStep.policy_id == policy.id, AIRoutingStep.account_id != forced)).scalars()}
             decision = decide(db, organization_id=org, policy=policy, stage=job.stage, excluded=excluded | others,
-                              job_key=job.job_key, job_cost_so_far=_job_cost(db, job), trigger="manual_switch",
+                              job_key=job.job_key, job_cost_so_far=_job_cost(db, job, currency=policy.currency), trigger="manual_switch",
                               forbidden=forbidden)
+            notify_route(decision, "manual_switch")
         item = _next_item(db, job)
         if item is None:
             break
         if decision.chosen is None:
-            job.status, job.stop_reason = "blocked", decision.stop_reason
+            stop_reason = funding_stop_reason or decision.stop_reason
+            job.status, job.stop_reason = "blocked", stop_reason
             # v5 §9/Workflow D: blocked only by a temporary provider limit -> resume by itself at the reset.
             job.resume_after = (_capacity_resume_time(db, policy, forbidden)
-                                if decision.stop_reason == "PROVIDER_UNAVAILABLE" else None)
-            _checkpoint(db, job, last=last, reason=decision.stop_reason, excluded=excluded, handoff=True)
-            return {"status": "blocked", "stop_reason": decision.stop_reason,
+                                if decision.stop_reason == "PROVIDER_UNAVAILABLE" and funding_stop_reason is None else None)
+            _checkpoint(db, job, last=last, reason=stop_reason, excluded=excluded, handoff=True)
+            return {"status": "blocked", "stop_reason": stop_reason,
                     "resume_after": job.resume_after.isoformat() if job.resume_after else None, **_counts(db, job)}
         c = decision.chosen
+        funding_stop_reason = None
         # Prompt-injection defence (ADR-126): trusted rules travel in the SYSTEM channel with a per-call canary;
         # the item prompt may carry fenced untrusted data and is never trusted as instructions. The system text is
         # real input the provider bills, so the cost gate below counts it.
         canary = prompt_safety.new_canary()
         system = prompt_safety.system_policy(canary=canary) if settings.AI_SYSTEM_POLICY_ENABLED else None
+        price = (pricing or ConfiguredPricing()).price(c.provider.adapter_key or c.provider.canonical_name,
+                                                       c.step.model)
+        if c.account.spend_limit is not None:
+            account_currency = (c.account.spend_limit_currency or "USD").upper()
+            if price is None:
+                funding_stop_reason = "SPEND_PRICE_UNKNOWN"
+            elif price.currency.upper() != account_currency:
+                funding_stop_reason = "SPEND_CURRENCY_MISMATCH"
+            else:
+                account_bound = reservation_upper_bound(price, prompt=(system or "") + item.prompt,
+                                                        max_output_tokens=job.max_output_tokens, attempts=1)
+                if account_bound is None:
+                    funding_stop_reason = "SPEND_PRICE_UNKNOWN"
+                elif (_month_spend(db, c.account, currency=account_currency) + account_bound
+                      > Decimal(str(c.account.spend_limit))):
+                    funding_stop_reason = "SPEND_LIMIT"
+            if funding_stop_reason:
+                excluded.add(c.account.id)
+                decision = route(f"switch:{funding_stop_reason}")
+                continue
         # Cost gate BEFORE spending (REQ-AIC-012): worst-case estimate for this
         # item must fit the job budget; an unknown price under a budget stops.
         caps = [Decimal(str(policy.max_cost_per_job))] if policy.max_cost_per_job is not None else []
@@ -423,14 +619,21 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
             caps.append(bg_cost_cap)          # background policy's max cost per run (ADR-095)
         if caps:
             limit = min(caps)
-            price = (pricing or ConfiguredPricing()).price(c.provider.adapter_key or c.provider.canonical_name, c.step.model)
+            if (policy.max_cost_per_job is not None and policy.currency and price is not None
+                    and price.currency.upper() != policy.currency.upper()):
+                funding_stop_reason = "SPEND_CURRENCY_MISMATCH"
+                excluded.add(c.account.id)
+                decision = route(f"switch:{funding_stop_reason}")
+                continue
             bound = reservation_upper_bound(price, prompt=(system or "") + item.prompt,
                                             max_output_tokens=job.max_output_tokens, attempts=1)
-            if bound is None or _job_cost(db, job) + bound > limit:
-                job.status, job.stop_reason = "blocked", "SPEND_LIMIT"
-                _checkpoint(db, job, last=last, reason="SPEND_LIMIT" if bound is not None else "SPEND_LIMIT: price unknown",
-                            excluded=excluded, handoff=True)
-                return {"status": "blocked", "stop_reason": "SPEND_LIMIT", **_counts(db, job)}
+            cap_currency = policy.currency or (price.currency if price else None)
+            current_cost = _job_cost(db, job, currency=cap_currency)
+            if bound is None or current_cost + bound > limit:
+                funding_stop_reason = "SPEND_LIMIT" if bound is not None else "SPEND_PRICE_UNKNOWN"
+                excluded.add(c.account.id)
+                decision = route(f"switch:{funding_stop_reason}")
+                continue
         # ADR-136: an item that cannot fit the routed model's registered limits is failed visibly before any
         # call; it is never truncated to fit. Unknown limits block nothing.
         misfit = request_fit(db, c, input_tokens=estimate_tokens((system or "") + item.prompt),
@@ -461,14 +664,81 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
                 reason = AIAttemptReason.MODEL_FALLBACK
             else:
                 reason = AIAttemptReason.RETRY
+        reservation = None
+        if policy.funding_source == "central_credit":
+            reservation, credit_error = _reserve_central_credit(
+                db, job, item, c, (system or "") + item.prompt, pricing,
+            )
+            if credit_error in ("CREDIT_PRICE_UNKNOWN", "CREDIT_CURRENCY_MISMATCH"):
+                funding_stop_reason = credit_error
+                excluded.add(c.account.id)
+                decision = route(f"switch:{credit_error}")
+                continue
+            if credit_error == "INSUFFICIENT_CREDIT":
+                job.status, job.stop_reason = "blocked", credit_error
+                job.resume_after = None
+                _checkpoint(db, job, last=last, reason=credit_error, excluded=excluded, handoff=True)
+                return {"status": "blocked", "stop_reason": credit_error, **_counts(db, job)}
+        # Serialize account-cap checks and persist an in-flight upper-bound hold
+        # in the execution row before another worker can pass the same budget.
+        locked_account = db.execute(select(AIProviderAccount).where(
+            AIProviderAccount.organization_id == org, AIProviderAccount.id == c.account.id
+        ).with_for_update()).scalar_one_or_none()
+        account_spend_hold = None
+        account_spend_hold_currency = None
+        cap_error = None
+        if locked_account is None:
+            cap_error = "PROVIDER_UNAVAILABLE"
+        elif locked_account.spend_limit is not None:
+            account_currency = (locked_account.spend_limit_currency or "USD").upper()
+            if price is None:
+                cap_error = "SPEND_PRICE_UNKNOWN"
+            elif price.currency.upper() != account_currency:
+                cap_error = "SPEND_CURRENCY_MISMATCH"
+            else:
+                account_bound = reservation_upper_bound(price, prompt=(system or "") + item.prompt,
+                                                        max_output_tokens=job.max_output_tokens, attempts=1)
+                if account_bound is None:
+                    cap_error = "SPEND_PRICE_UNKNOWN"
+                elif (_month_spend(db, locked_account, currency=account_currency) + account_bound
+                      > Decimal(str(locked_account.spend_limit))):
+                    cap_error = "SPEND_LIMIT"
+                else:
+                    account_spend_hold = account_bound
+                    account_spend_hold_currency = account_currency
+        if cap_error:
+            if reservation is not None:
+                billing_service.release(db, organization_id=org, reservation_id=reservation.id)
+                reservation = None
+            funding_stop_reason = cap_error
+            excluded.add(c.account.id)
+            decision = route(f"switch:{cap_error}")
+            continue
         ctx = InvocationContext(organization_id=org, user_id=job.created_by_user_id,
                                 prompt_reference=f"job-item:{item.id}",
                                 parent_type=AIParentType.AI_JOB, parent_id=job.id,
-                                knowledge_object_id=job.knowledge_object_id, stage=job.stage, budget_cleared=True)
-        out = invoke_once(db, ctx, ModelTarget(c.provider.adapter_key or c.provider.canonical_name, c.step.model),
-                          ModelRequest(prompt=item.prompt, max_output_tokens=job.max_output_tokens, system=system),
-                          adapter=adapter, pricing=pricing or ConfiguredPricing(), previous=prev, attempt_reason=reason,
-                          provider_account_id=c.account.id)
+                                knowledge_object_id=job.knowledge_object_id, stage=job.stage, budget_cleared=True,
+                                wallet_reservation_id=reservation.id if reservation else None,
+                                account_spend_hold=account_spend_hold,
+                                account_spend_hold_currency=account_spend_hold_currency)
+        try:
+            out = invoke_once(db, ctx, ModelTarget(c.provider.adapter_key or c.provider.canonical_name, c.step.model),
+                              ModelRequest(prompt=item.prompt, max_output_tokens=job.max_output_tokens, system=system),
+                              adapter=adapter, pricing=pricing or ConfiguredPricing(), previous=prev, attempt_reason=reason,
+                              provider_account_id=c.account.id)
+        except Exception:
+            if reservation is not None:
+                linked = db.execute(select(AIExecution.id).where(
+                    AIExecution.organization_id == org,
+                    AIExecution.wallet_reservation_id == reservation.id,
+                )).first()
+                if linked is None:
+                    billing_service.release(db, organization_id=org, reservation_id=reservation.id)
+            else:
+                db.rollback()
+            raise
+        if reservation is not None:
+            _settle_central_credit(db, job, reservation, out.execution)
         db.refresh(job, with_for_update=True)
         if job.lease_owner != owner:
             return {"status": job.status, "stop_reason": "LEASE_LOST", **_counts(db, job)}

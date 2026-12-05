@@ -66,6 +66,9 @@ def start_execution(
     request_id: str | None = None,
     previous: AIExecution | None = None, attempt_reason: AIAttemptReason | None = None,
     provider_account_id: UUID | None = None,
+    wallet_reservation_id: UUID | None = None,
+    account_spend_hold: Decimal | None = None,
+    account_spend_hold_currency: str | None = None,
 ) -> AIExecution:
     """Persist a RUNNING row and COMMIT it — before any provider call."""
     if (previous is None) != (attempt_reason is None):
@@ -88,6 +91,9 @@ def start_execution(
         previous_execution_id=previous.id if previous is not None else None,
         attempt_reason=attempt_reason.value if attempt_reason is not None else None,
         provider_account_id=provider_account_id,
+        wallet_reservation_id=wallet_reservation_id,
+        account_spend_hold=account_spend_hold,
+        currency=account_spend_hold_currency.upper() if account_spend_hold_currency else None,
     )
     setattr(execution, PARENT_COLUMN_FOR_TYPE[parent_type], parent_id)
     db.add(execution)
@@ -123,8 +129,13 @@ def _finalize(db: Session, execution: AIExecution, *, status: AIExecutionStatus,
     execution.estimated_provider_cost = estimated
     # Never copied from the estimate: only a provider-reported figure.
     execution.actual_provider_cost = actual_cost
-    currency = actual_currency if actual_cost is not None else (price.currency if estimated is not None else None)
-    execution.currency = currency
+    if actual_cost is not None:
+        currency = actual_currency
+    elif estimated is not None:
+        currency = price.currency
+    else:
+        currency = execution.currency if execution.account_spend_hold is not None else None
+    execution.currency = currency.upper() if currency else None
     execution.provider_request_id = provider_request_id
     execution.model_version = model_version
     execution.error_code = error_code

@@ -115,7 +115,7 @@ export class Conversations {
    * Ask a question. Returns the assistant turn. The user turn is shown immediately as `pending`; it becomes
    * `confirmed` only when the server's answer arrives (the answer proves the question was stored).
    */
-  async ask(id, question, { signal, retryOf } = {}) {
+  async ask(id, question, { signal, retryOf, onEvent } = {}) {
     const t = this.thread(id);
     const local = retryOf ?? { localId: newRequestId(), clientRequestId: newRequestId(), role: 'user', text: question,
                                created_at: new Date().toISOString() };
@@ -133,6 +133,7 @@ export class Conversations {
                                             { question: local.text, client_request_id: local.clientRequestId },
                                             { signal, onEvent: (name, data) => {
                                               if (name === 'accepted') local.accepted = true;
+                                              onEvent?.(name, data);
                                               local.progress = { name, data }; this.emit(); } });
       local.progress = null;
       t.messages = t.messages.filter((m) => m !== local);
@@ -165,8 +166,9 @@ export class Conversations {
   }
 
   /** Server-side retry of an answered question (a new assistant turn; the server decides the cost). */
-  async regenerate(id, messageId) {
+  async regenerate(id, messageId, { onEvent } = {}) {
     const m = await this.http.post(`/chat/messages/${messageId}/retry`, {}, { retries: 0, timeoutMs: 180000 });
+    for (const event of m.route_events || []) onEvent?.('ai_provider_switched', event);
     await this.loadThread(id).catch(() => {});
     return m;
   }

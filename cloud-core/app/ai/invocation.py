@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -52,6 +53,9 @@ class InvocationContext:
     stage: str | None = None
     request_id: str | None = None
     prompt_reference: str | None = None
+    wallet_reservation_id: UUID | None = None
+    account_spend_hold: Decimal | None = None
+    account_spend_hold_currency: str | None = None
     # Must be True: set by the caller only AFTER its budget reservation
     # succeeded.
     budget_cleared: bool = False
@@ -120,6 +124,9 @@ def invoke_once(
         prompt_reference=ctx.prompt_reference,
         input_hash_value=executions.input_hash(request.prompt), request_id=ctx.request_id,
         previous=previous, attempt_reason=attempt_reason, provider_account_id=provider_account_id,
+        wallet_reservation_id=ctx.wallet_reservation_id,
+        account_spend_hold=ctx.account_spend_hold,
+        account_spend_hold_currency=ctx.account_spend_hold_currency,
     )
     try:
         result = adapter.invoke(request, model=target.model, execution=execution)

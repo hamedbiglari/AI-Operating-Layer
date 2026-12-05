@@ -12,7 +12,7 @@ from app.integrations.llm.antigravity import AntigravityAdapter
 from app.integrations.llm.anthropic import AnthropicAdapter
 from app.integrations.llm.openai import DeepSeekAdapter, MistralAdapter, GroqAdapter, GrokAdapter, TogetherAdapter, FireworksAdapter
 from app.integrations.llm.openai import KimiAdapter, OpenAIAdapter
-from app.models.ai_center import AIHealthEvent, AIModel, AIProvider, AIProviderAccount
+from app.models.ai_center import AIHealthEvent, AIModel, AIProvider, AIProviderAccount, AIRoutingStep
 from app.models.ai_execution import AIExecution
 from app.security import credential_crypto
 
@@ -111,20 +111,68 @@ def record_health(db: Session, account: AIProviderAccount, *, health: str, sourc
 
 
 def test_connection(db: Session, account: AIProviderAccount) -> dict:
+    owner_scope = (AIRoutingStep.owner_user_id.is_(None) if account.owner_user_id is None
+                   else AIRoutingStep.owner_user_id == account.owner_user_id)
+    configured_models = db.execute(
+        select(AIRoutingStep.model)
+        .where(
+            AIRoutingStep.organization_id == account.organization_id,
+            AIRoutingStep.account_id == account.id,
+            owner_scope,
+        )
+        .distinct()
+        .order_by(AIRoutingStep.model)
+        .limit(51)
+    ).scalars().all()
+    selected_models = [model.strip() for model in configured_models[:50]
+                       if isinstance(model, str) and model.strip()]
+    models_truncated = len(configured_models) > 50
+
     adapter, reason = adapter_for(db, account)
     if adapter is None:
-        return {"result": "BLOCKED_EXTERNAL_DEPENDENCY", "message": reason, "http_status": None}
-    result, http_status, message = adapter.test_connection()
-    health = {"PASS": "healthy", "PARTIAL": "degraded"}.get(result)
-    if health is None and http_status in (401, 403):
+        return {
+            "result": "BLOCKED_EXTERNAL_DEPENDENCY", "message": reason, "http_status": None,
+            "health_status": account.health_status,
+            "model_compatibility": "unverified" if selected_models else "no_models_selected",
+            "selected_models": [{"model": model, "status": "unverified"} for model in selected_models],
+            "model_checks_truncated": models_truncated,
+        }
+
+    checker = getattr(adapter, "check_connection", None)
+    if callable(checker):
+        check = checker(selected_models)
+        result, http_status, message = check["result"], check["http_status"], check["message"]
+        model_checks = check.get("selected_models", [])
+        model_compatibility = check.get("model_compatibility", "unverified")
+        model_count = check.get("model_count")
+    else:
+        # Keep test-only adapters compatible, while making clear that a
+        # connection result alone does not establish access to a model ID.
+        result, http_status, message = adapter.test_connection()
+        model_checks = [{"model": model, "status": "unverified"} for model in selected_models]
+        model_compatibility = "unverified" if selected_models else "no_models_selected"
+        model_count = None
+    if models_truncated and model_checks:
+        model_compatibility = "partial"
+
+    if http_status in (401, 403):
         health = "auth_failed"
-    elif health is None and http_status == 429:
+    elif http_status == 429:
         health = "rate_limited"
-    elif health is None:
-        health = "unavailable"
+    else:
+        health = {"PASS": "healthy", "PARTIAL": "degraded"}.get(result, "unavailable")
     account.credential_last_tested_at = _now()
     record_health(db, account, health=health, source="connection_test", http_status=http_status, message=message)
-    return {"result": result, "message": message, "http_status": http_status}
+    return {
+        "result": result,
+        "message": message,
+        "http_status": http_status,
+        "health_status": health,
+        "model_catalog_count": model_count,
+        "model_compatibility": model_compatibility,
+        "selected_models": model_checks,
+        "model_checks_truncated": models_truncated,
+    }
 
 
 def usage(db: Session, account: AIProviderAccount, *, since: datetime | None, user_id: UUID) -> dict:

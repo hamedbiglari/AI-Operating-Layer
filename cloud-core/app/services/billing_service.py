@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -99,6 +99,40 @@ def _reservation(db: Session, organization_id: UUID, reservation_id: UUID) -> Wa
     if r is None:
         db.rollback()
         raise HTTPException(404, "Reservation not found.")
+    return r
+
+
+def increase_reservation(db: Session, *, organization_id: UUID, reservation_id: UUID,
+                         additional_cents: int, idempotency_key: str) -> WalletReservation:
+    """Increase a held reservation from available prepaid credit, recording the extra hold in the ledger."""
+    _amount(additional_cents)
+    r = _reservation(db, organization_id, reservation_id)
+    existing = db.execute(select(WalletLedgerEntry).where(
+        WalletLedgerEntry.organization_id == organization_id,
+        WalletLedgerEntry.idempotency_key == idempotency_key,
+    )).scalar_one_or_none()
+    if existing is not None:
+        if (existing.reservation_id != r.id or existing.entry_type != "reservation"
+                or existing.amount_cents != -additional_cents):
+            db.rollback()
+            raise HTTPException(409, "This idempotency key was already used for a different reservation increase.")
+        db.rollback()
+        return r
+    if r.status != "held":
+        db.rollback()
+        raise HTTPException(409, f"Reservation is {r.status}; only a held reservation can be increased.")
+    if r.amount_cents + additional_cents > MAX_AMOUNT_CENTS:
+        db.rollback()
+        raise HTTPException(422, f"The reservation cannot exceed {MAX_AMOUNT_CENTS} cents.")
+    w = db.get(Wallet, r.wallet_id)
+    if balances(db, w)["available_cents"] < additional_cents:
+        db.rollback()
+        raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, "Insufficient wallet balance for this reservation increase.")
+    r.amount_cents += additional_cents
+    _entry(db, w, "reservation", -additional_cents, idempotency_key, reservation_id=r.id,
+           reference=r.reference, note="provider-reported charge exceeded the initial reservation")
+    db.commit()
+    db.refresh(r)
     return r
 
 
@@ -258,7 +292,8 @@ def _quota(key: str, label: str, *, used, limit, unit: str, resets_at, at_limit:
             "resets_at": resets_at.isoformat() if resets_at else None, "at_limit": at_limit, "detail": detail}
 
 
-def usage_summary(db: Session, organization_id: UUID, *, show_costs: bool, threshold: float = NUDGE_THRESHOLD) -> dict:
+def usage_summary(db: Session, organization_id: UUID, *, show_costs: bool, threshold: float = NUDGE_THRESHOLD,
+                  user_id: UUID | None = None, include_all_accounts: bool = True) -> dict:
     from app.models.ai_center import AIProviderAccount
     from app.models.ai_execution import AIExecution
     from app.models.visibility_budget import VisibilityBudget
@@ -280,9 +315,12 @@ def usage_summary(db: Session, organization_id: UUID, *, show_costs: bool, thres
                               "Required) before anything is spent; nothing fails silently.",
                      detail=f"{bal['available_cents'] / 100:.2f} {w.currency} available, "
                             f"{bal['reserved_cents'] / 100:.2f} on hold for running work")]
-    for a in db.execute(select(AIProviderAccount).where(AIProviderAccount.organization_id == organization_id)
-                        .order_by(AIProviderAccount.label)).scalars():
-        spent = _month_spend(db, a)
+    account_query = select(AIProviderAccount).where(AIProviderAccount.organization_id == organization_id)
+    if user_id is not None and not include_all_accounts:
+        account_query = account_query.where(or_(AIProviderAccount.owner_user_id.is_(None),
+                                                AIProviderAccount.owner_user_id == user_id))
+    for a in db.execute(account_query.order_by(AIProviderAccount.label)).scalars():
+        spent = _month_spend(db, a, currency=a.spend_limit_currency or "USD")
         reset = a.quota_reset_at if a.quota_reset_at and a.quota_reset_at > now else resets
         q = _quota(f"ai_account:{a.id}", f"AI account · {a.label}", threshold=threshold, used=spent,
                    limit=a.spend_limit, unit=a.spend_limit_currency or "USD", resets_at=reset,
@@ -292,8 +330,9 @@ def usage_summary(db: Session, organization_id: UUID, *, show_costs: bool, thres
                        f"{a.remaining_tokens:,} tokens left" if a.remaining_tokens is not None else None,
                        f"{a.remaining_requests:,} requests left" if a.remaining_requests is not None else None) if x))
                    if (a.remaining_tokens is not None or a.remaining_requests is not None) else None)
-        if not show_costs:
-            q["used"] = q["limit"] = None          # amounts are admin-only (as in AI Center); the share is not
+        if not show_costs and a.owner_user_id != user_id:
+            q["used"] = q["limit"] = q["percent"] = q["resets_at"] = q["detail"] = None
+            q["state"] = "not_configured"          # shared-account usage is visible only to workspace admins
         quotas.append(q)
     vb = db.execute(select(VisibilityBudget).where(VisibilityBudget.organization_id == organization_id,
                                                    VisibilityBudget.period_key == now.strftime("%Y-%m"))
@@ -302,17 +341,49 @@ def usage_summary(db: Session, organization_id: UUID, *, show_costs: bool, thres
                          limit=vb.period_limit if vb else None, unit=vb.currency if vb else "USD", resets_at=resets,
                          at_limit="A test that would cross the monthly budget is not run; it is recorded as "
                                   "budget-blocked instead."))
-    tok = db.execute(select(func.count(), func.count(AIExecution.input_tokens), func.sum(AIExecution.input_tokens),
+    recorded_cost = func.coalesce(AIExecution.actual_provider_cost, AIExecution.estimated_provider_cost)
+    token_query = select(func.count(), func.count(AIExecution.input_tokens), func.sum(AIExecution.input_tokens),
                             func.sum(AIExecution.output_tokens), func.count(AIExecution.estimated_provider_cost),
-                            func.sum(AIExecution.estimated_provider_cost)).where(
-        AIExecution.organization_id == organization_id, AIExecution.started_at >= month_start)).one()
-    n, n_tok, tin, tout, n_cost, cost = tok
+                            func.sum(AIExecution.estimated_provider_cost), func.count(recorded_cost)).where(
+        AIExecution.organization_id == organization_id, AIExecution.started_at >= month_start)
+    if user_id is not None and not include_all_accounts:
+        token_query = token_query.where(AIExecution.user_id == user_id)
+    tok = db.execute(token_query).one()
+    n, n_tok, tin, tout, n_cost, estimate_total, recorded_cost_count = tok
+    expose_personal_costs = show_costs or (user_id is not None and not include_all_accounts)
     tokens = {"period_start": month_start.isoformat(), "resets_at": resets.isoformat(), "requests": n,
               "input_tokens": int(tin) if n_tok else None, "output_tokens": int(tout) if n_tok else None,
               "requests_without_token_report": n - n_tok,
-              "estimated_cost": (float(cost) if n_cost else None) if show_costs else None,
-              "requests_without_cost": n - n_cost}
+              "estimated_cost": (float(estimate_total) if n_cost else None) if show_costs else None,
+              "requests_without_cost": n - recorded_cost_count}
+
+    cost_query = select(func.upper(AIExecution.currency), func.sum(recorded_cost)).where(
+        AIExecution.organization_id == organization_id, AIExecution.started_at >= month_start,
+        recorded_cost.is_not(None), AIExecution.currency.is_not(None))
+    if user_id is not None and not include_all_accounts:
+        cost_query = cost_query.where(AIExecution.user_id == user_id)
+    provider_costs = db.execute(cost_query.group_by(func.upper(AIExecution.currency))).all()
+    provider_costs_by_currency = ([{"currency": currency, "amount": float(amount)}
+                                   for currency, amount in provider_costs] if expose_personal_costs else [])
+
+    charge_query = select(
+        func.coalesce(func.sum(case((WalletReservation.status == "settled", WalletReservation.settled_cents), else_=0)), 0),
+        func.coalesce(func.sum(case((WalletReservation.status == "held", WalletReservation.amount_cents), else_=0)), 0),
+    ).select_from(AIExecution).join(WalletReservation, and_(
+        WalletReservation.id == AIExecution.wallet_reservation_id,
+        WalletReservation.organization_id == AIExecution.organization_id,
+    )).where(AIExecution.organization_id == organization_id, AIExecution.started_at >= month_start)
+    if user_id is not None and not include_all_accounts:
+        charge_query = charge_query.where(AIExecution.user_id == user_id)
+    charged_cents, held_cents = db.execute(charge_query).one()
     worst = max((q for q in quotas if q["percent"] is not None), key=lambda q: q["percent"], default=None)
     nudge = worst if worst and worst["percent"] >= threshold else None
     return {"as_of": now.isoformat(), "threshold": threshold, "wallet": bal, "quotas": quotas,
-            "tokens": tokens, "nudge": nudge}
+            "tokens": tokens,
+            "financials": {"period_start": month_start.isoformat(), "currency": w.currency,
+                           "provider_costs_by_currency": provider_costs_by_currency,
+                           "requests_without_provider_cost": n - recorded_cost_count,
+                           "central_credit_charged_cents": int(charged_cents or 0),
+                           "central_credit_held_cents": int(held_cents or 0),
+                           "payment_provider": provider_status()},
+            "nudge": nudge}

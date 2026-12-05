@@ -376,7 +376,14 @@ def resume_unanswered_message(conversation_id: UUID, message_id: UUID,
 def retry(message_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> dict:
     msg = _my_message(db, user, message_id)
     convo = _mine(db, user, msg.conversation_id)
-    return svc.message_out(db, svc.retry(db, convo=convo, user=user, message=msg))
+    route_events = []
+    retried = svc.retry(
+        db, convo=convo, user=user, message=msg,
+        on_event=lambda name, data: route_events.append(data) if name == "ai_provider_switched" else None,
+    )
+    response = svc.message_out(db, retried)
+    response["route_events"] = route_events
+    return response
 
 
 @router.post("/messages/{message_id}/feedback", status_code=status.HTTP_201_CREATED)

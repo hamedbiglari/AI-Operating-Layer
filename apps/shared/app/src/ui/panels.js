@@ -169,6 +169,30 @@ export async function openUsage(ctx) {
           h('span', { style: `inline-size:${Math.round(pct * 100)}%` })));
     }
     body.append(chat);
+    const financials = usage.financials || {};
+    const finance = h('section', { class: 'section', dataset: { quota: 'financials' } },
+      h('h3', { text: t('usage.costs') }),
+      h('p', { class: 'subtle', text: t('ai_profile.central_credit_note') }));
+    const costRows = financials.provider_costs_by_currency || [];
+    if (costRows.length) {
+      for (const row of costRows) finance.append(h('p', { class: 'muted', dir: 'auto', text: t('usage.provider_cost', {
+        amount: i18n.number(row.amount), currency: row.currency || '',
+      }) }));
+    } else {
+      finance.append(h('p', { class: 'muted', text: t('usage.cost_unavailable') }));
+    }
+    finance.append(
+      h('p', { class: 'muted', text: t('usage.credit_charged', { amount:
+        `${i18n.number(Number(financials.central_credit_charged_cents || 0) / 100)} ${financials.currency || ''}`.trim() }) }),
+      h('p', { class: 'muted', text: t('usage.credit_held', { amount:
+        `${i18n.number(Number(financials.central_credit_held_cents || 0) / 100)} ${financials.currency || ''}`.trim() }) }),
+      h('p', { class: 'subtle', text: t('usage.requests_without_cost', {
+        n: i18n.number(financials.requests_without_provider_cost || 0),
+      }) }));
+    if (financials.payment_provider?.status === 'BLOCKED_EXTERNAL_DEPENDENCY') {
+      finance.append(h('p', { class: 'muted', text: t('ai_profile.wallet_unavailable') }));
+    }
+    body.append(finance);
     for (const q of usage.quotas) {
       const s = h('section', { class: 'section', dataset: { quota: q.key } },
         h('div', { class: 'row' }, h('h3', { text: q.label }),
@@ -191,6 +215,467 @@ export async function openUsage(ctx) {
     clear(body);
     body.append(h('p', { class: 'error-text', role: 'alert', text: err.message }));
   }
+}
+
+async function appendAiProfiles(ctx, body) {
+  const { t, http, i18n, toast } = ctx;
+  const section = h('section', { class: 'section', id: 'ai-profiles-section' });
+  body.append(section);
+
+  const modeOptions = ['manual_single', 'manual_chain', 'priority_pool', 'auto_pool'];
+  const speedOptions = ['balanced', 'fast', 'quality'];
+  const optionSelect = (values, key) => h('select', { 'aria-label': t(key) },
+    ...values.map((value) => h('option', { value, text: t(`${key}.${value}`) })));
+  const formatMoney = (cents, currency) => `${i18n.number(Number(cents || 0) / 100)} ${currency || ''}`.trim();
+  const reasonText = (reason) => {
+    const key = ({
+      RATE_LIMIT: 'ai.switch_reason.rate_limit', QUOTA_EXHAUSTED: 'ai.switch_reason.quota',
+      AUTHENTICATION_FAILED: 'ai.switch_reason.auth', PROVIDER_UNAVAILABLE: 'ai.switch_reason.unavailable',
+      PROVIDER_TIMEOUT: 'ai.switch_reason.timeout', PROVIDER_INTERNAL_ERROR: 'ai.switch_reason.provider_error',
+      SPEND_LIMIT: 'ai.switch_reason.spend_limit', SPEND_PRICE_UNKNOWN: 'ai.switch_reason.spend_price_unknown',
+      SPEND_CURRENCY_MISMATCH: 'ai.switch_reason.spend_currency_mismatch',
+      CREDIT_PRICE_UNKNOWN: 'ai.switch_reason.price_unknown', CREDIT_CURRENCY_MISMATCH: 'ai.switch_reason.currency',
+      INSUFFICIENT_CREDIT: 'ai.switch_reason.credit',
+    })[reason];
+    return key ? t(key) : reason;
+  };
+  const sourceKind = (source) => ['personal', 'central_free', 'central_credit'].includes(source) ? source : 'workspace';
+
+  async function load() {
+    clear(section);
+    section.append(h('h3', { text: t('ai_profile.title') }),
+      h('p', { class: 'subtle', text: t('ai_profile.explain') }),
+      h('p', { class: 'subtle', role: 'status', 'aria-live': 'polite', id: 'ai-profile-status' }));
+    const status = section.querySelector('#ai-profile-status');
+    let config;
+    let executions;
+    try {
+      [config, executions] = await Promise.all([
+        http.get('/ai-center/me/config'), http.get('/ai-center/me/executions?limit=20'),
+      ]);
+    } catch (error) {
+      status.textContent = error.message;
+      status.className = 'error-text';
+      return;
+    }
+
+    const sourceSelect = h('select', { id: 'ai-source-selection', 'aria-label': t('ai_profile.active_source') },
+      h('option', { value: '', text: t('ai_profile.workspace_default') }));
+    const allSources = [
+      ...(config.personal_profiles || []).map((p) => ({ ...p, label: t('ai_profile.source.personal', { name: p.name }) })),
+      ...(config.shared_sources || []).map((p) => ({ ...p, label: t(`ai_profile.source.${p.funding_source}`, { name: p.name }) })),
+    ];
+    for (const source of allSources) sourceSelect.append(h('option', { value: source.id, text: source.label }));
+    sourceSelect.value = config.selection?.policy_id || '';
+    let selectedPolicyId = sourceSelect.value;
+    sourceSelect.addEventListener('change', async () => {
+      const requestedPolicyId = sourceSelect.value;
+      sourceSelect.disabled = true;
+      try {
+        await http.put('/ai-center/me/selection', { policy_id: requestedPolicyId || null });
+        selectedPolicyId = requestedPolicyId;
+        status.className = 'subtle'; status.textContent = t('settings.saved');
+        await ctx.refreshChatConfig?.();
+        await load();
+      } catch (error) {
+        sourceSelect.value = selectedPolicyId;
+        status.className = 'error-text'; status.textContent = error.message;
+        sourceSelect.disabled = false;
+      }
+    });
+    section.append(h('div', { class: 'row' },
+      h('label', { for: 'ai-source-selection', text: t('ai_profile.active_source') }), sourceSelect));
+    const activeSource = allSources.find((source) => source.id === selectedPolicyId);
+    if (activeSource?.resources?.length) {
+      section.append(h('div', { class: 'section' },
+        h('h4', { text: t('ai_profile.source_resources') }),
+        ...activeSource.resources.map((resource) => {
+          const limits = [
+            resource.remaining_tokens != null
+              ? t('ai_profile.remaining_tokens') + ': ' + i18n.number(resource.remaining_tokens) : null,
+            resource.remaining_requests != null
+              ? t('ai_profile.remaining_requests') + ': ' + i18n.number(resource.remaining_requests) : null,
+            resource.quota_reset_at
+              ? t('ai_profile.quota_reset') + ': ' + i18n.dateTime(resource.quota_reset_at) : null,
+          ].filter(Boolean);
+          return h('p', { class: 'subtle', dir: 'auto', text:
+            `${resource.provider} · ${resource.label} · ${t(`ai_profile.health.${resource.health_status || 'unknown'}`)}`
+            + (limits.length ? ` · ${limits.join(' · ')}` : ` · ${t('ai_profile.quota_unknown')}`)
+            + (!resource.enabled ? ` · ${t('ai_profile.disabled')}` : '') });
+        })))
+    }
+    section.append(h('p', { class: 'subtle', text: t('ai_profile.personal_billing') }),
+      h('p', { class: 'subtle', text: t('ai_profile.central_free_note') }),
+      h('p', { class: 'subtle', text: t('ai_profile.central_credit_note') }),
+      h('p', { class: 'subtle', text: t('ai_profile.cost_limit_note') }));
+    const wallet = config.wallet || {};
+    section.append(h('p', { class: 'subtle', text: t('ai_profile.wallet_balance', {
+      amount: formatMoney(wallet.available_cents, wallet.currency),
+    }) }), h('p', { class: 'subtle', text: t('ai_profile.wallet_reserved', {
+      amount: formatMoney(wallet.reserved_cents, wallet.currency),
+    }) }));
+    if (wallet.payment_provider?.status === 'BLOCKED_EXTERNAL_DEPENDENCY') {
+      section.append(h('p', { class: 'muted', text: t('ai_profile.wallet_unavailable') }));
+    }
+
+    section.append(h('h3', { text: t('ai_profile.accounts') }));
+    const providers = (config.providers || []).filter((provider) => provider.adapter_implemented);
+    const providerSelect = h('select', { 'aria-label': t('ai_profile.provider') },
+      ...providers.map((provider) => h('option', { value: provider.id, text: provider.name })));
+    const accountLabel = h('input', { type: 'text', maxlength: 120, placeholder: t('ai_profile.label'), 'aria-label': t('ai_profile.label') });
+    const accountPlan = h('input', { type: 'text', maxlength: 120, placeholder: t('ai_profile.plan'), 'aria-label': t('ai_profile.plan') });
+    const accountSecret = h('input', { type: 'password', autocomplete: 'new-password', placeholder: t('ai_profile.api_key'), 'aria-label': t('ai_profile.api_key') });
+    const accountSpendLimit = h('input', { type: 'number', min: 0, step: '0.01', placeholder: t('ai_profile.monthly_limit'),
+      'aria-label': t('ai_profile.monthly_limit') });
+    const accountSpendCurrency = h('input', { type: 'text', maxlength: 3, value: wallet.currency || 'USD',
+      'aria-label': t('ai_profile.currency') });
+    const connect = h('button', { class: 'btn', type: 'button', disabled: !providers.length, onclick: async () => {
+      if (!providerSelect.value || !accountLabel.value.trim() || !accountSecret.value) return;
+      const spendLimit = accountSpendLimit.value === '' ? null : Number(accountSpendLimit.value);
+      if (spendLimit != null && (!Number.isFinite(spendLimit) || spendLimit < 0 || !accountSpendCurrency.value.trim())) {
+        status.className = 'error-text'; status.textContent = t('ai_profile.limit_invalid'); return;
+      }
+      connect.disabled = true;
+      try {
+        await http.post('/ai-center/me/accounts', {
+          provider_id: providerSelect.value, label: accountLabel.value.trim(),
+          plan_name: accountPlan.value.trim() || null, secret: accountSecret.value,
+          spend_limit: spendLimit,
+          spend_limit_currency: spendLimit == null ? null : accountSpendCurrency.value.trim().toUpperCase(),
+        });
+        accountLabel.value = ''; accountPlan.value = ''; accountSecret.value = ''; accountSpendLimit.value = '';
+        toast(t('ai_profile.accounts_connected'));
+        await load();
+      } catch (error) { status.className = 'error-text'; status.textContent = error.message; }
+      finally { connect.disabled = false; }
+    } }, t('ai_profile.connect'));
+    section.append(h('p', { class: 'muted', text: t('ai_profile.key_note') }),
+      h('div', { class: 'row' }, providerSelect, accountLabel, accountPlan, accountSpendLimit,
+        accountSpendCurrency, accountSecret, connect));
+
+    const accounts = config.accounts || [];
+    const accountById = new Map(accounts.map((account) => [account.id, account]));
+    const accountRows = h('div', {});
+    if (!accounts.length) accountRows.append(h('p', { class: 'muted', text: t('ai_profile.accounts_empty') }));
+    for (const account of accounts) {
+      const editLabel = h('input', { type: 'text', maxlength: 120, value: account.label,
+        'aria-label': t('ai_profile.label') });
+      const limitInput = h('input', { type: 'number', min: 0, step: '0.01',
+        value: account.spend_limit == null ? '' : account.spend_limit, placeholder: t('ai_profile.monthly_limit'),
+        'aria-label': t('ai_profile.monthly_limit') });
+      const limitCurrency = h('input', { type: 'text', maxlength: 3,
+        value: account.spend_limit_currency || wallet.currency || 'USD', 'aria-label': t('ai_profile.currency') });
+      const newSecret = h('input', { type: 'password', autocomplete: 'new-password', placeholder: t('ai_profile.api_key'),
+        'aria-label': t('ai_profile.api_key') });
+      const healthBadge = h('span', { class: 'pill', dataset: { tone: account.health_status === 'healthy' ? 'success' : 'warning' },
+        text: t(`ai_profile.health.${account.health_status || 'unknown'}`) });
+      const connectionCheck = h('div', { class: 'muted', role: 'status', 'aria-live': 'polite' });
+      const rotate = h('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => {
+        if (!newSecret.value) return;
+        try {
+          await http.put(`/ai-center/me/accounts/${account.id}/credential`, { secret: newSecret.value });
+          newSecret.value = ''; status.className = 'subtle'; status.textContent = t('settings.saved'); await load();
+        } catch (error) { status.className = 'error-text'; status.textContent = error.message; }
+      } }, t('ai_profile.rotate_key'));
+      const toggle = h('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => {
+        try {
+          await http.patch(`/ai-center/me/accounts/${account.id}`, { enabled: !account.enabled });
+          status.className = 'subtle'; status.textContent = t('ai_profile.account_updated'); await load();
+        } catch (error) { status.className = 'error-text'; status.textContent = error.message; }
+      } }, t(account.enabled ? 'ai_profile.disable_account' : 'ai_profile.enable_account'));
+      const test = h('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => {
+        test.disabled = true;
+        try {
+          const result = await http.post(`/ai-center/me/accounts/${account.id}/test`, {}, { retries: 0 });
+          const connectionKey = ({
+            PASS: 'ai_profile.connection.pass',
+            PARTIAL: 'ai_profile.connection.partial',
+            FAIL: 'ai_profile.connection.fail',
+            BLOCKED_EXTERNAL_DEPENDENCY: 'ai_profile.connection.blocked',
+          })[result.result] || 'ai_profile.connection.fail';
+          const modelKey = ({
+            verified: 'ai_profile.model_check.verified',
+            mismatch: 'ai_profile.model_check.mismatch',
+            partial: 'ai_profile.model_check.partial',
+            unverified: 'ai_profile.model_check.unverified',
+            no_models_selected: 'ai_profile.model_check.none',
+          })[result.model_compatibility] || 'ai_profile.model_check.unverified';
+          connectionCheck.replaceChildren(
+            h('p', { class: 'subtle', text: t(connectionKey) }),
+            h('p', { class: 'subtle', text: t(modelKey) }));
+          if (result.http_status != null) {
+            connectionCheck.append(h('p', { class: 'muted', text: t('ai_profile.connection.http_status', {
+              status: i18n.number(result.http_status),
+            }) }));
+          }
+          const modelStateKeys = {
+            listed: 'ai_profile.model_state.listed',
+            not_listed: 'ai_profile.model_state.not_listed',
+            unverified: 'ai_profile.model_state.unverified',
+          };
+          for (const item of result.selected_models || []) {
+            const stateKey = modelStateKeys[item.status] || modelStateKeys.unverified;
+            connectionCheck.append(h('p', { class: 'muted', dir: 'auto',
+              text: t('ai_profile.model_check.item', { model: item.model, status: t(stateKey) }) }));
+          }
+          if (result.model_checks_truncated) {
+            connectionCheck.append(h('p', { class: 'muted', text: t('ai_profile.model_check.truncated', { limit: i18n.number(50) }) }));
+          }
+          if (result.health_status) {
+            healthBadge.dataset.tone = result.health_status === 'healthy' ? 'success' : 'warning';
+            healthBadge.textContent = t(`ai_profile.health.${result.health_status}`);
+          }
+          toast(t(connectionKey));
+        } catch (error) { status.className = 'error-text'; status.textContent = error.message; }
+        finally { test.disabled = false; }
+      } }, t('ai_profile.test'));
+      const remove = h('button', { class: 'btn btn--ghost btn--danger', type: 'button', onclick: async () => {
+        if (!window.confirm(t('ai_profile.delete_account_confirm'))) return;
+        remove.disabled = true;
+        try { await http.del(`/ai-center/me/accounts/${account.id}`); await load(); }
+        catch (error) { status.className = 'error-text'; status.textContent = error.message; remove.disabled = false; }
+      } }, t('ai_profile.delete'));
+      const saveAccount = h('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => {
+        const spendLimit = limitInput.value === '' ? null : Number(limitInput.value);
+        if (!editLabel.value.trim() || (spendLimit != null &&
+            (!Number.isFinite(spendLimit) || spendLimit < 0 || !limitCurrency.value.trim()))) {
+          status.className = 'error-text'; status.textContent = t('ai_profile.limit_invalid'); return;
+        }
+        saveAccount.disabled = true;
+        try {
+          await http.patch(`/ai-center/me/accounts/${account.id}`, {
+            label: editLabel.value.trim(), spend_limit: spendLimit,
+            spend_limit_currency: spendLimit == null ? null : limitCurrency.value.trim().toUpperCase(),
+          });
+          status.className = 'subtle'; status.textContent = t('ai_profile.account_updated'); await load();
+        } catch (error) { status.className = 'error-text'; status.textContent = error.message; }
+        finally { saveAccount.disabled = false; }
+      } }, t('ai_profile.save_account'));
+      const quotaBits = [
+        account.remaining_tokens != null ? t('ai_profile.remaining_tokens') + ': ' + i18n.number(account.remaining_tokens) : null,
+        account.remaining_requests != null ? t('ai_profile.remaining_requests') + ': ' + i18n.number(account.remaining_requests) : null,
+        account.quota_reset_at ? t('ai_profile.quota_reset') + ': ' + i18n.dateTime(account.quota_reset_at) : null,
+        account.monthly_usage?.requests != null
+          ? t('ai_profile.month_requests', { n: i18n.number(account.monthly_usage.requests) }) : null,
+        account.monthly_usage?.input_tokens != null || account.monthly_usage?.output_tokens != null
+          ? t('ai_profile.month_tokens', {
+            input: i18n.number(account.monthly_usage.input_tokens ?? 0),
+            output: i18n.number(account.monthly_usage.output_tokens ?? 0),
+          }) : null,
+        ...(account.monthly_usage?.costs_by_currency || []).map((item) =>
+          t('ai_profile.month_cost', { amount: i18n.number(item.estimated_cost), currency: item.currency || '' })),
+        ...(account.monthly_usage?.reserved_costs_by_currency || []).map((item) =>
+          t('ai_profile.month_reserved', { amount: i18n.number(item.amount), currency: item.currency || '' })),
+      ].filter(Boolean);
+      accountRows.append(h('article', { class: 'section' },
+        h('div', { class: 'row' }, h('strong', { text: `${account.provider_name || account.provider_id}` }),
+          h('span', { class: 'pill', dataset: { tone: account.enabled ? 'success' : 'warning' },
+            text: t(account.enabled ? 'ai_profile.enabled' : 'ai_profile.disabled') }),
+          healthBadge),
+        h('p', { class: 'muted', text: t('ai_profile.key_suffix', { last4: account.credential_last4 || '----' }) }),
+        quotaBits.length ? h('p', { class: 'subtle', text: quotaBits.join(' · ') }) : null,
+        h('div', { class: 'row' }, editLabel, limitInput, limitCurrency, saveAccount),
+        h('div', { class: 'row' }, newSecret, rotate, toggle, test, remove), connectionCheck));
+    }
+    section.append(accountRows);
+
+    section.append(h('h3', { text: t('ai_profile.profiles') }));
+    const profileName = h('input', { type: 'text', maxlength: 120, placeholder: t('ai_profile.profile_name'),
+      'aria-label': t('ai_profile.profile_name') });
+    const routeMode = optionSelect(modeOptions, 'ai_profile.mode');
+    const speedMode = optionSelect(speedOptions, 'ai_profile.speed');
+    const profileLimit = h('input', { type: 'number', min: 0, step: '0.01', placeholder: t('ai_profile.job_limit'),
+      'aria-label': t('ai_profile.job_limit') });
+    const profileCurrency = h('input', { type: 'text', maxlength: 3, value: wallet.currency || 'USD',
+      'aria-label': t('ai_profile.currency') });
+    const stepRows = new Map();
+    const stepsHost = h('div', {});
+    if (!accounts.length) stepsHost.append(h('p', { class: 'muted', text: t('ai_profile.no_accounts') }));
+    accounts.forEach((account, position) => {
+      const enabled = h('input', { type: 'checkbox', id: `ai-step-${account.id}` });
+      const modelId = `ai-create-model-${account.id}`;
+      const priorityId = `ai-create-priority-${account.id}`;
+      const model = h('input', { id: modelId, type: 'text', maxlength: 160, placeholder: t('ai_profile.model'),
+        'aria-label': t('ai_profile.model') });
+      const priority = h('input', { id: priorityId, type: 'number', min: 1, max: 50, value: position + 1,
+        'aria-label': t('ai_profile.priority') });
+      stepRows.set(account.id, { account, enabled, model, priority });
+      stepsHost.append(h('div', { class: 'row' },
+        h('label', { for: `ai-step-${account.id}`, text: `${account.provider_name || account.provider_id} · ${account.label}` }),
+        enabled, h('label', { for: modelId, text: t('ai_profile.model') }), model,
+        h('label', { for: priorityId, text: t('ai_profile.priority') }), priority));
+    });
+    const createProfile = h('button', { class: 'btn btn--primary', type: 'button', disabled: !accounts.length,
+      onclick: async () => {
+        const steps = [...stepRows.values()].filter((row) => row.enabled.checked)
+          .sort((a, b) => Number(a.priority.value) - Number(b.priority.value))
+          .map((row) => ({ account_id: row.account.id, model: row.model.value.trim() }));
+        const priorities = [...stepRows.values()].filter((row) => row.enabled.checked)
+          .map((row) => Number(row.priority.value));
+        const maxCost = profileLimit.value === '' ? null : Number(profileLimit.value);
+        if (!profileName.value.trim() || !steps.length || steps.some((step) => !step.model)) {
+          status.className = 'error-text'; status.textContent = t('ai_profile.profile_required'); return;
+        }
+        if (routeMode.value === 'manual_single' && steps.length !== 1) {
+          status.className = 'error-text'; status.textContent = t('ai_profile.single_account_required'); return;
+        }
+        if (priorities.some((priority) => !Number.isInteger(priority) || priority < 1 || priority > 50)
+            || new Set(priorities).size !== priorities.length) {
+          status.className = 'error-text'; status.textContent = t('ai_profile.priority_invalid'); return;
+        }
+        if (maxCost != null && (!Number.isFinite(maxCost) || maxCost < 0 || !profileCurrency.value.trim())) {
+          status.className = 'error-text'; status.textContent = t('ai_profile.limit_invalid'); return;
+        }
+        createProfile.disabled = true;
+        try {
+          await http.post('/ai-center/me/profiles', {
+            name: profileName.value.trim(), mode: routeMode.value, speed_mode: speedMode.value, steps,
+            max_cost_per_job: maxCost,
+            currency: maxCost == null ? null : profileCurrency.value.trim().toUpperCase(),
+          });
+          toast(t('ai_profile.profile_saved')); await load();
+        } catch (error) { status.className = 'error-text'; status.textContent = error.message; }
+        finally { createProfile.disabled = false; }
+      } }, t('ai_profile.create_profile'));
+    section.append(h('div', { class: 'row' }, profileName, routeMode, speedMode, profileLimit, profileCurrency),
+      h('p', { class: 'subtle', text: t('ai_profile.steps') }), stepsHost, createProfile);
+
+    const profiles = config.personal_profiles || [];
+    if (!profiles.length) section.append(h('p', { class: 'muted', text: t('ai_profile.no_profiles') }));
+    for (const profile of profiles) {
+      const editName = h('input', { type: 'text', maxlength: 120, value: profile.name, 'aria-label': t('ai_profile.profile_name') });
+      const editMode = optionSelect(modeOptions, 'ai_profile.mode'); editMode.value = profile.mode;
+      const editSpeed = optionSelect(speedOptions, 'ai_profile.speed'); editSpeed.value = profile.speed_mode || 'balanced';
+      const editLimit = h('input', { type: 'number', min: 0, step: '0.01',
+        value: profile.max_cost_per_job ?? '', placeholder: t('ai_profile.job_limit'), 'aria-label': t('ai_profile.job_limit') });
+      const editCurrency = h('input', { type: 'text', maxlength: 3,
+        value: profile.currency || wallet.currency || 'USD', 'aria-label': t('ai_profile.currency') });
+      const currentSteps = new Map((profile.steps || []).map((step) => [step.account_id, step]));
+      const editStepRows = new Map();
+      const editStepsHost = h('div', {});
+      accounts.forEach((account, position) => {
+        const existing = currentSteps.get(account.id);
+        const checkboxId = `ai-edit-step-${profile.id}-${account.id}`;
+        const modelId = `ai-edit-model-${profile.id}-${account.id}`;
+        const priorityId = `ai-edit-priority-${profile.id}-${account.id}`;
+        const enabled = h('input', { type: 'checkbox', id: checkboxId, checked: Boolean(existing) });
+        const model = h('input', { id: modelId, type: 'text', maxlength: 160,
+          value: existing?.model || '', placeholder: t('ai_profile.model'), 'aria-label': t('ai_profile.model') });
+        const priority = h('input', { id: priorityId, type: 'number', min: 1, max: 50,
+          value: existing ? existing.position + 1 : position + 1, 'aria-label': t('ai_profile.priority') });
+        editStepRows.set(account.id, { account, enabled, model, priority });
+        editStepsHost.append(h('div', { class: 'row' },
+          h('label', { for: checkboxId, text: `${account.provider_name || account.provider_id} · ${account.label}` }), enabled,
+          h('label', { for: modelId, text: t('ai_profile.model') }), model,
+          h('label', { for: priorityId, text: t('ai_profile.priority') }), priority));
+      });
+      const activate = h('button', { class: 'btn', type: 'button', onclick: async () => {
+        try {
+          await http.put('/ai-center/me/selection', { policy_id: profile.id });
+          await ctx.refreshChatConfig?.();
+          toast(t('ai_profile.source_saved')); await load();
+        }
+        catch (error) { status.className = 'error-text'; status.textContent = error.message; }
+      } }, t('ai_profile.save_source'));
+      const update = h('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => {
+        const steps = [...editStepRows.values()].filter((row) => row.enabled.checked)
+          .sort((a, b) => Number(a.priority.value) - Number(b.priority.value))
+          .map((row) => ({ account_id: row.account.id, model: row.model.value.trim() }));
+        const priorities = [...editStepRows.values()].filter((row) => row.enabled.checked)
+          .map((row) => Number(row.priority.value));
+        const maxCost = editLimit.value === '' ? null : Number(editLimit.value);
+        if (!editName.value.trim() || !steps.length || steps.some((step) => !step.model)) {
+          status.className = 'error-text'; status.textContent = t('ai_profile.profile_required'); return;
+        }
+        if (editMode.value === 'manual_single' && steps.length !== 1) {
+          status.className = 'error-text'; status.textContent = t('ai_profile.single_account_required'); return;
+        }
+        if (priorities.some((priority) => !Number.isInteger(priority) || priority < 1 || priority > 50)
+            || new Set(priorities).size !== priorities.length) {
+          status.className = 'error-text'; status.textContent = t('ai_profile.priority_invalid'); return;
+        }
+        if (maxCost != null && (!Number.isFinite(maxCost) || maxCost < 0 || !editCurrency.value.trim())) {
+          status.className = 'error-text'; status.textContent = t('ai_profile.limit_invalid'); return;
+        }
+        try {
+          await http.patch(`/ai-center/me/profiles/${profile.id}`, {
+            name: editName.value.trim(), mode: editMode.value, speed_mode: editSpeed.value, steps,
+            max_cost_per_job: maxCost, currency: editCurrency.value.trim().toUpperCase(), clear_max_cost: maxCost == null,
+          });
+          toast(t('ai_profile.profile_saved')); await load();
+        } catch (error) { status.className = 'error-text'; status.textContent = error.message; }
+      } }, t('ai_profile.update_profile'));
+      const remove = h('button', { class: 'btn btn--ghost btn--danger', type: 'button', onclick: async () => {
+        if (!window.confirm(t('ai_profile.delete_profile_confirm'))) return;
+        remove.disabled = true;
+        try { await http.del(`/ai-center/me/profiles/${profile.id}`); await load(); }
+        catch (error) { status.className = 'error-text'; status.textContent = error.message; remove.disabled = false; }
+      } }, t('ai_profile.delete'));
+      const stepText = (profile.steps || []).map((step) => {
+        const account = accountById.get(step.account_id);
+        return `${account?.provider_name || t('ai_profile.provider')} · ${account?.label || ''} · ${step.model}`;
+      }).join(' → ');
+      const isSelected = config.selection?.policy_id === profile.id;
+      section.append(h('article', { class: 'section' },
+        h('div', { class: 'row' }, editName, editMode, editSpeed, editLimit, editCurrency,
+          isSelected ? h('span', { class: 'pill', dataset: { tone: 'success' }, text: t('ai_profile.selected') }) : null),
+        h('p', { class: 'subtle', text: t('ai_profile.steps') }), editStepsHost,
+        h('p', { class: 'muted', dir: 'auto', text: stepText }),
+        h('div', { class: 'row' }, activate, update, remove)));
+    }
+
+    const logHeader = h('div', { class: 'row' }, h('h3', { text: t('ai_profile.execution_log') }),
+      h('button', { class: 'btn btn--ghost', type: 'button', onclick: load }, t('ai_profile.refresh')));
+    section.append(logHeader);
+    const historyHost = h('div', {});
+    const appendExecutions = (entries) => {
+      for (const entry of entries) {
+      const source = t(`ai_profile.funding.${sourceKind(entry.funding_source)}`);
+      const details = [
+        entry.input_tokens != null || entry.output_tokens != null
+          ? t('ai_profile.tokens', { input: entry.input_tokens ?? '—', output: entry.output_tokens ?? '—' }) : null,
+        entry.actual_provider_cost != null
+          ? t('ai_profile.actual_cost', { amount: i18n.number(Number(entry.actual_provider_cost)), currency: entry.currency || '' })
+          : entry.estimated_provider_cost != null
+            ? t('ai_profile.cost', { amount: i18n.number(Number(entry.estimated_provider_cost)), currency: entry.currency || '' }) : null,
+        entry.wallet_charge_cents != null
+          ? t('ai_profile.central_charge', { amount: formatMoney(entry.wallet_charge_cents, wallet.currency) }) : null,
+        entry.wallet_hold_cents > 0
+          ? t('ai_profile.credit_hold', { amount: formatMoney(entry.wallet_hold_cents, wallet.currency) }) : null,
+        entry.attempt_reason || entry.stop_reason
+          ? t('ai_profile.reason', { reason: reasonText(entry.stop_reason || entry.attempt_reason) }) : null,
+      ].filter(Boolean);
+      historyHost.append(h('article', { class: 'section' },
+        h('div', { class: 'row' }, h('strong', { text: `${entry.provider} · ${entry.model}` }),
+          h('span', { class: 'pill', dataset: { tone: entry.status === 'succeeded' ? 'success' : 'warning' },
+            text: entry.status })),
+        h('p', { class: 'subtle', text: `${source} · ${i18n.dateTime(entry.started_at)} · ${entry.duration_ms ?? '—'} ms` }),
+        ...details.map((detail) => h('p', { class: 'muted', dir: 'auto', text: detail }))));
+      }
+    };
+    const history = executions.items || [];
+    appendExecutions(history);
+    if (!executions.total) historyHost.append(h('p', { class: 'muted', text: t('ai_profile.no_logs') }));
+    section.append(historyHost);
+    let historyOffset = history.length;
+    if (historyOffset < (executions.total || 0)) {
+      const more = h('button', { class: 'btn btn--ghost', type: 'button', onclick: async () => {
+        more.disabled = true;
+        try {
+          const next = await http.get(`/ai-center/me/executions?limit=20&offset=${historyOffset}`);
+          appendExecutions(next.items || []);
+          historyOffset += (next.items || []).length;
+          if (historyOffset >= next.total) more.remove();
+          else more.disabled = false;
+        } catch (error) {
+          status.className = 'error-text'; status.textContent = error.message; more.disabled = false;
+        }
+      } }, t('ai_profile.logs_more'));
+      section.append(more);
+    }
+  }
+
+  await load();
 }
 
 export async function openSettings(ctx) {
@@ -223,6 +708,7 @@ export async function openSettings(ctx) {
   body.append(h('section', { class: 'section' }, h('h3', { text: t('settings.answer_sources') }),
     h('label', { class: 'switch', for: 'online-search-toggle' }, onlineToggle, t('settings.online_search')),
     h('p', { class: 'subtle', text: t('settings.online_search_help') }), onlineStatus));
+  await appendAiProfiles(ctx, body);
   body.append(h('section', { class: 'section' }, h('h3', { text: t('sharing.title') }),
     h('p', { class: 'subtle', text: t('sharing.explain') }),
     h('button', { class: 'btn', type: 'button', onclick: () => openKnowledgeSharing(ctx) }, t('sharing.open'))));

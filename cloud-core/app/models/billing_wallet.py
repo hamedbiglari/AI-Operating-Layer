@@ -56,6 +56,7 @@ class WalletLedgerEntry(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 class WalletReservation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "wallet_reservations"
     __table_args__ = (
+        UniqueConstraint("id", "organization_id", name="uq_wallet_reservations_id_organization_id"),
         CheckConstraint(f"status IN ({_in(RESERVATION_STATES)})", name="status"),
         CheckConstraint("amount_cents > 0", name="positive_amount"),
         CheckConstraint("settled_cents IS NULL OR (settled_cents >= 0 AND settled_cents <= amount_cents)", name="settled_within_hold"),

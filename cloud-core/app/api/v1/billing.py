@@ -90,8 +90,10 @@ def usage(user: User = Reader, db: Session = Depends(get_db)) -> dict:
     pref = db.execute(select(UserPreferences).where(UserPreferences.organization_id == user.organization_id,
                                                     UserPreferences.user_id == user.id)).scalar_one_or_none()
     threshold = ((pref.usage_alert_threshold if pref else None) or 80) / 100
-    out = svc.usage_summary(db, user.organization_id, show_costs=user.role in (UserRole.OWNER, UserRole.ADMIN),
-                            threshold=threshold)
+    is_admin = user.role in (UserRole.OWNER, UserRole.ADMIN)
+    out = svc.usage_summary(db, user.organization_id,
+                            show_costs=is_admin, threshold=threshold,
+                            user_id=user.id, include_all_accounts=is_admin)
     db.commit()            # the wallet row may have just been created
     return out
 

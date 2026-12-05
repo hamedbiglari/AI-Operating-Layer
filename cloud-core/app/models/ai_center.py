@@ -22,7 +22,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     TIMESTAMP, Boolean, CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, Integer,
-    Numeric, String, Text, UniqueConstraint,
+    Numeric, String, Text, UniqueConstraint, text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -30,6 +30,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 ROUTING_MODES = ("manual_single", "manual_chain", "stage_manual", "auto_pool", "priority_pool", "hybrid")
+FUNDING_SOURCES = ("legacy", "personal", "central_free", "central_credit")
+SPEED_MODES = ("balanced", "fast", "quality")
 HEALTH_STATES = ("healthy", "degraded", "rate_limited", "quota_exhausted", "auth_failed",
                  "unavailable", "timeout", "unknown", "disconnected")
 MEMORY_KINDS = ("job_state", "ai_handoff", "intermediate_finding", "open_question", "current_synthesis",
@@ -87,11 +89,18 @@ class AIProviderAccount(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "ai_provider_accounts"
     __table_args__ = (
         UniqueConstraint("id", "organization_id", name="uq_ai_provider_accounts_id_organization_id"),
-        UniqueConstraint("organization_id", "provider_id", "label", name="uq_ai_provider_accounts_label"),
+        UniqueConstraint("id", "organization_id", "owner_user_id", name="uq_ai_provider_accounts_id_org_owner"),
+        Index("uq_ai_provider_accounts_central_label", "organization_id", "provider_id", "label", unique=True,
+              postgresql_where=text("owner_user_id IS NULL"), sqlite_where=text("owner_user_id IS NULL")),
+        Index("uq_ai_provider_accounts_personal_label", "organization_id", "provider_id", "owner_user_id", "label", unique=True,
+              postgresql_where=text("owner_user_id IS NOT NULL"), sqlite_where=text("owner_user_id IS NOT NULL")),
         _tenant_fk(["provider_id"], "ai_providers", "fk_ai_provider_accounts_provider"),
+        ForeignKeyConstraint(["owner_user_id", "organization_id"], ["users.id", "users.organization_id"],
+                             ondelete="CASCADE", name="fk_ai_provider_accounts_owner_user_org"),
         CheckConstraint(f"health_status IN ({_in(HEALTH_STATES)})", name="health_status"),
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     provider_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
     label: Mapped[str] = mapped_column(String(120), nullable=False)
     plan_name: Mapped[str | None] = mapped_column(String(120))
@@ -172,12 +181,26 @@ class AIRoutingPolicy(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "ai_routing_policies"
     __table_args__ = (
         UniqueConstraint("id", "organization_id", name="uq_ai_routing_policies_id_organization_id"),
-        UniqueConstraint("organization_id", "name", name="uq_ai_routing_policies_name"),
+        UniqueConstraint("id", "organization_id", "owner_user_id", name="uq_ai_routing_policies_id_org_owner"),
+        Index("uq_ai_routing_policies_central_name", "organization_id", "name", unique=True,
+              postgresql_where=text("owner_user_id IS NULL"), sqlite_where=text("owner_user_id IS NULL")),
+        Index("uq_ai_routing_policies_personal_name", "organization_id", "owner_user_id", "name", unique=True,
+              postgresql_where=text("owner_user_id IS NOT NULL"), sqlite_where=text("owner_user_id IS NOT NULL")),
         CheckConstraint(f"mode IN ({_in(ROUTING_MODES)})", name="mode"),
+        CheckConstraint(f"funding_source IN ({_in(FUNDING_SOURCES)})", name="funding_source"),
+        CheckConstraint(f"speed_mode IN ({_in(SPEED_MODES)})", name="speed_mode"),
+        CheckConstraint("(funding_source = 'personal' AND owner_user_id IS NOT NULL) OR "
+                        "(funding_source <> 'personal' AND owner_user_id IS NULL)", name="funding_owner_scope"),
+        ForeignKeyConstraint(["owner_user_id", "organization_id"], ["users.id", "users.organization_id"],
+                             ondelete="CASCADE", name="fk_ai_routing_policies_owner_user_org"),
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     mode: Mapped[str] = mapped_column(String(30), nullable=False)
+    # Existing organization policies stay legacy until an owner explicitly selects a central source.
+    funding_source: Mapped[str] = mapped_column(String(30), nullable=False, default="legacy", server_default="legacy")
+    speed_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="balanced", server_default="balanced")
     max_cost_per_job: Mapped[float | None] = mapped_column(Numeric(12, 4))
     currency: Mapped[str | None] = mapped_column(String(3))
 
@@ -187,10 +210,17 @@ class AIRoutingStep(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (
         _tenant_fk(["policy_id"], "ai_routing_policies", "fk_ai_routing_steps_policy"),
         _tenant_fk(["account_id"], "ai_provider_accounts", "fk_ai_routing_steps_account"),
+        ForeignKeyConstraint(["policy_id", "organization_id", "owner_user_id"],
+                             ["ai_routing_policies.id", "ai_routing_policies.organization_id", "ai_routing_policies.owner_user_id"],
+                             ondelete="CASCADE", name="fk_ai_routing_steps_policy_owner"),
+        ForeignKeyConstraint(["account_id", "organization_id", "owner_user_id"],
+                             ["ai_provider_accounts.id", "ai_provider_accounts.organization_id", "ai_provider_accounts.owner_user_id"],
+                             ondelete="CASCADE", name="fk_ai_routing_steps_account_owner"),
         UniqueConstraint("policy_id", "position", name="uq_ai_routing_steps_position"),
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     policy_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     position: Mapped[int] = mapped_column(Integer, nullable=False)
     stage: Mapped[str | None] = mapped_column(String(60))          # NULL = any stage
     account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
@@ -298,6 +328,11 @@ class AIJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         UniqueConstraint("id", "organization_id", name="uq_ai_jobs_id_organization_id"),
         UniqueConstraint("organization_id", "job_key", name="uq_ai_jobs_job_key"),
         _tenant_fk(["policy_id"], "ai_routing_policies", "fk_ai_jobs_policy", ondelete="RESTRICT"),
+        ForeignKeyConstraint(["policy_id", "organization_id", "routing_owner_user_id"],
+                             ["ai_routing_policies.id", "ai_routing_policies.organization_id", "ai_routing_policies.owner_user_id"],
+                             ondelete="RESTRICT", name="fk_ai_jobs_policy_owner"),
+        CheckConstraint("routing_owner_user_id IS NULL OR routing_owner_user_id = created_by_user_id",
+                        name="routing_owner_is_creator"),
         CheckConstraint("status IN ('queued', 'running', 'paused', 'pause_requested', 'blocked', 'completed', "
                         "'completed_with_failures', "
                         "'cancelled', 'cancel_requested')", name="status"),
@@ -318,6 +353,7 @@ class AIJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # with an explicitly chosen routing policy.
     task_type: Mapped[str | None] = mapped_column(String(80))
     policy_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    routing_owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="queued")
     stop_reason: Mapped[str | None] = mapped_column(String(40))
     forced_account_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))   # manual switch request
