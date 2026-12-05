@@ -440,3 +440,10 @@ Next exact action:
 - The Dashboard waiting-on-a-person values are populated from `/dashboard/summary`; visibility figures are populated from the tenant-scoped `/visibility/aggregates?days=30` contract, while Coverage honesty remains explicitly Not available because no valid aggregate contract exists yet.
 - Added the account-level `online_search_enabled` control to Dashboard Settings using the same `GET/PUT /users/me/preferences` contract consumed by the native clients; it defaults off and is reset to off with the account-preference reset.
 - Static validation is performed now; PostgreSQL/browser/E2E execution remains intentionally deferred to the laptop.
+## Row 9 — Website, apps and Cloud Core connection (2026-12-05)
+
+- Verified that website chat uses the emailed-code browser session and authenticated `/chat` API, while the official native clients use Cloud Core's native session endpoints and the same account/conversation system.
+- The platform download pages now read the public `/api/v1/clients/config` release manifest and render a link only when a platform has an `AVAILABLE` release with a valid HTTPS URL. The website API origin can be configured in `assets/js/site.js`, supplied before it loads as `window.AIOL_SITE`, or provided through the documented meta tags.
+- `website/README.md` documents the shared account path and the required production settings: `AIOL_API_BASE_URL`, `CLIENT_RELEASES_JSON`, exact CORS origins, credentialed browser sessions, HTTPS, and same-site cookie deployment.
+- Syntax-only validation: `node --check` passed for the updated website `site.js` and `downloads/release-links.js`. No application tests, browser checks, CI, API calls, package builds, database work, or deployment were run.
+- Production API hostname and release URLs are not configured in the repository. End-to-end sign-in, downloads, CORS/cookie behavior, and app packaging remain for laptop/runtime verification after the operator supplies production values.
