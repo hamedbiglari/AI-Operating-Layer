@@ -11,14 +11,16 @@ from uuid import UUID
 
 from fastapi import File, Form, UploadFile, APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, EmailStr, model_validator
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import String, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.ai_center import AIJob
 from app.models.ai_execution import AIExecution
 from app.models.audit_log import ArchivedAuditLog, AuditLog
-from app.models.billing_wallet import SETTLEMENT_RELEASE_NOTE, WalletLedgerEntry
+from app.models.billing_wallet import (
+    SETTLEMENT_RELEASE_NOTE, Payment, Wallet, WalletLedgerEntry, WalletReservation,
+)
 from app.models.enums import OrganizationStatus, SyncJobStatus, UserStatus
 from app.models.organization import Organization
 from app.models.platform_admin import PlatformAdmin as PlatformAdminGrant
@@ -946,3 +948,103 @@ def control_owner_job(owner_id: UUID, job_key: str, payload: dict,
                      new_value={"owner_user_id": str(owner.id), "action": action})
     db.commit()
     return {"job_key": job.job_key, "status": job.status, "stop_reason": job.stop_reason}
+
+
+def _billing_rows():
+    """Aggregate each ledger/reservation once before joining to a wallet."""
+    ledger = (select(
+        WalletLedgerEntry.wallet_id.label("wallet_id"),
+        func.sum(WalletLedgerEntry.amount_cents).label("available"),
+        func.sum(WalletLedgerEntry.amount_cents).filter(
+            WalletLedgerEntry.entry_type == "ai_usage_charge").label("ai_charges"),
+    ).group_by(WalletLedgerEntry.wallet_id).subquery())
+    holds = (select(
+        WalletReservation.wallet_id.label("wallet_id"),
+        func.sum(WalletReservation.amount_cents).label("reserved"),
+    ).where(WalletReservation.status == "held")
+        .group_by(WalletReservation.wallet_id).subquery())
+    payments = (select(
+        Payment.wallet_id.label("wallet_id"),
+        func.count(Payment.id).filter(Payment.status == "pending").label("pending"),
+    ).group_by(Payment.wallet_id).subquery())
+    return (select(
+        Wallet.organization_id.label("organization_id"),
+        Organization.name.label("organization_name"),
+        Wallet.currency.label("currency"),
+        func.coalesce(ledger.c.available, 0).label("available_cents"),
+        func.coalesce(holds.c.reserved, 0).label("reserved_cents"),
+        (-func.coalesce(ledger.c.ai_charges, 0)).label("consumed_cents"),
+        func.coalesce(payments.c.pending, 0).label("pending_payments"),
+    ).join(Organization, Organization.id == Wallet.organization_id)
+        .outerjoin(ledger, ledger.c.wallet_id == Wallet.id)
+        .outerjoin(holds, holds.c.wallet_id == Wallet.id)
+        .outerjoin(payments, payments.c.wallet_id == Wallet.id))
+
+
+@router.get("/billing")
+def platform_billing(q: str = Query("", max_length=200), limit: int = Query(20, ge=1, le=100),
+                     offset: int = Query(0, ge=0), actor: User = PlatformAdmin,
+                     db: Session = Depends(get_db)):
+    """Cross-tenant read model. Amounts in different currencies are never added together.
+
+    An organization without a wallet has no balance; this read does not create one.
+    No credential, provider charge, private ledger note or per-user usage is exposed.
+    """
+    from app.services.billing_service import provider_status
+
+    rows = _billing_rows().subquery()
+    totals = db.execute(select(
+        rows.c.currency, func.count().label("wallet_count"),
+        func.sum(rows.c.available_cents).label("available_cents"),
+        func.sum(rows.c.reserved_cents).label("reserved_cents"),
+        func.sum(rows.c.consumed_cents).label("consumed_cents"),
+    ).group_by(rows.c.currency)).mappings().all()
+    stmt = select(rows)
+    if q.strip():
+        term = f"%{q.strip()}%"
+        stmt = stmt.where(or_(rows.c.organization_name.ilike(term),
+                              rows.c.organization_id.cast(String).ilike(term)))
+    count = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    page = db.execute(stmt.order_by(rows.c.organization_name, rows.c.organization_id)
+                      .limit(limit).offset(offset)).mappings().all()
+    record_audit_log(db, organization_id=actor.organization_id, user_id=actor.id,
+                     action="admin.billing.list_read", resource_type="platform_billing", resource_id=None,
+                     new_value={"q": q.strip(), "offset": offset, "limit": limit})
+    db.commit()
+    return {
+        "as_of": datetime.now(timezone.utc), "total": count, "limit": limit, "offset": offset,
+        "wallet_count": sum(int(row.wallet_count) for row in totals),
+        "currency_totals": [
+            {key: (int(row[key]) if key != "currency" else row[key])
+             for key in ("currency", "wallet_count", "available_cents", "reserved_cents", "consumed_cents")}
+            for row in totals],
+        "items": [
+            {**dict(row), "available_cents": int(row.available_cents),
+             "reserved_cents": int(row.reserved_cents),
+             "consumed_cents": int(row.consumed_cents),
+             "pending_payments": int(row.pending_payments)}
+            for row in page],
+        "payment_provider": provider_status(),
+    }
+
+
+@router.get("/billing/{organization_id}/ledger")
+def platform_billing_ledger(organization_id: UUID, p: PaginationParams = Depends(),
+                            actor: User = PlatformAdmin, db: Session = Depends(get_db)):
+    """A bounded, audited cross-tenant ledger view. Sensitive notes stay server-side."""
+    org = db.get(Organization, organization_id)
+    if org is None:
+        raise HTTPException(404, "Organization not found")
+    stmt = select(WalletLedgerEntry).where(WalletLedgerEntry.organization_id == organization_id)
+    count = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    records = db.scalars(stmt.order_by(WalletLedgerEntry.created_at.desc(),
+                                       WalletLedgerEntry.id.desc()).limit(p.limit).offset(p.offset)).all()
+    record_audit_log(db, organization_id=organization_id, user_id=actor.id,
+                     action="admin.billing.ledger_read", resource_type="organization",
+                     resource_id=organization_id, new_value={"offset": p.offset, "limit": p.limit})
+    db.commit()
+    return {"total": count, "limit": p.limit, "offset": p.offset,
+            "items": [{"id": row.id, "entry_type": row.entry_type, "amount_cents": row.amount_cents,
+                       "reference": row.reference, "payment_id": row.payment_id,
+                       "created_at": row.created_at} for row in records]}
+

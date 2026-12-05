@@ -1,0 +1,14 @@
+/* Live panels replace the design fixtures when an authenticated session is present. */
+.remaining-live { display: grid; gap: var(--space-4, 1rem); max-width: 100%; padding-block: var(--space-4, 1rem); }
+.remaining-live > h1 { margin: 0; }
+.remaining-live > h2 { margin: var(--space-3, .75rem) 0 0; }
+.remaining-live .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--space-3, .75rem); }
+.remaining-live .stat { min-width: 0; }
+.remaining-live .table-wrap { max-width: 100%; overflow-x: auto; }
+.remaining-live .remaining-search, .remaining-live .remaining-pager { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2, .5rem); }
+.remaining-live .remaining-search input { min-width: min(100%, 19rem); flex: 1 1 19rem; }
+.remaining-live .remaining-status { min-height: 1.5rem; color: var(--text-muted); }
+.remaining-live .remaining-pager { justify-content: flex-end; }
+.remaining-live .remaining-pager span { margin-inline-end: auto; }
+.remaining-live a.btn { width: fit-content; }
+
