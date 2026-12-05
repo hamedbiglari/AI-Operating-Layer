@@ -243,7 +243,7 @@ async function appendAiProfiles(ctx, body) {
   };
   const sourceKind = (source) => ['personal', 'central_free', 'central_credit'].includes(source) ? source : 'workspace';
 
-  async function load() {
+  async function load({ historyRefresh = false } = {}) {
     clear(section);
     section.append(h('h3', { text: t('ai_profile.title') }),
       h('p', { class: 'subtle', text: t('ai_profile.explain') }),
@@ -252,8 +252,12 @@ async function appendAiProfiles(ctx, body) {
     let config;
     let executions;
     try {
+      const executionsRequest = historyRefresh
+        ? http.post('/ai-center/me/executions/refresh', {}, { retries: 0 })
+          .then(() => http.get('/ai-center/me/executions?limit=20'))
+        : http.get('/ai-center/me/executions?limit=20');
       [config, executions] = await Promise.all([
-        http.get('/ai-center/me/config'), http.get('/ai-center/me/executions?limit=20'),
+        http.get('/ai-center/me/config'), executionsRequest,
       ]);
     } catch (error) {
       status.textContent = error.message;
@@ -627,7 +631,8 @@ async function appendAiProfiles(ctx, body) {
     }
 
     const logHeader = h('div', { class: 'row' }, h('h3', { text: t('ai_profile.execution_log') }),
-      h('button', { class: 'btn btn--ghost', type: 'button', onclick: load }, t('ai_profile.refresh')));
+      h('button', { class: 'btn btn--ghost', type: 'button', onclick: () => load({ historyRefresh: true }) },
+        t('ai_profile.refresh')));
     section.append(logHeader);
     const historyHost = h('div', {});
     const appendExecutions = (entries) => {

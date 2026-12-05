@@ -592,19 +592,30 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
     last: AIExecution | None = None
 
     def notify_route(decision_, trigger_: str) -> None:  # noqa: ANN001
-        if not on_route_event or not decision_.chosen:
+        if not decision_.chosen:
             return
         if not (trigger_.startswith("switch:") or trigger_ == "manual_switch"):
             return
         chosen = decision_.chosen
-        try:
-            on_route_event({
-                "provider": chosen.provider.name, "account": chosen.account.label,
-                "model": chosen.step.model, "reason": trigger_.partition(":")[2] or "manual_switch",
-                "funding_source": policy.funding_source,
-            })
-        except Exception:  # notification delivery must never change routing or job state
-            logger.exception("ai_job route notification failed for job %s", job.id)
+        event = {
+            "provider": chosen.provider.name, "account": chosen.account.label,
+            "model": chosen.step.model, "reason": trigger_.partition(":")[2] or "manual_switch",
+            "funding_source": policy.funding_source,
+        }
+        # The live stream is best-effort: a dropped connection must not erase the route-change notice.
+        # Keep a privacy-scoped audit event so the signed-in user can replay it on reconnect.
+        if job.created_by_user_id is not None:
+            notice = record_audit_log(db, organization_id=org, user_id=job.created_by_user_id,
+                                      action="ai.provider_switched", resource_type="ai_job", resource_id=job.id,
+                                      new_value={"job_key": job.job_key, **event})
+            db.commit()
+            event["notification_id"] = str(notice.id)
+            event["notification_created_at"] = notice.created_at.isoformat() if notice.created_at else None
+        if on_route_event:
+            try:
+                on_route_event(event)
+            except Exception:  # notification delivery must never change routing or job state
+                logger.exception("ai_job route notification failed for job %s", job.id)
 
     def route(trigger_: str):  # noqa: ANN202
         result = decide(db, organization_id=org, policy=policy, stage=job.stage, excluded=excluded, job_key=job.job_key,

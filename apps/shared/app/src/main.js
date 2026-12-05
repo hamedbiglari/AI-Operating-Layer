@@ -83,8 +83,26 @@ async function boot() {
   }
 
   async function showApp() {
+    let notificationRecoveryInFlight = false;
+    let lastNotificationRecoveryAt = 0;
+    let volatileNotificationCursor = null;
+    const notificationCursorKey = `aiol.provider-notification-cursor:${session.user?.id || 'unknown'}`;
+    const readNotificationCursor = () => {
+      try {
+        const saved = JSON.parse(localStorage.getItem(notificationCursorKey) || 'null');
+        if (saved?.at && saved?.id) return saved;
+      } catch { /* storage may be disabled; the in-memory cursor still prevents same-session repeats */ }
+      return volatileNotificationCursor;
+    };
+    const saveNotificationCursor = (event) => {
+      if (!event?.notification_created_at || !event?.notification_id) return;
+      const cursor = { at: event.notification_created_at, id: event.notification_id };
+      volatileNotificationCursor = cursor;
+      try { localStorage.setItem(notificationCursorKey, JSON.stringify(cursor)); } catch { /* best-effort local cursor */ }
+    };
     const ctx = {
       t, i18n, http, store, session, device, appInfo, toast, copy, openLink, online, apiBase: config.apiBaseUrl, bridge,
+      markNotificationSeen: saveNotificationCursor,
       get clientConfig() { return clientConfig; },
       preferences: { language: 'en', theme: 'light' },
       onConversationCreated: () => shell.renderHistory(),
@@ -121,15 +139,63 @@ async function boot() {
     }
     ctx.refreshChatConfig = refreshLimit;
 
+    async function recoverMissedNotifications() {
+      if (!session.user?.id || !online() || notificationRecoveryInFlight || Date.now() - lastNotificationRecoveryAt < 2000) return;
+      notificationRecoveryInFlight = true;
+      lastNotificationRecoveryAt = Date.now();
+      let more = false;
+      try {
+        let cursor = readNotificationCursor();
+        const missed = [];
+        for (let pageNumber = 0; pageNumber < 5; pageNumber++) {
+          const query = new URLSearchParams({ limit: '100' });
+          if (cursor?.at && cursor?.id) {
+            query.set('after_at', cursor.at);
+            query.set('after_id', cursor.id);
+          }
+          const page = await http.get(`/ai-center/me/notifications?${query}`);
+          const items = page.items || [];
+          missed.push(...items);
+          if (page.next_after_at && page.next_after_id) {
+            cursor = { at: page.next_after_at, id: page.next_after_id };
+          }
+          more = Boolean(page.has_more);
+          if (!more || !items.length) break;
+        }
+        const current = readNotificationCursor();
+        const isAfter = (item) => {
+          if (!current) return true;
+          const diff = Date.parse(item.created_at) - Date.parse(current.at);
+          return diff > 0 || (diff === 0 && item.id > current.id);
+        };
+        const unseen = missed.filter(isAfter);
+        if (unseen.length) {
+          ctx.chat.notifyMissedProviderEvents(unseen.map((item) => ({
+            ...(item.data || {}), notification_id: item.id, notification_created_at: item.created_at,
+          })));
+          const last = unseen[unseen.length - 1];
+          saveNotificationCursor({ notification_id: last.id, notification_created_at: last.created_at });
+        }
+      } catch { /* preserve the cursor; the next reconnect or resume will retry */ }
+      finally {
+        notificationRecoveryInFlight = false;
+        if (more && online()) setTimeout(() => recoverMissedNotifications().catch(() => {}), 1500);
+      }
+    }
+
     chat.open(null);
     await Promise.all([store.loadList().catch((e) => toast(e.message)), refreshLimit()]);
+    recoverMissedNotifications().catch(() => {});
     // Optional, never blocking: runs after the app is usable and its outcome only appears in Settings.
     device.ensure({ serverEnabled: clientConfig.device_intelligence?.enabled }).catch(() => {});
 
     clearInterval(renewTimer);
     renewTimer = setInterval(() => { if (session.needsRenewal()) session.refresh(); }, 30000);
     window.onoffline = () => shell.setBanner(t('common.offline'));
-    window.ononline = () => { refreshLimit(); store.loadList().catch(() => {}); };
+    window.ononline = () => { refreshLimit(); store.loadList().catch(() => {}); recoverMissedNotifications().catch(() => {}); };
+    document.onvisibilitychange = () => {
+      if (document.visibilityState === 'visible') recoverMissedNotifications().catch(() => {});
+    };
   }
 
   let manualSignOut = false;

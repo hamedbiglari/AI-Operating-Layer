@@ -1006,6 +1006,61 @@ def my_ai_executions(p: PaginationParams = Depends(), user: User = Depends(get_c
     return {"items": items, "total": total, "limit": p.limit, "offset": p.offset}
 
 
+@router.post("/me/executions/refresh", status_code=204)
+def record_my_execution_history_refresh(user: User = Depends(get_current_user),
+                                        db: Session = Depends(get_db)) -> Response:
+    """Record an explicit user refresh separately from automatic history reads and pagination."""
+    record_audit_log(db, organization_id=user.organization_id, user_id=user.id,
+                     action="ai_execution_history.refreshed", resource_type="ai_execution_history",
+                     resource_id=None, new_value={"source": "ai_profile_panel"})
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.get("/me/notifications")
+def my_ai_notifications(after_at: datetime | None = None, after_id: UUID | None = None,
+                        limit: int = Query(default=100, ge=1, le=100),
+                        user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    """Replay this user's persisted provider-switch notices after a dropped live stream.
+
+    The audit log is the durable source. The compound timestamp/id cursor remains usable if an older audit row
+    is archived or pruned, and the user/org filters prevent cross-account replay.
+    """
+    if (after_at is None) != (after_id is None):
+        raise HTTPException(status_code=422, detail="after_at and after_id must be provided together")
+    from app.models.audit_log import AuditLog
+
+    stmt = select(AuditLog).where(
+        AuditLog.organization_id == user.organization_id,
+        AuditLog.user_id == user.id,
+        AuditLog.action == "ai.provider_switched",
+    )
+    if after_at is not None and after_id is not None:
+        stmt = stmt.where(or_(AuditLog.created_at > after_at,
+                              and_(AuditLog.created_at == after_at, AuditLog.id > after_id)))
+        rows = db.scalars(stmt.order_by(AuditLog.created_at, AuditLog.id).limit(limit + 1)).all()
+        has_more = len(rows) > limit
+        rows = rows[:limit]
+    else:
+        # A first install or cleared local cursor shows the latest notices, not an unbounded old audit archive.
+        rows = list(reversed(db.scalars(stmt.order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+                                       .limit(limit)).all()))
+        has_more = False
+    items = []
+    for row in rows:
+        data = row.new_value or {}
+        items.append({
+            "id": str(row.id), "created_at": row.created_at, "type": "ai_provider_switched",
+            "data": {key: data.get(key) for key in ("provider", "account", "model", "reason", "funding_source")},
+        })
+    last = rows[-1] if rows else None
+    return {
+        "items": items, "has_more": has_more,
+        "next_after_at": last.created_at if last else after_at,
+        "next_after_id": str(last.id) if last else (str(after_id) if after_id else None),
+    }
+
+
 class PolicyPatch(BaseModel):
     """Rename a policy, change its mode, or set its cost ceiling. Steps are managed through their own
     endpoints, so an edit cannot silently discard them."""

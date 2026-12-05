@@ -106,10 +106,7 @@ export function createChatView(ctx) {
     return c.id;
   }
 
-  function onProviderEvent(name, data) {
-    if (name !== 'ai_provider_switched') return;
-    const provider = data?.provider || t('ai.source_unknown_provider');
-    const model = data?.model || '';
+  function providerSwitchReason(reason) {
     const reasonKey = ({ RATE_LIMIT: 'ai.switch_reason.rate_limit', QUOTA_EXHAUSTED: 'ai.switch_reason.quota',
       AUTHENTICATION_FAILED: 'ai.switch_reason.auth', PROVIDER_UNAVAILABLE: 'ai.switch_reason.unavailable',
       PROVIDER_TIMEOUT: 'ai.switch_reason.timeout', PROVIDER_INTERNAL_ERROR: 'ai.switch_reason.provider_error',
@@ -118,9 +115,30 @@ export function createChatView(ctx) {
       SPEND_PRICE_UNKNOWN: 'ai.switch_reason.spend_price_unknown',
       SPEND_CURRENCY_MISMATCH: 'ai.switch_reason.spend_currency_mismatch',
       CONTEXT_OVERFLOW: 'ai.switch_reason.context_overflow',
-      OUTPUT_EXCEEDS_MODEL_LIMIT: 'ai.switch_reason.output_limit' })[data?.reason];
-    const reason = reasonKey ? t(reasonKey) : (data?.reason || t('ai.switch_reason.fallback'));
-    toast(t('ai.source_switched', { provider, model, reason }));
+      OUTPUT_EXCEEDS_MODEL_LIMIT: 'ai.switch_reason.output_limit' })[reason];
+    return reasonKey ? t(reasonKey) : (reason || t('ai.switch_reason.fallback'));
+  }
+
+  function onProviderEvent(name, data) {
+    if (name !== 'ai_provider_switched') return;
+    ctx.markNotificationSeen?.(data);
+    toast(t('ai.source_switched', {
+      provider: data?.provider || t('ai.source_unknown_provider'), model: data?.model || '',
+      reason: providerSwitchReason(data?.reason),
+    }));
+  }
+
+  function notifyMissedProviderEvents(events) {
+    if (!events?.length) return;
+    if (events.length === 1) {
+      onProviderEvent('ai_provider_switched', events[0]);
+      return;
+    }
+    const latest = events[events.length - 1] || {};
+    toast(t('ai.notifications.missed_switches', {
+      count: i18n.number(events.length), provider: latest.provider || t('ai.source_unknown_provider'),
+      model: latest.model || '', reason: providerSwitchReason(latest.reason),
+    }));
   }
 
   async function ask(text, retryOf) {
@@ -330,5 +348,6 @@ export function createChatView(ctx) {
   function setScopeNotice(text) { scopeNotice.textContent = text || ''; }
 
   return { thread, form, open, render, setHint, setScopeNotice, ensureConversation, get conversationId() { return conversationId; },
-           focus: () => input.focus(), setEnabled: (on) => { input.disabled = !on; syncSend(); } };
+           focus: () => input.focus(), setEnabled: (on) => { input.disabled = !on; syncSend(); },
+           notifyMissedProviderEvents };
 }
