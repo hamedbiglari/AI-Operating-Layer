@@ -84,25 +84,51 @@ async function boot() {
 
   async function showApp() {
     let notificationRecoveryInFlight = false;
+    let notificationRecoveryRequested = false;
+    let notificationRecoveryTimer = null;
     let lastNotificationRecoveryAt = 0;
     let volatileNotificationCursor = null;
+    const seenNotificationIds = new Set();
     const notificationCursorKey = `aiol.provider-notification-cursor:${session.user?.id || 'unknown'}`;
     const readNotificationCursor = () => {
+      let saved = null;
       try {
-        const saved = JSON.parse(localStorage.getItem(notificationCursorKey) || 'null');
-        if (saved?.at && saved?.id) return saved;
+        saved = JSON.parse(localStorage.getItem(notificationCursorKey) || 'null');
       } catch { /* storage may be disabled; the in-memory cursor still prevents same-session repeats */ }
+      if (saved?.at && saved?.id && volatileNotificationCursor?.at && volatileNotificationCursor?.id) {
+        return isCursorAfter(saved, volatileNotificationCursor) ? saved : volatileNotificationCursor;
+      }
+      if (saved?.at && saved?.id) return saved;
       return volatileNotificationCursor;
     };
-    const saveNotificationCursor = (event) => {
-      if (!event?.notification_created_at || !event?.notification_id) return;
-      const cursor = { at: event.notification_created_at, id: event.notification_id };
+    const isCursorAfter = (left, right) => {
+      if (!right) return true;
+      const diff = Date.parse(left.at) - Date.parse(right.at);
+      return diff > 0 || (diff === 0 && String(left.id).localeCompare(String(right.id)) > 0);
+    };
+    const advanceNotificationCursor = (cursor) => {
+      if (!cursor?.at || !cursor?.id || !isCursorAfter(cursor, readNotificationCursor())) return;
       volatileNotificationCursor = cursor;
       try { localStorage.setItem(notificationCursorKey, JSON.stringify(cursor)); } catch { /* best-effort local cursor */ }
     };
+    const scheduleNotificationRecovery = (delay = 0) => {
+      notificationRecoveryRequested = true;
+      if (notificationRecoveryInFlight || notificationRecoveryTimer) return;
+      const throttle = Math.max(0, 2000 - (Date.now() - lastNotificationRecoveryAt));
+      notificationRecoveryTimer = setTimeout(() => {
+        notificationRecoveryTimer = null;
+        recoverMissedNotifications().catch(() => {});
+      }, Math.max(delay, throttle));
+    };
+    const markNotificationSeen = (event) => {
+      if (!event?.notification_created_at || !event?.notification_id) return;
+      seenNotificationIds.add(event.notification_id);
+      if (seenNotificationIds.size > 1000) seenNotificationIds.delete(seenNotificationIds.values().next().value);
+      if (!event.recovered) scheduleNotificationRecovery();
+    };
     const ctx = {
       t, i18n, http, store, session, device, appInfo, toast, copy, openLink, online, apiBase: config.apiBaseUrl, bridge,
-      markNotificationSeen: saveNotificationCursor,
+      markNotificationSeen,
       get clientConfig() { return clientConfig; },
       preferences: { language: 'en', theme: 'light' },
       onConversationCreated: () => shell.renderHistory(),
@@ -140,12 +166,20 @@ async function boot() {
     ctx.refreshChatConfig = refreshLimit;
 
     async function recoverMissedNotifications() {
-      if (!session.user?.id || !online() || notificationRecoveryInFlight || Date.now() - lastNotificationRecoveryAt < 2000) return;
+      if (!session.user?.id || !online()) return;
+      if (notificationRecoveryInFlight) { notificationRecoveryRequested = true; return; }
+      if (Date.now() - lastNotificationRecoveryAt < 2000) {
+        scheduleNotificationRecovery();
+        return;
+      }
+      if (notificationRecoveryTimer) { clearTimeout(notificationRecoveryTimer); notificationRecoveryTimer = null; }
+      notificationRecoveryRequested = false;
       notificationRecoveryInFlight = true;
       lastNotificationRecoveryAt = Date.now();
       let more = false;
       try {
-        let cursor = readNotificationCursor();
+        const startCursor = readNotificationCursor();
+        let cursor = startCursor;
         const missed = [];
         for (let pageNumber = 0; pageNumber < 5; pageNumber++) {
           const query = new URLSearchParams({ limit: '100' });
@@ -162,24 +196,21 @@ async function boot() {
           more = Boolean(page.has_more);
           if (!more || !items.length) break;
         }
-        const current = readNotificationCursor();
-        const isAfter = (item) => {
-          if (!current) return true;
-          const diff = Date.parse(item.created_at) - Date.parse(current.at);
-          return diff > 0 || (diff === 0 && item.id > current.id);
-        };
-        const unseen = missed.filter(isAfter);
+        const unseen = missed.filter((item) => isCursorAfter(
+          { at: item.created_at, id: item.id }, startCursor) && !seenNotificationIds.has(item.id));
         if (unseen.length) {
+          for (const item of unseen) seenNotificationIds.add(item.id);
           ctx.chat.notifyMissedProviderEvents(unseen.map((item) => ({
-            ...(item.data || {}), notification_id: item.id, notification_created_at: item.created_at,
+            ...(item.data || {}), notification_id: item.id, notification_created_at: item.created_at, recovered: true,
           })));
-          const last = unseen[unseen.length - 1];
-          saveNotificationCursor({ notification_id: last.id, notification_created_at: last.created_at });
+        }
+        if (cursor?.at && cursor?.id) {
+          advanceNotificationCursor(cursor);
         }
       } catch { /* preserve the cursor; the next reconnect or resume will retry */ }
       finally {
         notificationRecoveryInFlight = false;
-        if (more && online()) setTimeout(() => recoverMissedNotifications().catch(() => {}), 1500);
+        if ((more || notificationRecoveryRequested) && online()) scheduleNotificationRecovery(more ? 1500 : 0);
       }
     }
 
