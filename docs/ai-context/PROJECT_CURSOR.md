@@ -445,5 +445,13 @@ Next exact action:
 - Verified that website chat uses the emailed-code browser session and authenticated `/chat` API, while the official native clients use Cloud Core's native session endpoints and the same account/conversation system.
 - The platform download pages now read the public `/api/v1/clients/config` release manifest and render a link only when a platform has an `AVAILABLE` release with a valid HTTPS URL. The website API origin can be configured in `assets/js/site.js`, supplied before it loads as `window.AIOL_SITE`, or provided through the documented meta tags.
 - `website/README.md` documents the shared account path and the required production settings: `AIOL_API_BASE_URL`, `CLIENT_RELEASES_JSON`, exact CORS origins, credentialed browser sessions, HTTPS, and same-site cookie deployment.
-- Syntax-only validation: `node --check` passed for the updated website `site.js` and `downloads/release-links.js`. No application tests, browser checks, CI, API calls, package builds, database work, or deployment were run.
+- Syntax-only validation: `node --check` passed for the updated website `site.js` and `downloads/release-links.js`. No application tests, browser checks, API calls, package builds, database work, or deployment were manually run. The push started GitHub Actions automatically; their jobs failed before a runner or any step was assigned.
 - Production API hostname and release URLs are not configured in the repository. End-to-end sign-in, downloads, CORS/cookie behavior, and app packaging remain for laptop/runtime verification after the operator supplies production values.
+
+## Internal job key and synthesis recovery follow-up — 2026-12-05
+
+- The public `POST /ai-center/jobs` route already rejected the reserved synthesis, agent-task and chat prefixes. The previous SEC-job-key-precreate debt text was stale on that point.
+- Reusing a reserved synthesis or agent job now checks immutable organization, creator, stage, knowledge, chat, task and contract fields. An agent retry also checks policy and item key. A collision stops before a provider invocation and answers 409 at the API boundary.
+- Synthesis recovery validates the saved job against the run ID and current stage before execution. The reduction level is derived from the saved `reduceN` stage; interrupted runs no longer restart level numbering at zero. Missing or mismatched checkpoints block the run with a clear reason.
+- Static Python AST parsing passed for six changed files. No tests, database, server or deployment were run in this continuation. Focused regressions for legacy key collisions, tenant/user ownership, agent retry and interrupted synthesis reduction remain for the laptop.
+- At the previous PR head `0716c68e`, Backend, Client and WordPress Actions runs failed before any job step or runner was assigned; they are not test results. PR #17 remains unmerged.

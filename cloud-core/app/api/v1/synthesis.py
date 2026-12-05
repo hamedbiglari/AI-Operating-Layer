@@ -73,11 +73,15 @@ def dispatch(run: SynthesisRun) -> None:
 
 
 def _start(db: Session, user: User, body: RunRequest, *, plan_only: bool) -> SynthesisRun:
-    return svc.create_run(db, organization_id=user.organization_id, user_id=user.id,
-                          knowledge_object_id=body.knowledge_object_id, task=body.task,
-                          budgets=Budgets(**body.budgets.model_dump()), policy_id=body.policy_id,
-                          section_key=body.section_key, claim_ids=body.claim_ids, directness=body.directness,
-                          terms=body.terms, allow_partial=body.allow_partial, plan_only=plan_only)
+    try:
+        return svc.create_run(db, organization_id=user.organization_id, user_id=user.id,
+                              knowledge_object_id=body.knowledge_object_id, task=body.task,
+                              budgets=Budgets(**body.budgets.model_dump()), policy_id=body.policy_id,
+                              section_key=body.section_key, claim_ids=body.claim_ids, directness=body.directness,
+                              terms=body.terms, allow_partial=body.allow_partial, plan_only=plan_only)
+    except ai_job_service.InternalJobKeyConflict as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from None
 
 
 @router.post("/plan", status_code=201)

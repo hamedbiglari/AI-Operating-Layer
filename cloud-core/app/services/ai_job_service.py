@@ -49,6 +49,9 @@ SWITCH_STOPS = {"RATE_LIMIT", "QUOTA_EXHAUSTED", "AUTHENTICATION_FAILED", "PROVI
 CENTRAL_CREDIT_MARKUP = Decimal("1.03")
 NO_CHARGE_PROVIDER_STOPS = {"RATE_LIMIT", "QUOTA_EXHAUSTED", "AUTHENTICATION_FAILED"}
 logger = logging.getLogger("app.ai_job_service")
+# Public callers cannot claim keys minted by the synthesis, agent or chat workflows.
+RESERVED_PUBLIC_JOB_KEY_PREFIXES = ("synthesis-", "agent-task-", "chat-")
+BOUND_INTERNAL_JOB_KEY_PREFIXES = ("synthesis-", "agent-task-")
 
 
 
@@ -173,6 +176,22 @@ def _settle_central_credit(db: Session, job: AIJob, reservation, execution: AIEx
                                reservation_id=reservation.id, actual_cents=reservation.amount_cents)
 
 
+class InternalJobKeyConflict(ValueError):
+    """An internal job key is already associated with another workflow."""
+
+
+def require_internal_job_binding(job: AIJob, *, organization_id: UUID, job_key: str, stage: str | None,
+                                 user_id: UUID | None, knowledge_object_id: UUID | None,
+                                 chat_conversation_id: UUID | None = None, task_type: str | None = None,
+                                 output_contract: str | None = None) -> None:
+    """Check immutable provenance before reusing a reserved job key or running a saved checkpoint."""
+    if (job.organization_id != organization_id or job.job_key != job_key or job.stage != stage
+            or job.created_by_user_id != user_id or job.knowledge_object_id != knowledge_object_id
+            or job.chat_conversation_id != chat_conversation_id or job.task_type != task_type
+            or job.output_contract != output_contract or job.chat_deleted_at is not None):
+        raise InternalJobKeyConflict("Internal AI job key is already bound to another workflow.")
+
+
 def create_job(db: Session, *, organization_id: UUID, job_key: str, goal: str, policy_id: UUID, items: list[dict],
                stage: str | None = None, user_id: UUID | None = None, knowledge_object_id: UUID | None = None,
                max_output_tokens: int = 400, task_type: str | None = None,
@@ -181,6 +200,12 @@ def create_job(db: Session, *, organization_id: UUID, job_key: str, goal: str, p
     """Idempotent on (organization, job_key)."""
     existing = db.execute(select(AIJob).where(AIJob.organization_id == organization_id, AIJob.job_key == job_key)).scalar_one_or_none()
     if existing is not None:
+        if job_key.startswith(BOUND_INTERNAL_JOB_KEY_PREFIXES):
+            require_internal_job_binding(
+                existing, organization_id=organization_id, job_key=job_key, stage=stage, user_id=user_id,
+                knowledge_object_id=knowledge_object_id, chat_conversation_id=chat_conversation_id,
+                task_type=task_type, output_contract=output_contract,
+            )
         return existing, False
     if output_contract is not None and knowledge_object_id is None:
         raise ValueError("a job with an output contract must name the knowledge object its findings belong to")

@@ -292,6 +292,13 @@ def _start_map_stage(db: Session, run: SynthesisRun, task: str, packs: list[ca.P
     run.status, run.current_stage, run.started_at = "queued", "map", _now()
 
 
+def _block_job_binding(db: Session, run: SynthesisRun) -> SynthesisRun:
+    run.status = "blocked"
+    run.failure_reason = "Internal synthesis job checkpoint does not match this run."
+    db.commit()
+    return run
+
+
 # ---------------------------------------------------------------------- execution (worker)
 def _outputs(db: Session, run: SynthesisRun, key: str) -> dict[str, str]:
     items, _ = memory.list_items(db, organization_id=run.organization_id, job_key=key,
@@ -310,11 +317,31 @@ def advance(db: Session, run: SynthesisRun, *, adapters: dict | None = None, pri
     run.status = "running"
     db.commit()
     budgets = ca.Budgets(**run.budgets)
-    level = 0
+    if not run.ai_job_keys:
+        return _block_job_binding(db, run)
+    stage = run.current_stage or ""
+    if stage == "map":
+        level = 0
+    elif stage.startswith("reduce") and stage[6:].isdigit() and int(stage[6:]) > 0:
+        level = int(stage[6:])
+    else:
+        return _block_job_binding(db, run)
     while True:
+        stage = run.current_stage
         key = run.ai_job_keys[-1]
+        if key != _job_key(run, stage):
+            return _block_job_binding(db, run)
         job = db.execute(select(AIJob).where(AIJob.organization_id == run.organization_id,
-                                             AIJob.job_key == key)).scalar_one()
+                                             AIJob.job_key == key)).scalar_one_or_none()
+        if job is None:
+            return _block_job_binding(db, run)
+        try:
+            ai_job_service.require_internal_job_binding(
+                job, organization_id=run.organization_id, job_key=key, stage="synthesis",
+                user_id=run.created_by_user_id, knowledge_object_id=run.knowledge_object_id,
+            )
+        except ai_job_service.InternalJobKeyConflict:
+            return _block_job_binding(db, run)
         if job.status not in ("completed", "completed_with_failures"):
             res = ai_job_service.run_job(db, job, adapters=adapters, pricing=pricing)
             db.refresh(job)
@@ -338,13 +365,16 @@ def advance(db: Session, run: SynthesisRun, *, adapters: dict | None = None, pri
         groups = [texts[i:i + per] for i in range(0, len(texts), per)]
         keys = sorted({int(k) for t in texts for k in ca.MARKER_RE.findall(t)})
         rkey = _job_key(run, f"reduce{level}")
-        ai_job_service.create_job(db, organization_id=run.organization_id, job_key=rkey,
-                                  goal=f"synthesis reduce {level}: {run.task}"[:1000], policy_id=run.policy_id,
-                                  items=[{"key": f"group-{n}", "prompt": ca.reduce_prompt(run.task, g, keys)}
-                                         for n, g in enumerate(groups)],
-                                  stage="synthesis", user_id=run.created_by_user_id,
-                                  knowledge_object_id=run.knowledge_object_id,
-                                  max_output_tokens=budgets.max_output_tokens)
+        try:
+            ai_job_service.create_job(db, organization_id=run.organization_id, job_key=rkey,
+                                      goal=f"synthesis reduce {level}: {run.task}"[:1000], policy_id=run.policy_id,
+                                      items=[{"key": f"group-{n}", "prompt": ca.reduce_prompt(run.task, g, keys)}
+                                             for n, g in enumerate(groups)],
+                                      stage="synthesis", user_id=run.created_by_user_id,
+                                      knowledge_object_id=run.knowledge_object_id,
+                                      max_output_tokens=budgets.max_output_tokens)
+        except ai_job_service.InternalJobKeyConflict:
+            return _block_job_binding(db, run)
         run.ai_job_keys = [*run.ai_job_keys, rkey]
         run.current_stage = f"reduce{level}"
         db.commit()

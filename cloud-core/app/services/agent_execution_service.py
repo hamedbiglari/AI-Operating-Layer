@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.models.agent_network import (AgentDefinition, AgentHandoff, AgentMemoryBinding, AgentMessage,
                                        AgentSession, AgentTask)
-from app.models.ai_center import AIJob
+from app.models.ai_center import AIJob, AIJobItem
 from app.models.ai_execution import AIExecution
 from app.services import ai_job_service
 from app.services import ai_memory_service as memory
@@ -157,10 +157,16 @@ class AgentExecutionService:
         if handoff is not None:
             task.input_ref = {**(task.input_ref or {}), "handoff_id": str(handoff.id),
                               "working_memory_id": str(handoff.working_memory_id) if handoff.working_memory_id else None}
-        job, _ = ai_job_service.create_job(
+        job, created = ai_job_service.create_job(
             self.db, organization_id=self.org, job_key=f"agent-task-{task.id}", goal=f"{agent.name}: {task.task_type}",
             policy_id=routing_policy_id, stage=task.task_type,
             items=[{"key": task.task_key, "prompt": prompt, "source_id": None, "document_id": None}])
+        if not created:
+            item_keys = self.db.execute(select(AIJobItem.item_key).where(
+                AIJobItem.organization_id == self.org, AIJobItem.job_id == job.id,
+            ).order_by(AIJobItem.position)).scalars().all()
+            if job.policy_id != routing_policy_id or item_keys != [task.task_key]:
+                raise ai_job_service.InternalJobKeyConflict("Agent task job key belongs to a different task.")
         self.db.commit()
         allowed = {uuid.UUID(a) for a in (agent.allowed_ai_accounts or [])}
         res = ai_job_service.run_job(self.db, job, adapters=adapters, restrict_to_accounts=allowed)

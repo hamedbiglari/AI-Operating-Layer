@@ -227,6 +227,7 @@ class RunIn(BaseModel):
 def run_task(session_id: UUID, task_id: UUID, body: RunIn, user: User = Editor, db: Session = Depends(get_db)):
     from app.models.ai_center import AIRoutingPolicy
     from app.services.agent_execution_service import AgentExecutionService, IllegalTransition, MemoryAccessDenied
+    from app.services import ai_job_service
     s = _404(db, AgentSession, session_id, _org(user)); t = _404(db, AgentTask, task_id, _org(user))
     _404(db, AIRoutingPolicy, body.routing_policy_id, _org(user))
     h = _404(db, AgentHandoff, body.handoff_id, _org(user)) if body.handoff_id else None
@@ -235,6 +236,9 @@ def run_task(session_id: UUID, task_id: UUID, body: RunIn, user: User = Editor, 
         r = svc.run_task(s, t, body.agent_id, routing_policy_id=body.routing_policy_id, prompt=body.prompt, handoff=h)
     except MemoryAccessDenied as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from None
+    except ai_job_service.InternalJobKeyConflict as exc:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     except (PermissionError, IllegalTransition) as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     except LookupError:
