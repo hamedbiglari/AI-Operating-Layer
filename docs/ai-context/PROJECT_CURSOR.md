@@ -442,3 +442,10 @@ Next exact action:
 - The commit's Backend CI (run 367) and WordPress plugin CI (run 216) both reported failure. GitHub returned no job steps and log downloads returned `BlobNotFound`, so the cause is unknown; do not attribute either failure to this UI change without logs.
 
 Next: continue the open dashboard debts with backend contracts and real UI actions; keep demo-only billing/trash hidden, and inspect/retest the CI runs when GitHub exposes job steps or logs.
+
+
+### Live admin-detail fixture correction — 2026-12-06 (Asia/Tehran)
+
+- Removed the generic DEMO DATA notice from the live admin user-detail screen; the page reads the selected user's data from the platform or organization API and was incorrectly receiving a static-fixture warning.
+- Added an E2E regression assertion that the connected platform-admin detail screen has no visible fixture notice. Commit: `faf374e8c573466bebfbb177326afdeca7fb150a`.
+- Tests remain unexecuted pending the laptop. The latest hosted Backend CI (run 371) and WordPress plugin CI (run 220) failed again with job summaries but no steps; log downloads returned `BlobNotFound`. Failure causes remain unknown.
