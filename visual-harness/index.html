@@ -2856,6 +2856,9 @@ tr.is-paged-out { display: none; }
 .kd-history-version__heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem; }
 .kd-history-version__comparison { margin-block-start: .5rem; }
 .kd-history-version__comparison pre { max-block-size: 22rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.kd-restore-panel { margin-block-start: 1rem; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-raised, var(--surface)); }
+.kd-restore-panel select { inline-size: 100%; min-block-size: 44px; padding: .6rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); color: inherit; }
+.kd-restore-panel .page-actions { margin-block-start: .75rem; }
 .kd-graph-audit { margin-block: .75rem 1rem; }
 .kd-graph-audit h3 { margin-block: 0 .35rem; }
 .kd-graph-audit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .5rem; margin: .75rem 0 0; }
@@ -13801,6 +13804,24 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     var historyStatus = messageBox(history), historyList = history.appendChild(el('ol', 'kd-history-list'));
     var historyBusy = false, historyOffset = 0, historyMore = history.appendChild(el('button', 'btn btn--quiet'));
     historyMore.type = 'button'; historyMore.hidden = true; AIOL_I18N.set(historyMore, 'Load older versions');
+    var restoreToggle = history.appendChild(el('button', 'btn btn--quiet')); restoreToggle.type = 'button';
+    restoreToggle.hidden = true; AIOL_I18N.set(restoreToggle, 'Choose a saved point to restore');
+    var restorePanel = history.appendChild(el('div', 'kd-restore-panel')); restorePanel.hidden = true;
+    var restoreIntro = restorePanel.appendChild(el('p', 'vis-note'));
+    AIOL_I18N.set(restoreIntro, 'Choose a saved date. Restoring adds a new history entry and keeps newer versions.');
+    var restoreLabel = restorePanel.appendChild(el('label', 'field'));
+    AIOL_I18N.set(restoreLabel.appendChild(el('span', 'field__label')), 'Saved knowledge point');
+    var restoreSelect = restoreLabel.appendChild(el('select')); restoreSelect.disabled = true;
+    restoreSelect.appendChild(new Option(AIOL_I18N.format('Load a saved point first', {}, AIOL_I18N.lang()), ''));
+    var restoreActions = restorePanel.appendChild(el('div', 'page-actions'));
+    var restoreLoad = restoreActions.appendChild(el('button', 'btn')); restoreLoad.type = 'button';
+    AIOL_I18N.set(restoreLoad, 'Load restore points');
+    var restoreOlder = restoreActions.appendChild(el('button', 'btn btn--quiet')); restoreOlder.type = 'button';
+    restoreOlder.hidden = true; AIOL_I18N.set(restoreOlder, 'Load older points');
+    var restoreSubmit = restoreActions.appendChild(el('button', 'btn btn--primary')); restoreSubmit.type = 'button';
+    restoreSubmit.disabled = true; AIOL_I18N.set(restoreSubmit, 'Restore selected point');
+    var restoreStatus = messageBox(restorePanel);
+    var restorePoints = [], restorePointOffset = 0, restorePointTotal = 0, restorePointBusy = false;
 
     var updateCard = body.appendChild(el('section', 'card kd-updates')); updateCard.hidden = true;
     var updateTitle = updateCard.appendChild(el('h2', 'card__title')); AIOL_I18N.set(updateTitle, 'Update knowledge from new sources');
@@ -13854,6 +13875,11 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       history.hidden = true; historyList.textContent = ''; historyStatus('');
       historyButton.disabled = false; historyButton.hidden = false; historyMore.hidden = true;
       historyMore.disabled = false; historyBusy = false; historyOffset = 0;
+      restoreToggle.hidden = true; restorePanel.hidden = true; restoreSelect.textContent = '';
+      restoreSelect.appendChild(new Option(AIOL_I18N.format('Load a saved point first', {}, AIOL_I18N.lang()), ''));
+      restoreSelect.disabled = true; restoreLoad.disabled = restoreOlder.disabled = restoreSubmit.disabled = false;
+      restoreOlder.hidden = true; restoreStatus(''); restorePoints = []; restorePointOffset = restorePointTotal = 0; restorePointBusy = false;
+      delete history.dataset.knowledgeVersion; delete history.dataset.graphVersion;
       updateCard.hidden = !on; updateForm.hidden = true; updateHistory.hidden = true;
       updateSourceList.textContent = ''; updateSourceOffset = updateSourceTotal = 0; updateSourceBusy = updateQueueBusy = false;
       updateSourceRequest++; updateHistoryRequest++; updateQueueRequest++; updateReportRequest++;
@@ -13897,7 +13923,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       if (!claims.items.length) status('empty', 'This knowledge object has no claims yet.');
       graphRoot.appendChild(el('bdi', null, ko.canonical_name)).dir = 'auto';
       graph.dataset.objectId = ko.id;
-      history.dataset.objectId = ko.id; history.hidden = false;
+      history.dataset.objectId = ko.id; history.dataset.knowledgeVersion = String(ko.version || 1); history.hidden = false;
       addPathNode('knowledge_object', ko.id, ko.canonical_name);
       graph.hidden = false;
     }
@@ -14532,8 +14558,10 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         if (seq !== st.seq) return;
         renderGraphHistory(page.items || [], offset > 0);
         historyOffset = offset + (page.items || []).length;
+        history.dataset.graphVersion = String((page.items || []).reduce(function (n, item) { return Math.max(n, Number(item.version) || 0); }, Number(history.dataset.graphVersion) || 0));
         historyButton.hidden = true; historyStatus('');
         historyMore.hidden = historyOffset >= page.total;
+        restoreToggle.hidden = false;
         if (!historyOffset) historyStatus('empty', 'No graph changes have been recorded yet.');
       }).catch(function (error) {
         if (seq !== st.seq) return;
@@ -14544,6 +14572,80 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     }
     historyButton.addEventListener('click', loadGraphHistory);
     historyMore.addEventListener('click', loadGraphHistory);
+    function loadRestorePoints(reset) {
+      var id = history.dataset.objectId, seq = st.seq;
+      if (!id || restorePointBusy) return Promise.resolve();
+      if (reset) {
+        restorePointOffset = restorePointTotal = 0; restorePoints = [];
+        restoreSelect.textContent = '';
+        restoreSelect.appendChild(new Option(AIOL_I18N.format('Choose a saved point', {}, AIOL_I18N.lang()), ''));
+        restoreSelect.disabled = true; restoreSubmit.disabled = true;
+      }
+      restorePointBusy = true; restoreLoad.disabled = restoreOlder.disabled = true;
+      restoreStatus('loading', 'Loading…');
+      var start = restorePointOffset;
+      return api('/knowledge/' + encodeURIComponent(id) + '/history-points?limit=100&offset=' + start).then(function (page) {
+        if (seq !== st.seq || id !== history.dataset.objectId) return;
+        (page.items || []).forEach(function (point) {
+          restorePoints.push(point);
+          var option = restoreSelect.appendChild(new Option(
+            new Date(point.created_at).toLocaleString() + ' · K' + point.knowledge_version + ' / G' + point.graph_version +
+              ' · ' + (point.change_summary || 'Saved knowledge state'),
+            String(restorePoints.length - 1)
+          ));
+          option.dataset.knowledgeVersion = String(point.knowledge_version);
+          option.dataset.graphVersion = String(point.graph_version);
+        });
+        restorePointOffset += (page.items || []).length; restorePointTotal = page.total || 0;
+        restoreSelect.disabled = restorePoints.length === 0;
+        restoreOlder.hidden = restorePointOffset >= restorePointTotal;
+        if (!restorePoints.length) restoreStatus('empty', 'No saved restore points are available.');
+        else restoreStatus('');
+      }).catch(function (error) {
+        if (seq !== st.seq) return;
+        restoreStatus('error', 'Could not load restore points ({error}).', { error: error.message });
+      }).then(function () {
+        if (seq === st.seq) { restorePointBusy = false; restoreLoad.disabled = restoreOlder.disabled = false; }
+      });
+    }
+    restoreSelect.addEventListener('change', function () {
+      restoreSubmit.disabled = !restoreSelect.value;
+      restoreStatus('');
+    });
+    restoreToggle.addEventListener('click', function () {
+      restorePanel.hidden = false;
+      restoreToggle.hidden = true;
+      if (!restorePoints.length) loadRestorePoints(true);
+    });
+    restoreLoad.addEventListener('click', function () { loadRestorePoints(true); });
+    restoreOlder.addEventListener('click', function () { loadRestorePoints(false); });
+    restoreSubmit.addEventListener('click', function () {
+      var point = restorePoints[Number(restoreSelect.value)];
+      if (!point || restoreSubmit.disabled) return;
+      var confirmText = AIOL_I18N.format('Restore to this saved date? This adds a new history entry and preserves the full timeline.', {}, AIOL_I18N.lang());
+      if (!window.confirm(confirmText)) return;
+      var id = history.dataset.objectId, seq = st.seq;
+      restoreSubmit.disabled = true; restoreStatus('loading', 'Restoring saved knowledge…');
+      api('/knowledge/' + encodeURIComponent(id) + '/restore', {
+        method: 'POST',
+        body: {
+          target_knowledge_version: point.knowledge_version,
+          target_graph_version: point.graph_version,
+          expected_knowledge_version: Number(history.dataset.knowledgeVersion) || 1,
+          expected_graph_version: Number(history.dataset.graphVersion) || 0
+        }
+      }).then(function (result) {
+        if (seq !== st.seq) return;
+        restoreStatus('success', 'Restored to knowledge version {knowledge} and graph version {graph}. New head: knowledge {newKnowledge}, graph {newGraph}.',
+          { knowledge: result.restored_to.knowledge_version, graph: result.restored_to.graph_version,
+            newKnowledge: result.head.knowledge_version, newGraph: result.head.graph_version });
+        return load().then(function (ko) { if (ko) loadGraphHistory(); });
+      }).catch(function (error) {
+        if (seq !== st.seq) return;
+        restoreStatus('error', 'Could not restore this point ({error}).', { error: error.message });
+        restoreSubmit.disabled = false;
+      });
+    });
     function hashId() {
       var h = location.hash;
       return h.indexOf('#screen-knowledge-detail?') === 0 ? new URLSearchParams(h.slice(h.indexOf('?') + 1)).get('id') : null;
@@ -18383,6 +18485,20 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "Load graph history": "\u0628\u0627\u0631\u06af\u0630\u0627\u0631\u06cc \u062a\u0627\u0631\u06cc\u062e\u0686\u0647\u0654 \u06af\u0631\u0627\u0641",
     "Load older versions": "\u0628\u0627\u0631\u06af\u0630\u0627\u0631\u06cc \u0646\u0633\u062e\u0647\u200c\u0647\u0627\u06cc \u0642\u062f\u06cc\u0645\u06cc\u200c\u062a\u0631",
     "No graph changes have been recorded yet.": "\u0647\u0646\u0648\u0632 \u062a\u063a\u06cc\u06cc\u0631\u06cc \u062f\u0631 \u06af\u0631\u0627\u0641 \u062b\u0628\u062a \u0646\u0634\u062f\u0647 \u0627\u0633\u062a.",
+    "Choose a saved point to restore": "\u0628\u0627\u0632\u06af\u0631\u062f\u0627\u0646\u06cc \u0646\u0642\u0637\u0647\u0654 \u0630\u062e\u06cc\u0631\u0647\u200c\u0634\u062f\u0647",
+    "Choose a saved date. Restoring adds a new history entry and keeps newer versions.": "\u062a\u0627\u0631\u06cc\u062e \u0646\u0642\u0637\u0647\u0654 \u0630\u062e\u06cc\u0631\u0647\u200c\u0634\u062f\u0647 \u0631\u0627 \u0627\u0646\u062a\u062e\u0627\u0628 \u06a9\u0646\u06cc\u062f. \u0628\u0627\u0632\u06af\u0631\u062f\u0627\u0646\u06cc \u0646\u0642\u0637\u0647\u0654 \u062a\u0627\u0632\u0647\u200c\u0627\u06cc \u062f\u0631 \u062a\u0627\u0631\u06cc\u062e\u0686\u0647 \u062b\u0628\u062a \u0645\u06cc\u200c\u06a9\u0646\u062f \u0648 \u0646\u0633\u062e\u0647\u200c\u0647\u0627\u06cc \u062c\u062f\u06cc\u062f\u062a\u0631 \u0631\u0627 \u0646\u06af\u0647 \u0645\u06cc\u200c\u062f\u0627\u0631\u062f.",
+    "Saved knowledge point": "\u0646\u0642\u0637\u0647\u0654 \u0630\u062e\u06cc\u0631\u0647\u200c\u0634\u062f\u0647\u0654 \u062f\u0627\u0646\u0634",
+    "Load a saved point first": "\u0627\u0628\u062a\u062f\u0627 \u0646\u0642\u0637\u0647\u0654 \u0630\u062e\u06cc\u0631\u0647\u200c\u0634\u062f\u0647 \u0631\u0627 \u0628\u062e\u0648\u0627\u0646\u06cc\u062f",
+    "Choose a saved point": "\u0627\u0646\u062a\u062e\u0627\u0628 \u0646\u0642\u0637\u0647\u0654 \u0630\u062e\u06cc\u0631\u0647\u200c\u0634\u062f\u0647",
+    "Load restore points": "\u0628\u0627\u0631\u06af\u06cc\u0631\u06cc \u0646\u0642\u0627\u0637 \u0628\u0627\u0632\u06af\u0631\u062f\u0627\u0646\u06cc",
+    "Load older points": "\u0628\u0627\u0631\u06af\u06cc\u0631\u06cc \u0646\u0642\u0627\u0637 \u0642\u062f\u06cc\u0645\u06cc\u200c\u062a\u0631",
+    "Restore selected point": "\u0628\u0627\u0632\u06af\u0631\u062f\u0627\u0646\u06cc \u0646\u0642\u0637\u0647\u0654 \u0627\u0646\u062a\u062e\u0627\u0628\u200c\u0634\u062f\u0647",
+    "No saved restore points are available.": "\u0646\u0642\u0637\u0647\u0654 \u0630\u062e\u06cc\u0631\u0647\u200c\u0634\u062f\u0647\u200c\u0627\u06cc \u0628\u0631\u0627\u06cc \u0628\u0627\u0632\u06af\u0631\u062f\u0627\u0646\u06cc \u0646\u06cc\u0633\u062a.",
+    "Could not load restore points ({error}).": "\u0628\u0627\u0631\u06af\u06cc\u0631\u06cc \u0646\u0642\u0627\u0637 \u0628\u0627\u0632\u06af\u0631\u062f\u0627\u0646\u06cc \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062f ({error}).",
+    "Restore to this saved date? This adds a new history entry and preserves the full timeline.": "\u0628\u0647 \u0627\u06cc\u0646 \u0646\u0642\u0637\u0647\u0654 \u0630\u062e\u06cc\u0631\u0647\u200c\u0634\u062f\u0647 \u0628\u0627\u0632\u06af\u0631\u062f\u0627\u0646\u06cc \u0634\u0648\u062f\u061f \u0627\u06cc\u0646 \u06a9\u0627\u0631 \u0631\u0648\u06cc\u062f\u0627\u062f \u062a\u0627\u0632\u0647\u200c\u0627\u06cc \u062f\u0631 \u062a\u0627\u0631\u06cc\u062e\u0686\u0647 \u062b\u0628\u062a \u0645\u06cc\u200c\u06a9\u0646\u062f \u0648 \u0647\u0645\u0647\u0654 \u0646\u0633\u062e\u0647\u200c\u0647\u0627 \u0631\u0627 \u062d\u0641\u0638 \u0645\u06cc\u200c\u06a9\u0646\u062f.",
+    "Restoring saved knowledge…": "\u062f\u0631 \u062d\u0627\u0644 \u0628\u0627\u0632\u06af\u0631\u062f\u0627\u0646\u06cc \u062f\u0627\u0646\u0634 \u0630\u062e\u06cc\u0631\u0647\u200c\u0634\u062f\u0647\u2026",
+    "Restored to knowledge version {knowledge} and graph version {graph}. New head: knowledge {newKnowledge}, graph {newGraph}.": "\u0628\u0647 \u0646\u0633\u062e\u0647\u0654 \u062f\u0627\u0646\u0634 {knowledge} \u0648 \u06af\u0631\u0627\u0641 {graph} \u0628\u0627\u0632\u06af\u0631\u062f\u0627\u0646\u06cc \u0634\u062f. \u0633\u0631\u0646\u0648\u0634\u062a\u0647\u0654 \u062c\u062f\u06cc\u062f: \u062f\u0627\u0646\u0634 {newKnowledge} \u0648 \u06af\u0631\u0627\u0641 {newGraph}.",
+    "Could not restore this point ({error}).": "\u0628\u0627\u0632\u06af\u0631\u062f\u0627\u0646\u06cc \u0627\u06cc\u0646 \u0646\u0642\u0637\u0647 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062f ({error})."
     "Could not load graph history ({error}).": "\u0628\u0627\u0631\u06af\u0630\u0627\u0631\u06cc \u062a\u0627\u0631\u06cc\u062e\u0686\u0647\u0654 \u06af\u0631\u0627\u0641 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062f ({error}).",
     "Could not compare graph versions ({error}).": "\u0645\u0642\u0627\u06cc\u0633\u0647\u0654 \u0646\u0633\u062e\u0647\u200c\u0647\u0627\u06cc \u06af\u0631\u0627\u0641 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062f ({error}).",
     "No changes were recorded in this version interval.": "\u062f\u0631 \u0627\u06cc\u0646 \u0628\u0627\u0632\u0647\u0654 \u0646\u0633\u062e\u0647\u200c\u0627\u06cc \u062a\u063a\u06cc\u06cc\u0631\u06cc \u062b\u0628\u062a \u0646\u0634\u062f\u0647 \u0627\u0633\u062a.",
