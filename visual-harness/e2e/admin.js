@@ -133,6 +133,10 @@ function installMock(me) {
       search: (body.querySelector('.prod-bar') || {}).hidden };
   }, id);
   const navShown = () => page.evaluate(() => Array.from(document.querySelectorAll('[data-platform-only]')).map((a) => getComputedStyle(a).display !== 'none'));
+  const adminMenuDisplay = () => page.evaluate(() => {
+    const item = document.querySelector('[role="menuitem"][data-platform-only][href="#screen-admin-overview"]');
+    return item ? getComputedStyle(item).display : 'missing';
+  });
 
   // Sample mode.
   check('sample: one user template and an Organizations screen; the five sample pages are gone', await page.evaluate(() => [
@@ -142,7 +146,8 @@ function installMock(me) {
     Array.from(document.querySelectorAll('[data-debt-hidden="V5-admin-billing"]')).every((e) => getComputedStyle(e).display === 'none'),
     document.querySelectorAll('#screen-admin-users [data-debt-hidden="V5-admin-billing"]').length,
     getComputedStyle(document.getElementById('admin-trash')).display]), [true, 12, 'none']);
-  check('sample: the platform-only nav is shown', await navShown(), [true, true]);
+  check('sample: the platform-only nav is shown', await navShown(), [true, true, true]);
+  check('sample: Admin console link remains available before connection', await adminMenuDisplay(), 'flex');
 
   // An organization admin.
   await page.evaluate(installMock, { role: 'owner', platform: false });
@@ -153,7 +158,8 @@ function installMock(me) {
   check('org admin: the users of the organization, no Organization column, no search', [v.note, v.heads, v.rows, v.search],
     ['Users of your organization: 2 users.', ['Name', 'Email', 'Role', 'Status', 'Joined'],
       [['Hamed B', 'owner@shop.test', 'Owner', 'Active', '1 Sept 2026'], ['Vic', 'vic@shop.test', 'Viewer', 'Invited', '1 Sept 2026']], true]);
-  check('org admin: the platform-only nav is hidden', await navShown(), [false, false]);
+  check('org admin: the platform-only nav is hidden', await navShown(), [false, false, false]);
+  check('org admin: Admin console link is hidden', await adminMenuDisplay(), 'none');
   check('org admin (owner): Show deleted users offered; no Active/Deleted switch', await page.evaluate(() =>
     [!document.querySelector('#screen-admin-users .admin-show-deleted').hidden, document.querySelector('#screen-admin-users .admin-trash-views').hidden]), [true, true]);
   await page.check('#admin-show-deleted'); await settle();
@@ -194,7 +200,8 @@ function installMock(me) {
     [v.note, v.heads, v.rows[2], v.rows[0][6], v.rows[0][7], v.search],
     ['Every user on the platform: 3 users.', ['Name', 'Email', 'Organization', 'Role', 'Status', 'Joined', 'Platform admin', ''],
       ['Bea', 'bea@beta.test', 'Beta', 'Editor', 'Suspended', '1 Sept 2026', 'Make admin', 'Delete'], 'Platform admin', '', false]);
-  check('platform admin: the platform-only nav is shown', await navShown(), [true, true]);
+  check('platform admin: the platform-only nav is shown', await navShown(), [true, true, true]);
+  check('platform admin: Admin console link is shown as a menu row', await adminMenuDisplay(), 'flex');
   before = (await requests()).length;
   await page.fill('#admin-users-q', 'beta'); await page.dispatchEvent('#admin-users-q', 'change'); await settle();
   check('search: server-side, one request', [(await requests()).slice(before), (await view('screen-admin-users')).rows.map((r) => r[0])],
