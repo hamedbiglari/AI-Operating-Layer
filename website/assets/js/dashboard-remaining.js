@@ -783,6 +783,224 @@
     loadList();
     window.addEventListener('hashchange', function () { if (location.hash !== '#screen-knowledge') stop(); });
   }
+  /* The backend decides platform-admin access. The sidebar follows that decision,
+     while the API remains the actual authorization boundary. */
+  var platformAdmin = null;
+  function applyAdminNavigation() {
+    api('/auth/me').then(function (me) {
+      platformAdmin = !!me.is_platform_admin;
+      var canManageOrgAI = platformAdmin || ['owner', 'admin'].includes(me.user && me.user.role);
+      var adminCenter = document.getElementById('aic-body');
+      if (adminCenter) adminCenter.hidden = !canManageOrgAI;
+      ['screen-admin-overview', 'screen-admin-users', 'screen-admin-billing'].forEach(function (id) {
+        document.querySelectorAll('[data-nav-target="' + id + '"]').forEach(function (entry) {
+          entry.style.display = platformAdmin ? 'flex' : 'none';
+          entry.setAttribute('aria-hidden', platformAdmin ? 'false' : 'true');
+          entry.tabIndex = platformAdmin ? 0 : -1;
+        });
+      });
+      if (!platformAdmin && (['#screen-admin-overview', '#screen-admin-users', '#screen-admin-billing'].includes(location.hash) ||
+          location.hash.startsWith('#screen-admin-user-'))) {
+        location.hash = '#screen-dashboard';
+      }
+    }).catch(function () {
+      platformAdmin = false;
+      ['screen-admin-overview', 'screen-admin-users', 'screen-admin-billing'].forEach(function (id) {
+        document.querySelectorAll('[data-nav-target="' + id + '"]').forEach(function (entry) { entry.style.display = 'none'; });
+      });
+    });
+  }
+  window.addEventListener('hashchange', function () {
+    if (platformAdmin === false && (['#screen-admin-overview', '#screen-admin-users', '#screen-admin-billing'].includes(location.hash) ||
+        location.hash.startsWith('#screen-admin-user-'))) {
+      location.hash = '#screen-dashboard';
+    }
+  });
+
+  /* User-owned provider accounts and one-click personal/free/credit selection. */
+  var profilesPanel = null;
+  function userProfilesPanel() {
+    if (profilesPanel) return;
+    var screen = document.getElementById('screen-ai-center');
+    if (!screen) return;
+    var panel = el('section', 'card live-panel'); panel.setAttribute('aria-label', tr('My AI sources', 'منابع هوش مصنوعی من'));
+    panel.appendChild(el('h2', 'card__title', tr('My AI sources', 'منابع هوش مصنوعی من')));
+    var notice = el('p', 'remaining-status'); notice.setAttribute('role', 'status'); notice.setAttribute('aria-live', 'polite');
+    panel.appendChild(notice);
+    var choices = el('div'), accounts = el('div'), profileList = el('div'), forms = el('div');
+    panel.appendChild(choices); panel.appendChild(accounts); panel.appendChild(profileList); panel.appendChild(forms);
+    var header = screen.querySelector(':scope > .page-header');
+    if (header) header.insertAdjacentElement('afterend', panel); else screen.insertBefore(panel, screen.firstChild);
+    profilesPanel = panel;
+    function field(label, type, required) {
+      var wrap = el('label', 'field'), name = el('span', 'field__label', label), input = el('input');
+      input.type = type || 'text'; input.required = !!required; wrap.appendChild(name); wrap.appendChild(input);
+      return { wrap: wrap, input: input };
+    }
+    function selectOptions(select, rows, label) {
+      select.textContent = '';
+      rows.forEach(function (row) { var option = el('option', null, label(row)); option.value = row.id; select.appendChild(option); });
+    }
+    function act(path, method, body, message) {
+      notice.textContent = tr('Saving…', 'در حال ذخیره…');
+      return api(path, method, body).then(function () { notice.textContent = message; return load(); })
+        .catch(function (error) { notice.textContent = error.message; });
+    }
+    function load() {
+      return api('/ai-center/me/config').then(function (config) {
+        choices.textContent = ''; accounts.textContent = ''; profileList.textContent = ''; forms.textContent = '';
+        choices.appendChild(el('h3', null, tr('Choose the source for your next AI job', 'منبع اجرای بعدی هوش مصنوعی را انتخاب کنید')));
+        var selected = config.selection && config.selection.policy_id;
+        var options = [].concat(config.personal_profiles || [], config.shared_sources || []);
+        if (!options.length) choices.appendChild(el('p', null, tr('No selectable profile is configured yet.', 'هنوز پروفایل قابل انتخابی تنظیم نشده است.')));
+        options.forEach(function (profile) {
+          var row = el('div', 'btn-group'), kind = profile.funding_source === 'personal' ?
+            tr('Personal', 'شخصی') : profile.funding_source === 'central_free' ?
+            tr('Central free', 'مرکزی رایگان') : tr('Central credit', 'اعتبار مرکزی');
+          row.appendChild(el('strong', null, profile.name + ' · ' + kind + ' · ' + profile.speed_mode));
+          if (selected === profile.id) row.appendChild(el('span', 'badge badge--success', tr('Selected', 'انتخاب‌شده')));
+          else row.appendChild(button(tr('Use this source', 'استفاده از این منبع'), function () {
+            act('/ai-center/me/selection', 'PUT', { policy_id: profile.id }, tr('Source selected.', 'منبع انتخاب شد.'));
+          }));
+          choices.appendChild(row);
+        });
+        var wallet = config.wallet || {};
+        choices.appendChild(el('p', null, tr('Available central credit: ', 'اعتبار مرکزی موجود: ') +
+          (wallet.available_cents == null ? '—' : money(wallet.available_cents, wallet.currency || 'USD'))));
+        choices.appendChild(link(tr('Wallet and payments', 'کیف پول و پرداخت'), 'screen-payment'));
+
+        accounts.appendChild(el('h3', null, tr('My provider accounts', 'حساب‌های شخصی سرویس‌ها')));
+        var personalAccounts = config.accounts || [];
+        if (!personalAccounts.length) accounts.appendChild(el('p', null, tr('No personal account yet.', 'هنوز حساب شخصی ثبت نشده است.')));
+        personalAccounts.forEach(function (account) {
+          var row = el('div', 'btn-group');
+          row.appendChild(el('bdi', null, (account.provider_name || account.provider_id) + ' · ' + account.label +
+            ' · ' + (account.credential_set ? tr('key stored', 'کلید ثبت‌شده') : tr('no key', 'بدون کلید'))));
+          row.appendChild(button(tr('Test', 'آزمون اتصال'), function () {
+            notice.textContent = tr('Checking connection…', 'در حال بررسی اتصال…');
+            api('/ai-center/me/accounts/' + account.id + '/test', 'POST', {}).then(function (result) {
+              notice.textContent = result.message || result.result || JSON.stringify(result); load();
+            }).catch(function (error) { notice.textContent = error.message; });
+          }));
+          row.appendChild(button(account.enabled ? tr('Disable', 'غیرفعال') : tr('Enable', 'فعال'), function () {
+            act('/ai-center/me/accounts/' + account.id, 'PATCH', { enabled: !account.enabled },
+              tr('Account updated.', 'حساب به‌روز شد.'));
+          }));
+          row.appendChild(button(tr('Change key', 'تغییر کلید'), function () {
+            var secret = field(tr('New API key', 'کلید جدید API'), 'password', true);
+            secret.input.minLength = 8; var form = el('form', 'live-toolbar');
+            var save = el('button', 'btn', tr('Save key', 'ثبت کلید')); save.type = 'submit';
+            form.appendChild(secret.wrap); form.appendChild(save); row.appendChild(form); secret.input.focus();
+            form.addEventListener('submit', function (event) {
+              event.preventDefault(); if (!form.reportValidity()) return; save.disabled = true;
+              act('/ai-center/me/accounts/' + account.id + '/credential', 'PUT', { secret: secret.input.value },
+                tr('Key updated.', 'کلید به‌روز شد.'));
+              secret.input.value = '';
+            });
+          }));
+          row.appendChild(button(tr('Delete', 'حذف'), function () {
+            if (window.confirm(tr('Delete this provider account?', 'این حساب سرویس حذف شود؟')))
+              act('/ai-center/me/accounts/' + account.id, 'DELETE', null, tr('Account deleted.', 'حساب حذف شد.'));
+          }));
+          accounts.appendChild(row);
+        });
+
+        profileList.appendChild(el('h3', null, tr('My personal profiles', 'پروفایل‌های شخصی من')));
+        (config.personal_profiles || []).forEach(function (profile) {
+          var card = el('div', 'card'); card.appendChild(el('h4', null, profile.name));
+          var line = el('p', null, profile.mode + ' · ' + profile.speed_mode + ' · ' + profile.steps.length +
+            tr(' steps', ' مرحله')); card.appendChild(line);
+          function patchProfile(changes) {
+            return act('/ai-center/me/profiles/' + profile.id, 'PATCH', changes,
+              tr('Profile updated.', 'پروفایل به‌روز شد.'));
+          }
+          var settings = el('div', 'btn-group'), mode = el('select'), speed = el('select');
+          ['manual_single', 'manual_chain', 'stage_manual', 'auto_pool', 'priority_pool', 'hybrid'].forEach(function (v) {
+            var option = el('option', null, v); option.value = v; mode.appendChild(option);
+          });
+          ['fast', 'balanced', 'quality'].forEach(function (v) { var option = el('option', null, v); option.value = v; speed.appendChild(option); });
+          mode.value = profile.mode; speed.value = profile.speed_mode;
+          mode.setAttribute('aria-label', tr('Routing mode', 'حالت مسیریابی'));
+          speed.setAttribute('aria-label', tr('Speed', 'سرعت'));
+          settings.appendChild(mode); settings.appendChild(speed);
+          settings.appendChild(button(tr('Save settings', 'ثبت تنظیمات'), function () {
+            patchProfile({ mode: mode.value, speed_mode: speed.value });
+          })); card.appendChild(settings);
+          (profile.steps || []).forEach(function (step, index) {
+            var row = el('div', 'btn-group'), account = personalAccounts.find(function (x) { return x.id === step.account_id; });
+            row.appendChild(el('bdi', null, (index + 1) + '. ' + (account ? account.label : step.account_id) + ' · ' + step.model));
+            function stepsWithoutPosition() { return profile.steps.map(function (s) {
+              return { account_id: s.account_id, model: s.model, stage: s.stage, required_capability: s.required_capability };
+            }); }
+            var up = button(tr('Up', 'بالا'), function () {
+              var steps = stepsWithoutPosition(), temp = steps[index - 1]; steps[index - 1] = steps[index]; steps[index] = temp;
+              patchProfile({ steps: steps });
+            }); up.disabled = index === 0; row.appendChild(up);
+            var down = button(tr('Down', 'پایین'), function () {
+              var steps = stepsWithoutPosition(), temp = steps[index + 1]; steps[index + 1] = steps[index]; steps[index] = temp;
+              patchProfile({ steps: steps });
+            }); down.disabled = index === profile.steps.length - 1; row.appendChild(down);
+            var remove = button(tr('Remove', 'حذف مرحله'), function () {
+              if (profile.steps.length < 2) { notice.textContent = tr('A profile needs one step.', 'پروفایل باید دست‌کم یک مرحله داشته باشد.'); return; }
+              var steps = stepsWithoutPosition(); steps.splice(index, 1); patchProfile({ steps: steps });
+            }); row.appendChild(remove); card.appendChild(row);
+          });
+          if (personalAccounts.length) {
+            var add = el('form', 'live-toolbar'), accountSelect = el('select'), model = field(tr('Model', 'مدل'), 'text', true);
+            selectOptions(accountSelect, personalAccounts, function (x) { return (x.provider_name || '') + ' · ' + x.label; });
+            accountSelect.setAttribute('aria-label', tr('Account for next step', 'حساب مرحلهٔ بعد'));
+            model.input.maxLength = 160;
+            var submit = el('button', 'btn', tr('Add step', 'افزودن مرحله')); submit.type = 'submit';
+            add.appendChild(accountSelect); add.appendChild(model.wrap); add.appendChild(submit); card.appendChild(add);
+            add.addEventListener('submit', function (event) {
+              event.preventDefault(); if (!add.reportValidity()) return;
+              var steps = profile.steps.map(function (s) {
+                return { account_id: s.account_id, model: s.model, stage: s.stage, required_capability: s.required_capability };
+              });
+              steps.push({ account_id: accountSelect.value, model: model.input.value.trim() }); patchProfile({ steps: steps });
+            });
+          }
+          card.appendChild(button(tr('Delete profile', 'حذف پروفایل'), function () {
+            if (window.confirm(tr('Delete this unused profile?', 'این پروفایل بدون سابقه حذف شود؟')))
+              act('/ai-center/me/profiles/' + profile.id, 'DELETE', null, tr('Profile deleted.', 'پروفایل حذف شد.'));
+          }));
+          profileList.appendChild(card);
+        });
+
+        var accountForm = el('form', 'live-toolbar'); accountForm.appendChild(el('h4', null, tr('Connect personal account', 'اتصال حساب شخصی')));
+        var provider = el('select'); provider.setAttribute('aria-label', tr('Provider', 'سرویس'));
+        selectOptions(provider, (config.providers || []).filter(function (x) { return x.adapter_implemented; }), function (x) { return x.name; });
+        var label = field(tr('Account name', 'نام حساب'), 'text', true), key = field(tr('API key', 'کلید API'), 'password', true);
+        label.input.maxLength = 120; key.input.minLength = 8;
+        var addAccount = el('button', 'btn', tr('Connect account', 'اتصال حساب')); addAccount.type = 'submit';
+        addAccount.disabled = !provider.options.length;
+        accountForm.appendChild(provider); accountForm.appendChild(label.wrap); accountForm.appendChild(key.wrap); accountForm.appendChild(addAccount);
+        accountForm.addEventListener('submit', function (event) {
+          event.preventDefault(); if (!accountForm.reportValidity()) return; addAccount.disabled = true;
+          act('/ai-center/me/accounts', 'POST', { provider_id: provider.value, label: label.input.value.trim(), secret: key.input.value },
+            tr('Account connected.', 'حساب متصل شد.')).finally(function () { key.input.value = ''; addAccount.disabled = false; });
+        }); forms.appendChild(accountForm);
+        if (personalAccounts.length) {
+          var profileForm = el('form', 'live-toolbar'); profileForm.appendChild(el('h4', null, tr('Create personal profile', 'ایجاد پروفایل شخصی')));
+          var name = field(tr('Profile name', 'نام پروفایل'), 'text', true), account = el('select'), modelName = field(tr('First model', 'مدل نخست'), 'text', true);
+          name.input.maxLength = 120; modelName.input.maxLength = 160;
+          selectOptions(account, personalAccounts, function (x) { return (x.provider_name || '') + ' · ' + x.label; });
+          account.setAttribute('aria-label', tr('First account', 'حساب نخست'));
+          var create = el('button', 'btn', tr('Create profile', 'ایجاد پروفایل')); create.type = 'submit';
+          profileForm.appendChild(name.wrap); profileForm.appendChild(account); profileForm.appendChild(modelName.wrap); profileForm.appendChild(create);
+          profileForm.addEventListener('submit', function (event) {
+            event.preventDefault(); if (!profileForm.reportValidity()) return; create.disabled = true;
+            act('/ai-center/me/profiles', 'POST', { name: name.input.value.trim(), mode: 'manual_chain', speed_mode: 'balanced',
+              steps: [{ account_id: account.value, model: modelName.input.value.trim() }] },
+              tr('Profile created.', 'پروفایل ایجاد شد.')).finally(function () { create.disabled = false; });
+          }); forms.appendChild(profileForm);
+        }
+        notice.textContent = tr('Choose a profile to route new work.', 'برای کار جدید یک پروفایل انتخاب کنید.');
+      }).catch(function (error) { notice.textContent = error.message; });
+    }
+    load();
+    window.addEventListener('hashchange', function () { if (location.hash === '#screen-ai-center') load(); });
+  }
   function render(id) {
     if (!views[id]) return;
     if (id === 'screen-admin-overview') overview();
@@ -795,6 +1013,8 @@
   }
   function connected() {
     knowledgeRefreshPanel();
+    applyAdminNavigation();
+    userProfilesPanel();
     Object.keys(titles).forEach(setup);
     setup('screen-payment');
     var payment = views['screen-payment'];
