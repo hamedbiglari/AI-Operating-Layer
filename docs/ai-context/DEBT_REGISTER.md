@@ -252,3 +252,9 @@ No test suite or browser run was executed for these changes; the user deferred l
 |---|---|---|
 | `BILLING-RENEWAL-TERMINAL` | OPEN — FIX COMMITTED; TEST PENDING | Commit `5fffaac4` advances the plan's next due time after a renewal request completes, is rejected, or is cancelled, and records the before/after period in the audit log. Verify duplicate scheduler calls, all three terminal outcomes, and plan edits against a real database on the laptop. |
 
+
+### Wallet renewal lock ordering — 2026-12-06
+
+| ID | Status | Open requirement |
+|---|---|---|
+| `BILLING-RENEWAL-LOCK-ORDER` | OPEN — FIX COMMITTED; TEST PENDING | Commit `5b8d1045` aligns the scheduled renewal check's lock order with renewal-plan updates (wallet before plan) and rechecks due-state after acquiring locks. Verify concurrent scheduler checks and plan edits against PostgreSQL on the laptop. |
