@@ -475,4 +475,9 @@ Code checkpoint: `683ac973fa051388b5b87f7700a1b633f9fcb9bc` on branch `ChatGPT`.
 - Commit `8f430ec00d67444874f53ddd83d5743e674d8d68` scopes both finance-request idempotency lookups to the requesting user. Reusing another member's key now returns the same generic 404 as a missing request.
 - No tests were run. The focused privacy regression and wallet suite remain pending laptop verification.
 
-Next: on the laptop, add and run the cross-member idempotency regression with the focused wallet suite; then run the browser wallet/history/source flows, apply migrations 0086–0087 to a disposable database, verify renewal and email delivery with Celery/SMTP, and inspect CI logs when GitHub exposes runner steps. Keep deployment/runtime behavior unverified until these checks pass.
+### Wallet renewal lock ordering — 2026-12-06 (Asia/Tehran)
+
+- Commit `5b8d10455ac69030be4ee43d9b9c67c13e7c8d76` makes due-renewal checks acquire the wallet lock before locking the plan, matching plan edits and finance reviews. It rechecks the plan after waiting so a concurrent edit cannot create a stale renewal request.
+- No tests were run. The concurrent scheduler-versus-plan-edit case remains pending database verification.
+
+Next: on the laptop, add and run the cross-member idempotency and concurrent renewal regressions with the focused wallet suite; then run the browser wallet/history/source flows, apply migrations 0086–0087 to a disposable database, verify renewal and email delivery with Celery/SMTP, and inspect CI logs when GitHub exposes runner steps. Keep deployment/runtime behavior unverified until these checks pass.
