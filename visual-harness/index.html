@@ -21403,12 +21403,22 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "Withdrawal request": "درخواست برداشت",
     "Settled": "تسویه‌شده",
       "Enter a valid ledger page offset.": "شمارهٔ آغاز صفحهٔ دفترکل معتبر نیست و باید مضربی از ۲۰۰ باشد.",
+      "Wallet request received": "درخواست کیف‌پول ثبت شد",
+    "Wallet request completed": "درخواست کیف‌پول تکمیل شد",
+    "Wallet request rejected": "درخواست کیف‌پول رد شد",
+      "Wallet request cancelled": "درخواست کیف‌پول لغو شد.",
   };
   window.AIOL_I18N.register(FA);
   var PATTERNS = [
     [/^Inbox, (\d+) unread messages?$/, "صندوق پیام، $1 پیام خوانده‌نشده"],
     [/^Account menu \u2014 signed in as (.+)$/, "منوی حساب — واردشده با $1"],
-    [/^Connected to (.+)\. Showing real AI Core data; the sample content of this screen is hidden\.$/, "به $1 متصل است. داده‌های واقعی AI Core نمایش داده می‌شود و محتوای نمونهٔ این صفحه پنهان است."]
+    [/^Connected to (.+)\. Showing real AI Core data; the sample content of this screen is hidden\.$/, "به $1 متصل است. داده‌های واقعی AI Core نمایش داده می‌شود و محتوای نمونهٔ این صفحه پنهان است."],
+    [/^Top Up request (AF-[A-Z0-9]+) is awaiting review\.$/, "درخواست افزایش اعتبار $1 در انتظار بررسی است."],
+    [/^Withdrawal request (AF-[A-Z0-9]+) is awaiting review\.$/, "درخواست برداشت $1 در انتظار بررسی است."],
+    [/^Request (AF-[A-Z0-9]+) completed; the verified finance reference was recorded\.$/, "درخواست $1 تکمیل شد و شناسهٔ تأییدشدهٔ مالی ثبت شد."],
+    [/^Request (AF-[A-Z0-9]+) was rejected\. ?(.*)$/, "درخواست $1 رد شد. $2"],
+    [/^Your monthly wallet-credit renewal of (.+?) ([A-Z]{3}) for ([0-9-]+) is due ([0-9-]+)\. Request (AF-[A-Z0-9]+) is awaiting payment verification\.$/, "تمدید ماهانهٔ اعتبار کیف‌پول به مبلغ $1 $2 برای دورهٔ $3 در تاریخ $4 سررسید می‌شود. درخواست $5 در انتظار تأیید پرداخت است."],
+    [/^Request (AF-[A-Z0-9]+) was cancelled\.$/, "درخواست $1 لغو شد."],
   ];
   var ROOTS = ['.app > .skip-link', 'header.app-topbar', '#sidebar-collapse', '#app-sidebar', '#main', '.auth-shell'];
   var ATTRS = ['aria-label', 'title', 'placeholder'];
