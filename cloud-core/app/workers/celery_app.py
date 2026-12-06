@@ -57,6 +57,12 @@ celery_app.conf.update(
             "task": "chat.purge_expired_conversations",
             "schedule": 3600.0,
         },
+        # Wallet notices are durable in Postgres; Celery beat retries email delivery
+        # while in-app notifications remain available.
+        "wallet-notification-email-delivery": {
+            "task": "billing.process_wallet_renewals_and_notifications",
+            "schedule": 3600.0,
+        },
     },
 )
 
