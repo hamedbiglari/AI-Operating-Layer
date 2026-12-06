@@ -332,6 +332,7 @@ def process_wallet_renewals_and_notifications(limit: int = 100) -> dict[str, int
             attempted += 1
             row.email_attempts = (row.email_attempts or 0) + 1
             row.email_last_attempt_at = datetime.now(timezone.utc)
+            row.email_error = None
             user = db.get(User, row.user_id)
             if user is None or user.status != UserStatus.ACTIVE:
                 row.email_error = "Account is not active."
@@ -339,6 +340,11 @@ def process_wallet_renewals_and_notifications(limit: int = 100) -> dict[str, int
                 db.commit()
                 continue
 
+            # Persist the retry window before the network call. A worker crash
+            # during SMTP cannot cause another beat worker to immediately send
+            # the same notification concurrently.
+            recipient = user.email
+            db.commit()
             subject = "AIOL wallet — " + row.title
             body = row.title + "\n\n" + row.body
             if row.finance_request_id:
@@ -349,7 +355,7 @@ def process_wallet_renewals_and_notifications(limit: int = 100) -> dict[str, int
                     body += "\n\nReference: " + request.public_reference
             body += "\n\nSign in to your AIOL account to review this wallet notice."
             try:
-                email_delivery.send(to=user.email, subject=subject, body=body)
+                email_delivery.send(to=recipient, subject=subject, body=body)
             except email_delivery.DeliveryNotConfigured as exc:
                 row.email_error = str(exc)[:500]
                 failed += 1
