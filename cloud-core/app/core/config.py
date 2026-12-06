@@ -166,6 +166,8 @@ class Settings(BaseSettings):
     PAYMENT_WEBHOOK_SECRET: SecretStr | None = None
     PAYMENT_WEBHOOK_TOLERANCE_SECONDS: int = 300
     WALLET_CURRENCY: str = "USD"
+    # Optional manual bank-transfer instructions shown while requests await staff verification.
+    WALLET_MANUAL_PAYMENT_INSTRUCTIONS: str = ""
 
     # --- Phase 17: browser dashboard access ---
     # Comma-separated exact origins allowed to call the API from a browser
