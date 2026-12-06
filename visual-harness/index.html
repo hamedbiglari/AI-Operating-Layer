@@ -4159,7 +4159,7 @@ button.card { color: inherit; font: inherit; }
         <span style="font-weight:var(--weight-semibold)">Web page</span>
         <span style="color:var(--text-muted);font-size:var(--text-sm)">A public URL to fetch</span>
       </button>
-      <button class="card" data-debt-hidden style="text-align:start;cursor:pointer;display:grid;gap:var(--space-2);justify-items:start">
+      <button class="card" data-source-type="scientific_paper" style="text-align:start;cursor:pointer;display:grid;gap:var(--space-2);justify-items:start">
         <span style="color:var(--primary)"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="24px" height="24px" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l4 4v14H7zM14 3v4h4M11 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM12.8 13.8 15 16"/></svg></span>
         <span style="font-weight:var(--weight-semibold)">Research</span>
         <span style="color:var(--text-muted);font-size:var(--text-sm)">DOI, PMID, or a paper you hold</span>
@@ -12207,16 +12207,51 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   // Add source (7E): a file (POST /documents/upload, multipart) or a web page (POST /documents/ingest-url)
   // into an existing source; both answer 202 with a job. On success the screen opens that source's detail.
   function addSourceScreen(panel) {
-    // Wired once; a later connect only reloads the source list.
+    // One connected flow creates the source and adds its content; existing-source ingestion stays below.
     if (panel.__addLoad) return panel.__addLoad();
     var body = el('div', 'add-live'); body.setAttribute('data-live-keep', '');
     var status = messageBox(body);
-    var pick = body.appendChild(el('label', 'field'));
+    var create = body.appendChild(el('form', 'card add-source-create')); create.id = 'add-create-source'; create.noValidate = true;
+    var heading = create.appendChild(el('h2', 'card__title')); AIOL_I18N.set(heading, 'Create a source');
+    var intro = create.appendChild(el('p', 'add-hint')); AIOL_I18N.set(intro, 'Create a source record, then add a file or web page below.');
+    function field(parent, label, name, type, maxLength) {
+      var wrap = parent.appendChild(el('label', 'field'));
+      var caption = wrap.appendChild(el('span', 'field__label')); AIOL_I18N.set(caption, label);
+      var input = wrap.appendChild(el('input')); input.type = type; input.name = name;
+      if (maxLength) input.maxLength = maxLength;
+      return { wrap: wrap, input: input };
+    }
+    var titleField = field(create, 'Title', 'title', 'text', 500); titleField.input.required = true;
+    var typeWrap = create.appendChild(el('label', 'field'));
+    var typeCaption = typeWrap.appendChild(el('span', 'field__label')); AIOL_I18N.set(typeCaption, 'Source type');
+    var sourceType = typeWrap.appendChild(el('select')); sourceType.name = 'source_type';
+    [['internal_document', 'Document'], ['url', 'Web page'], ['scientific_paper', 'Research paper'], ['book', 'Book']].forEach(function (item) {
+      var option = sourceType.appendChild(el('option')); option.value = item[0]; AIOL_I18N.set(option, item[1]);
+    });
+    var urlField = field(create, 'Web address (optional)', 'url', 'url', 2000); urlField.input.dir = 'ltr';
+    var research = create.appendChild(el('div', 'prod-bar')); research.hidden = true;
+    var doiField = field(research, 'DOI', 'doi', 'text', 255);
+    var pmidField = field(research, 'PMID', 'pmid', 'text', 50);
+    var fetchLabel = create.appendChild(el('label', 'pref-toggle'));
+    var fetchNow = fetchLabel.appendChild(el('input')); fetchNow.type = 'checkbox'; fetchNow.name = 'ingest'; fetchNow.checked = true;
+    var fetchText = fetchLabel.appendChild(el('span')); AIOL_I18N.set(fetchText, 'Fetch and process the URL now');
+    var createButton = create.appendChild(el('button', 'btn btn--primary')); createButton.type = 'submit'; AIOL_I18N.set(createButton, 'Create source');
+    create.button = createButton; create.say = messageBox(create);
+    function syncCreateFields() {
+      research.hidden = sourceType.value !== 'scientific_paper';
+      urlField.wrap.hidden = sourceType.value === 'internal_document';
+      urlField.input.required = sourceType.value === 'url';
+      fetchLabel.hidden = sourceType.value === 'internal_document' || !urlField.input.value.trim();
+    }
+    sourceType.addEventListener('change', syncCreateFields);
+    urlField.input.addEventListener('input', syncCreateFields);
+    syncCreateFields();
+
+    var pick = body.appendChild(el('label', 'field add-source-picker'));
     var pickLabel = pick.appendChild(el('span', 'field__label')); AIOL_I18N.set(pickLabel, 'Add to source');
     var select = pick.appendChild(el('select')); select.name = 'source_id';
     var cards = body.appendChild(el('div'));
     cards.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px, 100%), 1fr));gap:var(--space-4);max-inline-size:900px;margin-block-start:var(--space-4)';
-    // One card: its heading, hint, field and button, and its own message line.
     function card(title, hint, label, input, button) {
       var f = cards.appendChild(el('form', 'card')); f.noValidate = true;
       var h = f.appendChild(el('h2', 'card__title')); AIOL_I18N.set(h, title);
@@ -12236,12 +12271,58 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     panel.insertAdjacentElement('afterend', body);
 
     function busy(on) { up.button.disabled = web.button.disabled = on || !select.value; }
+    function addCreatedSource(src, url) {
+      if (!src || !src.id) throw new Error('The server did not return a source ID.');
+      var option = Array.prototype.slice.call(select.options).filter(function (o) { return o.value === String(src.id); })[0];
+      if (!option) { option = select.appendChild(el('option', null, src.title || 'Untitled source')); option.value = src.id; }
+      select.value = src.id; busy(false); status('');
+      if (url) addr.value = url;
+      titleField.input.value = ''; urlField.input.value = ''; doiField.input.value = ''; pmidField.input.value = '';
+      sourceType.value = 'internal_document'; fetchNow.checked = true; syncCreateFields();
+      create.say('done', 'Source created. You can now add a document or web page below.');
+    }
+    create.addEventListener('submit', function (e) {
+      e.preventDefault(); create.say('');
+      var title = titleField.input.value.trim(), type = sourceType.value, urlValue = urlField.input.value.trim();
+      if (!title) { create.say('error', 'A title is required.'); return; }
+      if (type === 'url' && !urlValue) { create.say('error', 'Enter a web address to create this source.'); return; }
+      if (urlValue) {
+        var validUrl = false;
+        try { var parsedUrl = new URL(urlValue); validUrl = parsedUrl.protocol === 'https:' || parsedUrl.protocol === 'http:'; } catch (ignore) {}
+        if (!validUrl) { create.say('error', 'Enter a valid HTTP or HTTPS address.'); return; }
+      }
+      var payload = { title: title, source_type: type };
+      if (urlValue) payload.url = urlValue;
+      if (type === 'scientific_paper') {
+        var doi = doiField.input.value.trim(), pmid = pmidField.input.value.trim();
+        if (doi) payload.doi = doi;
+        if (pmid) payload.pmid = pmid;
+      }
+      var shouldFetch = !!(urlValue && fetchNow.checked);
+      createButton.disabled = true; busy(true); create.say('loading', 'Creating source…');
+      api('/sources', { method: 'POST', body: payload }).then(function (src) {
+        addCreatedSource(src, urlValue);
+        if (!shouldFetch) return;
+        create.say('loading', 'Source created. Fetching the URL…');
+        return api('/documents/ingest-url', { method: 'POST', body: {
+          source_id: src.id, url: urlValue, idempotency_key: 'ui-' + src.id
+        } }).then(function () {
+          create.say('done', 'Source created and the URL was queued for processing.');
+        }, function (err) {
+          create.say('error', 'Source created, but the URL could not be queued ({error}).', { error: err.message });
+        });
+      }).catch(function (err) {
+        if (err.denied === 403) create.say('denied', 'Your role is not allowed to create sources (HTTP 403).');
+        else if (err.denied === 401) create.say('denied', 'AI Core did not accept the access token (HTTP 401). It may have expired.');
+        else create.say('error', 'Could not create source ({error}).', { error: err.message });
+      }).then(function () { createButton.disabled = false; busy(false); });
+    });
+
     function failed(f, e, tpl) {
       if (e.denied === 403) f.say('denied', 'Your role is not allowed to add documents (HTTP 403).');
       else if (e.denied === 401) f.say('denied', 'AI Core did not accept the access token (HTTP 401). It may have expired.');
       else f.say('error', tpl, { error: e.message });
     }
-    // The job runs in the worker; the source's detail shows its documents as they arrive.
     function done(f, text, sourceId) {
       f.say('done', text); f.reset();
       location.hash = '#screen-detail?id=' + encodeURIComponent(sourceId);
@@ -12268,7 +12349,6 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
           function (err) { failed(web, err, 'Could not add the web page ({error}).'); })
         .then(function () { busy(false); });
     });
-    // 100 is the backend's page limit for /sources/overview.
     function load() {
       status('loading', 'Loading…'); up.say(''); web.say(''); select.textContent = ''; busy(true);
       return api('/sources/overview?limit=100').then(function (page) {
@@ -12282,7 +12362,6 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         else status('error', 'Could not load sources ({error}).', { error: e.message }, 'Retry', load);
       });
     }
-    // The list is read when the screen is shown, not on every connect elsewhere.
     var screen = document.getElementById('screen-add');
     document.addEventListener('aiol:screenchange', function (e) { if (e.detail.id === 'screen-add' && LIVE) load(); });
     panel.__addLoad = function () { return screen.classList.contains('is-active') ? load() : Promise.resolve(); };
@@ -15649,33 +15728,14 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   document.querySelectorAll('[data-logout]').forEach(function (btn) { btn.addEventListener('click', function (e) {
     e.preventDefault(); location.hash = '#screen-login'; location.reload(); }); });
 
-  /* ---------- live "Add a source" ---------- */
+  /* Disconnected source-page preview: live creation and ingestion are mounted together by addSourceScreen. */
   var addScreen = $('screen-add');
   if (addScreen) {
-    var card = el('section', 'card live-panel'); card.id = 'live-add-source';
-    card.appendChild(el('h2', 'card__title', 'Add a source to AI Core'));
-    var note = el('p', 'profile-missing', 'Not connected — the form below this panel is a design sample. Connect on the Dashboard to add real sources.'); card.appendChild(note);
-    var f = el('form', 'add-live-form'); f.noValidate = true; f.hidden = true;
-    f.innerHTML = '<label class="field"><span class="field__label">Title</span><input name="title" required maxlength="300"></label>' +
-      '<label class="field"><span class="field__label">Type</span><select name="source_type"><option value="url">Web page (URL)</option><option value="scientific_paper">Scientific paper</option><option value="book">Book</option><option value="internal_document">Internal document</option></select></label>' +
-      '<label class="field"><span class="field__label">URL (optional)</span><input name="url" type="url" dir="ltr"></label>' +
-      '<label class="pref-toggle"><input type="checkbox" name="ingest" checked> Fetch and process the URL now</label>' +
-      '<button type="submit" class="btn btn--primary">Add source</button>';
-    var msg = el('p'); msg.setAttribute('role', 'status'); card.appendChild(f); card.appendChild(msg);
-    var header = addScreen.querySelector(':scope > .page-header');
-    (header ? header.insertAdjacentElement('afterend', card) : addScreen.insertBefore(card, addScreen.firstChild));
-    f.addEventListener('submit', function (e) { e.preventDefault();
-      var title = f.elements.title.value.trim(), url = f.elements.url.value.trim();
-      if (!title) { msg.textContent = 'A title is required.'; return; }
-      var body = { title: title, source_type: f.elements.source_type.value }; if (url) body.url = url;
-      msg.textContent = 'Adding…';
-      api('/sources', 'POST', body).then(function (src) {
-        if (!url || !f.elements.ingest.checked) { msg.textContent = 'Source added: ' + src.title + ' (' + src.id + ').'; f.reset(); return; }
-        return api('/documents/ingest-url', 'POST', { source_id: src.id, url: url, idempotency_key: 'ui-' + src.id }).then(function (j) {
-          msg.textContent = 'Source added and queued for processing (job ' + (j.job_id || j.id || 'created') + '). Follow it on the Processing screen.'; f.reset(); });
-      }).catch(function (err) { msg.textContent = 'Not added: ' + err.message; });
-    });
-    document.addEventListener('aiol:live', function () { note.textContent = 'Connected — this form writes to AI Core. The sample form below is a design reference.'; note.className = ''; f.hidden = false; });
+    var addNote = el('p', 'profile-missing'); addNote.id = 'add-source-connection-note';
+    AIOL_I18N.set(addNote, 'Connect to AI Core to create and add sources.');
+    var addHeader = addScreen.querySelector(':scope > .page-header');
+    (addHeader ? addHeader.insertAdjacentElement('afterend', addNote) : addScreen.insertBefore(addNote, addScreen.firstChild));
+    document.addEventListener('aiol:live', function () { addNote.hidden = true; });
   }
 
   /* ---------- explicit DEMO / FIXTURE labels on screens without their own live data ---------- */
@@ -18071,6 +18131,25 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
    emails, paths and inputs keep Latin script. */
 (function () {
   var FA = {
+    "Enter a valid HTTP or HTTPS address.": "نشانی معتبر HTTP یا HTTPS را وارد کنید.",
+
+    "Create a source": "ایجاد منبع",
+    "Create a source record, then add a file or web page below.": "ابتدا رکورد منبع را ایجاد کنید؛ سپس فایل یا صفحهٔ وب را از پایین اضافه کنید.",
+    "Research paper": "مقالهٔ پژوهشی",
+    "Web address (optional)": "نشانی وب (اختیاری)",
+    "Fetch and process the URL now": "نشانی وب را اکنون دریافت و پردازش کن",
+    "Create source": "ایجاد منبع",
+    "Creating source…": "در حال ایجاد منبع…",
+    "A title is required.": "وارد کردن عنوان الزامی است.",
+    "Enter a web address to create this source.": "برای ایجاد این منبع، نشانی وب را وارد کنید.",
+    "Your role is not allowed to create sources (HTTP 403).": "نقش شما اجازهٔ ایجاد منبع ندارد (HTTP 403).",
+    "AI Core did not accept the access token (HTTP 401). It may have expired.": "AI Core توکن دسترسی را نپذیرفت؛ شاید منقضی شده باشد (HTTP 401).",
+    "Could not create source ({error}).": "ایجاد منبع انجام نشد ({error}).",
+    "Source created. You can now add a document or web page below.": "منبع ایجاد شد. اکنون می‌توانید از پایین فایل یا صفحهٔ وب اضافه کنید.",
+    "Source created. Fetching the URL…": "منبع ایجاد شد. نشانی وب در حال دریافت است…",
+    "Source created and the URL was queued for processing.": "منبع ایجاد شد و نشانی وب برای پردازش در صف قرار گرفت.",
+    "Source created, but the URL could not be queued ({error}).": "منبع ایجاد شد، اما نشانی وب در صف پردازش قرار نگرفت ({error}).",
+    "Connect to AI Core to create and add sources.": "برای ایجاد و افزودن منبع به AI Core متصل شوید.",
     "Knowledge relationship explorer": "\u06a9\u0627\u0648\u0634\u06af\u0631 \u0631\u0627\u0628\u0637\u0647\u200c\u0647\u0627\u06cc \u062f\u0627\u0646\u0634",
     "Relationship status": "\u0648\u0636\u0639\u06cc\u062a \u0631\u0627\u0628\u0637\u0647",
     "Origin": "\u062e\u0627\u0633\u062a\u06af\u0627\u0647",
