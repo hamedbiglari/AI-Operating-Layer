@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.ai_center import AIJob
+from app.models.auth_session import AuthSession
 from app.models.ai_execution import AIExecution
 from app.models.audit_log import ArchivedAuditLog, AuditLog
 from app.models.document import Document
@@ -761,3 +762,39 @@ def get_support_audit(
     } for item in rows], "total": total, "limit": p.limit, "offset": p.offset}
 
 
+
+
+@router.get("/support/users/{user_id}/sessions")
+def get_support_sessions(
+    user_id: UUID, p: PaginationParams = Depends(), actor: User = PlatformAdmin,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Return redacted browser/native session history; refresh-token hashes are never returned."""
+    target = _support_target_user(db, user_id)
+    stmt = select(AuthSession).where(
+        AuthSession.organization_id == target.organization_id,
+        AuthSession.user_id == target.id,
+    )
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.order_by(AuthSession.created_at.desc(), AuthSession.id.desc())
+                      .limit(p.limit).offset(p.offset)).all()
+    _support_access_audit(db, actor=actor, target=target, scope="session_history_read",
+                          details={"count": len(rows)})
+    db.commit()
+    now = datetime.now(timezone.utc)
+    items = []
+    for session in rows:
+        state = session.revoked_reason or ("expired" if session.expires_at <= now else "active")
+        items.append({
+            "id": str(session.id),
+            "session_kind": session.session_kind,
+            "state": state,
+            "started_at": session.created_at,
+            "last_used_at": session.last_used_at,
+            "expires_at": session.expires_at,
+            "revoked_at": session.revoked_at,
+            "user_agent": session.user_agent,
+            "ip": session.ip,
+            "keep_signed_in": session.keep_signed_in,
+        })
+    return {"items": items, "total": total, "limit": p.limit, "offset": p.offset}

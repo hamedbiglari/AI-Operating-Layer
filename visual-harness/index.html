@@ -13242,6 +13242,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     var sourcesState = { userId: null, offset: 0, limit: 50 };
     var knowledgeState = { userId: null, offset: 0, limit: 50 };
     var auditState = { userId: null, offset: 0, limit: 25 };
+    var sessionsState = { userId: null, offset: 0, limit: 25 };
     function supportPath(userId, suffix, state) {
       return '/admin/support/users/' + encodeURIComponent(userId) + '/' + suffix
         + '?limit=' + state.limit + '&offset=' + state.offset;
@@ -13281,6 +13282,11 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       p.auditNote = p.auditCard.appendChild(el('p', 'vis-note'));
       p.auditRows = p.auditCard.appendChild(el('div'));
       p.auditPager = adminPager(p.auditCard, auditState, auditState.limit, function () { panel.__visLoad(); });
+
+      p.sessionsCard = visCard(body, 'Login sessions'); p.sessionsCard.hidden = true;
+      p.sessionsNote = p.sessionsCard.appendChild(el('p', 'vis-note'));
+      p.sessionsRows = p.sessionsCard.appendChild(el('div'));
+      p.sessionsPager = adminPager(p.sessionsCard, sessionsState, sessionsState.limit, function () { panel.__visLoad(); });
       p.sourceForm.addEventListener('submit', function (event) {
         event.preventDefault();
         var userId = p.sourceForm.dataset.userId;
@@ -13302,7 +13308,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     }, function () {
       var h = location.hash, id = h.indexOf('?') > -1 ? new URLSearchParams(h.slice(h.indexOf('?') + 1)).get('id') : null;
       if (!id) return Promise.resolve({ noId: true });
-      [sourcesState, knowledgeState, auditState].forEach(function (state) {
+      [sourcesState, knowledgeState, auditState, sessionsState].forEach(function (state) {
         if (state.userId !== id) { state.userId = id; state.offset = 0; }
       });
       return connectionMe().then(function (me) {
@@ -13312,17 +13318,18 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
           return Promise.all([
             api(supportPath(id, 'sources', sourcesState) + '&include_archived=true'),
             api(supportPath(id, 'knowledge', knowledgeState)),
-            api(supportPath(id, 'audit', auditState))
+            api(supportPath(id, 'audit', auditState)),
+            api(supportPath(id, 'sessions', sessionsState))
           ]).then(function (support) {
-            return { user: u, platform: true, sources: support[0], knowledge: support[1], audit: support[2] };
+            return { user: u, platform: true, sources: support[0], knowledge: support[1], audit: support[2], sessions: support[3] };
           });
         }, function (e) { if (e.status === 404 || e.status === 422) return { missing: true }; throw e; });
       });
     }, function (p, r, status) {
-      p.dl.textContent = ''; p.sourceRows.textContent = ''; p.knowledgeRows.textContent = ''; p.auditRows.textContent = '';
+      p.dl.textContent = ''; p.sourceRows.textContent = ''; p.knowledgeRows.textContent = ''; p.auditRows.textContent = ''; p.sessionsRows.textContent = '';
       p.say = status;
       if (r.noId) {
-        p.card.hidden = true; p.resourcesCard.hidden = p.knowledgeCard.hidden = p.auditCard.hidden = true;
+        p.card.hidden = true; p.resourcesCard.hidden = p.knowledgeCard.hidden = p.auditCard.hidden = p.sessionsCard.hidden = true;
         status('empty', 'Open a user from the Users screen.'); return;
       }
       if (r.missing) {
@@ -13330,7 +13337,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         status('empty', 'This user was not found.'); return;
       }
       p.card.hidden = false;
-      p.resourcesCard.hidden = p.knowledgeCard.hidden = p.auditCard.hidden = !r.platform;
+      p.resourcesCard.hidden = p.knowledgeCard.hidden = p.auditCard.hidden = p.sessionsCard.hidden = !r.platform;
       var u = r.user;
       function fact(label, node) { var dt = p.dl.appendChild(el('dt')); AIOL_I18N.set(dt, label); p.dl.appendChild(el('dd')).appendChild(node); }
       fact('Name', adminText(u.name));
@@ -13468,6 +13475,31 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         ]);
       });
       if (!r.audit.items.length) AIOL_I18N.set(p.auditRows.appendChild(el('p', 'vis-note')), 'No support accesses recorded yet.');
+      AIOL_I18N.set(p.sessionsNote, 'Login sessions: {shown} of {total}.', {
+        shown: r.sessions.items.length, total: r.sessions.total
+      });
+      p.sessionsPager(r.sessions);
+      var sessionsTable = visTable(p.sessionsRows, 'Login sessions',
+        ['Started', 'Last used', 'Device', 'IP address', 'Session type', 'State']);
+      var sessionStateLabels = {
+        active: 'Active', expired: 'Expired', logout: 'Logged out',
+        reuse_detected: 'Revoked after token reuse'
+      };
+      r.sessions.items.forEach(function (session) {
+        var stateNode = el('span');
+        if (sessionStateLabels[session.state]) AIOL_I18N.set(stateNode, sessionStateLabels[session.state]);
+        else stateNode.appendChild(el('bdi', null, String(session.state || 'unknown')));
+        visRow(sessionsTable, [
+          adminText(String(session.started_at || '').replace('T', ' ').slice(0, 16)),
+          adminText(session.last_used_at ? String(session.last_used_at).replace('T', ' ').slice(0, 16) : '—'),
+          adminText(session.user_agent || '—'),
+          identifier(session.ip || '—'),
+          adminText(session.session_kind || 'legacy'),
+          stateNode
+        ]);
+      });
+      if (!r.sessions.items.length) AIOL_I18N.set(p.sessionsRows.appendChild(el('p', 'vis-note')), 'No login sessions recorded.');
+
     }, 'Could not load the user ({error}).');
   }
   function adminOverviewScreen(panel) {
@@ -20586,6 +20618,16 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "Resource": "منبع",
     "Administrator": "مدیر",
     "No support accesses recorded yet.": "هنوز دسترسی پشتیبانی ثبت نشده است.",
+    "Revoked after token reuse": "به‌دلیل استفادهٔ دوباره باطل شد",
+    "Logged out": "خارج‌شده",
+    "Expired": "منقضی",
+    "Session type": "نوع نشست",
+    "IP address": "نشانی IP",
+    "Device": "دستگاه",
+    "Last used": "آخرین استفاده",
+    "No login sessions recorded.": "هیچ نشست ورودی ثبت نشده است.",
+    "Login sessions: {shown} of {total}.": "نشست‌های ورود: {shown} از {total}.",
+    "Login sessions": "نشست‌های ورود",
     "Source added to the user account.": "منبع به حساب کاربر افزوده شد.",
     "Changes to this source and its documents": "تغییرات این منبع و پرونده‌های آن",
     "Changes": "تغییرات",
