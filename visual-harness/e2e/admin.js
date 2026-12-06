@@ -249,6 +249,10 @@ function installMock(me) {
   await page.evaluate(() => document.querySelector('#screen-admin-users .vis-live tbody a').click()); await settle();
   check('platform admin: the detail from /admin/users/{id}, with the organization', (await view('screen-admin-user-detail')).facts,
     [['Name', 'Bea'], ['Email', 'bea@beta.test'], ['Organization', 'Beta'], ['Role', 'Editor'], ['Status', 'Suspended'], ['Joined', '1 Sept 2026']]);
+  check('platform admin: live user detail is not marked as demo', await page.evaluate(() => {
+    const note = document.querySelector('#screen-admin-user-detail .fixture-note');
+    return !note || note.hidden;
+  }), true);
   await go('#screen-admin-overview');
   check('overview: the platform counts', (await view('screen-admin-overview')).stats, [
     ['Organizations', '12', '10 active'], ['Users', '40'], ['Active users (30d)', '25', 'With recorded activity in the last 30 days'],
