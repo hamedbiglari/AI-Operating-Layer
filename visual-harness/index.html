@@ -11275,6 +11275,63 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     }
     function word(map, v) { var s = el('span'); if (map[v]) AIOL_I18N.set(s, map[v]); else s.appendChild(el('bdi', null, v)); return s; }
     function notSet() { var s = el('span', 'not-available'); return AIOL_I18N.set(s, 'Not set'); }
+    function artifactCell(doc) {
+      var box = el('div'), button = box.appendChild(el('button', 'btn btn--quiet'));
+      button.type = 'button'; button.setAttribute('aria-expanded', 'false'); AIOL_I18N.set(button, 'View artifacts');
+      var output = box.appendChild(el('div')); output.hidden = true;
+      var say = messageBox(output), loaded = false, seq = 0;
+      function value(v) { return v === null || v === undefined ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v); }
+      function show(payload, request) {
+        if (request !== seq) return;
+        loaded = true; output.textContent = ''; say = messageBox(output);
+        AIOL_I18N.set(output.appendChild(el('p', 'vis-note')), '{tables} tables · {assets} images', {
+          tables: payload.tables.length, assets: payload.assets.length
+        });
+        payload.tables.forEach(function (item, index) {
+          var block = output.appendChild(el('details', 'source-overview'));
+          var summary = block.appendChild(el('summary'));
+          AIOL_I18N.set(summary, 'Table {n} · Page {page}', { n: index + 1, page: item.page_number || '—' });
+          var table = block.appendChild(el('table', 'table'));
+          if (item.headers && item.headers.length) {
+            var head = table.appendChild(el('thead')).appendChild(el('tr'));
+            item.headers.forEach(function (v) { head.appendChild(el('th', null, value(v))); });
+          }
+          var body = table.appendChild(el('tbody'));
+          (item.rows || []).forEach(function (cells) {
+            var row = body.appendChild(el('tr'));
+            (Array.isArray(cells) ? cells : [cells]).forEach(function (v) { row.appendChild(el('td', null, value(v))); });
+          });
+        });
+        payload.assets.forEach(function (item) {
+          var block = output.appendChild(el('details', 'source-overview'));
+          var summary = block.appendChild(el('summary'));
+          summary.textContent = item.asset_id + ' · ' + (item.status || 'unknown');
+          if (item.ocr_text) { var label = block.appendChild(el('p', 'vis-note')); AIOL_I18N.set(label, 'Recognized text'); block.appendChild(el('pre', null, item.ocr_text)).dir = 'auto'; }
+          if (item.vision_description) { var label2 = block.appendChild(el('p', 'vis-note')); AIOL_I18N.set(label2, 'Description'); block.appendChild(el('p', null, item.vision_description)).dir = 'auto'; }
+          if (item.error) { var label3 = block.appendChild(el('p', 'vis-note')); AIOL_I18N.set(label3, 'Processing error'); block.appendChild(el('p', null, item.error)).dir = 'auto'; }
+        });
+        if (!payload.tables.length && !payload.assets.length) AIOL_I18N.set(output.appendChild(el('p', 'vis-note')), 'No tables or images were extracted.');
+      }
+      function loadArtifacts() {
+        var request = ++seq;
+        say('loading', 'Loading…');
+        api('/documents/' + encodeURIComponent(doc.id) + '/artifacts').then(function (payload) {
+          show(payload, request);
+        }).catch(function (e) {
+          if (request !== seq) return;
+          say('error', 'Could not load artifacts ({error}).', { error: e.message }, 'Retry', function () {
+            loaded = false; loadArtifacts();
+          });
+        });
+      }
+      button.addEventListener('click', function () {
+        output.hidden = !output.hidden;
+        button.setAttribute('aria-expanded', String(!output.hidden));
+        AIOL_I18N.set(button, output.hidden ? 'View artifacts' : 'Hide artifacts');
+        if (!output.hidden && !loaded) loadArtifacts();
+      });
+      return box;
+    }
     var related = [
       { key: 'documents', label: 'Documents', panel: docs },
       relatedTab('evidence', 'Evidence', 'Evidence from this source', ['Summary', 'Study type', 'Status'],
@@ -11306,6 +11363,14 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
           return [when, event, text(x.resource_type + (x.resource_id ? ' · ' + x.resource_id : '')),
             text(x.actor_name || x.actor_user_id || '—'), changes];
         }, 'No source history has been recorded yet.'),
+      relatedTab('artifacts', 'Artifacts', 'Tables and image assets extracted from source documents',
+        ['Document', 'Extraction', 'Artifacts'],
+        function (id, limit, offset) { return '/sources/' + id + '/documents?limit=' + limit + '&offset=' + offset; },
+        function (doc) {
+          var conversion = doc.current_conversion;
+          var extraction = conversion ? conversion.status + (conversion.needs_review ? ' · review required' : '') : 'Not processed';
+          return [text(doc.title), text(extraction), artifactCell(doc)];
+        }, 'This source has no documents yet.'),
     ];
     docs.setAttribute('role', 'tabpanel'); docs.id = 'src-tab-documents';
     related.forEach(function (t, i) {
@@ -20320,6 +20385,19 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
 ,
     "Date": "تاریخ",
     "Actor": "انجام‌دهنده",
+,
+    "Artifacts": "مصنوعه‌ها",
+    "Tables and image assets extracted from source documents": "جدول‌ها و تصویرهای استخراج‌شده از پرونده‌های منبع",
+    "View artifacts": "مشاهدهٔ مصنوعات",
+    "Hide artifacts": "پنهان‌کردن مصنوعات",
+    "{tables} tables · {assets} images": "{tables} جدول · {assets} تصویر",
+    "Table {n} · Page {page}": "جدول {n} · صفحهٔ {page}",
+    "Recognized text": "متن بازشناسی‌شده",
+    "Processing error": "خطای پردازش",
+    "No tables or images were extracted.": "هیچ جدول یا تصویری استخراج نشده است.",
+    "Could not load artifacts ({error}).": "بارگیری مصنوعات ناموفق بود ({error}).",
+    "Not processed": "پردازش‌نشده",
+    "review required": "نیازمند بازبینی",
   };
   window.AIOL_I18N.register(FA);
   var PATTERNS = [
