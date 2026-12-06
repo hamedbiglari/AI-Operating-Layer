@@ -11223,7 +11223,8 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     nextBtn.addEventListener('click', function () { if (!pagerOn) return; dst.offset += dst.limit; loadDocs(); });
     sizeSel.addEventListener('change', function () { dst.limit = Number(sizeSel.value); dst.offset = 0; loadDocs(); });
     function relatedTab(key, label, caption, heads, path, row, emptyText) {
-      var t = { key: key, label: label, loadedFor: null }, card = t.panel = body.appendChild(el('section', 'card src-related'));
+      var t = { key: key, label: label, loadedFor: null, offset: 0, limit: 50, seq: 0 };
+      var card = t.panel = body.appendChild(el('section', 'card src-related'));
       card.id = 'src-tab-' + key; card.style.display = 'none';
       var ttl = card.appendChild(el('h2', 'card__title')); AIOL_I18N.set(ttl, label);
       var say = messageBox(card), note = card.appendChild(el('p', 'aic-hint'));
@@ -11231,17 +11232,42 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       var cap = table.appendChild(el('caption', 'visually-hidden')); AIOL_I18N.set(cap, caption);
       var hr = table.appendChild(el('thead')).appendChild(el('tr')), rows = table.appendChild(el('tbody'));
       heads.forEach(function (x) { var th = hr.appendChild(el('th')); th.scope = 'col'; if (x) AIOL_I18N.set(th, x); });
+      var paging = card.appendChild(el('div', 'know-pager')), pageText = paging.appendChild(el('span', 'know-pager__text'));
+      pageText.setAttribute('aria-live', 'polite');
+      var previous = paging.appendChild(el('button', 'btn')), next = paging.appendChild(el('button', 'btn'));
+      previous.type = next.type = 'button'; AIOL_I18N.set(previous, 'Previous'); AIOL_I18N.set(next, 'Next');
+      paging.hidden = true;
+      previous.addEventListener('click', function () {
+        if (!t.loadedFor || t.offset === 0) return;
+        t.offset = Math.max(0, t.offset - t.limit); t.load(t.loadedFor);
+      });
+      next.addEventListener('click', function () {
+        if (!t.loadedFor || !t.hasNext) return;
+        t.offset += t.limit; t.load(t.loadedFor);
+      });
       t.load = function (id) {
-        t.loadedFor = id; rows.textContent = ''; note.textContent = ''; wrap.style.display = 'none'; say('loading', 'Loading…');
-        return api(path(encodeURIComponent(id))).then(function (page) {
-          if (t.loadedFor !== id) return;
+        if (t.loadedFor !== id) t.offset = 0;
+        var seq = ++t.seq;
+        t.loadedFor = id; rows.textContent = ''; note.textContent = ''; wrap.style.display = 'none';
+        paging.hidden = true; say('loading', 'Loading…');
+        return api(path(encodeURIComponent(id), t.limit, t.offset)).then(function (page) {
+          if (t.seq !== seq || t.loadedFor !== id) return;
+          if (!page.items.length && t.offset > 0) { t.offset = 0; return t.load(id); }
           if (!page.items.length) { say('empty', emptyText); return; }
           say(''); wrap.style.display = '';
-          page.items.forEach(function (x) { var tr = rows.appendChild(el('tr')); row(x).forEach(function (c) { tr.appendChild(el('td')).appendChild(c); }); });
-          if (page.total > page.items.length) AIOL_I18N.set(note, 'Showing {from} to {to} of {total}', { from: 1, to: page.items.length, total: page.total });
+          page.items.forEach(function (x) {
+            var tr = rows.appendChild(el('tr'));
+            row(x).forEach(function (c) { tr.appendChild(el('td')).appendChild(c); });
+          });
+          t.hasNext = t.offset + page.items.length < page.total;
+          paging.hidden = page.total <= t.limit;
+          previous.disabled = t.offset === 0; next.disabled = !t.hasNext;
+          AIOL_I18N.set(pageText, 'Showing {from} to {to} of {total}', {
+            from: t.offset + 1, to: t.offset + page.items.length, total: page.total
+          });
         }).catch(function (e) {
-          if (t.loadedFor !== id) return;
-          t.loadedFor = null;
+          if (t.seq !== seq || t.loadedFor !== id) return;
+          paging.hidden = true;
           say('error', 'Could not load this list ({error}).', { error: e.message }, 'Retry', function () { t.load(id); });
         });
       };
@@ -11252,22 +11278,34 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     var related = [
       { key: 'documents', label: 'Documents', panel: docs },
       relatedTab('evidence', 'Evidence', 'Evidence from this source', ['Summary', 'Study type', 'Status'],
-        function (id) { return '/evidence?source_id=' + id + '&limit=100'; },
+        function (id, limit, offset) { return '/evidence?source_id=' + id + '&limit=' + limit + '&offset=' + offset; },
         function (x) { return [text(x.summary), x.study_type ? text(x.study_type) : notSet(), word(EVIDENCE_STATUS, x.status)]; },
         'No evidence from this source yet.'),
       relatedTab('claims', 'Claims', 'Claims backed by this source', ['Claim', 'Status', ''],
-        function (id) { return '/claims?source_id=' + id + '&limit=100'; },
+        function (id, limit, offset) { return '/claims?source_id=' + id + '&limit=' + limit + '&offset=' + offset; },
         function (x) {
           var open = el('a', 'btn btn--quiet'); open.href = '#screen-knowledge-detail?id=' + encodeURIComponent(x.knowledge_object_id);
           AIOL_I18N.set(open, 'Open');
           return [text(x.predicate + (x.object_value ? ' ' + x.object_value : '')), word(CLAIM_STATUS, x.status), open];
         }, 'No claim is backed by this source yet.'),
       relatedTab('knowledge', 'Knowledge', 'Knowledge objects backed by this source', ['Knowledge object', 'Status'],
-        function (id) { return '/knowledge?source_id=' + id + '&limit=100'; },
+        function (id, limit, offset) { return '/knowledge?source_id=' + id + '&limit=' + limit + '&offset=' + offset; },
         function (x) {
           var a = el('a'); a.href = '#screen-knowledge-detail?id=' + encodeURIComponent(x.id); a.appendChild(text(x.canonical_name));
           return [a, badge(x.status, KO_STATUS)];
         }, 'No knowledge object is backed by this source yet.'),
+      relatedTab('history', 'History', 'Changes to this source and its documents',
+        ['Date', 'Event', 'Resource', 'Actor', 'Changes'],
+        function (id, limit, offset) { return '/sources/' + id + '/history?limit=' + limit + '&offset=' + offset; },
+        function (x) {
+          var when = AIOL_I18N.set(el('span'), '{d}', { d: { date: x.created_at, style: 'datetime' } });
+          var event = AIOL_I18N.set(el('span'), x.action);
+          var changes = el('details'), summary = changes.appendChild(el('summary')); AIOL_I18N.set(summary, 'View changes');
+          var pre = changes.appendChild(el('pre')); pre.dir = 'auto';
+          pre.textContent = JSON.stringify({ before: x.old_value, after: x.new_value }, null, 2);
+          return [when, event, text(x.resource_type + (x.resource_id ? ' · ' + x.resource_id : '')),
+            text(x.actor_name || x.actor_user_id || '—'), changes];
+        }, 'No source history has been recorded yet.'),
     ];
     docs.setAttribute('role', 'tabpanel'); docs.id = 'src-tab-documents';
     related.forEach(function (t, i) {
@@ -11459,7 +11497,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     function load() {
       var seq = ++st.seq, id = hashId();
       dst.seq++;                                // the documents of the last source are no longer wanted
-      related.forEach(function (t) { t.loadedFor = null; });   // each visit reads the open tab's list again
+      related.forEach(function (t) { t.loadedFor = null; t.seq++; });   // each visit reads the open tab's list again
       shown(false);
       if (!id) { status('empty', 'No source selected. Open one from Sources & Documents.'); return Promise.resolve(null); }
       status('loading', 'Loading…');
@@ -20267,6 +20305,21 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "Administrator": "مدیر",
     "No support accesses recorded yet.": "هنوز دسترسی پشتیبانی ثبت نشده است.",
     "Source added to the user account.": "منبع به حساب کاربر افزوده شد.",
+,
+    "Changes to this source and its documents": "تغییرات این منبع و پرونده‌های آن",
+    "Changes": "تغییرات",
+    "View changes": "مشاهدهٔ تغییرات",
+    "No source history has been recorded yet.": "هنوز سابقه‌ای برای این منبع ثبت نشده است.",
+    "source.created": "منبع ایجاد شد",
+    "source.updated": "منبع به‌روزرسانی شد",
+    "source.archived": "منبع بایگانی شد",
+    "source.unarchived": "بایگانی منبع برداشته شد",
+    "source.deleted": "منبع حذف شد",
+    "document.source_persisted": "پروندهٔ منبع ذخیره شد",
+    "document.reprocess_requested": "پردازش دوبارهٔ سند درخواست شد",
+,
+    "Date": "تاریخ",
+    "Actor": "انجام‌دهنده",
   };
   window.AIOL_I18N.register(FA);
   var PATTERNS = [

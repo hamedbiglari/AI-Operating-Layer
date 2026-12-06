@@ -182,6 +182,48 @@ def get_source(
     )
 
 
+@router.get("/{source_id}/history")
+def get_source_history(
+    source_id: UUID,
+    pagination: PaginationParams = Depends(),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Paginated, owner-scoped history of source changes and its document ingestion events."""
+    from sqlalchemy import and_, func, or_, select
+    from app.models.audit_log import AuditLog
+    from app.models.document import Document
+
+    source = source_service.get_source_or_404(
+        db, source_id=source_id, organization_id=current_user.organization_id, user_id=current_user.id,
+    )
+    document_ids = select(Document.id).where(
+        Document.organization_id == current_user.organization_id,
+        Document.source_id == source.id,
+    )
+    event_filter = or_(
+        and_(AuditLog.resource_type == "source", AuditLog.resource_id == source.id),
+        and_(AuditLog.resource_type == "document", AuditLog.resource_id.in_(document_ids)),
+    )
+    stmt = (select(AuditLog, User)
+            .outerjoin(User, and_(User.id == AuditLog.user_id,
+                                  User.organization_id == AuditLog.organization_id))
+            .where(AuditLog.organization_id == current_user.organization_id, event_filter))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.execute(stmt.order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+                      .limit(pagination.limit).offset(pagination.offset)).all()
+    return {
+        "items": [{
+            "id": str(event.id), "action": event.action, "resource_type": event.resource_type,
+            "resource_id": str(event.resource_id) if event.resource_id else None,
+            "actor_user_id": str(event.user_id) if event.user_id else None,
+            "actor_name": user.name if user else None,
+            "created_at": event.created_at, "old_value": event.old_value, "new_value": event.new_value,
+        } for event, user in rows],
+        "total": total, "limit": pagination.limit, "offset": pagination.offset,
+    }
+
+
 @router.patch("/{source_id}", response_model=SourceRead)
 def update_source(
     source_id: UUID,
