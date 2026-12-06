@@ -11174,6 +11174,83 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       archBtn.disabled = true;
       setArchived(dst.id, !st.archived).then(function () { load(); }, function () {}).then(function () { archBtn.disabled = false; });
     });
+    var moreWrap = headActs.appendChild(el('div'));
+    moreWrap.style.position = 'relative';
+    var moreButton = moreWrap.appendChild(el('button', 'btn btn--quiet'));
+    moreButton.type = 'button'; moreButton.id = 'src-more-actions';
+    moreButton.setAttribute('aria-haspopup', 'menu'); moreButton.setAttribute('aria-expanded', 'false');
+    AIOL_I18N.set(moreButton, 'More actions');
+    var moreMenu = moreWrap.appendChild(el('div'));
+    moreMenu.id = 'src-more-menu'; moreMenu.setAttribute('role', 'menu'); moreMenu.hidden = true;
+    moreButton.setAttribute('aria-controls', moreMenu.id);
+    moreMenu.style.cssText = 'position:absolute;inset-block-start:calc(100% + 6px);inset-inline-end:0;min-width:220px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);box-shadow:var(--shadow-md);z-index:20;padding:var(--space-2)';
+    var moreItems = [];
+    function closeMore(returnFocus) {
+      moreMenu.hidden = true; moreButton.setAttribute('aria-expanded', 'false');
+      if (returnFocus) moreButton.focus();
+    }
+    function moreAction(label, action) {
+      var item = moreMenu.appendChild(el('button', 'btn btn--quiet'));
+      item.type = 'button'; item.style.display = 'flex'; item.style.width = '100%'; item.style.justifyContent = 'flex-start'; item.setAttribute('role', 'menuitem'); item.tabIndex = -1; AIOL_I18N.set(item, label);
+      item.addEventListener('click', function () { closeMore(false); action(); });
+      moreItems.push(item); return item;
+    }
+    function copyText(value) {
+      if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(value);
+      var field = el('textarea'); field.value = value; field.setAttribute('readonly', '');
+      field.style.position = 'fixed'; field.style.insetInlineStart = '-10000px';
+      document.body.appendChild(field); field.select();
+      var copied = document.execCommand('copy'); field.remove();
+      return copied ? Promise.resolve() : Promise.reject(new Error('Clipboard access is unavailable.'));
+    }
+    function sayMore(tpl, args) {
+      if (window.aiolToast) window.aiolToast(AIOL_I18N.format(tpl, args || null, AIOL_I18N.lang()));
+    }
+    moreAction('Copy source ID', function () {
+      if (!st.source) return;
+      copyText(st.source.id).then(function () { sayMore('Source ID copied.'); })
+        .catch(function (e) { sayMore('Could not copy the source ID ({error}).', { error: e.message }); });
+    });
+    moreAction('Copy source link', function () {
+      if (!st.source) return;
+      var link = location.origin + location.pathname + '#screen-detail?id=' + encodeURIComponent(st.source.id);
+      copyText(link).then(function () { sayMore('Source link copied.'); })
+        .catch(function (e) { sayMore('Could not copy the source link ({error}).', { error: e.message }); });
+    });
+    moreAction('Refresh source', function () { load(); });
+    moreAction('Open history', function () {
+      selectTab('history');
+      var historyTab = tabBar.querySelector('#src-tabbtn-history');
+      if (historyTab) { historyTab.focus(); historyTab.scrollIntoView({ block: 'nearest' }); }
+    });
+    moreAction('Download source metadata', function () {
+      if (!st.source) return;
+      var payload = new Blob([JSON.stringify(st.source, null, 2)], { type: 'application/json;charset=utf-8' });
+      var href = URL.createObjectURL(payload), link = el('a');
+      link.href = href; link.download = 'source-' + st.source.id + '.json';
+      document.body.appendChild(link); link.click(); link.remove();
+      window.setTimeout(function () { URL.revokeObjectURL(href); }, 1000);
+      sayMore('Source metadata downloaded.');
+    });
+    moreButton.addEventListener('click', function () {
+      moreMenu.hidden = !moreMenu.hidden;
+      moreButton.setAttribute('aria-expanded', String(!moreMenu.hidden));
+      if (!moreMenu.hidden && moreItems.length) moreItems[0].focus();
+    });
+    moreMenu.addEventListener('keydown', function (event) {
+      var index = moreItems.indexOf(document.activeElement);
+      if (event.key === 'Escape') { event.preventDefault(); closeMore(true); return; }
+      if (event.key === 'Tab') { closeMore(false); return; }
+      if (event.key === 'Home') index = 0;
+      else if (event.key === 'End') index = moreItems.length - 1;
+      else if (event.key === 'ArrowDown') index = (index + 1) % moreItems.length;
+      else if (event.key === 'ArrowUp') index = (index - 1 + moreItems.length) % moreItems.length;
+      else return;
+      event.preventDefault(); moreItems[index].focus();
+    });
+    document.addEventListener('click', function (event) {
+      if (!moreWrap.contains(event.target) && !moreMenu.hidden) closeMore(false);
+    });
     var delBtn = headActs.appendChild(el('button', 'btn btn--danger'));
     delBtn.type = 'button'; delBtn.id = 'src-delete'; delBtn.hidden = true; AIOL_I18N.set(delBtn, 'Delete');
     delBtn.addEventListener('click', function () {
@@ -11417,7 +11494,8 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     function shown(on) {
       facts.style.display = tabBar.style.display = on ? '' : 'none';
       if (on) selectTab('documents'); else related.forEach(function (t) { t.panel.style.display = 'none'; });
-      if (!on) delBtn.hidden = archBtn.hidden = true;
+      if (!on) { delBtn.hidden = archBtn.hidden = true; moreButton.hidden = true; moreButton.style.display = 'none'; closeMore(false); }
+      else { moreButton.hidden = false; moreButton.style.display = ''; }
       if (!on) { crumbTitle.textContent = ''; badgeLine.textContent = ''; h1.textContent = ''; h1.appendChild(AIOL_I18N.set(el('span'), 'Source detail')); }
     }
     function text(v) { var t = el('bdi', null, v); t.dir = 'auto'; return t; }
@@ -20422,6 +20500,19 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "Objective": "هدف",
     "No research project has referenced this source yet.": "هنوز پروژهٔ پژوهشی‌ای به این منبع ارجاع نداده است.",
     "No knowledge gaps are linked to this source yet.": "هنوز شکاف دانشی‌ای به این منبع پیوند نخورده است.",
+,
+    "More actions": "اقدام‌های بیشتر",
+    "Copy source ID": "کپی شناسهٔ منبع",
+    "Copy source link": "کپی پیوند منبع",
+    "Open history": "بازکردن تاریخچه",
+    "Download source metadata": "بارگیری فرادادهٔ منبع",
+    "Source ID copied.": "شناسهٔ منبع کپی شد.",
+    "Could not copy the source ID ({error}).": "کپی شناسهٔ منبع ناموفق بود ({error}).",
+    "Source link copied.": "پیوند منبع کپی شد.",
+    "Could not copy the source link ({error}).": "کپی پیوند منبع ناموفق بود ({error}).",
+    "Source metadata downloaded.": "فرادادهٔ منبع بارگیری شد.",
+,
+    "Refresh source": "تازه‌سازی منبع",
   };
   window.AIOL_I18N.register(FA);
   var PATTERNS = [
