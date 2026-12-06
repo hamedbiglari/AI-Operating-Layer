@@ -44,7 +44,7 @@ from app.schemas.relationship import RelationshipRead
 from app.security.dependencies import get_current_user, require_roles
 from app.services import entity_service, knowledge_gap_service, knowledge_service, knowledge_representation
 from app.services import claim_service, knowledge_overview_service, provenance_service
-from app.services import knowledge_graph_version_service
+from app.services import knowledge_graph_version_service, knowledge_restore_service
 from app.services import knowledge_sharing_service, knowledge_update_service
 from app.services import knowledge_transfer_job_service
 from app.services.relationship_service import list_relationships_for_node
@@ -62,6 +62,14 @@ class KnowledgeUpdateIn(BaseModel):
     document_ids: list[UUID] = Field(min_length=1, max_length=100)
     policy_id: UUID
     max_output_tokens: int = Field(default=900, ge=200, le=4000)
+
+    model_config = {"extra": "forbid"}
+
+class KnowledgeRestoreIn(BaseModel):
+    target_knowledge_version: int = Field(ge=1)
+    target_graph_version: int = Field(ge=0)
+    expected_knowledge_version: int = Field(ge=1)
+    expected_graph_version: int = Field(ge=0)
 
     model_config = {"extra": "forbid"}
 
@@ -519,6 +527,36 @@ def compare_graph_versions_for_knowledge_object(
     return knowledge_graph_version_service.compare_versions(
         db, organization_id=current_user.organization_id, knowledge_object_id=object_id,
         from_version=from_version, to_version=to_version,
+    )
+
+
+@router.get("/{object_id}/history-points")
+def list_knowledge_history_points(
+    object_id: UUID,
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    knowledge_service.get_knowledge_object_or_404(
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id,
+    )
+    return knowledge_restore_service.list_history_points(
+        db, organization_id=current_user.organization_id, knowledge_object_id=object_id,
+        limit=limit, offset=offset,
+    )
+
+
+@router.post("/{object_id}/restore")
+def restore_knowledge_history_point(
+    object_id: UUID,
+    payload: KnowledgeRestoreIn,
+    current_user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    return knowledge_restore_service.restore_knowledge_point(
+        db, knowledge_object_id=object_id, organization_id=current_user.organization_id,
+        user_id=current_user.id, **payload.model_dump(),
     )
 
 
