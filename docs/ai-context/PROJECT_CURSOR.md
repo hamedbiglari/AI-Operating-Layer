@@ -470,4 +470,9 @@ Code checkpoint: `683ac973fa051388b5b87f7700a1b633f9fcb9bc` on branch `ChatGPT`.
 - Backend CI run 432 and WordPress plugin CI run 281 for this commit both failed. The backend jobs were “Deployment stack (docker compose)” and “test”; the plugin job was “WordPress plugin tests.” GitHub returned empty step lists and each log download returned `BlobNotFound` (404), so the failure cause is unknown and cannot be attributed to this change.
 - Latest wallet code checkpoint is `5fffaac4ef0b4bc361db12b4aa1601b538a8254f`; the cursor and debt-register updates are later documentation commits on `ChatGPT`. Wallet behavior and activation prerequisites from the preceding wallet checkpoint still apply: shared organization balance, manual funding/payout reconciliation, migrations 0086–0087, Celery worker + beat, configured SMTP, and no card/bank gateway. URL/text/image extraction and history restore also still need deployment-level verification.
 
-Next: on the laptop, run the focused wallet finance tests and browser wallet/history/source flows; apply migrations 0086–0087 to a disposable database; verify terminal renewal outcomes and scheduled notices with Celery/SMTP configured; then inspect CI logs again if GitHub exposes them. Do not mark the runtime flows verified before those checks pass.
+### Wallet idempotency ownership guard — 2026-12-06 (Asia/Tehran)
+
+- Commit `8f430ec00d67444874f53ddd83d5743e674d8d68` scopes both finance-request idempotency lookups to the requesting user. Reusing another member's key now returns the same generic 404 as a missing request.
+- No tests were run. The focused privacy regression and wallet suite remain pending laptop verification.
+
+Next: on the laptop, add and run the cross-member idempotency regression with the focused wallet suite; then run the browser wallet/history/source flows, apply migrations 0086–0087 to a disposable database, verify renewal and email delivery with Celery/SMTP, and inspect CI logs when GitHub exposes runner steps. Keep deployment/runtime behavior unverified until these checks pass.
