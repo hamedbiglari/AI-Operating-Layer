@@ -11464,6 +11464,26 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
           return [text(gap.knowledge_object_name || '—'), text(gap.description), AIOL_I18N.set(el('span'), gap.priority),
             AIOL_I18N.set(el('span'), gap.status), open];
         }, 'No knowledge gaps are linked to this source yet.'),
+      relatedTab('provenance', 'Provenance', 'Document and page locations for evidence from this source',
+        ['Evidence', 'Status', 'Document', 'Page', 'Pinpoint'],
+        function (id, limit, offset) { return '/evidence?source_id=' + id + '&limit=' + limit + '&offset=' + offset; },
+        function (item) {
+          var document = item.document_id ? el('a', 'btn btn--quiet') : text('Source-level only');
+          if (item.document_id) {
+            document.href = '#screen-processing?id=' + encodeURIComponent(item.document_id);
+            AIOL_I18N.set(document, 'Open document');
+          }
+          var pinpoint = el('details', 'source-overview');
+          var summary = pinpoint.appendChild(el('summary')); AIOL_I18N.set(summary, 'View pinpoint');
+          var pre = pinpoint.appendChild(el('pre')); pre.dir = 'auto';
+          pre.textContent = JSON.stringify({
+            page_number: item.page_number, location: item.location,
+            document_element_id: item.document_element_id, document_chunk_id: item.document_chunk_id
+          }, null, 2);
+          return [text(item.summary), badge(item.status, EVIDENCE_STATUS), document,
+            item.page_number === null || item.page_number === undefined ? text('Not recorded') : AIOL_I18N.set(el('span'), '{n}', { n: item.page_number }),
+            pinpoint];
+        }, 'No evidence pinpoint is available for this source yet.'),
     ];
     docs.setAttribute('role', 'tabpanel'); docs.id = 'src-tab-documents';
     related.forEach(function (t, i) {
@@ -20464,7 +20484,6 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "Administrator": "مدیر",
     "No support accesses recorded yet.": "هنوز دسترسی پشتیبانی ثبت نشده است.",
     "Source added to the user account.": "منبع به حساب کاربر افزوده شد.",
-,
     "Changes to this source and its documents": "تغییرات این منبع و پرونده‌های آن",
     "Changes": "تغییرات",
     "View changes": "مشاهدهٔ تغییرات",
@@ -20476,10 +20495,8 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "source.deleted": "منبع حذف شد",
     "document.source_persisted": "پروندهٔ منبع ذخیره شد",
     "document.reprocess_requested": "پردازش دوبارهٔ سند درخواست شد",
-,
     "Date": "تاریخ",
     "Actor": "انجام‌دهنده",
-,
     "Artifacts": "مصنوعه‌ها",
     "Tables and image assets extracted from source documents": "جدول‌ها و تصویرهای استخراج‌شده از پرونده‌های منبع",
     "View artifacts": "مشاهدهٔ مصنوعات",
@@ -20492,7 +20509,6 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "Could not load artifacts ({error}).": "بارگیری مصنوعات ناموفق بود ({error}).",
     "Not processed": "پردازش‌نشده",
     "review required": "نیازمند بازبینی",
-,
     "Research projects": "پروژه‌های پژوهشی",
     "Research projects that referenced this source": "پروژه‌های پژوهشی که به این منبع ارجاع داده‌اند",
     "Knowledge gaps affected": "شکاف‌های دانشی مرتبط",
@@ -20500,7 +20516,6 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "Objective": "هدف",
     "No research project has referenced this source yet.": "هنوز پروژهٔ پژوهشی‌ای به این منبع ارجاع نداده است.",
     "No knowledge gaps are linked to this source yet.": "هنوز شکاف دانشی‌ای به این منبع پیوند نخورده است.",
-,
     "More actions": "اقدام‌های بیشتر",
     "Copy source ID": "کپی شناسهٔ منبع",
     "Copy source link": "کپی پیوند منبع",
@@ -20511,8 +20526,13 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "Source link copied.": "پیوند منبع کپی شد.",
     "Could not copy the source link ({error}).": "کپی پیوند منبع ناموفق بود ({error}).",
     "Source metadata downloaded.": "فرادادهٔ منبع بارگیری شد.",
-,
     "Refresh source": "تازه‌سازی منبع",
+    "Document and page locations for evidence from this source": "مکان سند و صفحهٔ شواهد این منبع",
+    "Pinpoint": "نشانی دقیق",
+    "View pinpoint": "مشاهدهٔ نشانی دقیق",
+    "Open document": "بازکردن پرونده",
+    "Source-level only": "فقط در سطح منبع",
+    "No evidence pinpoint is available for this source yet.": "هنوز نشانی دقیقی برای شواهد این منبع ثبت نشده است.",
   };
   window.AIOL_I18N.register(FA);
   var PATTERNS = [
