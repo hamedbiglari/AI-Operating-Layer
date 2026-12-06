@@ -14636,10 +14636,11 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         }
       }).then(function (result) {
         if (seq !== st.seq) return;
-        restoreStatus('success', 'Restored to knowledge version {knowledge} and graph version {graph}. New head: knowledge {newKnowledge}, graph {newGraph}.',
-          { knowledge: result.restored_to.knowledge_version, graph: result.restored_to.graph_version,
-            newKnowledge: result.head.knowledge_version, newGraph: result.head.graph_version });
-        return load().then(function (ko) { if (ko) loadGraphHistory(); });
+        var successArgs = { knowledge: result.restored_to.knowledge_version, graph: result.restored_to.graph_version,
+          newKnowledge: result.head.knowledge_version, newGraph: result.head.graph_version };
+        return load().then(function (ko) {
+          if (ko) historyStatus('success', 'Restored to knowledge version {knowledge} and graph version {graph}. New head: knowledge {newKnowledge}, graph {newGraph}.', successArgs);
+        });
       }).catch(function (error) {
         if (seq !== st.seq) return;
         restoreStatus('error', 'Could not restore this point ({error}).', { error: error.message });
@@ -18498,7 +18499,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "Restore to this saved date? This adds a new history entry and preserves the full timeline.": "\u0628\u0647 \u0627\u06cc\u0646 \u0646\u0642\u0637\u0647\u0654 \u0630\u062e\u06cc\u0631\u0647\u200c\u0634\u062f\u0647 \u0628\u0627\u0632\u06af\u0631\u062f\u0627\u0646\u06cc \u0634\u0648\u062f\u061f \u0627\u06cc\u0646 \u06a9\u0627\u0631 \u0631\u0648\u06cc\u062f\u0627\u062f \u062a\u0627\u0632\u0647\u200c\u0627\u06cc \u062f\u0631 \u062a\u0627\u0631\u06cc\u062e\u0686\u0647 \u062b\u0628\u062a \u0645\u06cc\u200c\u06a9\u0646\u062f \u0648 \u0647\u0645\u0647\u0654 \u0646\u0633\u062e\u0647\u200c\u0647\u0627 \u0631\u0627 \u062d\u0641\u0638 \u0645\u06cc\u200c\u06a9\u0646\u062f.",
     "Restoring saved knowledge…": "\u062f\u0631 \u062d\u0627\u0644 \u0628\u0627\u0632\u06af\u0631\u062f\u0627\u0646\u06cc \u062f\u0627\u0646\u0634 \u0630\u062e\u06cc\u0631\u0647\u200c\u0634\u062f\u0647\u2026",
     "Restored to knowledge version {knowledge} and graph version {graph}. New head: knowledge {newKnowledge}, graph {newGraph}.": "\u0628\u0647 \u0646\u0633\u062e\u0647\u0654 \u062f\u0627\u0646\u0634 {knowledge} \u0648 \u06af\u0631\u0627\u0641 {graph} \u0628\u0627\u0632\u06af\u0631\u062f\u0627\u0646\u06cc \u0634\u062f. \u0633\u0631\u0646\u0648\u0634\u062a\u0647\u0654 \u062c\u062f\u06cc\u062f: \u062f\u0627\u0646\u0634 {newKnowledge} \u0648 \u06af\u0631\u0627\u0641 {newGraph}.",
-    "Could not restore this point ({error}).": "\u0628\u0627\u0632\u06af\u0631\u062f\u0627\u0646\u06cc \u0627\u06cc\u0646 \u0646\u0642\u0637\u0647 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062f ({error})."
+    "Could not restore this point ({error}).": "\u0628\u0627\u0632\u06af\u0631\u062f\u0627\u0646\u06cc \u0627\u06cc\u0646 \u0646\u0642\u0637\u0647 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062f ({error}).",
     "Could not load graph history ({error}).": "\u0628\u0627\u0631\u06af\u0630\u0627\u0631\u06cc \u062a\u0627\u0631\u06cc\u062e\u0686\u0647\u0654 \u06af\u0631\u0627\u0641 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062f ({error}).",
     "Could not compare graph versions ({error}).": "\u0645\u0642\u0627\u06cc\u0633\u0647\u0654 \u0646\u0633\u062e\u0647\u200c\u0647\u0627\u06cc \u06af\u0631\u0627\u0641 \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062f ({error}).",
     "No changes were recorded in this version interval.": "\u062f\u0631 \u0627\u06cc\u0646 \u0628\u0627\u0632\u0647\u0654 \u0646\u0633\u062e\u0647\u200c\u0627\u06cc \u062a\u063a\u06cc\u06cc\u0631\u06cc \u062b\u0628\u062a \u0646\u0634\u062f\u0647 \u0627\u0633\u062a.",
