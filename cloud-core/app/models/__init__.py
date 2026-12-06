@@ -95,6 +95,7 @@ from app.models.keyword_trace import KeywordTrace
 from app.models.demand import DemandConnection, DemandSignal
 from app.models.user_preferences import UserPreferences
 from app.models.billing_wallet import Payment, PaymentWebhookEvent, Wallet, WalletLedgerEntry, WalletReservation
+from app.models.wallet_finance import WalletFinanceRequest, WalletNotification, WalletRenewalPlan
 from app.models.research_planning import EvidenceCompletionTask, ResearchQuerySet
 from app.models.research_dependency import ResearchIteration, SourceDependency
 from app.models.research_federation import ResearchHit, ResearchProviderRun, ResearchQuery, ResearchQuestion
@@ -185,6 +186,9 @@ __all__ = [
     "ConversationFeedback",
     "ConversationResearchRequest",
     "DocumentAsset",
+    "WalletFinanceRequest",
+    "WalletNotification",
+    "WalletRenewalPlan",
     # --- Phase 13
     "AiAgent",
     "AccessPolicy",
