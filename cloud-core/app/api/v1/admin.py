@@ -12,8 +12,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.responses import PlainTextResponse
+from app.core.config import settings
 from pydantic import BaseModel, EmailStr, model_validator
-from sqlalchemy import String, cast, func, or_, select, update
+from sqlalchemy import String, cast, case, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -25,7 +26,7 @@ from app.models.document import Document
 from app.models.document_artifact import DocumentConversion
 from app.models.knowledge_object import KnowledgeObject
 from app.models.source import Source
-from app.models.billing_wallet import SETTLEMENT_RELEASE_NOTE, WalletLedgerEntry
+from app.models.billing_wallet import SETTLEMENT_RELEASE_NOTE, Wallet, WalletLedgerEntry, WalletReservation
 from app.models.enums import OrganizationStatus, SyncJobStatus, UserStatus
 from app.models.organization import Organization
 from app.models.platform_admin import PlatformAdmin as PlatformAdminGrant
@@ -203,6 +204,87 @@ def overview(_: User = PlatformAdmin, db: Session = Depends(get_db)) -> AdminOve
             AIJob.status == "completed_with_failures", AIJob.updated_at >= day)),
         as_of=now,
     )
+
+
+@router.get("/billing/wallets")
+def list_platform_wallets(
+    p: PaginationParams = Depends(),
+    q: str | None = Query(default=None, max_length=200),
+    actor: User = PlatformAdmin,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Read-only, platform-wide wallet balances; currencies remain separate and unconverted."""
+    ledger = (
+        select(
+            WalletLedgerEntry.wallet_id.label("wallet_id"),
+            func.sum(WalletLedgerEntry.amount_cents).label("available_cents"),
+            func.sum(case(
+                (WalletLedgerEntry.entry_type == "ai_usage_charge", WalletLedgerEntry.amount_cents),
+                else_=0,
+            )).label("usage_charge_cents"),
+        )
+        .group_by(WalletLedgerEntry.wallet_id)
+        .subquery()
+    )
+    held = (
+        select(
+            WalletReservation.wallet_id.label("wallet_id"),
+            func.sum(WalletReservation.amount_cents).label("reserved_cents"),
+        )
+        .where(WalletReservation.status == "held")
+        .group_by(WalletReservation.wallet_id)
+        .subquery()
+    )
+    organizations = select(Organization.id)
+    stmt = (
+        select(
+            Organization.id,
+            Organization.name,
+            Organization.slug,
+            Organization.status,
+            func.coalesce(Wallet.currency, settings.WALLET_CURRENCY).label("currency"),
+            func.coalesce(ledger.c.available_cents, 0).label("available_cents"),
+            func.coalesce(held.c.reserved_cents, 0).label("reserved_cents"),
+            func.coalesce(ledger.c.usage_charge_cents, 0).label("usage_charge_cents"),
+        )
+        .outerjoin(Wallet, Wallet.organization_id == Organization.id)
+        .outerjoin(ledger, ledger.c.wallet_id == Wallet.id)
+        .outerjoin(held, held.c.wallet_id == Wallet.id)
+    )
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        predicate = or_(
+            Organization.name.ilike(like),
+            Organization.slug.ilike(like),
+            cast(Organization.id, String).ilike(like),
+        )
+        stmt = stmt.where(predicate)
+        organizations = organizations.where(predicate)
+    total = _count(db, organizations)
+    rows = db.execute(stmt.order_by(Organization.name.asc(), Organization.id.asc())
+                      .limit(p.limit).offset(p.offset)).all()
+    items = []
+    for org_id, name, slug, org_status, currency, available, reserved, usage_charge in rows:
+        available_cents, reserved_cents = int(available or 0), int(reserved or 0)
+        items.append({
+            "organization_id": str(org_id),
+            "organization_name": name,
+            "slug": slug,
+            "status": org_status.value if hasattr(org_status, "value") else str(org_status),
+            "currency": currency,
+            "available_cents": available_cents,
+            "reserved_cents": reserved_cents,
+            "consumed_cents": -int(usage_charge or 0),
+            "balance_cents": available_cents + reserved_cents,
+        })
+    as_of = datetime.now(timezone.utc)
+    record_audit_log(
+        db, organization_id=actor.organization_id, user_id=actor.id,
+        action="platform_billing.wallet_directory_read", resource_type="platform_billing",
+        resource_id=None, new_value={"total": total, "returned": len(items), "filtered": bool(q and q.strip())},
+    )
+    db.commit()
+    return {"items": items, "total": total, "limit": p.limit, "offset": p.offset, "as_of": as_of}
 
 
 @router.get("/organizations", response_model=Page[AdminOrganization])

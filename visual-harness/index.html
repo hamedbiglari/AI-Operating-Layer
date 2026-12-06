@@ -3891,7 +3891,7 @@ button.card { color: inherit; font: inherit; }
           </div>
           <div class="nav__section" role="group" aria-labelledby="nav-h-billing">
           <span class="nav__heading" id="nav-h-billing">Billing</span>
-          <a href="#screen-admin-billing" data-nav-target="screen-admin-billing" data-debt-hidden="V5-admin-billing"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18v12H3zM3 11h18M7 15h4"/></svg><span>Wallet &amp; billing</span></a>
+          <a href="#screen-admin-billing" data-nav-target="screen-admin-billing" data-platform-only><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18v12H3zM3 11h18M7 15h4"/></svg><span>Wallet &amp; billing</span></a>
           <a href="#screen-payment" data-nav-target="screen-payment"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg><span>Payment</span></a>
           <a href="#screen-transactions" data-nav-target="screen-transactions"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg><span>Transactions</span></a>
           </div>
@@ -6942,8 +6942,8 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
 
 <section class="screen admin-screen" id="screen-admin-billing" aria-labelledby="h-admin-billing">
   <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="#screen-admin-overview">Admin</a><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M6 9.5 12 15.5 18 9.5"/></svg><span>Billing &amp; wallets</span></nav>
-  <h1 id="h-admin-billing" data-debt-hidden="V5-admin-billing">Billing &amp; wallets</h1>
-  <p style="color:var(--text-muted);max-width:66ch;margin-top:0" data-debt-hidden="V5-admin-billing">Money movement across every tenant. Balances are shown with the currency they were charged in — never converted for display, because a converted figure invites a reconciliation that will not match the invoice.</p>
+  <h1 id="h-admin-billing">Billing &amp; wallets</h1>
+  <p style="color:var(--text-muted);max-width:66ch;margin-top:0">Read-only organization wallet balances. Amounts remain in their stored currency; no payment or manual-adjustment actions are available.</p>
 
   <div class="stat-grid" style="margin-block:var(--space-4)" data-debt-hidden="V5-admin-billing">
     <div class="card"><dl class="stat"><dt>Held balance (all tenants)</dt><dd class="num">$12,480.00</dd></dl></div>
@@ -9376,6 +9376,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     'screen-admin-user-detail': { kind: 'adminUserDetail', title: 'User (AI Core)', compact: true },
     'screen-admin-overview': { kind: 'adminOverview', title: 'Platform overview (AI Core)', compact: true },
     'screen-admin-orgs': { kind: 'adminOrgs', title: 'Organizations (AI Core)', compact: true },
+    'screen-admin-billing': { kind: 'adminBilling', title: 'Platform wallets (AI Core)', compact: true },
     'screen-payment': { kind: 'table', title: 'Payments (AI Core)', endpoint: '/billing/payments',
       cols: [['Provider', 'provider'], ['Amount (minor units)', 'amount_cents', 'num'], ['Currency', 'currency'], ['Status', 'status', 'badge'], ['Created', 'created_at', 'date']] },
     'screen-transactions': { kind: 'table', title: 'Wallet ledger (AI Core)', endpoint: '/billing/wallet/ledger',
@@ -13615,6 +13616,51 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       stat('Failed jobs (24h)', o.failed_sync_jobs_24h + o.failed_ai_jobs_24h, 'Sync {sync} · AI {ai}', { sync: o.failed_sync_jobs_24h, ai: o.failed_ai_jobs_24h });
     }, 'Could not load the platform overview ({error}).');
   }
+  function adminBillingScreen(panel) {
+    var LIMIT = 50, st = { offset: 0, q: '' };
+    function money(cents, currency) {
+      var locale = document.documentElement.lang === 'fa' ? 'fa-IR' : 'en-GB';
+      var formatted = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        .format(Number(cents || 0) / 100);
+      return adminText(formatted + ' ' + currency);
+    }
+    return visScreen(panel, 'screen-admin-billing', function (body) {
+      var p = {};
+      p.bar = adminSearch(body, 'admin-billing-q', 'Search by organization, slug, or ID', st, function () { panel.__visLoad(); });
+      p.card = visCard(body, 'Organization wallets');
+      p.note = p.card.appendChild(el('p', 'vis-note'));
+      p.rows = visTable(p.card, 'Platform wallet balances', [
+        ['Organization', 'organization_name'], ['Slug', 'slug'], ['Status', 'status', 'badge'],
+        ['Currency', 'currency'], ['Available', 'available_cents'], ['Reserved', 'reserved_cents'],
+        ['Consumed', 'consumed_cents'], ['Balance', 'balance_cents']
+      ]);
+      p.pager = adminPager(p.card, st, LIMIT, function () { panel.__visLoad(); });
+      return p;
+    }, platformOnly(function () {
+      return api('/admin/billing/wallets?limit=' + LIMIT + '&offset=' + st.offset + (st.q ? '&q=' + encodeURIComponent(st.q) : ''));
+    }), function (p, page, status) {
+      if (page.notPlatform) { p.bar.hidden = true; p.redraw = null; notPlatform(p, status); return; }
+      p.bar.hidden = false;
+      p.redraw = function () {
+        p.rows.textContent = '';
+        AIOL_I18N.set(p.note, 'Currencies are kept separate; no cross-currency total is calculated.');
+        page.items.forEach(function (w) {
+          visRow(p.rows, [
+            adminText(w.organization_name), identifier(w.slug), visBadge(ADMIN_ORG_STATUS, w.status), identifier(w.currency),
+            money(w.available_cents, w.currency), money(w.reserved_cents, w.currency),
+            money(w.consumed_cents, w.currency), money(w.balance_cents, w.currency)
+          ]);
+        });
+        if (!page.items.length) visRow(p.rows, [AIOL_I18N.set(visNA(), 'No organization wallets match.')]);
+        p.pager(page);
+      };
+      p.redraw();
+      if (!p.languageObserver) {
+        p.languageObserver = new MutationObserver(function () { if (p.redraw) p.redraw(); });
+        p.languageObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+      }
+    }, 'Could not load platform wallets ({error}).');
+  }
   function adminOrgsScreen(panel) {
     var LIMIT = 50, st = { offset: 0, q: '' };
     return visScreen(panel, 'screen-admin-orgs', function (body) {
@@ -14798,6 +14844,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       else if (cfg.kind === 'adminUserDetail') adminUserDetailScreen(panel);
       else if (cfg.kind === 'adminOverview') adminOverviewScreen(panel);
       else if (cfg.kind === 'adminOrgs') adminOrgsScreen(panel);
+      else if (cfg.kind === 'adminBilling') adminBillingScreen(panel);
       else if (cfg.kind === 'knowledgeDetail') knowledgeDetailScreen(panel);
       else if (cfg.kind === 'settings') settingsScreen(panel); else table(panel, cfg, st);
     });
@@ -18131,6 +18178,19 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
    emails, paths and inputs keep Latin script. */
 (function () {
   var FA = {
+    "Read-only organization wallet balances. Amounts remain in their stored currency; no payment or manual-adjustment actions are available.": "نمایش فقط‌خواندنی موجودی کیف‌پول سازمان‌ها؛ مبالغ با ارز ثبت‌شده نمایش داده می‌شوند و عملیات پرداخت یا تعدیل دستی فعال نیست.",
+    "Platform wallets (AI Core)": "کیف‌پول‌های پلتفرم (AI Core)",
+    "Organization wallets": "کیف‌پول‌های سازمان‌ها",
+    "Search by organization, slug, or ID": "جست‌وجو با نام سازمان، نامک یا شناسه",
+    "Currencies are kept separate; no cross-currency total is calculated.": "ارزها جداگانه نمایش داده می‌شوند و جمعی با تبدیل ارز محاسبه نمی‌شود.",
+    "No organization wallets match.": "کیف‌پولی برای این سازمان‌ها پیدا نشد.",
+    "Platform wallet balances": "ماندهٔ کیف‌پول‌های پلتفرم",
+    "Currency": "ارز",
+    "Available": "موجود",
+    "Reserved": "رزروشده",
+    "Consumed": "مصرف‌شده",
+    "Balance": "مانده",
+    "Could not load platform wallets ({error}).": "بارگیری کیف‌پول‌های پلتفرم انجام نشد ({error}).",
     "Enter a valid HTTP or HTTPS address.": "نشانی معتبر HTTP یا HTTPS را وارد کنید.",
 
     "Create a source": "ایجاد منبع",
