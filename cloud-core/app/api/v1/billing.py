@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.models.billing_wallet import Payment, WalletLedgerEntry, WalletReservation
+from app.models.billing_wallet import LEDGER_TYPES, Payment, WalletLedgerEntry, WalletReservation
 from app.models.enums import UserRole
 from app.models.user import User
 from app.schemas.common import Page, PaginationParams, SortDirection, SortParams, apply_sort
@@ -127,19 +127,69 @@ def usage(user: User = Reader, db: Session = Depends(get_db)) -> dict:
 
 
 @router.get("/wallet/ledger", response_model=Page[dict])
-def ledger(p: PaginationParams = Depends(), sort: SortParams = Depends(), user: User = Reader, db: Session = Depends(get_db)):
-    total, rows = _page(db, select(WalletLedgerEntry).where(WalletLedgerEntry.organization_id == user.organization_id),
-                        WalletLedgerEntry, p, sort, "created_at")
-    return Page(items=[{k: getattr(e, k) for k in ("id", "entry_type", "amount_cents", "reservation_id", "payment_id", "reference", "created_at")} for e in rows],
-                total=total, limit=p.limit, offset=p.offset)
+def ledger(
+    p: PaginationParams = Depends(),
+    sort: SortParams = Depends(),
+    entry_type: str | None = None,
+    user: User = Reader,
+    db: Session = Depends(get_db),
+) -> Page[dict]:
+    if entry_type is not None and entry_type not in LEDGER_TYPES:
+        raise HTTPException(422, "Unsupported wallet-ledger entry type.")
+
+    ledger_model = WalletLedgerEntry
+    organization_filter = ledger_model.organization_id == user.organization_id
+    # Compute each entry's post-movement balance from all newer rows before
+    # applying the display filter and pagination. The window runs in a
+    # subquery so later-page balances remain exact.
+    ranked = select(
+        ledger_model.id.label("id"),
+        func.coalesce(
+            func.sum(ledger_model.amount_cents).over(
+                order_by=(ledger_model.created_at.desc(), ledger_model.id.desc()),
+                rows=(None, -1),
+            ),
+            0,
+        ).label("newer_amount_cents"),
+    ).where(organization_filter).subquery()
+    stmt = (
+        select(ledger_model, ranked.c.newer_amount_cents)
+        .join(ranked, ranked.c.id == ledger_model.id)
+        .where(organization_filter)
+    )
+    if entry_type is not None:
+        stmt = stmt.where(ledger_model.entry_type == entry_type)
+    total = db.execute(select(func.count()).select_from(stmt.subquery())).scalar_one()
+    stmt = apply_sort(stmt, ledger_model, sort, default_field="created_at", default_dir=SortDirection.DESC)
+    stmt = stmt.order_by(ledger_model.id.desc())
+    page_rows = db.execute(stmt.limit(p.limit).offset(p.offset)).all()
+
+    wallet = svc.wallet(db, user.organization_id)
+    current_available = svc.balances(db, wallet)["available_cents"]
+    db.commit()
+    fields = ("id", "entry_type", "amount_cents", "reservation_id", "payment_id", "reference", "created_at")
+    items = []
+    for entry, newer_amount in page_rows:
+        item = {key: getattr(entry, key) for key in fields}
+        item["balance_after_cents"] = current_available - int(newer_amount or 0)
+        items.append(item)
+    return Page(items=items, total=total, limit=p.limit, offset=p.offset)
 
 
 @router.get("/wallet/ledger/export.json")
-def export_ledger(p: PaginationParams = Depends(), user: User = Admin,
-                  db: Session = Depends(get_db)) -> JSONResponse:
-    """Download one page of the organization's ledger for offline review."""
+def export_ledger(
+    p: PaginationParams = Depends(),
+    entry_type: str | None = None,
+    user: User = Admin,
+    db: Session = Depends(get_db),
+) -> JSONResponse:
+    """Download one selected page of the organization's append-only ledger."""
     ledger = WalletLedgerEntry
+    if entry_type is not None and entry_type not in LEDGER_TYPES:
+        raise HTTPException(422, "Unsupported wallet-ledger entry type.")
     stmt = select(ledger).where(ledger.organization_id == user.organization_id)
+    if entry_type is not None:
+        stmt = stmt.where(ledger.entry_type == entry_type)
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
     rows = db.scalars(stmt.order_by(ledger.created_at, ledger.id).limit(p.limit).offset(p.offset))
     fields = ("id", "entry_type", "amount_cents", "reservation_id", "payment_id",
