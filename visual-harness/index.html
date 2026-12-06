@@ -3429,6 +3429,29 @@ button.card { color: inherit; font: inherit; }
 .data-state[data-state="demo"] { color: var(--warning); }
 .data-state[data-state="blocked"] { color: var(--danger); }
 .wallet-panel h3 { margin: var(--space-4) 0 var(--space-2); font-size: var(--text-md, 1rem); }
+.wallet-finance-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,20rem),1fr)); gap: var(--space-4); margin-block: var(--space-4); }
+.wallet-ledger-heading { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); margin-block: var(--space-4) var(--space-2); }
+.wallet-export-offset { inline-size: min(100%, 13rem); margin-block-end: 0; }
+.wallet-tx-pager { align-items: center; flex-wrap: wrap; }
+@media (max-width: 700px) {
+  .wallet-ledger-heading { align-items: stretch; }
+  .wallet-export-offset { inline-size: 100%; }
+  .wallet-tx-pager { inline-size: 100%; justify-content: space-between; }
+}
+.wallet-form, .wallet-renewal { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-4); background: var(--surface-raised,var(--surface)); }
+.wallet-form h3, .wallet-renewal h3 { margin-block-start: 0; }
+.wallet-form .field, .wallet-renewal__form .field { margin-block: var(--space-3); }
+.wallet-form input, .wallet-renewal__form input { inline-size: 100%; min-block-size: 44px; }
+.wallet-renewal__form { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap: var(--space-3); align-items: end; }
+.wallet-renewal__form .ws-check { grid-column: 1/-1; }
+.wallet-review { margin-block-start: var(--space-4); padding-block-start: var(--space-3); border-block-start: 1px solid var(--border); }
+.wallet-review-row { display: grid; grid-template-columns: minmax(12rem,1fr) minmax(12rem,1fr) auto; gap: var(--space-2); align-items: center; padding-block: var(--space-3); border-block-end: 1px solid var(--border); }
+.wallet-review-row input { min-block-size: 44px; min-inline-size: 10rem; }
+.wallet-ledger-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.wallet-ledger-heading h3 { margin-block: var(--space-4) var(--space-2); }
+.wallet-ledger-review { margin-block: var(--space-4); }
+#wallet-tx-status[data-state="error"] { color: var(--danger); }
+@media (max-width: 700px) { .wallet-review-row { grid-template-columns: 1fr; } }
 #wallet-ledger-file {
   display: block;
   inline-size: 100%;
@@ -6845,7 +6868,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
 <section class="screen" id="screen-payment" aria-labelledby="h-payment">
   <div class="page-header">
     <div><h1 id="h-payment"><svg class="icon icon--heading" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg> Payment</h1>
-    <div class="callout page-intro" role="note"><span class="callout__icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8.2h.01"/></svg></span><div><p>Your payment method, billing details, and every invoice this account has been issued.</p></div></div>
+    <div class="callout page-intro" role="note"><span class="callout__icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8.2h.01"/></svg></span><div><p>Manage wallet balance, funding and withdrawal requests, and monthly renewal notices.</p></div></div>
     </div>
   </div>
   <div class="card wallet-panel" id="wallet-panel">
@@ -6854,93 +6877,88 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     <div id="wallet-body" hidden>
       <div class="stat-grid" id="wallet-stats"></div>
       <p id="wallet-provider"></p>
-      <form id="wallet-topup" class="live-connect" novalidate>
-        <label class="field"><span class="field__label">Add funds (USD)</span><input id="wallet-amount" type="number" min="1" step="1" inputmode="numeric" value="50"></label>
-        <button type="submit" class="btn btn--primary" id="wallet-topup-btn">Add funds</button>
-      </form>
+      <div class="wallet-finance-grid">
+        <form id="wallet-topup" class="live-connect wallet-form" novalidate>
+          <h3>Request a wallet top-up</h3>
+          <p class="vis-note">Credits appear after an account operator verifies the external payment reference.</p>
+          <label class="field"><span class="field__label">Amount (<bdi id="wallet-currency">—</bdi>)</span>
+            <input id="wallet-amount" type="number" min="0.01" step="0.01" inputmode="decimal" value="50.00" required></label>
+          <label class="field"><span class="field__label">Note (optional)</span><input id="wallet-topup-note" type="text" maxlength="1000"></label>
+          <button type="submit" class="btn btn--primary" id="wallet-topup-btn">Submit top-up request</button>
+        </form>
+        <form id="wallet-withdrawal" class="live-connect wallet-form" novalidate>
+          <h3>Request a withdrawal</h3>
+          <p class="vis-note">The requested amount is held until an operator records the completed payout.</p>
+          <label class="field"><span class="field__label">Amount (<bdi id="wallet-withdrawal-currency">—</bdi>)</span>
+            <input id="wallet-withdrawal-amount" type="number" min="0.01" step="0.01" inputmode="decimal" value="10.00" required></label>
+          <label class="field"><span class="field__label">Note (optional)</span><input id="wallet-withdrawal-note" type="text" maxlength="1000"></label>
+          <button type="submit" class="btn" id="wallet-withdrawal-btn">Request withdrawal</button>
+        </form>
+      </div>
       <p id="wallet-msg" role="status" aria-live="polite"></p>
+      <section class="wallet-renewal">
+        <h3>Monthly credit renewal</h3>
+        <p class="vis-note">Choose a monthly renewal amount and notice date. A renewal request is created in the app; it is credited only after staff confirms payment.</p>
+        <form id="wallet-renewal-form" class="wallet-renewal__form" novalidate>
+          <label class="ws-check"><input id="wallet-renewal-enabled" type="checkbox"><span>Enable monthly renewal reminder</span></label>
+          <label class="field"><span class="field__label">Monthly amount (<bdi id="wallet-renewal-currency">—</bdi>)</span>
+            <input id="wallet-renewal-amount" type="number" min="0.01" step="0.01" inputmode="decimal" value="50.00" required></label>
+          <label class="field"><span class="field__label">Renewal day (1–28)</span><input id="wallet-renewal-day" type="number" min="1" max="28" value="1" required></label>
+          <label class="field"><span class="field__label">Notice days before renewal</span><input id="wallet-renewal-notice-days" type="number" min="1" max="30" value="5" required></label>
+          <button type="submit" class="btn btn--primary" id="wallet-renewal-save">Save renewal settings</button>
+        </form>
+        <p id="wallet-renewal-msg" role="status" aria-live="polite"></p>
+      </section>
+      <h3>Requests</h3><div id="wallet-finance-requests"></div>
+      <h3>Notices</h3><div id="wallet-notifications"></div>
+      <div id="wallet-finance-review" class="wallet-review" hidden>
+        <h3>Organization finance requests</h3><div id="wallet-finance-review-list"></div>
+      </div>
       <h3>Reservations</h3><div id="wallet-reservations"></div>
-      <h3>Ledger</h3><div id="wallet-ledger"></div>
-      <h3>Review a saved ledger export</h3>
-      <label for="wallet-ledger-file">Choose a ledger JSON file</label>
-      <input id="wallet-ledger-file" type="file" accept=".json,application/json">
-      <p id="wallet-ledger-review-status" role="status"></p>
-      <div id="wallet-ledger-review"></div>
+      <div class="wallet-ledger-heading"><h3>Ledger</h3>
+        <label id="wallet-ledger-export-control" class="field wallet-export-offset"><span class="field__label">Ledger export offset</span>
+          <input id="wallet-ledger-export-offset" type="number" min="0" step="200" value="0" inputmode="numeric">
+        </label>
+        <button type="button" class="btn btn--quiet" id="wallet-ledger-export" hidden>Download this ledger page</button>
+      </div>
+      <p id="wallet-ledger-export-note" class="vis-note">Each download contains up to 200 rows. Increase the offset to review later ledger pages.</p>
+      <p id="wallet-ledger-status" class="vis-note" role="status"></p>
+      <div id="wallet-ledger"></div>
+      <div class="wallet-ledger-review" id="wallet-ledger-review-panel" hidden>
+        <h3>Review a saved ledger export</h3>
+        <label for="wallet-ledger-file">Choose a ledger JSON file</label>
+        <input id="wallet-ledger-file" type="file" accept=".json,application/json">
+        <p id="wallet-ledger-review-status" role="status"></p><div id="wallet-ledger-review"></div>
+      </div>
     </div>
   </div>
 
-  <section class="card">
-    <h2 class="card__title">Payment method</h2>
-    <div class="payment-method">
-      <div class="payment-method__card-visual" aria-hidden="true">
-        <svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
-      </div>
-      <div>
-        <p class="payment-method__brand">Visa •••• 4242</p>
-        <p class="payment-method__meta">Expires 08/2028 · Billed monthly</p>
-      </div>
-      <div class="btn-group" style="margin-inline-start:auto">
-        <button type="button" class="btn">Replace card</button>
-        <button type="button" class="btn btn--danger-ghost">Remove</button>
-      </div>
-    </div>
-  </section>
-
-  <section class="card" style="margin-block-start:var(--space-5)">
-    <h2 class="card__title">Billing address</h2>
-    <div class="form-grid">
-      <label class="field"><span class="field__label">Company / name</span><input type="text" value="Toranjebin"></label>
-      <label class="field"><span class="field__label">Country</span><input type="text" value="Iran"></label>
-      <label class="field"><span class="field__label">City</span><input type="text" value="Mashhad"></label>
-      <label class="field"><span class="field__label">Tax ID (optional)</span><input type="text" placeholder="—"></label>
-    </div>
-    <button type="button" class="btn btn--primary">Save billing details</button>
-  </section>
-
-  <section class="card" style="margin-block-start:var(--space-5)">
-    <h2 class="card__title">Invoices</h2>
-    <div class="table-wrap" tabindex="0" role="region" aria-label="Table — scroll sideways to see all of it"><table class="table sortable"><caption class="visually-hidden">Invoices</caption>
-      <thead><tr><th scope="col">Invoice</th><th scope="col">Date</th><th scope="col" class="num">Amount</th><th scope="col">Status</th><th scope="col" data-no-sort>Download</th></tr></thead>
-      <tbody>
-        <tr><td data-label="Invoice">INV-2026-0912</td><td data-label="Date" data-sort-value="2026-09-01">2026-09-01</td><td data-label="Amount" class="num" data-sort-value="38.20">$38.20</td><td data-label="Status"><span class="badge badge--success">Paid</span></td><td data-label="Download"><button type="button" class="btn btn--icon" aria-label="Download invoice INV-2026-0912"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v13m0 0-4-4m4 4 4-4M4 19h16"/></svg></button></td></tr>
-        <tr><td data-label="Invoice">INV-2026-0812</td><td data-label="Date" data-sort-value="2026-08-01">2026-08-01</td><td data-label="Amount" class="num" data-sort-value="41.05">$41.05</td><td data-label="Status"><span class="badge badge--success">Paid</span></td><td data-label="Download"><button type="button" class="btn btn--icon" aria-label="Download invoice INV-2026-0812"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v13m0 0-4-4m4 4 4-4M4 19h16"/></svg></button></td></tr>
-        <tr><td data-label="Invoice">INV-2026-0712</td><td data-label="Date" data-sort-value="2026-07-01">2026-07-01</td><td data-label="Amount" class="num" data-sort-value="29.90">$29.90</td><td data-label="Status"><span class="badge badge--success">Paid</span></td><td data-label="Download"><button type="button" class="btn btn--icon" aria-label="Download invoice INV-2026-0712"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v13m0 0-4-4m4 4 4-4M4 19h16"/></svg></button></td></tr>
-      </tbody>
-    </table></div>
+  <section class="card wallet-finance-review-card" id="wallet-review-page" hidden>
+    <h2 class="card__title">Finance requests for this account</h2>
+    <p class="vis-note">Verify the transfer or payout outside AIOL first. Completing a request writes one immutable wallet-ledger entry.</p>
+    <div id="wallet-review-page-list"></div>
   </section>
 </section>
 
-<section class="screen" id="screen-transactions" aria-labelledby="h-transactions">
+<section class="screen" id="screen-transactions" aria-labelledby="h-transactions" data-live-wired>
   <div class="page-header">
-    <div><h1 id="h-transactions"><svg class="icon icon--heading" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg> Transactions</h1>
-    <div class="callout page-intro" role="note"><span class="callout__icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8.2h.01"/></svg></span><div><p>Every wallet movement on this account — top-ups, usage deductions, and refunds — in one running ledger.</p></div></div>
+    <div><h1 id="h-transactions">Transactions</h1>
+      <div class="callout page-intro" role="note"><p>Every posted wallet movement, with exact time, amount and running balance from the server ledger.</p></div>
     </div>
+    <button type="button" class="btn" id="wallet-tx-refresh">Refresh</button>
   </div>
-
   <div class="toolbar" style="display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:center;margin-block-end:var(--space-4)">
-    <div class="search-combo">
-      <label><span class="visually-hidden">Search transactions</span>
-        <input type="search" placeholder="Search by description or ID…">
-      </label>
-      <button class="btn btn--primary search-combo__btn" type="button"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>Search</button>
-    </div>
-    <div class="toolbar__actions">
-      <label class="page-size-field"><span class="page-size-field__label">Type</span>
-        <select><option>All</option><option>Top-up</option><option>Usage</option><option>Refund</option></select>
-      </label>
+    <label class="page-size-field"><span class="page-size-field__label">Type</span>
+      <select id="wallet-tx-filter"><option value="">All</option><option value="payment_captured">Top-up</option><option value="ai_usage_charge">Usage</option><option value="withdrawal">Withdrawal</option><option value="refund">Refund</option><option value="reservation">Hold</option><option value="release">Release</option></select>
+    </label>
+    <div class="btn-group wallet-tx-pager" aria-label="Transactions pagination">
+      <button type="button" class="btn btn--quiet" id="wallet-tx-prev" disabled>Previous page</button>
+      <span id="wallet-tx-page-status" aria-live="polite">Page 1</span>
+      <button type="button" class="btn btn--quiet" id="wallet-tx-next" disabled>Next page</button>
     </div>
   </div>
-
-  <div class="table-wrap" tabindex="0" role="region" aria-label="Table — scroll sideways to see all of it"><table class="table sortable"><caption class="visually-hidden">Transactions</caption>
-    <thead><tr><th scope="col">Date</th><th scope="col">Description</th><th scope="col">Type</th><th scope="col" class="num">Amount</th><th scope="col" class="num">Balance</th></tr></thead>
-    <tbody>
-      <tr><td data-label="Date" data-sort-value="2026-09-18">2026-09-18</td><td data-label="Description">Wallet top-up</td><td data-label="Type"><span class="badge badge--success">Top-up</span></td><td data-label="Amount" class="num" data-sort-value="50">+$50.00</td><td data-label="Balance" class="num">$42.70</td></tr>
-      <tr><td data-label="Date" data-sort-value="2026-09-17">2026-09-17</td><td data-label="Description">Document processing — ترنجبین batch</td><td data-label="Type"><span class="badge badge--unknown">Usage</span></td><td data-label="Amount" class="num" data-sort-value="-3.20">−$3.20</td><td data-label="Balance" class="num">$−7.30</td></tr>
-      <tr><td data-label="Date" data-sort-value="2026-09-12">2026-09-12</td><td data-label="Description">Knowledge regeneration — v4</td><td data-label="Type"><span class="badge badge--unknown">Usage</span></td><td data-label="Amount" class="num" data-sort-value="-1.85">−$1.85</td><td data-label="Balance" class="num">$−4.10</td></tr>
-      <tr><td data-label="Date" data-sort-value="2026-09-02">2026-09-02</td><td data-label="Description">Refund — duplicate charge</td><td data-label="Type"><span class="badge badge--warning">Refund</span></td><td data-label="Amount" class="num" data-sort-value="4.50">+$4.50</td><td data-label="Balance" class="num">$−2.25</td></tr>
-      <tr><td data-label="Date" data-sort-value="2026-08-28">2026-08-28</td><td data-label="Description">AI visibility run — 14 queries</td><td data-label="Type"><span class="badge badge--unknown">Usage</span></td><td data-label="Amount" class="num" data-sort-value="-2.10">−$2.10</td><td data-label="Balance" class="num">$−6.75</td></tr>
-    </tbody>
-  </table></div>
+  <p id="wallet-tx-status" role="status" aria-live="polite">Not connected to AI Core.</p>
+  <div id="wallet-tx-table"></div>
 </section>
 
 <section class="screen admin-screen" id="screen-admin-billing" aria-labelledby="h-admin-billing">
@@ -16381,7 +16399,11 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   function el(t, c, x) { var e = document.createElement(t); if (c) e.className = c; if (x !== undefined) e.textContent = x; return e; }
   function api(path, method, body) { var L = live(); var h = { Authorization: 'Bearer ' + L.token }; if (body) h['Content-Type'] = 'application/json';
     return fetch(L.base + '/api/v1' + path, { method: method || 'GET', headers: h, body: body ? JSON.stringify(body) : undefined })
-      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { if (!r.ok) { var e = new Error((b.error && b.error.message) || ('HTTP ' + r.status)); e.status = r.status; throw e; } return b; }); }); }
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) {
+        if (!r.ok) { var message = (b.error && b.error.message) || (typeof b.detail === 'string' ? b.detail : '') || ('HTTP ' + r.status); var e = new Error(message); e.status = r.status; throw e; }
+        return b;
+      }); });
+  }
   /* ---------- data-state chips on every live panel ---------- */
   var LABEL = { live: 'LIVE DATA', 'not-connected': 'NOT CONNECTED', demo: 'DEMO DATA', blocked: 'BLOCKED EXTERNAL DEPENDENCY' };
   function chip(state) { var c = el('span', 'data-state', LABEL[state]); c.setAttribute('data-state', state); return c; }
@@ -16392,84 +16414,383 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   document.querySelectorAll('.fixture-note').forEach(function (n) { if (!n.querySelector('.data-state')) n.insertBefore(chip('demo'), n.firstChild); });
   document.addEventListener('aiol:live', function () { mark('live'); });
   /* ---------- wallet ---------- */
-  function money(c) { return (c / 100).toLocaleString(undefined, { style: 'currency', currency: 'USD' }); }
-  function table(cols, rows) { var w = el('div', 'table-wrap'), t = el('table', 'table'), h = el('thead'), hr = el('tr');
-    cols.forEach(function (c) { var th = el('th', null, c[0]); th.scope = 'col'; hr.appendChild(th); }); h.appendChild(hr); t.appendChild(h);
-    var b = el('tbody'); rows.forEach(function (r) { var tr = el('tr'); cols.forEach(function (c) { var td = el('td'); td.setAttribute('data-label', c[0]); var bd = el('bdi'); bd.textContent = c[1](r); td.appendChild(bd); tr.appendChild(td); }); b.appendChild(tr); });
-    t.appendChild(b); w.appendChild(t); return w; }
-  function loadWallet() {
-    if (!$('wallet-panel') || !live()) return;
-    $('wallet-note').hidden = true; $('wallet-body').hidden = false;
-    Promise.all([api('/billing/wallet'), api('/billing/wallet/reservations?limit=20'), api('/billing/wallet/ledger?limit=30')]).then(function (r) {
-      var w = r[0], stats = $('wallet-stats'); stats.textContent = '';
-      [['Available', w.available_cents], ['Reserved', w.reserved_cents], ['Consumed', w.consumed_cents], ['Balance', w.balance_cents]].forEach(function (x) {
-        var d = el('div', 'stat'); d.appendChild(el('span', 'stat__label', x[0])); d.appendChild(el('span', 'stat__value', money(x[1]))); stats.appendChild(d); });
-      var pv = w.payment_provider, pp = $('wallet-provider'); pp.textContent = '';
-      pp.appendChild(chip(pv.status === 'SANDBOX' ? 'demo' : pv.status === 'BLOCKED_EXTERNAL_DEPENDENCY' ? 'blocked' : 'live'));
-      pp.appendChild(document.createTextNode(' Payment provider: ' + (pv.provider || 'none') + ' — ' + pv.detail));
-      var blocked = pv.status !== 'SANDBOX'; $('wallet-topup-btn').disabled = blocked; $('wallet-amount').disabled = blocked;
-      var rv = $('wallet-reservations'); rv.textContent = ''; rv.appendChild(r[1].items.length ? table([['Reference', function (x) { return x.reference || '—'; }], ['Held', function (x) { return money(x.amount_cents); }],
-        ['Settled', function (x) { return x.settled_cents == null ? '—' : money(x.settled_cents); }], ['Status', function (x) { return x.status; }]], r[1].items) : el('p', 'aic-empty', 'No reservations yet.'));
-      var lg = $('wallet-ledger'); lg.textContent = ''; lg.appendChild(r[2].items.length ? table([['When', function (x) { return new Date(x.created_at).toLocaleString(); }], ['Entry', function (x) { return x.entry_type.replace(/_/g, ' '); }],
-        ['Amount', function (x) { return money(x.amount_cents); }], ['Reference', function (x) { return x.reference || '—'; }]], r[2].items) : el('p', 'aic-empty', 'No ledger entries yet.'));
-    }).catch(function (e) { $('wallet-msg').textContent = 'Could not load the wallet: ' + e.message; });
+  var walletCurrency = 'USD';
+  var walletTxOffset = 0, walletTxLimit = 100, walletTxTotal = 0;
+  function money(c, currency) {
+    var code = currency || walletCurrency || 'USD';
+    try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: code }).format((Number(c) || 0) / 100); }
+    catch (_) { return (Number(c) / 100).toFixed(2) + ' ' + code; }
   }
+  function centsFromInput(input) {
+    var raw = String(input && input.value || '').trim().replace(',', '.');
+    if (!/^\d+(?:\.\d{1,2})?$/.test(raw)) return null;
+    var parts = raw.split('.'), whole = Number(parts[0]), fraction = Number(((parts[1] || '') + '00').slice(0, 2));
+    var cents = whole * 100 + fraction;
+    return Number.isSafeInteger(cents) && cents > 0 && cents <= 10000000 ? cents : null;
+  }
+  var pendingWalletKeys = {};
+  function walletKey(prefix, fingerprint) {
+    var saved = pendingWalletKeys[prefix];
+    if (saved && saved.fingerprint === fingerprint) return saved.key;
+    var suffix = window.crypto && window.crypto.randomUUID ? window.crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2);
+    pendingWalletKeys[prefix] = { fingerprint: fingerprint, key: prefix + '-' + suffix };
+    return pendingWalletKeys[prefix].key;
+  }
+  function clearWalletKey(prefix) { delete pendingWalletKeys[prefix]; }
+  function table(cols, rows) {
+    var w = el('div', 'table-wrap'), t = el('table', 'table'), h = el('thead'), hr = el('tr');
+    cols.forEach(function (c) { var th = hr.appendChild(el('th')); th.scope = 'col'; AIOL_I18N.set(th, c[0]); });
+    h.appendChild(hr); t.appendChild(h);
+    var b = el('tbody');
+    rows.forEach(function (r) {
+      var tr = el('tr');
+      cols.forEach(function (c) {
+        var td = el('td'); td.setAttribute('data-label', c[0]);
+        var bd = td.appendChild(el('bdi')); bd.textContent = c[1](r); tr.appendChild(td);
+      });
+      b.appendChild(tr);
+    });
+    t.appendChild(b); w.appendChild(t); return w;
+  }
+  function requestKindLabel(type) {
+    return ({ top_up: 'Wallet top-up', withdrawal: 'Withdrawal request', renewal: 'Monthly credit renewal' })[type] || type;
+  }
+  function requestStatusLabel(value) {
+    return ({ pending: 'Awaiting review', completed: 'Completed', rejected: 'Rejected', cancelled: 'Cancelled' })[value] || value;
+  }
+  function renderFinanceRequestList(target, rows, canManage) {
+    target.textContent = '';
+    if (!rows.length) { target.appendChild(el('p', 'aic-empty', 'No finance requests yet.')); return; }
+    rows.forEach(function (request) {
+      var card = target.appendChild(el('article', 'wallet-request'));
+      card.appendChild(el('strong', null, requestKindLabel(request.request_type)));
+      var badge = card.appendChild(el('span', 'badge ' + (request.status === 'completed' ? 'badge--success' : request.status === 'pending' ? 'badge--warning' : '')));
+      AIOL_I18N.set(badge, requestStatusLabel(request.status));
+      var detail = card.appendChild(el('p', 'vis-note'));
+      detail.textContent = money(request.amount_cents, request.currency) + ' · ' + request.public_reference +
+        (request.due_at ? ' · ' + new Date(request.due_at).toLocaleDateString() : '') +
+        (request.external_reference ? ' · ' + request.external_reference : '');
+      if (request.customer_note) card.appendChild(el('p', 'vis-note', request.customer_note));
+      if (request.status === 'pending') {
+        var cancel = card.appendChild(el('button', 'btn btn--quiet')); cancel.type = 'button';
+        AIOL_I18N.set(cancel, 'Cancel request');
+        cancel.addEventListener('click', function () {
+          if (!window.confirm(AIOL_I18N.format('Cancel wallet request {reference}?', { reference: request.public_reference }, AIOL_I18N.lang()))) return;
+          cancel.disabled = true;
+          api('/billing/wallet/finance-requests/' + encodeURIComponent(request.id) + '/cancel', 'POST')
+            .then(function () { AIOL_I18N.set($('wallet-msg'), 'Request cancelled.'); loadWallet(); })
+            .catch(function (error) { cancel.disabled = false; AIOL_I18N.set($('wallet-msg'), 'Could not cancel request ({error}).', { error: error.message }); });
+        });
+      }
+    });
+  }
+  function renderWalletNotifications(rows) {
+    var target = $('wallet-notifications'); if (!target) return;
+    target.textContent = '';
+    if (!rows.length) { target.appendChild(el('p', 'aic-empty', 'No wallet notices yet.')); return; }
+    rows.forEach(function (notice) {
+      var card = target.appendChild(el('article', 'wallet-notice' + (notice.read_at ? '' : ' wallet-notice--unread')));
+      card.appendChild(el('strong', null, notice.title));
+      card.appendChild(el('p', 'vis-note', notice.body));
+      card.appendChild(el('time', 'vis-note', new Date(notice.created_at).toLocaleString()));
+      var emailState = notice.email_state === 'sent' ? 'Email sent' :
+        notice.email_state === 'not_configured' ? 'Email not configured; in-app notice remains available' :
+        notice.email_state === 'retrying' ? 'Email delivery will retry; in-app notice remains available' : 'Email queued';
+      AIOL_I18N.set(card.appendChild(el('p', 'vis-note')), emailState);
+      if (!notice.read_at) {
+        var read = card.appendChild(el('button', 'btn btn--quiet')); read.type = 'button'; AIOL_I18N.set(read, 'Mark as read');
+        read.addEventListener('click', function () {
+          read.disabled = true;
+          api('/billing/wallet/notifications/' + encodeURIComponent(notice.id) + '/read', 'POST')
+            .then(loadWallet).catch(function () { read.disabled = false; });
+        });
+      }
+    });
+  }
+  function renderFinanceReview(rows, visible) {
+    ['wallet-finance-review-list', 'wallet-review-page-list'].forEach(function (id) {
+      var target = $(id); if (!target) return;
+      target.textContent = '';
+      if (!visible) return;
+      var pending = rows.filter(function (row) { return row.status === 'pending'; });
+      if (!pending.length) { target.appendChild(el('p', 'aic-empty', 'No pending finance requests.')); return; }
+      pending.forEach(function (request) {
+        var row = target.appendChild(el('div', 'wallet-review-row'));
+        var summary = row.appendChild(el('div'));
+        summary.appendChild(el('strong', null, requestKindLabel(request.request_type)));
+        summary.appendChild(el('p', 'vis-note', money(request.amount_cents, request.currency) + ' · ' + request.public_reference +
+          (request.customer_note ? ' · ' + request.customer_note : '')));
+        if (request.requested_by_name || request.requested_by_email) {
+          summary.appendChild(el('p', 'vis-note', [request.requested_by_name, request.requested_by_email].filter(Boolean).join(' · ')));
+        }
+        var fields = row.appendChild(el('div'));
+        var reference = fields.appendChild(el('input')); reference.type = 'text'; reference.maxLength = 200;
+        reference.placeholder = 'Verified bank / payout reference'; reference.setAttribute('aria-label', reference.placeholder);
+        var note = fields.appendChild(el('input')); note.type = 'text'; note.maxLength = 1000;
+        note.placeholder = 'Internal review note (optional)'; note.setAttribute('aria-label', note.placeholder);
+        var actions = row.appendChild(el('div', 'btn-group'));
+        var complete = actions.appendChild(el('button', 'btn btn--primary')); complete.type = 'button';
+        AIOL_I18N.set(complete, request.request_type === 'withdrawal' ? 'Record payout' : 'Verify and credit');
+        var reject = actions.appendChild(el('button', 'btn btn--danger-ghost')); reject.type = 'button'; AIOL_I18N.set(reject, 'Reject');
+        function review(action) {
+          if (action === 'complete' && !reference.value.trim()) {
+            reference.focus(); return;
+          }
+          complete.disabled = reject.disabled = true;
+          api('/billing/wallet/finance-requests/' + encodeURIComponent(request.id) + '/review', 'POST', {
+            action: action, external_reference: reference.value.trim() || null, note: note.value.trim() || null
+          }).then(loadWallet).catch(function (error) {
+            complete.disabled = reject.disabled = false;
+            AIOL_I18N.set($('wallet-msg'), 'Finance review failed ({error}).', { error: error.message });
+          });
+        }
+        complete.addEventListener('click', function () { review('complete'); });
+        reject.addEventListener('click', function () {
+          if (window.confirm(AIOL_I18N.format('Reject wallet request {reference}?', { reference: request.public_reference }, AIOL_I18N.lang()))) review('reject');
+        });
+      });
+    });
+    var page = $('wallet-review-page'); if (page) page.hidden = !visible;
+    var inline = $('wallet-finance-review'); if (inline) inline.hidden = !visible;
+  }
+  function renderLedger(target, entries, availableCents, currency, filter) {
+    target.textContent = '';
+    if (!entries.length) {
+      target.appendChild(el('p', 'aic-empty', filter ? 'No transactions match this type.' : 'No ledger entries yet.'));
+      return;
+    }
+    var running = availableCents;
+    var balances = {};
+    entries.forEach(function (entry) {
+      balances[entry.id] = entry.balance_after_cents == null ? running : Number(entry.balance_after_cents);
+      running -= Number(entry.amount_cents || 0);
+    });
+    var visible = filter ? entries.filter(function (entry) { return entry.entry_type === filter; }) : entries;
+    if (!visible.length) { target.appendChild(el('p', 'aic-empty', 'No transactions match this type.')); return; }
+    target.appendChild(table([
+      ['When', function (x) { return new Date(x.created_at).toLocaleString(); }],
+      ['Entry', function (x) { return x.entry_type.replace(/_/g, ' '); }],
+      ['Amount', function (x) { return money(x.amount_cents, currency); }],
+      ['Balance after entry', function (x) { return money(balances[x.id], currency); }],
+      ['Reference', function (x) { return x.reference || '—'; }]
+    ], visible));
+  }
+  function loadWalletTransactions() {
+    var out = $('wallet-tx-table'), note = $('wallet-tx-status');
+    if (!out || !note) return;
+    if (!live()) { note.textContent = 'Not connected to AI Core.'; out.textContent = ''; return; }
+    note.removeAttribute('data-state');
+    AIOL_I18N.set(note, 'Loading wallet transactions…');
+    var type = $('wallet-tx-filter') && $('wallet-tx-filter').value;
+    var query = '/billing/wallet/ledger?limit=' + walletTxLimit + '&offset=' + walletTxOffset;
+    if (type) query += '&entry_type=' + encodeURIComponent(type);
+    Promise.all([api('/billing/wallet'), api(query)]).then(function (r) {
+      walletCurrency = r[0].currency || 'USD';
+      walletTxTotal = Number(r[1].total) || 0;
+      if (walletTxOffset >= walletTxTotal && walletTxTotal > 0) {
+        walletTxOffset = Math.floor((walletTxTotal - 1) / walletTxLimit) * walletTxLimit;
+        return loadWalletTransactions();
+      }
+      if (!walletTxTotal) walletTxOffset = 0;
+      var count = (r[1].items || []).length, first = count ? walletTxOffset + 1 : 0;
+      AIOL_I18N.set(note, 'Showing {first}–{last} of {total} ledger entries.', {
+        first: first, last: walletTxOffset + count, total: walletTxTotal
+      });
+      var page = $('wallet-tx-page-status');
+      if (page) AIOL_I18N.set(page, 'Page {page}', { page: Math.floor(walletTxOffset / walletTxLimit) + 1 });
+      if ($('wallet-tx-prev')) $('wallet-tx-prev').disabled = walletTxOffset <= 0;
+      if ($('wallet-tx-next')) $('wallet-tx-next').disabled = walletTxOffset + walletTxLimit >= walletTxTotal;
+      renderLedger(out, r[1].items || [], r[0].available_cents, walletCurrency, type);
+    }).catch(function (error) {
+      note.setAttribute('data-state', 'error'); AIOL_I18N.set(note, 'Could not load wallet transactions ({error}).', { error: error.message });
+    });
+  }
+  function loadWallet() {
+    var panel = $('wallet-panel');
+    if (!panel) return;
+    if (!live()) { $('wallet-note').hidden = false; $('wallet-body').hidden = true; return; }
+    $('wallet-note').hidden = true; $('wallet-body').hidden = false;
+    Promise.all([api('/auth/me'), api('/billing/wallet'), api('/billing/wallet/reservations?limit=20'),
+      api('/billing/wallet/ledger?limit=100'), api('/billing/wallet/renewal'),
+      api('/billing/wallet/renewal/check', 'POST'), api('/billing/wallet/notifications?limit=20')])
+      .then(function (r) {
+        var me = r[0].user || r[0], w = r[1], isManager = ['owner', 'admin'].includes(me.role);
+        walletCurrency = w.currency || 'USD';
+        var financePath = '/billing/wallet/finance-requests?limit=100' + (isManager ? '&include_organization=true' : '');
+        return Promise.all([Promise.resolve(r), api(financePath)]);
+      }).then(function (bundle) {
+        var r = bundle[0], me = r[0].user || r[0], w = r[1], isManager = ['owner', 'admin'].includes(me.role);
+        var requests = bundle[1].items || [];
+        var stats = $('wallet-stats'); stats.textContent = '';
+        [['Available', w.available_cents], ['Reserved', w.reserved_cents], ['Consumed', w.consumed_cents], ['Balance', w.balance_cents]].forEach(function (x) {
+          var d = el('div', 'stat'); AIOL_I18N.set(d.appendChild(el('span', 'stat__label')), x[0]);
+          d.appendChild(el('span', 'stat__value', money(x[1], walletCurrency))); stats.appendChild(d);
+        });
+        $('wallet-currency').textContent = walletCurrency;
+        $('wallet-withdrawal-currency').textContent = walletCurrency;
+        $('wallet-renewal-currency').textContent = walletCurrency;
+        var pv = w.payment_provider, manual = w.manual_payment || {}, pp = $('wallet-provider'); pp.textContent = '';
+        pp.appendChild(chip(pv.status === 'SANDBOX' ? 'demo' : 'blocked'));
+        var providerText = pp.appendChild(el('span'));
+        AIOL_I18N.set(providerText, 'Automatic payment: {detail}', { detail: pv.detail });
+        var instructions = pp.appendChild(el('p', 'vis-note'));
+        instructions.textContent = manual.available ? manual.instructions :
+          'No bank-transfer instructions are configured. You can still submit a request and contact account support.';
+        $('wallet-topup-btn').disabled = false; $('wallet-amount').disabled = false;
+        $('wallet-withdrawal').hidden = !isManager;
+        $('wallet-review-page').hidden = !isManager;
+        $('wallet-ledger-export').hidden = !isManager;
+        $('wallet-ledger-export-control').hidden = !isManager;
+        $('wallet-ledger-export-note').hidden = !isManager;
+        $('wallet-ledger-review-panel').hidden = !isManager;
+        $('wallet-renewal-save').hidden = !isManager;
+        ['wallet-renewal-enabled', 'wallet-renewal-amount', 'wallet-renewal-day', 'wallet-renewal-notice-days'].forEach(function (id) {
+          $(id).disabled = !isManager;
+        });
+        var plan = r[4];
+        $('wallet-renewal-enabled').checked = !!plan.enabled;
+        $('wallet-renewal-amount').value = plan.amount_cents ? (plan.amount_cents / 100).toFixed(2) : '50.00';
+        $('wallet-renewal-day').value = plan.renewal_day || 1;
+        $('wallet-renewal-notice-days').value = plan.notice_days || 5;
+        var renewalMsg = $('wallet-renewal-msg'); renewalMsg.textContent = '';
+        if (plan.next_due_at) AIOL_I18N.set(renewalMsg, 'Next scheduled renewal: {date}', {
+          date: new Date(plan.next_due_at).toLocaleString()
+        });
+        renderFinanceRequestList($('wallet-finance-requests'), requests, isManager);
+        renderWalletNotifications(r[6].items || []);
+        renderFinanceReview(requests, isManager);
+        $('wallet-reservations').textContent = '';
+        $('wallet-reservations').appendChild(r[2].items.length ? table([
+          ['Reference', function (x) { return x.reference || '—'; }],
+          ['Held', function (x) { return money(x.amount_cents, walletCurrency); }],
+          ['Settled', function (x) { return x.settled_cents == null ? '—' : money(x.settled_cents, walletCurrency); }],
+          ['Status', function (x) { return x.status; }]
+        ], r[2].items) : el('p', 'aic-empty', 'No reservations yet.'));
+        renderLedger($('wallet-ledger'), r[3].items || [], w.available_cents, walletCurrency, null);
+        var ledgerStatus = $('wallet-ledger-status');
+        if (ledgerStatus) AIOL_I18N.set(ledgerStatus, 'Showing the latest {shown} of {total} ledger entries.', {
+          shown: (r[3].items || []).length, total: r[3].total || 0
+        });
+        var exportOffset = $('wallet-ledger-export-offset');
+        if (exportOffset) exportOffset.max = String(Math.floor(Math.max(0, (Number(r[3].total) || 0) - 1) / 200) * 200);
+        if (r[5].notice_due) AIOL_I18N.set($('wallet-renewal-msg'), 'Monthly renewal request {reference} is ready.', {
+          reference: r[5].request && r[5].request.public_reference || ''
+        });
+        if (location.hash === '#screen-transactions') loadWalletTransactions();
+      }).catch(function (error) {
+        AIOL_I18N.set($('wallet-msg'), 'Could not load the wallet: {error}', { error: error.message });
+      });
+  }
+  if ($('wallet-topup')) $('wallet-topup').addEventListener('submit', function (event) {
+    event.preventDefault();
+    var amount = centsFromInput($('wallet-amount')), message = $('wallet-msg');
+    if (!amount) { AIOL_I18N.set(message, 'Enter a valid amount with at most two decimal places.'); return; }
+    var button = $('wallet-topup-btn'); button.disabled = true;
+    AIOL_I18N.set(message, 'Submitting top-up request…');
+    api('/billing/wallet/top-up-requests', 'POST', {
+      amount_cents: amount,
+      customer_note: $('wallet-topup-note').value.trim() || null,
+      idempotency_key: walletKey('topup', amount + '|' + ($('wallet-topup-note').value.trim() || ''))
+    }).then(function (request) {
+      clearWalletKey('topup');
+      AIOL_I18N.set(message, 'Request {reference} is pending. No wallet credit was added yet.', { reference: request.public_reference });
+      $('wallet-topup-note').value = ''; loadWallet();
+    }).catch(function (error) {
+      AIOL_I18N.set(message, 'Top-up request failed ({error}).', { error: error.message });
+    }).then(function () { button.disabled = false; });
+  });
+  if ($('wallet-withdrawal')) $('wallet-withdrawal').addEventListener('submit', function (event) {
+    event.preventDefault();
+    var amount = centsFromInput($('wallet-withdrawal-amount')), message = $('wallet-msg');
+    if (!amount) { AIOL_I18N.set(message, 'Enter a valid amount with at most two decimal places.'); return; }
+    var button = $('wallet-withdrawal-btn'); button.disabled = true;
+    AIOL_I18N.set(message, 'Submitting withdrawal request…');
+    api('/billing/wallet/withdrawal-requests', 'POST', {
+      amount_cents: amount,
+      customer_note: $('wallet-withdrawal-note').value.trim() || null,
+      idempotency_key: walletKey('withdrawal', amount + '|' + ($('wallet-withdrawal-note').value.trim() || ''))
+    }).then(function (request) {
+      clearWalletKey('withdrawal');
+      AIOL_I18N.set(message, 'Request {reference} is pending. Funds are held until payout is reviewed.', { reference: request.public_reference });
+      $('wallet-withdrawal-note').value = ''; loadWallet();
+    }).catch(function (error) {
+      AIOL_I18N.set(message, 'Withdrawal request failed ({error}).', { error: error.message });
+    }).then(function () { button.disabled = false; });
+  });
+  if ($('wallet-renewal-form')) $('wallet-renewal-form').addEventListener('submit', function (event) {
+    event.preventDefault();
+    var amount = centsFromInput($('wallet-renewal-amount')), message = $('wallet-renewal-msg');
+    if (!amount) { AIOL_I18N.set(message, 'Enter a valid monthly amount with at most two decimal places.'); return; }
+    var save = $('wallet-renewal-save'); save.disabled = true;
+    api('/billing/wallet/renewal', 'PUT', {
+      enabled: $('wallet-renewal-enabled').checked, amount_cents: amount,
+      renewal_day: Number($('wallet-renewal-day').value), notice_days: Number($('wallet-renewal-notice-days').value)
+    }).then(function (plan) {
+      AIOL_I18N.set(message, 'Renewal settings saved. Next due: {date}.', { date: new Date(plan.next_due_at).toLocaleDateString() });
+    }).catch(function (error) {
+      AIOL_I18N.set(message, 'Could not save renewal settings ({error}).', { error: error.message });
+    }).then(function () { save.disabled = false; });
+  });
+  if ($('wallet-ledger-export')) $('wallet-ledger-export').addEventListener('click', function () {
+    var button = $('wallet-ledger-export'); button.disabled = true;
+    var offset = Number($('wallet-ledger-export-offset').value || 0);
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset % 200 !== 0) {
+      AIOL_I18N.set($('wallet-msg'), 'Enter a valid ledger page offset.');
+      button.disabled = false;
+      return;
+    }
+    api('/billing/wallet/ledger/export.json?limit=200&offset=' + offset).then(function (data) {
+      var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      var url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = url; a.download = 'wallet-ledger-' + data.offset + '.json'; a.click(); URL.revokeObjectURL(url);
+    }).catch(function (error) {
+      AIOL_I18N.set($('wallet-msg'), 'Could not download ledger ({error}).', { error: error.message });
+    }).then(function () { button.disabled = false; });
+  });
   var ledgerFile = $('wallet-ledger-file'), reviewRequest = 0;
   if (ledgerFile) {
     var review = $('wallet-ledger-review'), reviewStatus = $('wallet-ledger-review-status');
-    function clearLedgerReview() {
-      reviewRequest += 1;
-      ledgerFile.value = '';
-      review.textContent = '';
-      reviewStatus.textContent = '';
-    }
-    document.addEventListener('aiol:live', clearLedgerReview);
-    window.addEventListener('hashchange', clearLedgerReview);
     ledgerFile.addEventListener('change', async function () {
-      var file = ledgerFile.files[0], session = live();
-      clearLedgerReview();
-      var request = reviewRequest;
+      var file = ledgerFile.files[0], session = live(); review.textContent = ''; reviewStatus.textContent = '';
+      var request = ++reviewRequest;
       if (!file) return;
-      if (!session) { reviewStatus.textContent = 'Connect to review a ledger export.'; return; }
-      if (file.size > 2 * 1024 * 1024) {
-        reviewStatus.textContent = 'Choose a ledger export smaller than 2 MB.';
-        return;
-      }
-      reviewStatus.textContent = 'Checking the saved file…';
+      if (!session) { AIOL_I18N.set(reviewStatus, 'Connect to review a ledger export.'); return; }
+      if (file.size > 2 * 1024 * 1024) { AIOL_I18N.set(reviewStatus, 'Choose a ledger export smaller than 2 MB.'); return; }
+      AIOL_I18N.set(reviewStatus, 'Checking the saved file…');
       try {
         var saved = JSON.parse(await file.text());
         if (!saved || saved.schema_version !== 1 || !Array.isArray(saved.entries)) throw new Error('Invalid ledger export');
-        if (request !== reviewRequest || live() !== session) return;
         var page = await api('/billing/wallet/ledger/export/preview', 'POST', saved);
         if (request !== reviewRequest || live() !== session) return;
-        reviewStatus.textContent = 'Saved file, read only. Showing ' + page.entries.length + ' entries of ' + page.total + '.';
+        AIOL_I18N.set(reviewStatus, 'Saved file, read only. Showing {shown} entries of {total}.', { shown: page.entries.length, total: page.total });
         if (page.entries.length) review.appendChild(table([
           ['When', function (x) { return new Date(x.created_at).toLocaleString(); }],
           ['Entry', function (x) { return x.entry_type.replace(/_/g, ' '); }],
-          ['Amount (cents)', function (x) { return String(x.amount_cents); }],
+          ['Amount', function (x) { return money(x.amount_cents); }],
           ['Reference', function (x) { return x.reference || '—'; }],
           ['Note', function (x) { return x.note || '—'; }]
         ], page.entries));
       } catch (error) {
         if (request !== reviewRequest || live() !== session) return;
-        reviewStatus.textContent = error.status === 403 ?
-          'Your account cannot review this export.' : 'Could not open this ledger export.';
+        AIOL_I18N.set(reviewStatus, error.status === 403 ? 'Your account cannot review this export.' : 'Could not open this ledger export.');
       }
     });
   }
-  if ($('wallet-topup')) $('wallet-topup').addEventListener('submit', function (e) {
-    e.preventDefault(); var dollars = parseInt($('wallet-amount').value, 10); var m = $('wallet-msg');
-    if (!(dollars > 0)) { m.textContent = 'Enter a whole amount of at least 1.'; return; }
-    var btn = $('wallet-topup-btn'); btn.disabled = true; m.textContent = 'Creating the payment…';
-    var key = 'ui-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
-    api('/billing/payments', 'POST', { amount_cents: dollars * 100, idempotency_key: key })
-      .then(function (pay) { m.textContent = 'Waiting for the provider to confirm…'; return api('/billing/payments/' + pay.id + '/sandbox-complete', 'POST'); })
-      .then(function (r) { m.textContent = r.status === 'credited' ? 'Funds added (sandbox — no real money).' : 'Payment not credited: ' + r.status + '.'; loadWallet(); })
-      .catch(function (err) { m.textContent = 'Not added: ' + err.message; })
-      .then(function () { btn.disabled = false; });
+  if ($('wallet-tx-refresh')) $('wallet-tx-refresh').addEventListener('click', loadWalletTransactions);
+  if ($('wallet-tx-prev')) $('wallet-tx-prev').addEventListener('click', function () {
+    walletTxOffset = Math.max(0, walletTxOffset - walletTxLimit); loadWalletTransactions();
   });
-  document.addEventListener('aiol:live', loadWallet);
-  window.addEventListener('hashchange', function () { if (location.hash === '#screen-payment') loadWallet(); });
+  if ($('wallet-tx-next')) $('wallet-tx-next').addEventListener('click', function () {
+    if (walletTxOffset + walletTxLimit < walletTxTotal) { walletTxOffset += walletTxLimit; loadWalletTransactions(); }
+  });
+  if ($('wallet-tx-filter')) $('wallet-tx-filter').addEventListener('change', function () {
+    walletTxOffset = 0; loadWalletTransactions();
+  });
+  document.addEventListener('aiol:live', function () { loadWallet(); loadWalletTransactions(); });
+  window.addEventListener('hashchange', function () {
+    if (location.hash === '#screen-payment') loadWallet();
+    if (location.hash === '#screen-transactions') loadWalletTransactions();
+  });
   /* ---------- SSE job progress (fetch stream so the bearer header is sent) ---------- */
   var current = null;
   window.AIOL_JOB_STREAM = function (key, out, onEnd) {
@@ -20982,6 +21303,106 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "Open document": "بازکردن پرونده",
     "Source-level only": "فقط در سطح منبع",
     "No evidence pinpoint is available for this source yet.": "هنوز نشانی دقیقی برای شواهد این منبع ثبت نشده است.",
+      "Request a wallet top-up": "درخواست افزایش موجودی کیف‌پول",
+    "Credits appear after an account operator verifies the external payment reference.": "اعتبار پس از آن افزوده می‌شود که مدیر، پرداخت بیرونی را بررسی و تأیید کند.",
+    "Amount ({currency})": "مبلغ ({currency})",
+    "Amount (": "مبلغ (",
+    "Submit top-up request": "ثبت درخواست افزایش موجودی",
+    "Request a withdrawal": "درخواست برداشت وجه",
+    "The requested amount is held until an operator records the completed payout.": "مبلغ درخواستی تا ثبت پرداخت نهایی توسط مدیر، رزرو می‌ماند.",
+    "Request withdrawal": "درخواست برداشت",
+    "Monthly credit renewal": "تمدید ماهانهٔ اعتبار",
+    "Choose a monthly renewal amount and notice date. A renewal request is created in the app; it is credited only after staff confirms payment.": "مبلغ تمدید ماهانه و روز اطلاع‌رسانی را انتخاب کنید. درخواست در برنامه ثبت می‌شود و اعتبار فقط پس از تأیید پرداخت توسط پشتیبانی افزوده خواهد شد.",
+    "Enable monthly renewal reminder": "فعال‌کردن یادآوری تمدید ماهانه",
+    "Monthly amount (": "مبلغ ماهانه (",
+    "Renewal day (1–28)": "روز تمدید (۱ تا ۲۸)",
+    "Notice days before renewal": "چند روز پیش از تمدید اطلاع داده شود",
+    "Save renewal settings": "ذخیرهٔ تنظیمات تمدید",
+    "Notices": "اعلان‌ها",
+    "Organization finance requests": "درخواست‌های مالی سازمان",
+    "Reservations": "مبالغ رزروشده",
+    "Ledger": "دفترکل",
+    "Ledger export offset": "آغاز صفحهٔ دفترکل",
+    "Download this ledger page": "بارگیری این صفحه از دفترکل",
+    "Each download contains up to 200 rows. Increase the offset to review later ledger pages.": "هر فایل حداکثر ۲۰۰ ردیف دارد. برای دیدن صفحه‌های بعدی، مقدار آغاز صفحه را افزایش دهید.",
+    "Showing the latest {shown} of {total} ledger entries.": "نمایش {shown} مورد اخیر از {total} رویداد دفترکل.",
+    "Review a saved ledger export": "بازبینی فایل ذخیره‌شدهٔ دفترکل",
+    "Choose a ledger JSON file": "انتخاب فایل JSON دفترکل",
+    "Every posted wallet movement, with exact time, amount and running balance from the server ledger.": "همهٔ جابه‌جایی‌های ثبت‌شدهٔ کیف‌پول، با زمان دقیق، مبلغ و ماندهٔ پس از هر رویداد.",
+    "Top-up": "افزایش موجودی",
+    "Usage": "مصرف",
+    "Withdrawal": "برداشت",
+    "Refund": "بازپرداخت",
+    "Hold": "رزرو",
+    "Release": "آزادسازی",
+    "Page {page}": "صفحهٔ {page}",
+    "Showing {first}–{last} of {total} ledger entries.": "نمایش {first} تا {last} از {total} رویداد دفترکل.",
+    "No finance requests yet.": "هنوز درخواست مالی ثبت نشده است.",
+    "Cancel request": "لغو درخواست",
+    "Cancel wallet request {reference}?": "درخواست کیف‌پول {reference} لغو شود؟",
+    "Request cancelled.": "درخواست لغو شد.",
+    "Could not cancel request ({error}).": "لغو درخواست ناموفق بود ({error}).",
+    "No wallet notices yet.": "هنوز اعلان کیف‌پولی وجود ندارد.",
+    "Mark as read": "علامت‌گذاری به‌عنوان خوانده‌شده",
+    "No pending finance requests.": "درخواست مالی در انتظار بررسی وجود ندارد.",
+    "Verified bank / payout reference": "شناسهٔ تأییدشدهٔ واریز یا پرداخت",
+    "Internal review note (optional)": "یادداشت داخلی بازبینی (اختیاری)",
+    "Record payout": "ثبت پرداخت برداشت",
+    "Verify and credit": "تأیید پرداخت و افزودن اعتبار",
+    "Finance review failed ({error}).": "بازبینی مالی ناموفق بود ({error}).",
+    "Reject wallet request {reference}?": "درخواست کیف‌پول {reference} رد شود؟",
+    "No ledger entries yet.": "هنوز رویدادی در دفترکل ثبت نشده است.",
+    "No transactions match this type.": "تراکنشی با این نوع پیدا نشد.",
+    "Entry": "رویداد",
+    "Amount": "مبلغ",
+    "Balance after entry": "مانده پس از رویداد",
+    "Reference": "شناسهٔ پیگیری",
+    "Not connected to AI Core.": "به هستهٔ AI متصل نیست.",
+    "Loading wallet transactions…": "در حال بارگیری تراکنش‌های کیف‌پول…",
+    "Could not load wallet transactions ({error}).": "بارگیری تراکنش‌های کیف‌پول ناموفق بود ({error}).",
+    "Could not load the wallet: {error}": "بارگیری کیف‌پول ناموفق بود: {error}",
+    "Automatic payment:": "پرداخت خودکار:",
+    "No bank-transfer instructions are configured. You can still submit a request and contact account support.": "اطلاعات انتقال بانکی تنظیم نشده است. همچنان می‌توانید درخواست ثبت کنید و با پشتیبانی حساب تماس بگیرید.",
+    "Next scheduled renewal: {date}": "تاریخ تمدید بعدی: {date}",
+    "No reservations yet.": "هنوز مبلغی رزرو نشده است.",
+    "Monthly renewal request {reference} is ready.": "درخواست تمدید ماهانه {reference} آماده است.",
+    "Enter a valid amount with at most two decimal places.": "مبلغی معتبر با حداکثر دو رقم اعشار وارد کنید.",
+    "Submitting top-up request…": "در حال ثبت درخواست افزایش موجودی…",
+    "Request {reference} is pending. No wallet credit was added yet.": "درخواست {reference} در انتظار بررسی است. هنوز اعتباری به کیف‌پول افزوده نشده است.",
+    "Top-up request failed ({error}).": "ثبت درخواست افزایش موجودی ناموفق بود ({error}).",
+    "Submitting withdrawal request…": "در حال ثبت درخواست برداشت…",
+    "Request {reference} is pending. Funds are held until payout is reviewed.": "درخواست {reference} در انتظار بررسی است. مبلغ تا زمان بررسی پرداخت برداشت رزرو می‌ماند.",
+    "Withdrawal request failed ({error}).": "ثبت درخواست برداشت ناموفق بود ({error}).",
+    "Enter a valid monthly amount with at most two decimal places.": "مبلغ ماهانهٔ معتبری با حداکثر دو رقم اعشار وارد کنید.",
+    "Renewal settings saved. Next due: {date}.": "تنظیمات تمدید ذخیره شد. موعد بعدی: {date}.",
+    "Could not save renewal settings ({error}).": "ذخیرهٔ تنظیمات تمدید ناموفق بود ({error}).",
+    "Could not download ledger ({error}).": "بارگیری دفترکل ناموفق بود ({error}).",
+    "Enter a valid ledger offset.": "آغاز صفحهٔ دفترکل معتبر نیست.",
+    "Connect to review a ledger export.": "برای بازبینی دفترکل، ابتدا اتصال را برقرار کنید.",
+    "Choose a ledger export smaller than 2 MB.": "یک فایل دفترکل کوچک‌تر از ۲ مگابایت انتخاب کنید.",
+    "Checking the saved file…": "در حال بررسی فایل ذخیره‌شده…",
+    "Invalid ledger export": "فایل دفترکل معتبر نیست",
+    "Saved file, read only. Showing {shown} entries of {total}.": "فایل ذخیره‌شده فقط‌خواندنی است. نمایش {shown} مورد از {total}.",
+    "No entries in this saved file.": "این فایل ذخیره‌شده رویدادی ندارد.",
+    "Your account cannot review this export.": "حساب شما اجازهٔ بازبینی این خروجی را ندارد.",
+    "Could not open this ledger export.": "بازکردن این خروجی دفترکل ناموفق بود.",
+    "Email sent": "ایمیل ارسال شد",
+    "Email not configured; in-app notice remains available": "ایمیل تنظیم نشده است؛ اعلان داخل برنامه در دسترس می‌ماند",
+    "Email delivery will retry; in-app notice remains available": "ارسال ایمیل دوباره تلاش می‌شود؛ اعلان داخل برنامه در دسترس می‌ماند",
+    "Email queued": "ایمیل در صف ارسال است",
+    "Monthly wallet credit renewal due": "موعد تمدید ماهانهٔ اعتبار کیف‌پول رسیده است",
+    "Email delivery: {state}": "وضعیت ایمیل: {state}",
+    
+      "Automatic payment: {detail}": "پرداخت خودکار: {detail}",
+      "Manage wallet balance, funding and withdrawal requests, and monthly renewal notices.": "مدیریت موجودی کیف‌پول، درخواست‌های افزایش موجودی و برداشت، و اعلان‌های تمدید ماهانه.",
+    "Wallet (AI Core)": "کیف‌پول (هستهٔ AI)",
+    "Finance requests for this account": "درخواست‌های مالی این حساب",
+    "Verify the transfer or payout outside AIOL first. Completing a request writes one immutable wallet-ledger entry.": "ابتدا انتقال وجه یا پرداخت برداشت را خارج از AIOL تأیید کنید. تکمیل درخواست یک رویداد تغییرناپذیر در دفترکل ثبت می‌کند.",
+    "Page 1": "صفحهٔ ۱",
+    "Wallet top-up": "افزایش موجودی کیف‌پول",
+    "Withdrawal request": "درخواست برداشت",
+    "Settled": "تسویه‌شده",
+      "Enter a valid ledger page offset.": "شمارهٔ آغاز صفحهٔ دفترکل معتبر نیست و باید مضربی از ۲۰۰ باشد.",
   };
   window.AIOL_I18N.register(FA);
   var PATTERNS = [
