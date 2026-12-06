@@ -43,6 +43,8 @@ class SynthesisRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     knowledge_object_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("knowledge_objects.id", ondelete="CASCADE"), index=True)
+    knowledge_refresh_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("knowledge_refreshes.id", ondelete="SET NULL"), unique=True)
     section_key: Mapped[str | None] = mapped_column(String(100))
     task: Mapped[str] = mapped_column(Text, nullable=False)                 # the instruction, in words
     scope: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)   # filters exactly as applied
@@ -100,3 +102,4 @@ class SynthesisUnit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     status_reason: Mapped[str | None] = mapped_column(Text)
     evidence_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     source_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+

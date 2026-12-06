@@ -54,7 +54,8 @@ def _v(x):  # enum or str → str
 def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UUID, section_key: str | None = None,
                   claim_ids: list[UUID] | None = None, directness: str | None = None,
                   terms: list[str] | None = None, include_unverified: bool = True,
-                  source_owner_user_id: UUID | None = None) -> tuple[list[ca.Unit], dict]:
+                  source_owner_user_id: UUID | None = None,
+                  allowed_source_ids: set[UUID] | None = None) -> tuple[list[ca.Unit], dict]:
     """Every claim in scope becomes a unit with ALL of its evidence — supporting and contradicting — and
     the location each piece was read from. `terms` and `directness` narrow which claims are in scope; the
     filters applied are returned so the scope is explicit (§52)."""
@@ -86,6 +87,8 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
     )
     if source_owner_user_id is not None:
         source_query = source_query.where(Source.owner_user_id == source_owner_user_id)
+    if allowed_source_ids is not None:
+        source_query = source_query.where(Source.id.in_(allowed_source_ids or [None]))
     sources = {s.id: s for s in db.execute(source_query).scalars()}
     conflicts = db.execute(select(EvidenceConflict).where(
         EvidenceConflict.organization_id == organization_id,
@@ -142,7 +145,7 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
                         "access": src.content_access})
         # Chat retrieval passes an explicit source owner. Do not let a bare Claim row become answer
         # material when its evidence belongs to another user or is otherwise outside that owner's scope.
-        if source_owner_user_id is not None and not evs:
+        if (source_owner_user_id is not None or allowed_source_ids is not None) and not evs:
             excluded["without_visible_owner_evidence"] += 1
             continue
         haystack = (text + " " + " ".join((e["summary"] or "") + " " + (e["population"] or "") for e in evs)).lower()
@@ -159,6 +162,7 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
             negative=any(p in c.predicate.lower() for p in NEGATIVE_PREDICATES),
             source_ids=sorted({e["source_id"] for e in evs})))
     scope = {"knowledge_object_id": str(knowledge_object_id), "section_key": section_key,
+             "allowed_source_ids": sorted(str(s) for s in allowed_source_ids) if allowed_source_ids is not None else None,
              "claim_ids": [str(c) for c in (claim_ids or [])], "directness": directness, "terms": term_set,
              "include_unverified": include_unverified, "claims_in_topic_scope": len(claims),
              "claims_excluded_by_filters": excluded, "units": len(units),
@@ -201,19 +205,25 @@ def resolve_policy(db: Session, organization_id: UUID, policy_id: UUID | None) -
 def create_run(db: Session, *, organization_id: UUID, user_id: UUID | None, knowledge_object_id: UUID, task: str,
                budgets: ca.Budgets, policy_id: UUID | None = None, section_key: str | None = None,
                claim_ids: list[UUID] | None = None, directness: str | None = None, terms: list[str] | None = None,
-               allow_partial: bool = False, plan_only: bool = False) -> SynthesisRun:
+               allow_partial: bool = False, plan_only: bool = False,
+               source_owner_user_id: UUID | None = None, allowed_source_ids: set[UUID] | None = None,
+               knowledge_refresh_id: UUID | None = None) -> SynthesisRun:
     topic = db.execute(select(KnowledgeObject).where(KnowledgeObject.id == knowledge_object_id,
                                                      KnowledgeObject.organization_id == organization_id)).scalar_one_or_none()
-    if topic is None:
+    if topic is None or (user_id is not None and topic.owner_user_id != user_id) or (source_owner_user_id is not None and topic.owner_user_id != source_owner_user_id):
         raise HTTPException(404, "Knowledge object not found.")
+    if user_id is not None:
+        source_owner_user_id = user_id
     units, scope = collect_units(db, organization_id=organization_id, knowledge_object_id=topic.id,
-                                 section_key=section_key, claim_ids=claim_ids, directness=directness, terms=terms)
+                                 section_key=section_key, claim_ids=claim_ids, directness=directness, terms=terms,
+                                 source_owner_user_id=source_owner_user_id, allowed_source_ids=allowed_source_ids)
     ca.score(units, query=" ".join([task, *(terms or [])]), section_key=section_key)
     resolved_policy = None if plan_only and policy_id is None else resolve_policy(db, organization_id, policy_id)
     prices, model = _price_for_policy(db, organization_id, resolved_policy)
     run = SynthesisRun(organization_id=organization_id, knowledge_object_id=topic.id, section_key=section_key,
                        task=task, scope=scope, budgets=budgets.__dict__, allow_partial=allow_partial,
                        policy_id=resolved_policy, knowledge_version=topic.version,
+                       knowledge_refresh_id=knowledge_refresh_id,
                        prompt_version=ca.PROMPT_VERSION, created_by_user_id=user_id, input_units=len(units),
                        pending_units=len(units), status="planned", ai_job_keys=[])
     db.add(run)
@@ -521,4 +531,5 @@ def unit_out(u: SynthesisUnit) -> dict:
             "scores": u.scores, "contested": u.contested, "status": u.status,
             "merged_into_key": u.merged_into_key, "omission_reason": u.omission_reason,
             "status_reason": u.status_reason, "evidence_ids": u.evidence_ids, "source_ids": u.source_ids}
+
 

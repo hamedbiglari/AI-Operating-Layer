@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from app.ai.context_assembly import Budgets
 from app.db.session import get_db
 from app.models.ai_center import AIJob
+from app.models.knowledge_object import KnowledgeObject
 from app.models.enums import ADMIN_ROLES, KNOWLEDGE_EDITOR_ROLES
 from app.models.synthesis import SynthesisRun, SynthesisUnit
 from app.models.user import User
@@ -55,9 +56,12 @@ class RunRequest(BaseModel):
     allow_partial: bool = False
 
 
-def _get(db: Session, org: UUID, run_id: UUID) -> SynthesisRun:
-    run = db.execute(select(SynthesisRun).where(SynthesisRun.id == run_id,
-                                                SynthesisRun.organization_id == org)).scalar_one_or_none()
+def _get(db: Session, org: UUID, run_id: UUID, owner: UUID) -> SynthesisRun:
+    run = db.execute(select(SynthesisRun).join(KnowledgeObject,
+        KnowledgeObject.id == SynthesisRun.knowledge_object_id).where(
+        SynthesisRun.id == run_id, SynthesisRun.organization_id == org,
+        KnowledgeObject.organization_id == org, KnowledgeObject.owner_user_id == owner,
+        SynthesisRun.created_by_user_id == owner)).scalar_one_or_none()
     if run is None:
         raise HTTPException(404, "Synthesis run not found.")
     return run
@@ -103,7 +107,12 @@ def create(body: RunRequest, user: User = Editor, db: Session = Depends(get_db))
 @router.get("/runs", response_model=Page[dict])
 def history(knowledge_object_id: UUID | None = None, status_: str | None = None, p: PaginationParams = Depends(),
             sort: SortParams = Depends(), user: User = Reader, db: Session = Depends(get_db)):
-    stmt = select(SynthesisRun).where(SynthesisRun.organization_id == user.organization_id)
+    stmt = select(SynthesisRun).join(KnowledgeObject,
+        KnowledgeObject.id == SynthesisRun.knowledge_object_id).where(
+        SynthesisRun.organization_id == user.organization_id,
+        KnowledgeObject.organization_id == user.organization_id,
+        KnowledgeObject.owner_user_id == user.id,
+        SynthesisRun.created_by_user_id == user.id)
     if knowledge_object_id:
         stmt = stmt.where(SynthesisRun.knowledge_object_id == knowledge_object_id)
     if status_:
@@ -116,13 +125,13 @@ def history(knowledge_object_id: UUID | None = None, status_: str | None = None,
 
 @router.get("/runs/{run_id}")
 def get_run(run_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> dict:
-    return svc.run_out(_get(db, user.organization_id, run_id))
+    return svc.run_out(_get(db, user.organization_id, run_id, user.id))
 
 
 @router.get("/runs/{run_id}/units", response_model=Page[dict])
 def units(run_id: UUID, unit_status: str | None = None, p: PaginationParams = Depends(), user: User = Reader,
           db: Session = Depends(get_db)):
-    run = _get(db, user.organization_id, run_id)
+    run = _get(db, user.organization_id, run_id, user.id)
     stmt = select(SynthesisUnit).where(SynthesisUnit.run_id == run.id)
     if unit_status:
         stmt = stmt.where(SynthesisUnit.status == unit_status)
@@ -133,7 +142,7 @@ def units(run_id: UUID, unit_status: str | None = None, p: PaginationParams = De
 
 @router.post("/runs/{run_id}/resume", status_code=status.HTTP_202_ACCEPTED)
 def resume(run_id: UUID, user: User = Editor, db: Session = Depends(get_db)) -> dict:
-    run = _get(db, user.organization_id, run_id)
+    run = _get(db, user.organization_id, run_id, user.id)
     if not run.ai_job_keys:
         raise HTTPException(409, "This run never started (blocked before any model call); create a new run.")
     if run.status not in ("blocked", "queued", "running"):
@@ -151,7 +160,7 @@ def resume(run_id: UUID, user: User = Editor, db: Session = Depends(get_db)) -> 
 
 @router.post("/runs/{run_id}/cancel")
 def cancel(run_id: UUID, user: User = Editor, db: Session = Depends(get_db)) -> dict:
-    run = _get(db, user.organization_id, run_id)
+    run = _get(db, user.organization_id, run_id, user.id)
     if run.status in ("completed", "completed_with_gaps", "failed", "cancelled"):
         raise HTTPException(409, f"A {run.status} run cannot be cancelled.")
     for key in run.ai_job_keys:
@@ -169,10 +178,11 @@ def publish(run_id: UUID, title: str | None = None, security_reviewed: bool = Fa
             db: Session = Depends(get_db)) -> dict:
     """`security_reviewed=true` confirms that a person read the items flagged by the prompt-injection checks
     (ADR-126). Only an owner or admin can give that confirmation; it is recorded in the audit log."""
-    run = _get(db, user.organization_id, run_id)
+    run = _get(db, user.organization_id, run_id, user.id)
     reviewer = None
     if security_reviewed:
         if user.role not in ADMIN_ROLES:
             raise HTTPException(403, "Only an owner or admin can confirm a prompt-safety review.")
         reviewer = user
     return svc.to_publication(db, run, title=title, security_reviewed_by=reviewer)
+

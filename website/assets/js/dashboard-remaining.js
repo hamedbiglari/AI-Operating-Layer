@@ -42,7 +42,8 @@
       body: body ? JSON.stringify(body) : undefined })
       .then(function (response) { return response.json().catch(function () { return {}; }).then(function (body) {
         if (!response.ok) throw new Error(response.status === 403 ? tr('Access denied.', 'دسترسی مجاز نیست.') :
-          ((body.error && body.error.message) || body.detail || 'HTTP ' + response.status));
+          ((body.error && body.error.message) || (typeof body.detail === 'object' ?
+            (body.detail.message || JSON.stringify(body.detail)) : body.detail) || 'HTTP ' + response.status));
         return body;
       }); });
   }
@@ -626,6 +627,162 @@
     }
     load();
   });
+  /* The connected Knowledge list has its own source manager and a real refresh action.
+     A successful click only starts durable work; the version changes after audited synthesis. */
+  var refreshUI = { panel: null, selected: null, run: null, timer: null, offset: 0, ticket: 0 };
+  function knowledgeRefreshPanel() {
+    if (refreshUI.panel) return;
+    var screen = document.getElementById('screen-knowledge');
+    if (!screen) return;
+    var panel = el('section', 'card live-panel'); panel.setAttribute('aria-label', tr('Knowledge updates', 'به‌روزرسانی دانش'));
+    panel.appendChild(el('h2', 'card__title', tr('Knowledge updates', 'به‌روزرسانی دانش')));
+    panel.appendChild(el('p', null, tr('Attach sources, then create a new audited draft version. Previous versions remain available.',
+      'منابع را به دانش پیوند دهید و سپس نسخهٔ پیش‌نویس تازه بسازید؛ نسخه‌های قبلی حفظ می‌شوند.')));
+    var status = el('p', 'remaining-status'); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
+    var list = el('div'), editor = el('div'); panel.appendChild(status); panel.appendChild(list); panel.appendChild(editor);
+    var original = document.getElementById('live-screen-knowledge');
+    if (original) original.insertAdjacentElement('afterend', panel); else screen.appendChild(panel);
+    refreshUI.panel = panel;
+    function stop() { if (refreshUI.timer) clearTimeout(refreshUI.timer); refreshUI.timer = null; }
+    function loadList() {
+      var ticket = ++refreshUI.ticket; list.textContent = ''; status.textContent = tr('Loading knowledge…', 'در حال بارگذاری دانش‌ها…');
+      api('/knowledge?limit=20&offset=' + refreshUI.offset).then(function (page) {
+        if (ticket !== refreshUI.ticket) return;
+        status.textContent = tr('Choose an item to manage its sources.', 'برای مدیریت منابع، یک دانش را انتخاب کنید.');
+        table(list, [tr('Knowledge', 'دانش'), tr('Version', 'نسخه'), tr('Action', 'عملیات')], page.items || [],
+          [function (x) { return x.canonical_name; }, function (x) { return 'v' + x.version; },
+           function (x) { return button(tr('Sources and update', 'منابع و به‌روزرسانی'), function () { select(x); }); }]);
+        var bar = el('div', 'remaining-pager');
+        var prev = button(tr('Previous', 'قبلی'), function () { refreshUI.offset -= 20; loadList(); });
+        prev.disabled = refreshUI.offset === 0;
+        var next = button(tr('Next', 'بعدی'), function () { refreshUI.offset += 20; loadList(); });
+        next.disabled = refreshUI.offset + 20 >= page.total;
+        bar.appendChild(prev); bar.appendChild(el('span', null, ' ' + page.total + ' ')); bar.appendChild(next); list.appendChild(bar);
+      }).catch(function (error) { status.textContent = error.message; });
+    }
+    function select(item) {
+      stop(); refreshUI.selected = item; refreshUI.run = null; editor.textContent = '';
+      editor.appendChild(el('h3', null, item.canonical_name));
+      var sourceArea = el('div'), profileArea = el('div'), history = el('div'), progress = el('p', 'remaining-status');
+      progress.setAttribute('role', 'status'); progress.setAttribute('aria-live', 'polite');
+      editor.appendChild(sourceArea); editor.appendChild(profileArea); editor.appendChild(progress); editor.appendChild(history);
+      function versions() {
+        history.textContent = '';
+        api('/knowledge/' + item.id + '/versions').then(function (rows) {
+          var generated = (rows || []).filter(function (row) { return row.snapshot && row.snapshot.generation; }).reverse();
+          history.appendChild(el('h4', null, tr('Generated draft versions', 'نسخه‌های پیش‌نویس تولیدشده')));
+          if (!generated.length) history.appendChild(el('p', null, tr('No generated version yet.', 'هنوز نسخهٔ تولیدشده‌ای وجود ندارد.')));
+          generated.forEach(function (row) {
+            var detail = el('details'); detail.appendChild(el('summary', null,
+              'v' + row.version + ' · ' + date(row.created_at) + ' · ' +
+              (row.snapshot.generation.source_manifest || []).length + tr(' documents', ' سند')));
+            var body = el('pre'); body.style.whiteSpace = 'pre-wrap'; body.style.overflowWrap = 'anywhere';
+            body.textContent = row.snapshot.generation.content || '';
+            detail.appendChild(body);
+            detail.appendChild(el('p', null, tr('Draft: review the coverage and source ledger before publication.',
+              'پیش‌نویس: پیش از انتشار، پوشش و دفتر شواهد را بررسی کنید.')));
+            history.appendChild(detail);
+          });
+        }).catch(function (error) { history.textContent = error.message; });
+      }
+      function sources() {
+        sourceArea.textContent = ''; var attached = el('div'); sourceArea.appendChild(el('h4', null, tr('Selected sources', 'منابع انتخاب‌شده')));
+        sourceArea.appendChild(attached);
+        api('/knowledge/' + item.id + '/source-list').then(function (rows) {
+          attached.textContent = '';
+          if (!rows.length) attached.appendChild(el('p', null, tr('No sources attached yet.', 'هنوز منبعی پیوند نشده است.')));
+          rows.forEach(function (source) {
+            var line = el('div', 'btn-group'); line.appendChild(el('bdi', null, source.title));
+            var remove = button(tr('Remove', 'حذف پیوند'), function () {
+              remove.disabled = true;
+              api('/knowledge/' + item.id + '/source-list/' + source.id, 'DELETE').then(sources)
+                .catch(function (error) { progress.textContent = error.message; remove.disabled = false; });
+            }); line.appendChild(remove); attached.appendChild(line);
+          });
+        }).catch(function (error) { attached.textContent = error.message; });
+        var form = el('form', 'live-toolbar'), search = el('input'), results = el('div');
+        search.type = 'search'; search.maxLength = 500; search.placeholder = tr('Search your sources', 'جست‌وجو در منابع خود');
+        search.setAttribute('aria-label', tr('Search your sources', 'جست‌وجو در منابع خود'));
+        var find = el('button', 'btn', tr('Find sources', 'یافتن منابع')); find.type = 'submit';
+        form.appendChild(search); form.appendChild(find); sourceArea.appendChild(form); sourceArea.appendChild(results);
+        form.addEventListener('submit', function (event) {
+          event.preventDefault(); results.textContent = tr('Searching…', 'در حال جست‌وجو…');
+          api('/sources/overview?limit=20&search=' + encodeURIComponent(search.value.trim())).then(function (page) {
+            results.textContent = '';
+            if (!page.items.length) results.appendChild(el('p', null, tr('No matching sources.', 'منبعی پیدا نشد.')));
+            page.items.forEach(function (source) {
+              var line = el('div', 'btn-group'); line.appendChild(el('bdi', null, source.title));
+              var add = button(tr('Attach', 'پیوند'), function () {
+                add.disabled = true;
+                api('/knowledge/' + item.id + '/source-list/' + source.id, 'PUT').then(function () {
+                  progress.textContent = tr('Source attached. Update to incorporate it.', 'منبع پیوند شد. برای استفاده، به‌روزرسانی را اجرا کنید.');
+                  sources();
+                }).catch(function (error) { progress.textContent = error.message; add.disabled = false; });
+              }); line.appendChild(add); results.appendChild(line);
+            });
+          }).catch(function (error) { results.textContent = error.message; });
+        });
+      }
+      function renderRun(run) {
+        refreshUI.run = run;
+        var label = { preparing: tr('Preparing', 'در حال آماده‌سازی'), extracting: tr('Extracting evidence', 'در حال استخراج شواهد'),
+          synthesizing: tr('Synthesizing', 'در حال سنتز'), blocked: tr('Needs review', 'نیازمند بررسی'),
+          completed: tr('Draft version created', 'نسخهٔ پیش‌نویس ایجاد شد') }[run.status] || run.status;
+        progress.textContent = label + ' · ' + run.extraction_jobs + '/' + run.new_document_count +
+          tr(' new documents', ' سند تازه') + (run.version ? ' · v' + run.version : '') +
+          (run.failure_reason ? ' · ' + run.failure_reason : '');
+        stop();
+        if (run.status === 'completed') { loadList(); versions(); return; }
+        if (run.status === 'blocked') {
+          var retry = button(tr('Retry after review', 'تلاش دوباره پس از بررسی'), function () { retry.remove(); advance(); });
+          progress.appendChild(document.createTextNode(' ')); progress.appendChild(retry); return;
+        }
+        refreshUI.timer = setTimeout(advance, 3500);
+      }
+      function advance() {
+        if (!refreshUI.run || refreshUI.selected?.id !== item.id) return;
+        stop();
+        api('/knowledge/' + item.id + '/refreshes/' + refreshUI.run.id + '/advance', 'POST', {})
+          .then(renderRun).catch(function (error) {
+            stop(); progress.textContent = error.message;
+            progress.appendChild(button(tr('Resume', 'ادامه'), advance));
+          });
+      }
+      sources();
+      versions();
+      api('/ai-center/me/config').then(function (config) {
+        profileArea.textContent = '';
+        var label = el('label', 'field'); label.appendChild(el('span', 'field__label', tr('AI profile for this run', 'پروفایل هوش مصنوعی این اجرا')));
+        var picker = el('select'); picker.setAttribute('aria-label', tr('AI profile', 'پروفایل هوش مصنوعی'));
+        var options = [].concat(config.personal_profiles || [], config.shared_sources || []);
+        options.forEach(function (profile) {
+          var option = el('option', null, profile.name + ' · ' + profile.funding_source);
+          option.value = profile.id; picker.appendChild(option);
+        });
+        if (config.selection && config.selection.policy_id) picker.value = config.selection.policy_id;
+        label.appendChild(picker); profileArea.appendChild(label);
+        var start = button(tr('Create next knowledge version', 'ساخت نسخهٔ بعدی دانش'), function () {
+          start.disabled = true; progress.textContent = tr('Starting…', 'در حال شروع…');
+          api('/knowledge/' + item.id + '/refresh', 'POST', { policy_id: picker.value })
+            .then(function (run) { renderRun(run); if (run.status !== 'completed' && run.status !== 'blocked') advance(); })
+            .catch(function (error) { progress.textContent = error.message; })
+            .finally(function () { start.disabled = false; });
+        });
+        start.disabled = !options.length;
+        profileArea.appendChild(start);
+        if (!options.length) profileArea.appendChild(el('p', null,
+          tr('Choose or create an AI profile in AI Center first.', 'ابتدا در AI Center یک پروفایل هوش مصنوعی انتخاب یا ایجاد کنید.')));
+      }).catch(function (error) { profileArea.textContent = error.message; });
+      api('/knowledge/' + item.id + '/refreshes?limit=1').then(function (rows) {
+        if (rows.length) {
+          renderRun(rows[0]);
+          if (rows[0].status === 'completed') progress.textContent = tr('Latest draft: v', 'آخرین پیش‌نویس: نسخهٔ ') + rows[0].version;
+        }
+      }).catch(function (error) { progress.textContent = error.message; });
+    }
+    loadList();
+    window.addEventListener('hashchange', function () { if (location.hash !== '#screen-knowledge') stop(); });
+  }
   function render(id) {
     if (!views[id]) return;
     if (id === 'screen-admin-overview') overview();
@@ -637,6 +794,7 @@
     if (id === 'screen-provenance') provenance();
   }
   function connected() {
+    knowledgeRefreshPanel();
     Object.keys(titles).forEach(setup);
     setup('screen-payment');
     var payment = views['screen-payment'];
@@ -677,4 +835,5 @@
   }
   if (window.AIOL_LIVE_STATE && window.AIOL_LIVE_STATE()) connected();
 })();
+
 

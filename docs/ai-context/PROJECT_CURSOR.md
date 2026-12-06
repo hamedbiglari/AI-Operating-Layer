@@ -3,6 +3,14 @@
 **Last updated:** 2026-12-05 (Asia/Tehran)
 **Purpose:** the short, current handoff for Codex and Claude. This file records the latest known work and must be updated at each meaningful handoff. It does not replace the historical memory, debt register, ADRs, or phase gates.
 
+## Incremental knowledge update — 2026-12-06 (code only)
+
+- Branch: `feat/platform-ai-orchestration-credit-20261203`, PR #17. This checkpoint is source code, not a deployed or runtime-verified feature.
+- New migration 0092 and owner-private `knowledge_refreshes` pin selected source/document content hashes and one synthesis run per manifest. `POST /knowledge/{id}/refresh` starts/reuses an idempotent request; `POST /knowledge/{id}/refreshes/{refresh_id}/advance` schedules extraction for new documents in bounded batches, waits for linked claim/evidence, runs owner-scoped synthesis, checks the coverage ledger, and atomically writes a new `KnowledgeVersion.snapshot.generation` draft with text, source manifest and unit ledger. A one-minute Celery Beat sweep advances durable checkpoints if the browser closes and retries stale queued dispatch. Unreadable/changed sources or missing evidence block with a reason; no version is created in those cases. The new version is a draft and is not automatically published.
+- The connected Knowledge panel now lists per-object update buttons, source-list add/remove, AI profile choice, durable progress/resume, and generated draft history. Old sample `Research again`/`Regenerate` buttons are still design fixtures but hidden in live mode; do not treat them as backend actions.
+- Hardened owner checks for document claim-extraction jobs, synthesis run reads/writes, and Knowledge Transfer Package reads and reconciliation. Existing cross-account support remains through platform-admin endpoints.
+- Source-level validation only: Python compilation and Node syntax checks. No project tests, database, migration, browser, worker, model provider, or CI execution. Verify migration 0092 upgrade/downgrade; multi-user isolation; document extraction/KTP reconciliation; interrupted and concurrent advancement; source changes while running; wallet billing; synthesis coverage and exact citations; account backup/restore; dashboard behavior before merge or deployment.
+
 ## Dashboard menu continuation — 2026-12-05
 
 - Branch: `feat/platform-ai-orchestration-credit-20261203`, PR #17. Do not equate committed code with tested behavior or merged production functionality.
@@ -470,3 +478,4 @@ Next exact action:
 - Synthesis recovery validates the saved job against the run ID and current stage before execution. The reduction level is derived from the saved `reduceN` stage; interrupted runs no longer restart level numbering at zero. Missing or mismatched checkpoints block the run with a clear reason.
 - Static Python AST parsing passed for six changed files. No tests, database, server or deployment were run in this continuation. Focused regressions for legacy key collisions, tenant/user ownership, agent retry and interrupted synthesis reduction remain for the laptop.
 - At the previous PR head `0716c68e`, Backend, Client and WordPress Actions runs failed before any job step or runner was assigned; they are not test results. PR #17 remains unmerged.
+

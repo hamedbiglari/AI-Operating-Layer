@@ -18,7 +18,7 @@ GET  /knowledge/{id}/gaps
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import select, text
@@ -50,6 +50,7 @@ from app.services import entity_service, knowledge_gap_service, knowledge_servic
 from app.services import claim_service, knowledge_overview_service, provenance_service
 from app.services import knowledge_graph_version_service
 from app.services import knowledge_sharing_service
+from app.services import knowledge_refresh_service
 from app.services.relationship_service import list_relationships_for_node
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
@@ -585,3 +586,62 @@ def change_knowledge_source(request: Request, object_id: UUID, source_id: UUID,
                          new_value={"source_id": str(source_id), "title": source.title})
     db.commit()
     return {"changed": changed}
+
+
+class RefreshKnowledgeIn(BaseModel):
+    policy_id: UUID
+
+    model_config = {"extra": "forbid"}
+
+
+@router.get("/{object_id}/refreshes")
+def knowledge_refreshes(object_id: UUID, limit: int = Query(default=20, ge=1, le=50),
+                        user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Owner-private run history. The generated draft is in the immutable knowledge version snapshot."""
+    from app.models.knowledge_refresh import KnowledgeRefresh
+
+    knowledge_service.get_knowledge_object_or_404(db, object_id=object_id,
+        organization_id=user.organization_id, user_id=user.id)
+    rows = db.execute(select(KnowledgeRefresh).where(KnowledgeRefresh.knowledge_object_id == object_id,
+        KnowledgeRefresh.organization_id == user.organization_id,
+        KnowledgeRefresh.owner_user_id == user.id).order_by(KnowledgeRefresh.created_at.desc()).limit(limit)).scalars()
+    return [knowledge_refresh_service.out(db, row) for row in rows]
+
+
+@router.post("/{object_id}/refresh", status_code=202)
+def refresh_knowledge(object_id: UUID, body: RefreshKnowledgeIn,
+                      user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
+                      db: Session = Depends(get_db)):
+    row = knowledge_refresh_service.start(db, object_id=object_id, org=user.organization_id,
+                                          owner=user.id, policy_id=body.policy_id)
+    return knowledge_refresh_service.out(db, row)
+
+
+@router.get("/{object_id}/refreshes/{refresh_id}")
+def get_knowledge_refresh(object_id: UUID, refresh_id: UUID,
+                          user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    row = knowledge_refresh_service._owned(db, refresh_id=refresh_id, object_id=object_id,
+                                            org=user.organization_id, owner=user.id)
+    return knowledge_refresh_service.out(db, row)
+
+
+@router.post("/{object_id}/refreshes/{refresh_id}/advance", status_code=202)
+def advance_knowledge_refresh(object_id: UUID, refresh_id: UUID, background: BackgroundTasks,
+                              user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
+                              db: Session = Depends(get_db)):
+    """Reentrant checkpoint: schedule extraction, await coverage, then save one draft version."""
+    from app.api.v1.ai_center import _run_in_background
+    from app.api.v1.synthesis import dispatch
+    from app.models.synthesis import SynthesisRun
+
+    row, jobs, run_id = knowledge_refresh_service.advance(db, refresh_id=refresh_id,
+        object_id=object_id, org=user.organization_id, owner=user.id)
+    for job_id in jobs:
+        background.add_task(_run_in_background, job_id)
+    if run_id:
+        run = db.scalar(select(SynthesisRun).where(SynthesisRun.id == run_id,
+                                                   SynthesisRun.organization_id == user.organization_id))
+        if run:
+            background.add_task(dispatch, run)
+    return knowledge_refresh_service.out(db, row)
+

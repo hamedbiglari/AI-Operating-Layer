@@ -175,13 +175,17 @@ def create_document_extraction_job(db: Session, *, organization_id: UUID, user_i
     document = db.scalar(select(Document).where(
         Document.id == document_id,
         Document.organization_id == organization_id,
+        Document.source_id.in_(select(Source.id).where(Source.organization_id == organization_id,
+                                                       Source.owner_user_id == user_id)),
     ))
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found")
-    topic = get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=organization_id)
+    topic = get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=organization_id,
+                                       user_id=user_id)
     source = db.scalar(select(Source).where(
         Source.id == document.source_id,
         Source.organization_id == organization_id,
+        Source.owner_user_id == user_id,
     ))
     if source is None:
         raise HTTPException(status_code=404, detail="Document source not found")
@@ -192,7 +196,7 @@ def create_document_extraction_job(db: Session, *, organization_id: UUID, user_i
         db, document=document, organization_id=organization_id)
     fingerprint_material = (
         f"{_PROMPT_VERSION}|{organization_id}|{knowledge_object_id}|{source.id}|{document.id}|"
-        f"{document.content_hash or hashlib.sha256((document.content or '').encode()).hexdigest()}|"
+        f"{hashlib.sha256((document.content or '').encode()).hexdigest()}|"
         f"{conversion_id or ''}|{conversion_output_hash or ''}|{policy_id}|{max_output_tokens}"
     )
     fingerprint = hashlib.sha256(fingerprint_material.encode("utf-8")).hexdigest()
@@ -258,3 +262,4 @@ def create_document_extraction_job(db: Session, *, organization_id: UUID, user_i
         output_contract="ktp_v1",
     )
     return job, created, len(items)
+

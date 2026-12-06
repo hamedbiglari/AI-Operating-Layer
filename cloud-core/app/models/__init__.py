@@ -53,6 +53,7 @@ from app.models.knowledge_gap import KnowledgeGap
 from app.models.knowledge_schema import Category, KnowledgeSection, SectionDefinition, SectionPropagation
 from app.models.knowledge_object import KnowledgeObject
 from app.models.knowledge_version import KnowledgeVersion
+from app.models.knowledge_refresh import KnowledgeRefresh
 from app.models.knowledge_object_share import KnowledgeObjectShare
 from app.models.support_access_grant import SupportAccessGrant
 from app.models.support_inbox import SupportMessage, SupportThread
@@ -197,4 +198,5 @@ __all__ = [
     "ContentViewDaily",
     "SearchDemandEvent",
 ]
+
 

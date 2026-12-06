@@ -61,6 +61,10 @@ celery_app.conf.update(
             "task": "chat.recover_research_requests",
             "schedule": 60.0,
         },
+        "knowledge-recover-refreshes": {
+            "task": "knowledge.recover_refreshes",
+            "schedule": 60.0,
+        },
     },
 )
 
@@ -70,3 +74,4 @@ celery_app.conf.update(
 # for a single file. Add further `import app.workers.<module>` lines
 # here as more task modules are introduced.
 import app.workers.tasks  # noqa: E402,F401
+

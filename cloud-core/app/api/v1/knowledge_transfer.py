@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.models.enums import KNOWLEDGE_EDITOR_ROLES
 from app.models.knowledge_transfer import KnowledgeTransferRecord
+from app.models.knowledge_object import KnowledgeObject
 from app.models.user import User
 from app.schemas.common import Page, PaginationParams, SortDirection, SortParams, apply_sort
 from app.schemas.entity_resolution import (
@@ -59,6 +60,10 @@ class PackageDetail(PackageOut):
 
 @router.post("/packages", response_model=PackageOut, status_code=201)
 def submit(body: PackageIn, user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)), db: Session = Depends(get_db)):
+    from app.services.knowledge_service import get_knowledge_object_or_404
+
+    get_knowledge_object_or_404(db, object_id=body.knowledge_object_id,
+                                organization_id=user.organization_id, user_id=user.id)
     raw = body.package if isinstance(body.package, str) else json.dumps(body.package, ensure_ascii=False, sort_keys=True)
     rec = svc.ingest(db, organization_id=user.organization_id, knowledge_object_id=body.knowledge_object_id, raw=raw,
                      submitted_by=f"user:{user.id}", actor_user_id=user.id)
@@ -99,7 +104,11 @@ def extract_document_claims(document_id: UUID, body: DocumentClaimExtractionIn, 
 def list_packages(knowledge_object_id: UUID | None = None, status: str | None = None,
                   p: PaginationParams = Depends(), sort: SortParams = Depends(),
                   user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    q = select(KnowledgeTransferRecord).where(KnowledgeTransferRecord.organization_id == user.organization_id)
+    q = select(KnowledgeTransferRecord).join(KnowledgeObject,
+        KnowledgeObject.id == KnowledgeTransferRecord.knowledge_object_id).where(
+        KnowledgeTransferRecord.organization_id == user.organization_id,
+        KnowledgeObject.organization_id == user.organization_id,
+        KnowledgeObject.owner_user_id == user.id)
     if knowledge_object_id:
         q = q.where(KnowledgeTransferRecord.knowledge_object_id == knowledge_object_id)
     if status:
@@ -113,12 +122,25 @@ def list_packages(knowledge_object_id: UUID | None = None, status: str | None = 
 
 @router.get("/packages/{package_id}", response_model=PackageDetail)
 def get_package(package_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    rec = db.execute(select(KnowledgeTransferRecord).where(
+    rec = db.execute(select(KnowledgeTransferRecord).join(KnowledgeObject,
+        KnowledgeObject.id == KnowledgeTransferRecord.knowledge_object_id).where(
         KnowledgeTransferRecord.id == package_id,
-        KnowledgeTransferRecord.organization_id == user.organization_id)).scalar_one_or_none()
+        KnowledgeTransferRecord.organization_id == user.organization_id,
+        KnowledgeObject.organization_id == user.organization_id,
+        KnowledgeObject.owner_user_id == user.id)).scalar_one_or_none()
     if rec is None:
         raise HTTPException(status_code=404, detail="Package not found")
     return PackageDetail.model_validate(rec)
+
+
+def _require_package_owner(db: Session, package_id: UUID, user: User) -> None:
+    if db.scalar(select(KnowledgeTransferRecord.id).join(KnowledgeObject,
+        KnowledgeObject.id == KnowledgeTransferRecord.knowledge_object_id).where(
+        KnowledgeTransferRecord.id == package_id,
+        KnowledgeTransferRecord.organization_id == user.organization_id,
+        KnowledgeObject.organization_id == user.organization_id,
+        KnowledgeObject.owner_user_id == user.id)) is None:
+        raise HTTPException(404, "Package not found")
 
 
 @router.get("/packages/{package_id}/entity-resolution-decisions", response_model=Page[EntityResolutionDecisionRead])
@@ -128,6 +150,7 @@ def list_entity_resolution_decisions(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_package_owner(db, package_id, user)
     items, total = entity_resolution_service.list_entity_resolution_decisions(
         db,
         package_id=package_id,
@@ -146,6 +169,7 @@ def list_entity_resolution_review_events(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_package_owner(db, package_id, user)
     items, total = entity_resolution_service.list_entity_resolution_review_events(
         db,
         package_id=package_id,
@@ -168,6 +192,7 @@ def review_entity_resolution_suggestion(
     user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
     db: Session = Depends(get_db),
 ):
+    _require_package_owner(db, package_id, user)
     event = entity_resolution_service.review_entity_resolution_suggestion(
         db,
         package_id=package_id,
@@ -189,6 +214,7 @@ def apply_confirmed_entity_resolutions(
     user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
     db: Session = Depends(get_db),
 ):
+    _require_package_owner(db, package_id, user)
     record = entity_resolution_service.apply_confirmed_entity_resolutions(
         db,
         package_id=package_id,
@@ -197,3 +223,4 @@ def apply_confirmed_entity_resolutions(
         decision_ids=payload.decision_ids,
     )
     return PackageOut.model_validate(record)
+

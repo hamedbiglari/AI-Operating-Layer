@@ -237,8 +237,11 @@ def _texts(db: Session, organization_id: UUID, ev: KTPEvidence) -> list[tuple[st
 
 
 def _check_evidence(db: Session, organization_id: UUID, claim: KTPClaim, ev: KTPEvidence,
-                    subject_names: set[str]) -> tuple[str | None, dict]:
+                    subject_names: set[str], owner_user_id: UUID) -> tuple[str | None, dict]:
     """Returns (rejection code or None, facts to store)."""
+    if db.scalar(select(Source.id).where(Source.id == ev.source_id,
+                Source.organization_id == organization_id, Source.owner_user_id == owner_user_id)) is None:
+        return "SOURCE_REFERENCE_INVALID", {}
     try:
         _validate_provenance_chain(db, organization_id=organization_id, source_id=ev.source_id,
                                    document_id=ev.document_id, document_chunk_id=None)
@@ -389,7 +392,19 @@ def ingest(db: Session, *, organization_id: UUID, knowledge_object_id: UUID, raw
            reprocessed_from_id: UUID | None = None,
            entity_resolution_overrides: dict[tuple[str, str], EntityResolutionOverride] | None = None
            ) -> KnowledgeTransferRecord:
-    get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=organization_id)
+    # Worker packages inherit the owner of the bound AI job. Manual packages
+    # use the authenticated actor; neither may reconcile into another user's topic.
+    owner_id = actor_user_id
+    if owner_id is None and job_key is not None:
+        from app.models.ai_center import AIJob
+
+        owner_id = db.scalar(select(AIJob.created_by_user_id).where(
+            AIJob.organization_id == organization_id, AIJob.job_key == job_key,
+            AIJob.knowledge_object_id == knowledge_object_id))
+    if owner_id is None:
+        raise HTTPException(404, "Knowledge object not found")
+    get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=organization_id,
+                                user_id=owner_id)
     entity_resolution_overrides = entity_resolution_overrides or {}
     resolution_decision_ids = [override.decision_id for override in entity_resolution_overrides.values()]
     h = _hash(organization_id, knowledge_object_id, raw, resolution_decision_ids)
@@ -508,7 +523,7 @@ def ingest(db: Session, *, organization_id: UUID, knowledge_object_id: UUID, raw
             if subject_override is not None:
                 subject_names.add(_norm(c.subject))
             for i, ev in enumerate(c.evidence):
-                code, facts = _check_evidence(db, organization_id, c, ev, subject_names)
+                code, facts = _check_evidence(db, organization_id, c, ev, subject_names, owner_id)
                 if code:
                     verdict["rejected_evidence"].append({"index": i, "code": code, **facts})
                 else:
@@ -585,3 +600,4 @@ def ingest(db: Session, *, organization_id: UUID, knowledge_object_id: UUID, raw
         db.commit()
     db.refresh(rec)
     return rec
+

@@ -246,6 +246,51 @@ def purge_expired_chat_conversations() -> dict[str, int]:
         return purge_expired_conversations(db)
 
 
+@celery_app.task(name="knowledge.recover_refreshes")
+def recover_knowledge_refreshes() -> dict[str, int]:
+    """Advance durable source snapshots after the browser or a dispatcher disappears."""
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import select
+
+    from app.models.ai_center import AIJob
+    from app.models.knowledge_refresh import KnowledgeRefresh
+    from app.models.synthesis import SynthesisRun
+    from app.services import knowledge_refresh_service
+
+    advanced = dispatched = failed = 0
+    with SessionLocal() as db:
+        rows = db.execute(select(KnowledgeRefresh.id, KnowledgeRefresh.knowledge_object_id,
+            KnowledgeRefresh.organization_id, KnowledgeRefresh.owner_user_id).where(
+            KnowledgeRefresh.status.in_(("preparing", "extracting", "synthesizing")),
+            KnowledgeRefresh.owner_user_id.is_not(None)).order_by(
+            KnowledgeRefresh.updated_at).limit(20)).all()
+        for refresh_id, topic_id, org_id, owner_id in rows:
+            try:
+                row, job_ids, run_id = knowledge_refresh_service.advance(db, refresh_id=refresh_id,
+                    object_id=topic_id, org=org_id, owner=owner_id)
+                advanced += 1
+                stale_before = datetime.now(timezone.utc) - timedelta(seconds=90)
+                if row.status == "extracting":
+                    queued = db.execute(select(AIJob.id).where(AIJob.organization_id == org_id,
+                        AIJob.job_key.in_(list((row.extraction_job_keys or {}).values()) or [""]),
+                        AIJob.status == "queued", AIJob.updated_at < stale_before)).scalars()
+                    job_ids = list(set([*job_ids, *queued]))
+                for job_id in job_ids:
+                    run_ai_job.delay(str(job_id))
+                    dispatched += 1
+                run = db.scalar(select(SynthesisRun).where(SynthesisRun.knowledge_refresh_id == refresh_id,
+                                                           SynthesisRun.organization_id == org_id))
+                if run_id or (run and run.status == "queued" and run.updated_at < stale_before):
+                    advance_synthesis_run.delay(str(run_id or run.id))
+                    dispatched += 1
+            except Exception:  # noqa: BLE001 - next sweep retries the durable checkpoint
+                db.rollback()
+                failed += 1
+                logger.exception("Could not recover knowledge refresh %s", refresh_id)
+    return {"advanced": advanced, "dispatched": dispatched, "failed": failed}
+
+
 @celery_app.task(name="audit_logs.purge_archive")
 def purge_expired_audit_archive() -> int:
     from sqlalchemy import delete, func, select
@@ -274,3 +319,4 @@ def purge_expired_device_data() -> dict:
         return device_intelligence_service.purge_expired(db)
     finally:
         db.close()
+
