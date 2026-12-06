@@ -139,11 +139,14 @@ def ledger(
 
     ledger_model = WalletLedgerEntry
     organization_filter = ledger_model.organization_id == user.organization_id
+    # Both window totals run in this statement, so a concurrent ledger write
+    # cannot mix two different balance snapshots.
     # Compute each entry's post-movement balance from all newer rows before
     # applying the display filter and pagination. The window runs in a
     # subquery so later-page balances remain exact.
     ranked = select(
         ledger_model.id.label("id"),
+        func.coalesce(func.sum(ledger_model.amount_cents).over(), 0).label("current_available_cents"),
         func.coalesce(
             func.sum(ledger_model.amount_cents).over(
                 order_by=(ledger_model.created_at.desc(), ledger_model.id.desc()),
@@ -153,7 +156,7 @@ def ledger(
         ).label("newer_amount_cents"),
     ).where(organization_filter).subquery()
     stmt = (
-        select(ledger_model, ranked.c.newer_amount_cents)
+        select(ledger_model, ranked.c.newer_amount_cents, ranked.c.current_available_cents)
         .join(ranked, ranked.c.id == ledger_model.id)
         .where(organization_filter)
     )
@@ -164,14 +167,11 @@ def ledger(
     stmt = stmt.order_by(ledger_model.id.desc())
     page_rows = db.execute(stmt.limit(p.limit).offset(p.offset)).all()
 
-    wallet = svc.wallet(db, user.organization_id)
-    current_available = svc.balances(db, wallet)["available_cents"]
-    db.commit()
     fields = ("id", "entry_type", "amount_cents", "reservation_id", "payment_id", "reference", "created_at")
     items = []
-    for entry, newer_amount in page_rows:
+    for entry, newer_amount, current_available in page_rows:
         item = {key: getattr(entry, key) for key in fields}
-        item["balance_after_cents"] = current_available - int(newer_amount or 0)
+        item["balance_after_cents"] = int(current_available or 0) - int(newer_amount or 0)
         items.append(item)
     return Page(items=items, total=total, limit=p.limit, offset=p.offset)
 
