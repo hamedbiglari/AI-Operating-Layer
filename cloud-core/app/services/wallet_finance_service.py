@@ -279,6 +279,24 @@ def save_renewal_plan(
 
 
 def check_renewal_notice(db: Session, *, organization_id: UUID, user_id: UUID) -> dict:
+    # Read due-state without locking so normal hourly checks do not contend on
+    # wallet rows. A due plan is locked only after the wallet, matching
+    # save_renewal_plan() and finance review's wallet -> plan lock order.
+    observed = db.execute(select(
+        WalletRenewalPlan.enabled,
+        WalletRenewalPlan.next_due_at,
+        WalletRenewalPlan.notice_days,
+    ).where(
+        WalletRenewalPlan.organization_id == organization_id,
+        WalletRenewalPlan.user_id == user_id,
+    )).one_or_none()
+    if observed is None or not observed.enabled:
+        return {"notice_due": False, "request": None, "plan": get_renewal_plan(db, organization_id=organization_id, user_id=user_id)}
+    now = _now()
+    if now < observed.next_due_at - timedelta(days=observed.notice_days):
+        return {"notice_due": False, "request": None, "plan": get_renewal_plan(db, organization_id=organization_id, user_id=user_id)}
+
+    billing.wallet(db, organization_id, lock=True)
     plan = db.scalar(select(WalletRenewalPlan).where(
         WalletRenewalPlan.organization_id == organization_id,
         WalletRenewalPlan.user_id == user_id,
