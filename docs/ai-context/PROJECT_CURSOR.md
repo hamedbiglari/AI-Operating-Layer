@@ -462,3 +462,12 @@ Code checkpoint: `683ac973fa051388b5b87f7700a1b633f9fcb9bc` on branch `ChatGPT`.
 - The recurring renewal check and finance-notification email dispatcher are scheduled in Celery beat. Scheduled emails require migrations 0086/0087, a running worker and beat, and configured SMTP. No card/bank gateway or automatic card renewal is configured.
 - The current export is a reviewable page of up to 200 ledger rows; select later offsets for subsequent pages.
 - Tests and browser interaction were not run in this turn. Migration, worker, SMTP, source extraction, restore and wallet flows remain pending deployment verification.
+
+### Renewal terminal-state correction — 2026-12-06 (Asia/Tehran)
+
+- Commit `5fffaac4ef0b4bc361db12b4aa1601b538a8254f` on `ChatGPT` updates the renewal period after a monthly request is completed, rejected, or cancelled. It advances only when the plan still points at that request's billing period, preventing a scheduled task from recreating the same terminal request every hour. Each advance writes an audit event with the previous/next due time, outcome, and finance-request ID.
+- No tests or browser runs were executed, per the laptop-verification constraint. The focused wallet tests and real database migration/renewal flow remain unverified.
+- Backend CI run 432 and WordPress plugin CI run 281 for this commit both failed. The backend jobs were “Deployment stack (docker compose)” and “test”; the plugin job was “WordPress plugin tests.” GitHub returned empty step lists and each log download returned `BlobNotFound` (404), so the failure cause is unknown and cannot be attributed to this change.
+- Current branch head at this handoff is `5fffaac4ef0b4bc361db12b4aa1601b538a8254f`. Wallet behavior and activation prerequisites from the preceding wallet checkpoint still apply: shared organization balance, manual funding/payout reconciliation, migrations 0086–0087, Celery worker + beat, configured SMTP, and no card/bank gateway. URL/text/image extraction and history restore also still need deployment-level verification.
+
+Next: on the laptop, run the focused wallet finance tests and browser wallet/history/source flows; apply migrations 0086–0087 to a disposable database; verify terminal renewal outcomes and scheduled notices with Celery/SMTP configured; then inspect CI logs again if GitHub exposes them. Do not mark the runtime flows verified before those checks pass.
