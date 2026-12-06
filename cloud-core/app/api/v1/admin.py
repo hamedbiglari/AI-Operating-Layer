@@ -1,23 +1,29 @@
 """
-Platform admin API (Step 14B): read-only views across organizations, for platform administrators only.
+Platform admin API: cross-organization operations are restricted to users with a platform_admins grant.
 
-Every route depends on `require_platform_admin` (a platform_admins row, read from the database on each
-request). These are the only routes that do not filter by the caller's organization; each names what it reads.
-Tenant routes are unchanged, so organization isolation everywhere else still holds. Each list is one query
-(user counts come from one grouped subquery, never a call per row). Administrative writes are audited.
+Every route depends on `require_platform_admin`, checked against the database on each request. Support
+operations scope resource queries by both organization and owner, and audit privileged reads and changes
+without copying customer content into the audit log.
 """
+import logging
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, EmailStr, model_validator
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import String, cast, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.ai_center import AIJob
 from app.models.ai_execution import AIExecution
 from app.models.audit_log import ArchivedAuditLog, AuditLog
+from app.models.document import Document
+from app.models.document_artifact import DocumentConversion
+from app.models.knowledge_object import KnowledgeObject
+from app.models.source import Source
 from app.models.billing_wallet import SETTLEMENT_RELEASE_NOTE, WalletLedgerEntry
 from app.models.enums import OrganizationStatus, SyncJobStatus, UserStatus
 from app.models.organization import Organization
@@ -29,10 +35,15 @@ from app.schemas.common import Page, PaginationParams, SortParams, apply_sort
 from app.schemas.organization import OrganizationRead
 from app.schemas.user import UserRead
 from app.security.dependencies import is_platform_admin, require_platform_admin
+from app.ingestion.storage import get_store
+from app.schemas.source import SourceArchive, SourceCreate, SourceRead
+from app.services import ingestion_job_service, ingestion_service, source_service
 from app.services.audit import record_audit_log
+from app.workers.tasks import ingest_document_job
 
 router = APIRouter(prefix="/admin", tags=["platform-admin"])
 PlatformAdmin = Depends(require_platform_admin)
+logger = logging.getLogger(__name__)
 
 
 def _archive_deadline(now: datetime) -> datetime:
@@ -211,10 +222,8 @@ def list_organizations(p: PaginationParams = Depends(), sort: SortParams = Depen
 def _admin_user(u: User, organization_name: str, grant_id: UUID | None = None,
                 support_access_active: bool = False) -> AdminUser:
     payload = UserRead.model_validate(u).model_dump()
-    # Account lists expose identifiers and grant state only. Profile fields are read
-    # through the explicit, audited support endpoints below.
-    payload["email"] = None
-    payload["name"] = None
+    # Only platform-admin routes call this mapper; the dependency above them
+    # enforces the cross-organization boundary.
     return AdminUser(**payload, organization_name=organization_name,
                      is_platform_admin=grant_id is not None,
                      support_access_active=support_access_active)
@@ -236,7 +245,7 @@ def _users_stmt():
 @router.get("/users", response_model=Page[AdminUser])
 def list_users(p: PaginationParams = Depends(), sort: SortParams = Depends(), q: str | None = Query(default=None, max_length=200),
                status: UserStatus | None = None, include_deleted: bool = False, deleted_only: bool = False,
-               _: User = PlatformAdmin, db: Session = Depends(get_db)) -> Page[AdminUser]:
+               actor: User = PlatformAdmin, db: Session = Depends(get_db)) -> Page[AdminUser]:
     """Deleted users (V5-admin-trash) are left out unless include_deleted=true; deleted_only=true is the trash."""
     stmt = _users_stmt()
     if deleted_only:
@@ -245,22 +254,34 @@ def list_users(p: PaginationParams = Depends(), sort: SortParams = Depends(), q:
         stmt = stmt.where(User.deleted_at.is_(None))
     if q and q.strip():
         like = f"%{q.strip()}%"
-        stmt = stmt.where(Organization.name.ilike(like))
+        stmt = stmt.where(or_(User.name.ilike(like), User.email.ilike(like),
+                              Organization.name.ilike(like),
+                              cast(User.id, String).ilike(like)))
     if status is not None:
         stmt = stmt.where(User.status == status)
     total = _count(db, stmt)
     stmt = apply_sort(stmt, User, sort, default_field="created_at")
     rows = db.execute(stmt.limit(p.limit).offset(p.offset)).all()
-    return Page[AdminUser](items=[_admin_user(u, n, g, support_id is not None)
-                                  for u, n, g, support_id in rows],
-                           total=total, limit=p.limit, offset=p.offset)
+    items = [_admin_user(u, n, g, support_id is not None) for u, n, g, support_id in rows]
+    record_audit_log(
+        db, organization_id=actor.organization_id, user_id=actor.id,
+        action="support_access.user_directory_read", resource_type="support_access",
+        resource_id=None,
+        new_value={"scope": "user_directory", "returned_user_ids": [str(u.id) for u, *_ in rows],
+                   "query_present": bool(q and q.strip()), "count": len(items)},
+    )
+    db.commit()
+    return Page[AdminUser](items=items, total=total, limit=p.limit, offset=p.offset)
 
 
 @router.get("/users/{user_id}", response_model=AdminUser)
-def get_user(user_id: UUID, _: User = PlatformAdmin, db: Session = Depends(get_db)) -> AdminUser:
+def get_user(user_id: UUID, actor: User = PlatformAdmin, db: Session = Depends(get_db)) -> AdminUser:
     row = db.execute(_users_stmt().where(User.id == user_id)).first()
     if row is None:
         raise HTTPException(status_code=404, detail="User not found.")
+    _support_access_audit(db, actor=actor, target=row[0], scope="profile_read",
+                          target_resource_type="user", target_resource_id=row[0].id)
+    db.commit()
     return _admin_user(row[0], row[1], row[2], row[3] is not None)
 
 
@@ -365,118 +386,77 @@ def revoke(user_id: UUID, actor: User = PlatformAdmin, db: Session = Depends(get
     return Response(status_code=204)
 
 
-def _require_support_consent(db: Session, *, user_id: UUID, actor: User, scope: str) -> SupportAccessGrant:
-    now = datetime.now(timezone.utc)
-    grant = db.scalar(select(SupportAccessGrant).where(
-        SupportAccessGrant.user_id == user_id,
-        SupportAccessGrant.revoked_at.is_(None),
-        SupportAccessGrant.expires_at > now,
-    ).with_for_update())
-    if grant is None:
-        raise HTTPException(status_code=403, detail="The user has not granted active support access.")
-    grant.last_accessed_at = now
+def _support_target_user(db: Session, user_id: UUID) -> User:
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    return target
+
+
+def _support_access_audit(
+    db: Session, *, actor: User, target: User, scope: str,
+    target_resource_type: str | None = None, target_resource_id: UUID | None = None,
+    details: dict | None = None,
+) -> None:
+    """Record privileged support access without placing customer content in the audit log."""
+    value = {"subject_user_id": str(target.id), "scope": scope}
+    if target_resource_type:
+        value["target_resource_type"] = target_resource_type
+    if target_resource_id:
+        value["target_resource_id"] = str(target_resource_id)
+    if details:
+        value.update(details)
     record_audit_log(
-        db, organization_id=grant.organization_id, user_id=actor.id,
-        action=f"support_access.{scope}_read", resource_type="support_access_grant", resource_id=grant.id,
-        new_value={"subject_user_id": str(user_id), "scope": scope},
+        db, organization_id=target.organization_id, user_id=actor.id,
+        action=f"support_access.{scope}", resource_type="support_access",
+        resource_id=target.id, new_value=value,
     )
-    return grant
 
 
-@router.get("/support/consents")
-def list_support_consents(p: PaginationParams = Depends(), q: str | None = Query(default=None, max_length=200),
-                          actor: User = PlatformAdmin, db: Session = Depends(get_db)) -> dict:
-    """List only users with active consent; each returned profile access is audited."""
-    now = datetime.now(timezone.utc)
-    filters = [
-        SupportAccessGrant.revoked_at.is_(None),
-        SupportAccessGrant.expires_at > now,
-        User.organization_id == SupportAccessGrant.organization_id,
-        User.status == UserStatus.ACTIVE,
-        User.deleted_at.is_(None),
-    ]
-    if q and q.strip():
-        like = f"%{q.strip()}%"
-        filters.append(or_(User.email.ilike(like), User.name.ilike(like), Organization.name.ilike(like)))
-    count_stmt = select(SupportAccessGrant.id).join(User, User.id == SupportAccessGrant.user_id).join(
-        Organization, Organization.id == SupportAccessGrant.organization_id,
-    ).where(*filters)
-    total = _count(db, count_stmt)
-    rows = db.execute(select(SupportAccessGrant, User, Organization.name).join(
-        User, User.id == SupportAccessGrant.user_id,
-    ).join(Organization, Organization.id == SupportAccessGrant.organization_id).where(
-        *filters
-    ).order_by(SupportAccessGrant.expires_at, SupportAccessGrant.id)
-      .limit(p.limit).offset(p.offset)).all()
-    items = []
-    for grant, user, organization_name in rows:
-        grant.last_accessed_at = now
-        record_audit_log(
-            db, organization_id=grant.organization_id, user_id=actor.id,
-            action="support_access.consent_list_read", resource_type="support_access_grant", resource_id=grant.id,
-            new_value={"subject_user_id": str(user.id), "scope": "consented_profile_list"},
-        )
-        items.append({
-            "user_id": str(user.id), "name": user.name, "email": user.email,
-            "organization_id": str(user.organization_id), "organization_name": organization_name,
-            "granted_at": grant.granted_at, "expires_at": grant.expires_at,
-            "last_accessed_at": grant.last_accessed_at,
-        })
-    db.commit()
-    return {"items": items, "total": total, "limit": p.limit, "offset": p.offset}
+def _support_source(db: Session, *, target: User, source_id: UUID) -> Source:
+    return source_service.get_source_or_404(
+        db, source_id=source_id, organization_id=target.organization_id, user_id=target.id,
+    )
 
 
 @router.get("/support/users/{user_id}/profile")
 def get_support_profile(user_id: UUID, actor: User = PlatformAdmin,
-                       db: Session = Depends(get_db)) -> dict:
-    """View the user's account profile only while their short-lived consent is active."""
-    consent = _require_support_consent(db, user_id=user_id, actor=actor, scope="profile")
-    row = db.execute(select(User, Organization.name).join(
-        Organization, Organization.id == User.organization_id,
-    ).where(User.id == user_id, User.organization_id == consent.organization_id)).first()
-    if row is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    user, organization_name = row
-    result = {
-        "user_id": str(user.id),
-        "email": user.email,
-        "name": user.name,
-        "role": user.role.value,
-        "status": user.status.value,
-        "organization_id": str(user.organization_id),
-        "organization_name": organization_name,
-        "support_access_expires_at": consent.expires_at,
-    }
+                        db: Session = Depends(get_db)) -> dict:
+    """A platform administrator can view the target account; every access is attributed."""
+    target = _support_target_user(db, user_id)
+    organization_name = db.scalar(select(Organization.name).where(Organization.id == target.organization_id))
+    _support_access_audit(db, actor=actor, target=target, scope="profile_read",
+                          target_resource_type="user", target_resource_id=target.id)
     db.commit()
-    return result
+    return {
+        "user_id": str(target.id), "email": target.email, "name": target.name,
+        "role": target.role.value, "status": target.status.value,
+        "organization_id": str(target.organization_id), "organization_name": organization_name,
+        "support_access_mode": "platform_admin", "support_access_expires_at": None,
+    }
 
 
 @router.get("/support/users/{user_id}/structure")
 def get_support_structure(user_id: UUID, actor: User = PlatformAdmin,
                           db: Session = Depends(get_db)) -> dict:
-    """Return aggregate library structure only; this route never selects user content."""
-    consent = _require_support_consent(db, user_id=user_id, actor=actor, scope="structure")
+    """Return owner-scoped library counts; the platform-admin access is audited."""
+    target = _support_target_user(db, user_id)
     from app.models.claim import Claim
-    from app.models.document import Document
     from app.models.evidence import Evidence
-    from app.models.knowledge_object import KnowledgeObject
-    from app.models.source import Source
 
-    org_id = consent.organization_id
+    org_id = target.organization_id
     owned_knowledge = select(KnowledgeObject.id).where(
-        KnowledgeObject.organization_id == org_id,
-        KnowledgeObject.owner_user_id == user_id,
+        KnowledgeObject.organization_id == org_id, KnowledgeObject.owner_user_id == target.id,
     )
     owned_sources = select(Source.id).where(
-        Source.organization_id == org_id,
-        Source.owner_user_id == user_id,
+        Source.organization_id == org_id, Source.owner_user_id == target.id,
     )
     counts = {
         "knowledge_objects": db.scalar(select(func.count()).select_from(KnowledgeObject).where(
-            KnowledgeObject.organization_id == org_id, KnowledgeObject.owner_user_id == user_id,
+            KnowledgeObject.organization_id == org_id, KnowledgeObject.owner_user_id == target.id,
         )) or 0,
         "sources": db.scalar(select(func.count()).select_from(Source).where(
-            Source.organization_id == org_id, Source.owner_user_id == user_id,
+            Source.organization_id == org_id, Source.owner_user_id == target.id,
         )) or 0,
         "documents": db.scalar(select(func.count()).select_from(Document).where(
             Document.organization_id == org_id, Document.source_id.in_(owned_sources),
@@ -489,21 +469,295 @@ def get_support_structure(user_id: UUID, actor: User = PlatformAdmin,
         )) or 0,
     }
     knowledge_status = dict(db.execute(select(KnowledgeObject.status, func.count()).where(
-        KnowledgeObject.organization_id == org_id,
-        KnowledgeObject.owner_user_id == user_id,
+        KnowledgeObject.organization_id == org_id, KnowledgeObject.owner_user_id == target.id,
     ).group_by(KnowledgeObject.status)).all())
     source_status = dict(db.execute(select(Source.archived_at.is_not(None), func.count()).where(
-        Source.organization_id == org_id,
-        Source.owner_user_id == user_id,
+        Source.organization_id == org_id, Source.owner_user_id == target.id,
     ).group_by(Source.archived_at.is_not(None))).all())
-    result = {
-        "user_id": str(user_id),
-        "counts": counts,
+    _support_access_audit(db, actor=actor, target=target, scope="structure_read")
+    db.commit()
+    return {
+        "user_id": str(target.id), "counts": counts,
         "knowledge_objects_by_status": {str(key.value): value for key, value in knowledge_status.items()},
         "sources_archived": int(source_status.get(True, 0)),
         "sources_active": int(source_status.get(False, 0)),
-        "support_access_expires_at": consent.expires_at,
-        "content_returned": False,
+        "support_access_mode": "platform_admin", "content_returned": False,
     }
+
+
+@router.get("/support/users/{user_id}/sources")
+def get_support_sources(
+    user_id: UUID, p: PaginationParams = Depends(),
+    include_archived: bool = Query(default=True), actor: User = PlatformAdmin,
+    db: Session = Depends(get_db),
+) -> dict:
+    """List sources for one target user, always constrained by organization and owner."""
+    target = _support_target_user(db, user_id)
+    stmt = select(Source).where(Source.organization_id == target.organization_id,
+                                Source.owner_user_id == target.id)
+    if not include_archived:
+        stmt = stmt.where(Source.archived_at.is_(None))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    sources = db.scalars(stmt.order_by(Source.updated_at.desc(), Source.id)
+                          .limit(p.limit).offset(p.offset)).all()
+    _support_access_audit(db, actor=actor, target=target, scope="sources_list",
+                          details={"count": len(sources), "include_archived": include_archived})
     db.commit()
-    return result
+    return {"items": [SourceRead.model_validate(s).model_dump(mode="json", by_alias=True) for s in sources],
+            "total": total, "limit": p.limit, "offset": p.offset}
+
+
+@router.post("/support/users/{user_id}/sources", response_model=SourceRead, status_code=201)
+def create_support_source(
+    user_id: UUID, payload: SourceCreate, actor: User = PlatformAdmin,
+    db: Session = Depends(get_db),
+) -> Source:
+    """Create a source owned by the selected user while retaining the admin as the audit actor."""
+    target = _support_target_user(db, user_id)
+    values = payload.model_dump()
+    source = source_service.create_source(
+        db, organization_id=target.organization_id, **values,
+        actor_user_id=actor.id, owner_user_id=target.id, commit=False,
+    )
+    _support_access_audit(db, actor=actor, target=target, scope="source_created",
+                          target_resource_type="source", target_resource_id=source.id)
+    db.commit()
+    db.refresh(source)
+    return source
+
+
+@router.post("/support/users/{user_id}/sources/{source_id}/archive")
+def archive_support_source(
+    user_id: UUID, source_id: UUID, payload: SourceArchive,
+    actor: User = PlatformAdmin, db: Session = Depends(get_db),
+) -> dict:
+    target = _support_target_user(db, user_id)
+    source = _support_source(db, target=target, source_id=source_id)
+    _support_access_audit(db, actor=actor, target=target, scope="source_archived",
+                          target_resource_type="source", target_resource_id=source.id)
+    source_service.set_archived(db, source=source, actor_user_id=actor.id,
+                                archived=True, reason=payload.reason)
+    return {"id": str(source.id), "archived_at": source.archived_at}
+
+
+@router.delete("/support/users/{user_id}/sources/{source_id}/archive")
+def unarchive_support_source(
+    user_id: UUID, source_id: UUID, actor: User = PlatformAdmin,
+    db: Session = Depends(get_db),
+) -> dict:
+    target = _support_target_user(db, user_id)
+    source = _support_source(db, target=target, source_id=source_id)
+    _support_access_audit(db, actor=actor, target=target, scope="source_unarchived",
+                          target_resource_type="source", target_resource_id=source.id)
+    source_service.set_archived(db, source=source, actor_user_id=actor.id, archived=False)
+    return {"id": str(source.id), "archived_at": None}
+
+
+@router.delete("/support/users/{user_id}/sources/{source_id}", status_code=204)
+def delete_support_source(
+    user_id: UUID, source_id: UUID, actor: User = PlatformAdmin,
+    db: Session = Depends(get_db),
+) -> Response:
+    target = _support_target_user(db, user_id)
+    source = _support_source(db, target=target, source_id=source_id)
+    _support_access_audit(db, actor=actor, target=target, scope="source_deleted",
+                          target_resource_type="source", target_resource_id=source.id)
+    source_service.delete_source(db, source=source, actor_user_id=actor.id)
+    return Response(status_code=204)
+
+
+@router.post("/support/users/{user_id}/sources/{source_id}/upload", status_code=202)
+async def upload_support_document(
+    user_id: UUID, source_id: UUID, file: UploadFile = File(...),
+    title: str | None = Form(default=None), language: str = Form(default="en"),
+    ocr_languages: str = Form(default="eng"), enable_ocr: bool = Form(default=True),
+    actor: User = PlatformAdmin, db: Session = Depends(get_db),
+) -> dict:
+    """Persist an original and queue the canonical ingestion worker for the selected user's source."""
+    target = _support_target_user(db, user_id)
+    source = _support_source(db, target=target, source_id=source_id)
+    try:
+        from app.ingestion.providers.ocr import safe_languages
+        try:
+            languages = safe_languages(ocr_languages)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        data = await file.read(ingestion_service.MAX_UPLOAD_BYTES + 1)
+        filename = file.filename or "upload"
+    finally:
+        await file.close()
+
+    document, conversion = ingestion_service.persist_source_only(
+        db, organization_id=target.organization_id, actor_user_id=actor.id,
+        source_id=source.id, filename=filename, data=data, title=title, language=language,
+    )
+    _support_access_audit(db, actor=actor, target=target, scope="document_uploaded",
+                          target_resource_type="document", target_resource_id=document.id,
+                          details={"source_id": str(source.id)})
+    job, created = ingestion_job_service.create_ingestion_job(
+        db, organization_id=target.organization_id, site_id=None,
+        document_id=document.id, conversion_id=conversion.id,
+        source_hash=conversion.source_hash, actor_user_id=actor.id,
+        idempotency_key=f"support-ingest:{target.id}:{source.id}:{document.id}",
+        ocr_languages=languages, enable_ocr=enable_ocr, is_initial=True,
+    )
+    db.commit()
+    db.refresh(job)
+    if created:
+        try:
+            ingest_document_job.delay(str(job.id))
+        except Exception as exc:  # the durable queued job is recovered by the existing sweeper
+            logger.warning("support document ingestion enqueue failed for job %s: %s", job.id, exc)
+    return {
+        "job_id": str(job.id), "status": getattr(job.status, "value", job.status),
+        "job_type": getattr(job.job_type, "value", job.job_type), "job_created": created,
+        "source_hash": conversion.source_hash, "storage_path_recorded": bool(conversion.storage_path),
+        "created_at": job.created_at, "status_url": f"/api/v1/documents/ingestion-jobs/{job.id}",
+        "document_id": str(document.id), "conversion_id": str(conversion.id),
+    }
+
+
+@router.get("/support/users/{user_id}/sources/{source_id}/documents")
+def get_support_documents(
+    user_id: UUID, source_id: UUID, p: PaginationParams = Depends(),
+    actor: User = PlatformAdmin, db: Session = Depends(get_db),
+) -> dict:
+    target = _support_target_user(db, user_id)
+    source = _support_source(db, target=target, source_id=source_id)
+    stmt = (select(Document, DocumentConversion)
+            .outerjoin(DocumentConversion, (DocumentConversion.document_id == Document.id)
+                       & (DocumentConversion.organization_id == Document.organization_id)
+                       & DocumentConversion.is_current.is_(True))
+            .where(Document.organization_id == target.organization_id, Document.source_id == source.id))
+    total = db.scalar(select(func.count()).select_from(Document).where(
+        Document.organization_id == target.organization_id, Document.source_id == source.id,
+    )) or 0
+    rows = db.execute(stmt.order_by(Document.created_at.desc(), Document.id)
+                      .limit(p.limit).offset(p.offset)).all()
+    items = []
+    for doc, conversion in rows:
+        items.append({
+            "id": str(doc.id), "source_id": str(source.id), "title": doc.title,
+            "language": doc.language, "extraction_status": getattr(doc.extraction_status, "value", doc.extraction_status),
+            "created_at": doc.created_at, "updated_at": doc.updated_at, "file_size": doc.file_size,
+            "has_markdown": bool(doc.content),
+            "has_original": bool(conversion and conversion.storage_path),
+            "original_filename": conversion.original_filename if conversion else None,
+            "conversion_status": getattr(conversion.conversion_status, "value", conversion.conversion_status)
+                if conversion else None,
+            "processing_state": conversion.processing_state if conversion else None,
+        })
+    _support_access_audit(db, actor=actor, target=target, scope="documents_list",
+                          target_resource_type="source", target_resource_id=source.id,
+                          details={"count": len(items)})
+    db.commit()
+    return {"items": items, "total": total, "limit": p.limit, "offset": p.offset}
+
+
+def _support_document(db: Session, *, target: User, source_id: UUID, document_id: UUID) -> Document:
+    document = db.scalar(select(Document).join(Source, Source.id == Document.source_id).where(
+        Document.id == document_id, Document.source_id == source_id,
+        Document.organization_id == target.organization_id,
+        Source.organization_id == target.organization_id, Source.owner_user_id == target.id,
+    ))
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return document
+
+
+@router.get("/support/users/{user_id}/sources/{source_id}/documents/{document_id}/markdown",
+            response_class=PlainTextResponse)
+def get_support_markdown(
+    user_id: UUID, source_id: UUID, document_id: UUID, actor: User = PlatformAdmin,
+    db: Session = Depends(get_db),
+) -> PlainTextResponse:
+    target = _support_target_user(db, user_id)
+    document = _support_document(db, target=target, source_id=source_id, document_id=document_id)
+    _support_access_audit(db, actor=actor, target=target, scope="document_markdown_read",
+                          target_resource_type="document", target_resource_id=document.id)
+    db.commit()
+    if not document.content:
+        raise HTTPException(status_code=404, detail="No extracted Markdown is available for this document.")
+    return PlainTextResponse(content=document.content, media_type="text/markdown; charset=utf-8")
+
+
+@router.get("/support/users/{user_id}/sources/{source_id}/documents/{document_id}/original")
+def get_support_original(
+    user_id: UUID, source_id: UUID, document_id: UUID, actor: User = PlatformAdmin,
+    db: Session = Depends(get_db),
+) -> Response:
+    target = _support_target_user(db, user_id)
+    document = _support_document(db, target=target, source_id=source_id, document_id=document_id)
+    conversion = db.scalar(select(DocumentConversion).where(
+        DocumentConversion.organization_id == target.organization_id,
+        DocumentConversion.document_id == document.id,
+        DocumentConversion.storage_path.is_not(None),
+    ).order_by(DocumentConversion.created_at.desc()))
+    _support_access_audit(db, actor=actor, target=target, scope="document_original_read",
+                          target_resource_type="document", target_resource_id=document.id)
+    db.commit()
+    if conversion is None or not conversion.storage_path:
+        raise HTTPException(status_code=404, detail="No retained original exists for this document.")
+    try:
+        content = get_store().get(organization_id=target.organization_id,
+                                  storage_path=conversion.storage_path)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="The retained original file is unavailable.") from None
+    filename = (conversion.original_filename or document.title).replace("\r", "").replace("\n", "").replace('"', "'")
+    disposition = "attachment; filename*=UTF-8''" + quote(filename, safe="")
+    return Response(content=content, media_type=conversion.source_mime_type or "application/octet-stream",
+                    headers={"Content-Disposition": disposition, "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/support/users/{user_id}/knowledge")
+def get_support_knowledge(
+    user_id: UUID, p: PaginationParams = Depends(), actor: User = PlatformAdmin,
+    db: Session = Depends(get_db),
+) -> dict:
+    target = _support_target_user(db, user_id)
+    stmt = select(KnowledgeObject).where(
+        KnowledgeObject.organization_id == target.organization_id,
+        KnowledgeObject.owner_user_id == target.id,
+    )
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    knowledge = db.scalars(stmt.order_by(KnowledgeObject.updated_at.desc(), KnowledgeObject.id)
+                            .limit(p.limit).offset(p.offset)).all()
+    items = [{
+        "id": str(item.id), "canonical_name": item.canonical_name, "slug": item.slug,
+        "object_type": item.object_type, "description": item.description,
+        "status": getattr(item.status, "value", item.status), "language": item.language,
+        "version": item.version, "created_at": item.created_at, "updated_at": item.updated_at,
+    } for item in knowledge]
+    _support_access_audit(db, actor=actor, target=target, scope="knowledge_list",
+                          details={"count": len(items)})
+    db.commit()
+    return {"items": items, "total": total, "limit": p.limit, "offset": p.offset}
+
+
+@router.get("/support/users/{user_id}/audit")
+def get_support_audit(
+    user_id: UUID, p: PaginationParams = Depends(), actor: User = PlatformAdmin,
+    db: Session = Depends(get_db),
+) -> dict:
+    target = _support_target_user(db, user_id)
+    stmt = select(AuditLog).where(
+        AuditLog.organization_id == target.organization_id,
+        AuditLog.resource_type == "support_access",
+        AuditLog.resource_id == target.id,
+        AuditLog.action.like("support_access.%"),
+    )
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.order_by(AuditLog.created_at.desc(), AuditLog.id)
+                      .limit(p.limit).offset(p.offset)).all()
+    _support_access_audit(db, actor=actor, target=target, scope="audit_read",
+                          details={"count": len(rows)})
+    db.commit()
+    return {"items": [{
+        "id": str(item.id), "actor_user_id": str(item.user_id) if item.user_id else None,
+        "action": item.action, "scope": (item.new_value or {}).get("scope"),
+        "target_resource_type": (item.new_value or {}).get("target_resource_type"),
+        "target_resource_id": (item.new_value or {}).get("target_resource_id"),
+        "created_at": item.created_at,
+    } for item in rows], "total": total, "limit": p.limit, "offset": p.offset}
+
+

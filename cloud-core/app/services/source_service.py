@@ -65,10 +65,12 @@ def create_source(
     reliability_score: float | None,
     metadata: dict,
     actor_user_id: UUID,
+    owner_user_id: UUID | None = None,
+    commit: bool = True,
 ) -> Source:
     source = Source(
         organization_id=organization_id,
-        owner_user_id=actor_user_id,
+        owner_user_id=owner_user_id if owner_user_id is not None else actor_user_id,
         source_type=source_type,
         title=title,
         author=author,
@@ -93,10 +95,12 @@ def create_source(
         action="source.created",
         resource_type="source",
         resource_id=source.id,
-        new_value={"source_type": source.source_type, "title": source.title},
+        new_value={"source_type": source.source_type, "title": source.title,
+                    "owner_user_id": str(source.owner_user_id) if source.owner_user_id else None},
     )
-    db.commit()
-    db.refresh(source)
+    if commit:
+        db.commit()
+        db.refresh(source)
     return source
 
 

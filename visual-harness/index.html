@@ -9403,8 +9403,16 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     return fetch(LIVE.base + '/api/v1' + path, { method: opts.method || 'GET', headers: h, body: opts.form || (opts.body ? JSON.stringify(opts.body) : undefined) })
       .then(function (r) {
         if (r.status === 401 || r.status === 403) { var e = new Error('Permission denied (HTTP ' + r.status + ')'); e.denied = r.status; throw e; }
-        if (!r.ok) { var x = new Error('HTTP ' + r.status); x.status = r.status; throw x; }
-        return r.status === 204 ? null : opts.text ? r.text() : r.json();
+        if (!r.ok) {
+          var x = new Error('HTTP ' + r.status); x.status = r.status;
+          return r.text().then(function (raw) {
+            if (raw) { try { var payload = JSON.parse(raw); if (payload.detail) x.message = String(payload.detail); } catch (_) {} }
+            throw x;
+          });
+        }
+        if (r.status === 204) return null;
+        if (opts.blob) return r.blob();
+        return opts.text ? r.text() : r.json();
       });
   }
   function state(panel, kind, text) {
@@ -12784,7 +12792,12 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     var bar = body.appendChild(el('div', 'prod-bar')), lab = bar.appendChild(el('label', 'field')), cap = lab.appendChild(el('span', 'field__label'));
     AIOL_I18N.set(cap, label);
     var inp = lab.appendChild(el('input')); inp.type = 'search'; inp.id = id;
-    inp.addEventListener('change', function () { st.q = inp.value.trim(); st.offset = 0; reload(); });
+    function search() { st.q = inp.value.trim(); st.offset = 0; reload(); }
+    inp.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') { event.preventDefault(); search(); }
+    });
+    var button = bar.appendChild(el('button', 'btn')); button.type = 'button'; AIOL_I18N.set(button, 'Search');
+    button.addEventListener('click', search);
     return bar;
   }
   function adminUsersScreen(panel) {
@@ -12845,7 +12858,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     }
     return visScreen(panel, 'screen-admin-users', function (body) {
       var p = {};
-      p.bar = adminSearch(body, 'admin-users-q', 'Search by name, email or organization', st, function () { panel.__visLoad(); });
+      p.bar = adminSearch(body, 'admin-users-q', 'Search by name, email, organization or user ID', st, function () { panel.__visLoad(); });
       // Platform admins grant or revoke the platform-admin role here (V5-admin-grant).
       var grantBtn = p.bar.appendChild(el('button', 'btn')); grantBtn.type = 'button'; grantBtn.id = 'admin-grant';
       AIOL_I18N.set(grantBtn, 'Grant admin…');
@@ -12906,20 +12919,98 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     }, 'Could not load the users ({error}).');
   }
   function adminUserDetailScreen(panel) {
+    var sourcesState = { userId: null, offset: 0, limit: 50 };
+    var knowledgeState = { userId: null, offset: 0, limit: 50 };
+    var auditState = { userId: null, offset: 0, limit: 25 };
+    function supportPath(userId, suffix, state) {
+      return '/admin/support/users/' + encodeURIComponent(userId) + '/' + suffix
+        + '?limit=' + state.limit + '&offset=' + state.offset;
+    }
+    function runSupportAction(p, call, success) {
+      call.then(function () { return panel.__visLoad(); }).then(function () {
+        if (p.say) p.say('done', success);
+      }).catch(function (e) {
+        if (p.say) p.say('error', 'Not done: {error}', { error: e.message });
+      });
+    }
+    function actionButton(parent, label, danger) {
+      var b = parent.appendChild(el('button', 'btn btn--quiet' + (danger ? ' btn--danger' : '')));
+      b.type = 'button'; AIOL_I18N.set(b, label); return b;
+    }
     return visScreen(panel, 'screen-admin-user-detail', function (body) {
-      var p = {}; p.card = visCard(body, 'User'); p.dl = p.card.appendChild(el('dl', 'kv')); return p;
+      var p = {}; p.card = visCard(body, 'User'); p.dl = p.card.appendChild(el('dl', 'kv'));
+      p.resourcesCard = visCard(body, 'User sources and files'); p.resourcesCard.hidden = true;
+      p.resourcesNote = p.resourcesCard.appendChild(el('p', 'vis-note'));
+      p.sourceForm = p.resourcesCard.appendChild(el('form', 'prod-bar')); p.sourceForm.noValidate = true;
+      var sourceTitleLabel = p.sourceForm.appendChild(el('label', 'field'));
+      var sourceTitleCaption = sourceTitleLabel.appendChild(el('span', 'field__label')); AIOL_I18N.set(sourceTitleCaption, 'New source title');
+      p.sourceTitle = sourceTitleLabel.appendChild(el('input')); p.sourceTitle.type = 'text'; p.sourceTitle.maxLength = 500; p.sourceTitle.required = true;
+      p.sourceTypeLabel = p.sourceForm.appendChild(el('label', 'field'));
+      var sourceTypeCaption = p.sourceTypeLabel.appendChild(el('span', 'field__label')); AIOL_I18N.set(sourceTypeCaption, 'Source type');
+      p.sourceType = p.sourceTypeLabel.appendChild(el('input')); p.sourceType.type = 'text'; p.sourceType.maxLength = 100; p.sourceType.value = 'user_upload';
+      var addSource = p.sourceForm.appendChild(el('button', 'btn')); addSource.type = 'submit'; AIOL_I18N.set(addSource, 'Add source');
+      p.sourceRows = p.resourcesCard.appendChild(el('div'));
+      p.sourcePager = adminPager(p.resourcesCard, sourcesState, sourcesState.limit, function () { panel.__visLoad(); });
+
+      p.knowledgeCard = visCard(body, 'User knowledge'); p.knowledgeCard.hidden = true;
+      p.knowledgeNote = p.knowledgeCard.appendChild(el('p', 'vis-note'));
+      p.knowledgeRows = p.knowledgeCard.appendChild(el('div'));
+      p.knowledgePager = adminPager(p.knowledgeCard, knowledgeState, knowledgeState.limit, function () { panel.__visLoad(); });
+
+      p.auditCard = visCard(body, 'Support access log'); p.auditCard.hidden = true;
+      p.auditNote = p.auditCard.appendChild(el('p', 'vis-note'));
+      p.auditRows = p.auditCard.appendChild(el('div'));
+      p.auditPager = adminPager(p.auditCard, auditState, auditState.limit, function () { panel.__visLoad(); });
+      p.sourceForm.addEventListener('submit', function (event) {
+        event.preventDefault();
+        var userId = p.sourceForm.dataset.userId;
+        var title = p.sourceTitle.value.trim(), sourceType = p.sourceType.value.trim();
+        if (!userId || !title || !sourceType) return;
+        api('/admin/support/users/' + encodeURIComponent(userId) + '/sources', {
+          method: 'POST', body: { title: title, source_type: sourceType }
+        }).then(function () {
+          p.sourceTitle.value = '';
+          sourcesState.offset = 0;
+          return panel.__visLoad();
+        }).then(function () {
+          if (p.say) p.say('done', 'Source added to the user account.');
+        }).catch(function (e) {
+          if (p.say) p.say('error', 'Not done: {error}', { error: e.message });
+        });
+      });
+      return p;
     }, function () {
       var h = location.hash, id = h.indexOf('?') > -1 ? new URLSearchParams(h.slice(h.indexOf('?') + 1)).get('id') : null;
       if (!id) return Promise.resolve({ noId: true });
+      [sourcesState, knowledgeState, auditState].forEach(function (state) {
+        if (state.userId !== id) { state.userId = id; state.offset = 0; }
+      });
       return connectionMe().then(function (me) {
         var platform = !!(me && me.is_platform_admin);
-        return api((platform ? '/admin/users/' : '/users/') + encodeURIComponent(id)).then(function (u) { return { user: u, platform: platform }; },
-          function (e) { if (e.status === 404 || e.status === 422) return { missing: true }; throw e; });
+        return api((platform ? '/admin/users/' : '/users/') + encodeURIComponent(id)).then(function (u) {
+          if (!platform) return { user: u, platform: false };
+          return Promise.all([
+            api(supportPath(id, 'sources', sourcesState) + '&include_archived=true'),
+            api(supportPath(id, 'knowledge', knowledgeState)),
+            api(supportPath(id, 'audit', auditState))
+          ]).then(function (support) {
+            return { user: u, platform: true, sources: support[0], knowledge: support[1], audit: support[2] };
+          });
+        }, function (e) { if (e.status === 404 || e.status === 422) return { missing: true }; throw e; });
       });
     }, function (p, r, status) {
-      p.dl.textContent = '';
-      if (r.noId) { p.card.hidden = true; status('empty', 'Open a user from the Users screen.'); return; }
-      if (r.missing) { p.card.hidden = true; status('empty', 'This user was not found.'); return; }
+      p.dl.textContent = ''; p.sourceRows.textContent = ''; p.knowledgeRows.textContent = ''; p.auditRows.textContent = '';
+      p.say = status;
+      if (r.noId) {
+        p.card.hidden = true; p.resourcesCard.hidden = p.knowledgeCard.hidden = p.auditCard.hidden = true;
+        status('empty', 'Open a user from the Users screen.'); return;
+      }
+      if (r.missing) {
+        p.card.hidden = true; p.resourcesCard.hidden = p.knowledgeCard.hidden = p.auditCard.hidden = true;
+        status('empty', 'This user was not found.'); return;
+      }
+      p.card.hidden = false;
+      p.resourcesCard.hidden = p.knowledgeCard.hidden = p.auditCard.hidden = !r.platform;
       var u = r.user;
       function fact(label, node) { var dt = p.dl.appendChild(el('dt')); AIOL_I18N.set(dt, label); p.dl.appendChild(el('dd')).appendChild(node); }
       fact('Name', adminText(u.name));
@@ -12928,6 +13019,135 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       fact('Role', visWord(el('span'), ADMIN_ROLE, u.role));
       fact('Status', visBadge(ADMIN_USER_STATUS, u.status));
       fact('Joined', adminDay(u.created_at));
+      if (!r.platform) return;
+
+      var userId = u.id;
+      p.sourceForm.dataset.userId = userId;
+      AIOL_I18N.set(p.resourcesNote, 'Sources: {shown} of {total}. Archived sources are included.', {
+        shown: r.sources.items.length, total: r.sources.total
+      });
+      p.sourcePager(r.sources);
+      r.sources.items.forEach(function (source) {
+        var block = p.sourceRows.appendChild(el('details', 'source-overview'));
+        var summary = block.appendChild(el('summary')); summary.appendChild(adminText(source.title));
+        var meta = block.appendChild(el('p', 'vis-note'));
+        AIOL_I18N.set(meta, 'Type: {type} · State: {state}', {
+          type: source.source_type, state: source.is_archived ? 'archived' : 'active'
+        });
+        if (source.url) { var linkText = block.appendChild(el('p', 'vis-note')); AIOL_I18N.set(linkText, 'URL: {url}', { url: source.url }); }
+        var actions = block.appendChild(el('div', 'aic-actions'));
+        var filesButton = actionButton(actions, 'Files');
+        var fileInput = actions.appendChild(el('input')); fileInput.type = 'file'; fileInput.hidden = true;
+        fileInput.setAttribute('aria-label', AIOL_I18N.format('Upload a source file', {}, AIOL_I18N.lang()));
+        var uploadButton = actionButton(actions, 'Upload file');
+        uploadButton.addEventListener('click', function () { fileInput.click(); });
+        fileInput.addEventListener('change', function () {
+          var file = fileInput.files && fileInput.files[0]; if (!file) return;
+          var form = new FormData(); form.append('file', file, file.name); form.append('title', file.name); form.append('language', 'en');
+          api('/admin/support/users/' + encodeURIComponent(userId) + '/sources/' + encodeURIComponent(source.id) + '/upload',
+              { method: 'POST', form: form }).then(function (job) {
+            if (p.say) p.say('done', 'Upload queued for processing ({id}).', { id: job.document_id });
+            fileInput.value = '';
+            return panel.__visLoad();
+          }).catch(function (e) {
+            if (p.say) p.say('error', 'Not done: {error}', { error: e.message });
+          });
+        });
+        var archiveButton = actionButton(actions, source.is_archived ? 'Restore source' : 'Archive source');
+        archiveButton.addEventListener('click', function () {
+          var suffix = source.is_archived ? '/archive' : '/archive';
+          var method = source.is_archived ? 'DELETE' : 'POST';
+          runSupportAction(p, api('/admin/support/users/' + encodeURIComponent(userId) + '/sources/'
+            + encodeURIComponent(source.id) + suffix, { method: method, body: source.is_archived ? undefined : {} }),
+            source.is_archived ? 'Source restored.' : 'Source archived.');
+        });
+        var deleteButton = actionButton(actions, 'Delete source', true);
+        deleteButton.addEventListener('click', function () {
+          if (!window.confirm(AIOL_I18N.format('Delete source {title}? This is refused while evidence, publications or research depend on it.',
+              { title: source.title }, AIOL_I18N.lang()))) return;
+          runSupportAction(p, api('/admin/support/users/' + encodeURIComponent(userId) + '/sources/'
+            + encodeURIComponent(source.id), { method: 'DELETE' }), 'Source deleted.');
+        });
+        var fileList = block.appendChild(el('div')); fileList.hidden = true;
+        var filesLoaded = false;
+        filesButton.addEventListener('click', function () {
+          fileList.hidden = !fileList.hidden;
+          if (fileList.hidden || filesLoaded) return;
+          filesLoaded = true;
+          fileList.textContent = '';
+          api('/admin/support/users/' + encodeURIComponent(userId) + '/sources/'
+            + encodeURIComponent(source.id) + '/documents?limit=100&offset=0').then(function (page) {
+            AIOL_I18N.set(fileList.appendChild(el('p', 'vis-note')), 'Files: {shown} of {total}.', {
+              shown: page.items.length, total: page.total
+            });
+            page.items.forEach(function (doc) {
+              var row = fileList.appendChild(el('div', 'prod-bar'));
+              var label = row.appendChild(el('span')); label.appendChild(adminText(doc.title));
+              var extraction = row.appendChild(el('span', 'badge badge--info'));
+              AIOL_I18N.set(extraction, '{status}', { status: doc.extraction_status || 'unknown' });
+              var endpoint = '/admin/support/users/' + encodeURIComponent(userId) + '/sources/'
+                + encodeURIComponent(source.id) + '/documents/' + encodeURIComponent(doc.id);
+              if (doc.has_markdown) {
+                var view = actionButton(row, 'View extracted text');
+                var pre = fileList.appendChild(el('pre')); pre.hidden = true; pre.dir = 'auto';
+                view.addEventListener('click', function () {
+                  if (!pre.hidden) { pre.hidden = true; return; }
+                  if (pre.dataset.loaded === 'true') { pre.hidden = false; return; }
+                  api(endpoint + '/markdown', { text: true }).then(function (markdown) {
+                    pre.textContent = markdown; pre.dataset.loaded = 'true'; pre.hidden = false;
+                  }).catch(function (e) { if (p.say) p.say('error', 'Not done: {error}', { error: e.message }); });
+                });
+              }
+              if (doc.has_original) {
+                var download = actionButton(row, 'Download original');
+                download.addEventListener('click', function () {
+                  api(endpoint + '/original', { blob: true }).then(function (blob) {
+                    var href = URL.createObjectURL(blob), anchor = el('a');
+                    anchor.href = href; anchor.download = doc.original_filename || doc.title;
+                    document.body.appendChild(anchor); anchor.click(); anchor.remove();
+                    window.setTimeout(function () { URL.revokeObjectURL(href); }, 1000);
+                  }).catch(function (e) { if (p.say) p.say('error', 'Not done: {error}', { error: e.message }); });
+                });
+              }
+            });
+            if (!page.items.length) AIOL_I18N.set(fileList.appendChild(el('p', 'vis-note')), 'No files attached to this source.');
+          }).catch(function (e) {
+            filesLoaded = false;
+            AIOL_I18N.set(fileList.appendChild(el('p', 'vis-note')), 'Could not load files ({error}).', { error: e.message });
+          });
+        });
+      });
+      if (!r.sources.items.length) AIOL_I18N.set(p.sourceRows.appendChild(el('p', 'vis-note')), 'No sources for this user yet.');
+
+      AIOL_I18N.set(p.knowledgeNote, 'Knowledge objects: {shown} of {total}.', {
+        shown: r.knowledge.items.length, total: r.knowledge.total
+      });
+      p.knowledgePager(r.knowledge);
+      r.knowledge.items.forEach(function (item) {
+        var row = p.knowledgeRows.appendChild(el('details', 'source-overview'));
+        var summary = row.appendChild(el('summary')); summary.appendChild(adminText(item.canonical_name));
+        var meta = row.appendChild(el('p', 'vis-note'));
+        AIOL_I18N.set(meta, 'Type: {type} · Status: {status} · Version {version}', {
+          type: item.object_type, status: item.status, version: item.version
+        });
+        if (item.description) { var desc = row.appendChild(el('p')); desc.appendChild(adminText(item.description)); }
+      });
+      if (!r.knowledge.items.length) AIOL_I18N.set(p.knowledgeRows.appendChild(el('p', 'vis-note')), 'No knowledge objects for this user yet.');
+
+      AIOL_I18N.set(p.auditNote, 'Recent support actions: {shown} of {total}.', {
+        shown: r.audit.items.length, total: r.audit.total
+      });
+      p.auditPager(r.audit);
+      var auditTable = visTable(p.auditRows, 'Support access log', ['Time', 'Action', 'Scope', 'Resource', 'Administrator']);
+      r.audit.items.forEach(function (entry) {
+        visRow(auditTable, [
+          adminText(String(entry.created_at || '').replace('T', ' ').slice(0, 16)),
+          adminText(entry.action), adminText(entry.scope),
+          adminText((entry.target_resource_type || '') + (entry.target_resource_id ? ' · ' + entry.target_resource_id : '')),
+          adminText(entry.actor_user_id)
+        ]);
+      });
+      if (!r.audit.items.length) AIOL_I18N.set(p.auditRows.appendChild(el('p', 'vis-note')), 'No support accesses recorded yet.');
     }, 'Could not load the user ({error}).');
   }
   function adminOverviewScreen(panel) {
@@ -20014,6 +20234,39 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "{calls} calls · {tokens} tokens": "{calls} فراخوانی · {tokens} توکن",
     "{calls} calls · {tokens} tokens · {share}% of job tokens": "{calls} فراخوانی · {tokens} توکن · {share}٪ از توکن‌های کار",
     "{n} tokens": "{n} توکن"
+,
+    "Search by name, email, organization or user ID": "جست‌وجو بر اساس نام، ایمیل، سازمان یا شناسهٔ کاربر",
+    "User sources and files": "منابع و پرونده‌های کاربر",
+    "New source title": "عنوان منبع جدید",
+    "User knowledge": "دانش کاربر",
+    "Support access log": "گزارش دسترسی پشتیبانی",
+    "Sources: {shown} of {total}. Archived sources are included.": "منابع: {shown} از {total}. منابع بایگانی‌شده نیز نمایش داده شده‌اند.",
+    "Type: {type} · State: {state}": "نوع: {type} · وضعیت: {state}",
+    "URL: {url}": "نشانی: {url}",
+    "Upload a source file": "بارگذاری پروندهٔ منبع",
+    "Files": "پرونده‌ها",
+    "Upload file": "بارگذاری پرونده",
+    "Restore source": "بازیابی منبع",
+    "Archive source": "بایگانی منبع",
+    "Delete source": "حذف منبع",
+    "Delete source {title}? This is refused while evidence, publications or research depend on it.": "منبع {title} حذف شود؟ اگر شواهد، انتشارات یا پژوهش به آن وابسته باشند، حذف رد خواهد شد.",
+    "Source restored.": "منبع بازیابی شد.",
+    "Upload queued for processing ({id}).": "بارگذاری برای پردازش در صف قرار گرفت ({id}).",
+    "Files: {shown} of {total}.": "پرونده‌ها: {shown} از {total}.",
+    "View extracted text": "مشاهدهٔ متن استخراج‌شده",
+    "Download original": "بارگیری فایل اصلی",
+    "No files attached to this source.": "هنوز پرونده‌ای به این منبع پیوست نشده است.",
+    "Could not load files ({error}).": "بارگیری پرونده‌ها ناموفق بود ({error}).",
+    "Knowledge objects: {shown} of {total}.": "اشیای دانش: {shown} از {total}.",
+    "No knowledge objects for this user yet.": "هنوز شیء دانشی برای این کاربر وجود ندارد.",
+    "No sources for this user yet.": "هنوز منبعی برای این کاربر وجود ندارد.",
+    "Type: {type} · Status: {status} · Version {version}": "نوع: {type} · وضعیت: {status} · نسخهٔ {version}",
+    "Recent support actions: {shown} of {total}.": "رویدادهای اخیر پشتیبانی: {shown} از {total}.",
+    "Time": "زمان",
+    "Resource": "منبع",
+    "Administrator": "مدیر",
+    "No support accesses recorded yet.": "هنوز دسترسی پشتیبانی ثبت نشده است.",
+    "Source added to the user account.": "منبع به حساب کاربر افزوده شد.",
   };
   window.AIOL_I18N.register(FA);
   var PATTERNS = [
