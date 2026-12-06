@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.billing_wallet import Payment, WalletLedgerEntry, WalletReservation
 from app.models.wallet_finance import WalletFinanceRequest, WalletNotification, WalletRenewalPlan
+from app.models.user import User
 from app.services import billing_service as billing
 from app.services.audit import record_audit_log
 
@@ -120,9 +121,15 @@ def create_finance_request(
     db.add(row)
     _notify(
         db, organization_id=organization_id, user_id=user_id, request_id=row.id,
-        notification_type="wallet_request_received",
-        title="Wallet request received",
-        body=f"{request_type.replace('_', ' ').title()} request {public_reference} is awaiting review.",
+        notification_type="wallet_renewal_due" if request_type == "renewal" else "wallet_request_received",
+        title="Monthly wallet credit renewal due" if request_type == "renewal" else "Wallet request received",
+        body=(
+            f"Your monthly wallet-credit renewal of {amount / 100:.2f} {w.currency} for {billing_period} "
+            f"is due {due_at.strftime('%Y-%m-%d') if due_at else 'soon'}. Request {public_reference} "
+            "is awaiting payment verification."
+            if request_type == "renewal" else
+            f"{request_type.replace('_', ' ').title()} request {public_reference} is awaiting review."
+        ),
         idempotency_key=f"request:{row.id}:received",
     )
     record_audit_log(
@@ -144,13 +151,25 @@ def list_finance_requests(
     db: Session, *, organization_id: UUID, user_id: UUID, include_organization: bool,
     limit: int, offset: int,
 ) -> dict:
-    stmt = select(WalletFinanceRequest).where(WalletFinanceRequest.organization_id == organization_id)
+    stmt = (
+        select(WalletFinanceRequest, User.name, User.email)
+        .outerjoin(User, User.id == WalletFinanceRequest.requested_by_user_id)
+        .where(WalletFinanceRequest.organization_id == organization_id)
+    )
     if not include_organization:
         stmt = stmt.where(WalletFinanceRequest.requested_by_user_id == user_id)
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    rows = db.scalars(stmt.order_by(WalletFinanceRequest.created_at.desc(), WalletFinanceRequest.id.desc())
-                      .limit(limit).offset(offset)).all()
-    return {"items": [_request_data(row) for row in rows], "total": total, "limit": limit, "offset": offset}
+    rows = db.execute(
+        stmt.order_by(WalletFinanceRequest.created_at.desc(), WalletFinanceRequest.id.desc())
+        .limit(limit).offset(offset)
+    ).all()
+    items = []
+    for request, name, email in rows:
+        item = _request_data(request)
+        item["requested_by_name"] = name
+        item["requested_by_email"] = email
+        items.append(item)
+    return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 
 def list_notifications(db: Session, *, organization_id: UUID, user_id: UUID, limit: int, offset: int) -> dict:
@@ -163,6 +182,12 @@ def list_notifications(db: Session, *, organization_id: UUID, user_id: UUID, lim
     return {"items": [{
         "id": row.id, "notification_type": row.notification_type, "title": row.title, "body": row.body,
         "finance_request_id": row.finance_request_id, "read_at": row.read_at, "created_at": row.created_at,
+        "email_sent_at": row.email_sent_at, "email_error": row.email_error, "email_attempts": row.email_attempts,
+        "email_state": (
+            "sent" if row.email_sent_at else
+            "not_configured" if row.email_error == "SMTP is not configured" else
+            "retrying" if row.email_error else "queued"
+        ),
     } for row in rows], "total": total, "limit": limit, "offset": offset}
 
 
