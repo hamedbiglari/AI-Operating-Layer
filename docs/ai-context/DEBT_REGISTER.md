@@ -239,3 +239,10 @@ not on preference.
 | `SOURCE-MODALITY-RUNTIME` | OPEN | The API accepts URL, text and file/image sources, but extraction success depends on deployment providers. Verify URL fetch, plain text and image/OCR ingestion against the production provider configuration. |
 
 No test suite or browser run was executed for these changes; the user deferred local verification to the laptop.
+
+### Renewal terminal-state behavior — 2026-12-06
+
+| ID | Status | Open requirement |
+|---|---|---|
+| `BILLING-RENEWAL-TERMINAL` | OPEN — FIX COMMITTED; TEST PENDING | Commit `5fffaac4` advances the plan's next due time after a renewal request completes, is rejected, or is cancelled, and records the before/after period in the audit log. Verify duplicate scheduler calls, all three terminal outcomes, and plan edits against a real database on the laptop. |
+
