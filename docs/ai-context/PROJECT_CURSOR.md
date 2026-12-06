@@ -449,3 +449,16 @@ Next: continue the open dashboard debts with backend contracts and real UI actio
 - Removed the generic DEMO DATA notice from the live admin user-detail screen; the page reads the selected user's data from the platform or organization API and was incorrectly receiving a static-fixture warning.
 - Added an E2E regression assertion that the connected platform-admin detail screen has no visible fixture notice. Commit: `faf374e8c573466bebfbb177326afdeca7fb150a`.
 - Tests remain unexecuted pending the laptop. The latest hosted Backend CI (run 371) and WordPress plugin CI (run 220) failed again with job summaries but no steps; log downloads returned `BlobNotFound`. Failure causes remain unknown.
+
+
+### Wallet finance and history restore checkpoint — 2026-12-06 (Asia/Tehran)
+
+Code checkpoint: `683ac973fa051388b5b87f7700a1b633f9fcb9bc` on branch `ChatGPT`.
+
+- The source flow accepts URLs, plain text and uploaded files, including image inputs; extraction depends on the configured document/OCR providers and still needs runtime verification for each deployment.
+- Knowledge history stores metadata and graph snapshots. Restore selects a saved point and writes a new head/version; it does not rewrite the audit trail. Incomplete legacy snapshots and shared graph rows fail closed instead of claiming an exact restore.
+- Wallet funding, withdrawals, monthly renewal requests, in-app notices and append-only ledger entries are wired to the AI Core APIs and the dashboard. The ledger supports type filters, pagination and server-computed balances after each row.
+- Wallet balances are organization-scoped and shared by organization members. A top-up is credited only after authorized manual verification; withdrawal funds are held and released/posted through distinct ledger events.
+- The recurring renewal check and finance-notification email dispatcher are scheduled in Celery beat. Scheduled emails require migrations 0086/0087, a running worker and beat, and configured SMTP. No card/bank gateway or automatic card renewal is configured.
+- The current export is a reviewable page of up to 200 ledger rows; select later offsets for subsequent pages.
+- Tests and browser interaction were not run in this turn. Migration, worker, SMTP, source extraction, restore and wallet flows remain pending deployment verification.
