@@ -149,11 +149,13 @@ def provider_status() -> dict:
     p = settings.PAYMENT_PROVIDER
     if not p:
         return {"provider": None, "status": "BLOCKED_EXTERNAL_DEPENDENCY",
-                "detail": "No payment provider is configured; wallet top-ups are unavailable."}
+                "manual_requests_available": True,
+                "detail": "No automated payment provider is configured. Manual top-up requests are available and are credited only after staff verification."}
     if p == "sandbox":
         return {"provider": "sandbox", "status": "SANDBOX", "detail": "Development sandbox — no real money moves."}
     return {"provider": p, "status": "BLOCKED_EXTERNAL_DEPENDENCY",
-            "detail": f"Payment provider '{p}' has no adapter in this build."}
+            "manual_requests_available": True,
+            "detail": f"Payment provider '{p}' has no automated adapter in this build; staff-verified manual requests remain available."}
 
 
 def create_payment(db: Session, *, organization_id: UUID, amount_cents: int, idempotency_key: str) -> tuple[Payment, bool]:
