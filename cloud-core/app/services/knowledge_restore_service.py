@@ -297,11 +297,23 @@ def _validate_references(db: Session, *, kind: str, values: dict[str, Any], orga
                 if node is None:
                     raise HTTPException(status_code=409, detail="A historical relationship endpoint is no longer available.")
             elif node_type == "entity":
-                node = db.scalar(select(Entity).where(
+                node = db.scalar(select(Entity).join(KnowledgeObject, KnowledgeObject.id == Entity.knowledge_object_id).where(
                     Entity.id == node_id, Entity.organization_id == organization_id,
+                    KnowledgeObject.owner_user_id == user_id,
                 ))
                 if node is None:
                     raise HTTPException(status_code=409, detail="A historical relationship endpoint is no longer available.")
+        source_id = values.get("source_id")
+        if source_id is not None and db.scalar(select(Source.id).where(
+            Source.id == source_id, Source.organization_id == organization_id, Source.owner_user_id == user_id,
+        )) is None:
+            raise HTTPException(status_code=409, detail="A historical relationship source is no longer available.")
+        source_claim_id = values.get("source_claim_id")
+        if source_claim_id is not None and db.scalar(select(Claim.id).where(
+            Claim.id == source_claim_id, Claim.organization_id == organization_id,
+            Claim.knowledge_object_id == knowledge_object_id,
+        )) is None:
+            raise HTTPException(status_code=409, detail="A historical source claim is no longer available.")
     if kind == "claim":
         for entity_id in (values["subject_entity_id"], values.get("object_entity_id")):
             if entity_id is None:
@@ -311,22 +323,37 @@ def _validate_references(db: Session, *, kind: str, values: dict[str, Any], orga
             ))
             if entity is None:
                 raise HTTPException(status_code=409, detail="A historical claim endpoint is no longer available.")
-    if kind in {"claim_evidence", "relationship_evidence"}:
-        claim_id = values.get("claim_id")
-        if claim_id is not None:
-            claim = db.scalar(select(Claim).where(
-                Claim.id == claim_id, Claim.organization_id == organization_id,
-                Claim.knowledge_object_id == knowledge_object_id,
-            ))
-            if claim is None:
-                raise HTTPException(status_code=409, detail="A historical claim-evidence link is no longer valid.")
+    if kind == "claim_evidence":
+        claim = db.scalar(select(Claim).where(
+            Claim.id == values["claim_id"], Claim.organization_id == organization_id,
+            Claim.knowledge_object_id == knowledge_object_id,
+        ))
+        evidence = db.scalar(select(Evidence).where(
+            Evidence.id == values["evidence_id"], Evidence.organization_id == organization_id,
+        ))
+        if claim is None or evidence is None:
+            raise HTTPException(status_code=409, detail="A historical claim-evidence link is no longer valid.")
+    if kind == "relationship_evidence":
+        relationship = db.scalar(select(Relationship).where(
+            Relationship.id == values["relationship_id"], Relationship.organization_id == organization_id,
+        ))
+        evidence = db.scalar(select(Evidence).where(
+            Evidence.id == values["evidence_id"], Evidence.organization_id == organization_id,
+        ))
+        if (relationship is None or evidence is None or
+                knowledge_object_id not in graph_history.relationship_topic_ids(db, relationship)):
+            raise HTTPException(status_code=409, detail="A historical relationship-evidence link is no longer valid.")
     if kind == "evidence_conflict":
         claim = db.scalar(select(Claim).where(
             Claim.id == values["claim_id"], Claim.organization_id == organization_id,
             Claim.knowledge_object_id == knowledge_object_id,
         ))
-        if claim is None:
-            raise HTTPException(status_code=409, detail="A historical conflict claim is no longer available.")
+        evidence_ids = (values.get("supporting_evidence_id"), values.get("contradicting_evidence_id"))
+        evidence_rows = [db.scalar(select(Evidence.id).where(
+            Evidence.id == evidence_id, Evidence.organization_id == organization_id,
+        )) for evidence_id in evidence_ids if evidence_id is not None]
+        if claim is None or len(evidence_rows) != 2 or any(item is None for item in evidence_rows):
+            raise HTTPException(status_code=409, detail="A historical conflict's claim or evidence is no longer available.")
     if kind == "knowledge_gap":
         conflict_id = values.get("source_evidence_conflict_id")
         if conflict_id is not None:
@@ -376,10 +403,10 @@ def _restore_graph(
         current = _current_snapshot(db, kind=kind, row=row) if row is not None else None
         if current == target:
             continue
+        if row is not None:
+            _assert_not_shared(db, kind=kind, row=row, knowledge_object_id=knowledge_object_id)
         if target is not None:
             _ensure_complete_snapshot(kind, target)
-            if row is not None:
-                _assert_not_shared(db, kind=kind, row=row, knowledge_object_id=knowledge_object_id)
         pending[(kind, raw_id)] = (row, current, target)
 
     if not pending:
@@ -445,7 +472,7 @@ def _restore_graph(
     return changes, latest
 
 
-def restore_knowledge_point(
+def _restore_knowledge_point_impl(
     db: Session, *, knowledge_object_id: UUID, organization_id: UUID, user_id: UUID,
     target_knowledge_version: int, target_graph_version: int,
     expected_knowledge_version: int, expected_graph_version: int,
@@ -544,3 +571,29 @@ def restore_knowledge_point(
         "changes": {"knowledge_metadata": metadata_changed, "graph_records": len(graph_changes)},
         "history_preserved": True,
     }
+
+
+def restore_knowledge_point(
+    db: Session, *, knowledge_object_id: UUID, organization_id: UUID, user_id: UUID,
+    target_knowledge_version: int, target_graph_version: int,
+    expected_knowledge_version: int, expected_graph_version: int,
+) -> dict[str, Any]:
+    """Guarantee any failed preflight or write leaves the session unchanged."""
+    try:
+        return _restore_knowledge_point_impl(
+            db, knowledge_object_id=knowledge_object_id, organization_id=organization_id, user_id=user_id,
+            target_knowledge_version=target_knowledge_version, target_graph_version=target_graph_version,
+            expected_knowledge_version=expected_knowledge_version, expected_graph_version=expected_graph_version,
+        )
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="The selected point conflicts with current graph references; no changes were saved.",
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
