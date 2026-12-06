@@ -18,7 +18,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 LEDGER_TYPES = ("payment_captured", "refund", "credit_granted", "credit_reversed", "ai_usage_charge",
-                "manual_adjustment", "reservation", "release")
+                "manual_adjustment", "reservation", "release", "withdrawal")
 SETTLEMENT_RELEASE_NOTE = "hold closed at settlement"
 RESERVATION_STATES = ("held", "settled", "released", "expired")
 PAYMENT_STATES = ("pending", "succeeded", "failed", "cancelled")
