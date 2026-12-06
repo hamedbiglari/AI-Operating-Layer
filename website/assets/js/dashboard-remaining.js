@@ -886,6 +886,18 @@
             act('/ai-center/me/accounts/' + account.id, 'PATCH', { enabled: !account.enabled },
               tr('Account updated.', 'حساب به‌روز شد.'));
           }));
+          var spend = field(tr('Monthly spend limit (USD)', 'سقف هزینهٔ ماهانه (دلار)'), 'number');
+          spend.input.min = '0'; spend.input.step = '0.01';
+          spend.input.value = account.spend_limit == null ? '' : account.spend_limit;
+          var limitForm = el('form', 'live-toolbar'); limitForm.appendChild(spend.wrap);
+          var saveLimit = el('button', 'btn', tr('Save limit', 'ثبت سقف')); saveLimit.type = 'submit'; limitForm.appendChild(saveLimit);
+          limitForm.addEventListener('submit', function (event) {
+            event.preventDefault(); if (!limitForm.reportValidity()) return;
+            act('/ai-center/me/accounts/' + account.id, 'PATCH', {
+              spend_limit: spend.input.value === '' ? null : Number(spend.input.value),
+              spend_limit_currency: spend.input.value === '' ? null : 'USD'
+            }, tr('Spend limit saved.', 'سقف هزینه ثبت شد.'));
+          }); row.appendChild(limitForm);
           row.appendChild(button(tr('Change key', 'تغییر کلید'), function () {
             var secret = field(tr('New API key', 'کلید جدید API'), 'password', true);
             secret.input.minLength = 8; var form = el('form', 'live-toolbar');
@@ -923,8 +935,15 @@
           mode.setAttribute('aria-label', tr('Routing mode', 'حالت مسیریابی'));
           speed.setAttribute('aria-label', tr('Speed', 'سرعت'));
           settings.appendChild(mode); settings.appendChild(speed);
+          var ceiling = field(tr('Cost ceiling per job (USD)', 'سقف هزینهٔ هر اجرا (دلار)'), 'number');
+          ceiling.input.min = '0'; ceiling.input.step = '0.01';
+          ceiling.input.value = profile.max_cost_per_job == null ? '' : profile.max_cost_per_job;
+          settings.appendChild(ceiling.wrap);
           settings.appendChild(button(tr('Save settings', 'ثبت تنظیمات'), function () {
-            patchProfile({ mode: mode.value, speed_mode: speed.value });
+            if (!ceiling.input.checkValidity()) return;
+            patchProfile(Object.assign({ mode: mode.value, speed_mode: speed.value },
+              ceiling.input.value === '' ? { clear_max_cost: true } :
+              { max_cost_per_job: Number(ceiling.input.value), currency: 'USD' }));
           })); card.appendChild(settings);
           (profile.steps || []).forEach(function (step, index) {
             var row = el('div', 'btn-group'), account = personalAccounts.find(function (x) { return x.id === step.account_id; });
