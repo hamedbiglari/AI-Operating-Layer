@@ -4,8 +4,9 @@
  *   Sample: Document, Web page and Research cards are shown; Supplier document
  *           remains hidden; no Dataset or Site article card; English and Persian.
  *   Live:   POST /sources creates a source (including DOI/PMID for a research paper);
- *           GET /sources/overview?limit=100 fills the picker; the Document card
- *           uploads a file and the Web page card queues a URL;
+ *           GET /sources/overview?limit=100 fills the picker; HTTP(S) URLs and
+ *           text, office, web, EPUB, CSV/JSON/XML and image files use the same
+ *           durable ingestion flow with document/OCR language metadata;
  *           success says so and opens #screen-detail?id=<source>; empty input,
  *           500, 422, 403, no sources, a failed source list with Retry; Persian.
  * Runs on file:// with AI Core mocked in the page and every request
@@ -115,11 +116,16 @@ function installMock(sources) {
       options: body ? Array.from(body.querySelector('.add-source-picker select').options).map((o) => [o.value, o.textContent]) : null,
       selected: body && body.querySelector('.add-source-picker select') ? body.querySelector('.add-source-picker select').value : null,
       sourceTypes: body ? Array.from(body.querySelector('#add-create-source select').options).map((o) => [o.value, o.textContent]) : null,
+      fileAccept: body && body.querySelector('#add-upload input[type=file]') ? body.querySelector('#add-upload input[type=file]').accept : null,
+      fileHint: body && body.querySelector('#add-upload .add-hint') ? body.querySelector('#add-upload .add-hint').textContent : null,
+      documentLanguages: body ? Array.from(body.querySelector('#add-upload-language').options).map((o) => [o.value, o.textContent]) : null,
+      ocrLanguages: body ? Array.from(body.querySelector('#add-upload-ocr').options).map((o) => [o.value, o.textContent]) : null,
       status: msg(st), action: act && !act.hidden ? act.textContent : null,
       create: form('add-create-source'), upload: form('add-upload'), url: form('add-url'),
     };
   });
-  const pickFile = () => page.setInputFiles('#add-upload input[type=file]', { name: 'report.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') });
+  const pickFile = (name = 'report.pdf', mimeType = 'application/pdf', contents = '%PDF-1.4') =>
+    page.setInputFiles('#add-upload input[type=file]', { name, mimeType, buffer: Buffer.isBuffer(contents) ? contents : Buffer.from(contents) });
 
   // Sample mode (before any connection).
   check('sample: Document, Web page and Research cards shown; supplier remains hidden', await sample(),
@@ -137,6 +143,19 @@ function installMock(sources) {
     [false, [['src-1', 'Review 2025'], ['src-2', 'Survey 2023']]]);
   check('two live cards with their buttons', [v.upload && [v.upload.title, v.upload.button, v.upload.disabled], v.url && [v.url.title, v.url.button, v.url.disabled]],
     [['Document', 'Upload', false], ['Web page', 'Add web page', false]]);
+  check('file picker supports text, office, web, EPUB and image formats', [
+    ['.txt', '.md', '.html', '.png', '.jpg', '.tiff'].every((x) => v.fileAccept.split(',').includes(x)),
+    v.documentLanguages.map((o) => o[0]), v.ocrLanguages.map((o) => o[0])
+  ], [true, ['en', 'fa', 'ar', 'multi'], ['eng', 'fas', 'ara', 'eng+fas', 'eng+ara']]);
+  await lang('fa');
+  v = await view();
+  check('fa: file type, document language and OCR controls are translated',
+    [/[\u0600-\u06FF]/.test(v.fileHint),
+      v.documentLanguages.every((o) => /[\u0600-\u06FF]/.test(o[1])),
+      v.ocrLanguages.every((o) => /[\u0600-\u06FF]/.test(o[1]))],
+    [true, true, true]);
+  await lang('en');
+  v = await view();
 
   // Upload.
   let before = (await requests()).length;
@@ -148,9 +167,40 @@ function installMock(sources) {
   await page.click('#add-upload button[type=submit]'); await settle();
   v = await view();
   check('upload: one multipart POST', (await requests()).slice(before), ['POST /documents/upload']);
-  check('upload: source_id and the file, no JSON content type', await sent(), [[['source_id', 'src-2'], ['file', 'file:report.pdf']], 'no content type']);
+  check('upload: source, file and selected languages in multipart form',
+    await sent(), [[['source_id', 'src-2'], ['file', 'file:report.pdf'], ['language', 'en'], ['ocr_languages', 'eng']], 'no content type']);
   check('upload success: the message, then Source detail of that source', [v.upload.say, v.hash],
     [['done', 'Uploaded and queued for processing.'], '#screen-detail?id=src-2']);
+
+  // Plain text keeps its declared language and does not go through a PDF-only path.
+  await go('#screen-add');
+  await page.selectOption('#screen-add .add-live select', 'src-2');
+  await page.selectOption('#add-upload-language', 'fa');
+  await page.selectOption('#add-upload-ocr', 'fas');
+  before = (await requests()).length;
+  await pickFile('notes.txt', 'text/plain', 'عنوان\nمتن فارسی');
+  await page.click('#add-upload button[type=submit]'); await settle();
+  v = await view();
+  check('text file: queued with its language metadata',
+    [(await requests()).slice(before), await sent(), v.hash],
+    [['POST /documents/upload'],
+      [[['source_id', 'src-2'], ['file', 'file:notes.txt'], ['language', 'fa'], ['ocr_languages', 'fas']], 'no content type'],
+      '#screen-detail?id=src-2']);
+
+  // Images are accepted by the same validated ingestion endpoint and carry OCR language choices.
+  await go('#screen-add');
+  await page.selectOption('#screen-add .add-live select', 'src-2');
+  await page.selectOption('#add-upload-language', 'multi');
+  await page.selectOption('#add-upload-ocr', 'eng+fas');
+  before = (await requests()).length;
+  await pickFile('scan.png', 'image/png', Buffer.from('89504e470d0a1a0a', 'hex'));
+  await page.click('#add-upload button[type=submit]'); await settle();
+  v = await view();
+  check('image file: queued with OCR languages',
+    [(await requests()).slice(before), await sent(), v.hash],
+    [['POST /documents/upload'],
+      [[['source_id', 'src-2'], ['file', 'file:scan.png'], ['language', 'multi'], ['ocr_languages', 'eng+fas']], 'no content type'],
+      '#screen-detail?id=src-2']);
 
   // Web page.
   await go('#screen-add');

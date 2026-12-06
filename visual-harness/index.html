@@ -12263,9 +12263,24 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       f.say = messageBox(f); f.button = b;
       return f;
     }
-    var fileHint = el('p', 'add-hint'); fileHint.appendChild(identifier('PDF, DOCX, XLSX, PPTX'));
+    var fileHint = el('p', 'add-hint'); AIOL_I18N.set(fileHint,
+      'Text, PDF, Office, web, EPUB, CSV/JSON/XML and image files are supported. Images and scans are queued for OCR.');
     var file = el('input'); file.type = 'file'; file.name = 'file';
+    file.accept = '.pdf,.docx,.pptx,.xlsx,.xls,.csv,.txt,.md,.html,.htm,.json,.xml,.epub,.png,.jpg,.jpeg,.gif,.bmp,.tiff';
     var up = card('Document', fileHint, 'File', file, 'Upload'); up.id = 'add-upload';
+    function selectField(form, label, id, name, options, value) {
+      var wrap = el('label', 'field'), caption = wrap.appendChild(el('span', 'field__label'));
+      AIOL_I18N.set(caption, label);
+      var select = wrap.appendChild(el('select')); select.id = id; select.name = name;
+      options.forEach(function (item) { var option = select.appendChild(el('option')); option.value = item[0]; AIOL_I18N.set(option, item[1]); });
+      select.value = value;
+      form.insertBefore(wrap, form.querySelector('button[type=submit]'));
+      return select;
+    }
+    var documentLanguage = selectField(up, 'Document language', 'add-upload-language', 'language',
+      [['en', 'English'], ['fa', 'Persian'], ['ar', 'Arabic'], ['multi', 'Multiple languages']], 'en');
+    var ocrLanguages = selectField(up, 'OCR languages', 'add-upload-ocr', 'ocr_languages',
+      [['eng', 'English'], ['fas', 'Persian'], ['ara', 'Arabic'], ['eng+fas', 'English + Persian'], ['eng+ara', 'English + Arabic']], 'eng');
     var urlHint = el('p', 'add-hint'); AIOL_I18N.set(urlHint, 'A public URL to fetch');
     var addr = el('input'); addr.type = 'url'; addr.name = 'url'; addr.dir = 'ltr'; addr.maxLength = 2048;
     var web = card('Web page', urlHint, 'Web address', addr, 'Add web page'); web.id = 'add-url';
@@ -12333,6 +12348,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       if (!file.files.length) { up.say('error', 'Choose a file first.'); return; }
       var sourceId = select.value, fd = new FormData();
       fd.append('source_id', sourceId); fd.append('file', file.files[0]);
+      fd.append('language', documentLanguage.value); fd.append('ocr_languages', ocrLanguages.value);
       busy(true); up.say('loading', 'Uploading…');
       api('/documents/upload', { method: 'POST', form: fd })
         .then(function () { done(up, 'Uploaded and queued for processing.', sourceId); },
@@ -18184,6 +18200,13 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "Search by organization, slug, or ID": "جست‌وجو با نام سازمان، نامک یا شناسه",
     "Currencies are kept separate; no cross-currency total is calculated.": "ارزها جداگانه نمایش داده می‌شوند و جمعی با تبدیل ارز محاسبه نمی‌شود.",
     "No organization wallets match.": "کیف‌پولی برای این سازمان‌ها پیدا نشد.",
+    "Text, PDF, Office, web, EPUB, CSV/JSON/XML and image files are supported. Images and scans are queued for OCR.": "قالب‌های متنی، PDF، اداری، وب، EPUB، CSV/JSON/XML و تصویری پشتیبانی می‌شوند. تصاویر و اسکن‌ها برای OCR در صف قرار می‌گیرند.",
+    "Document language": "زبان سند",
+    "Arabic": "عربی",
+    "OCR languages": "زبان‌های OCR",
+    "Multiple languages": "چندزبانه",
+    "English + Persian": "انگلیسی + فارسی",
+    "English + Arabic": "انگلیسی + عربی",
     "Platform wallet balances": "ماندهٔ کیف‌پول‌های پلتفرم",
     "Currency": "ارز",
     "Available": "موجود",
