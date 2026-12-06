@@ -2935,6 +2935,7 @@ tr.is-paged-out { display: none; }
 .know-grid:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: var(--space-4); margin-top: var(--space-4); }
 /* Live Knowledge list. The type line keeps its height even when empty, so a
    Latin-name line can join it later without the rows reflowing. */
+.know-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-2); }
 .know-name { font-weight: var(--weight-semibold); text-decoration: none; color: var(--text); }
 .know-type { display: block; min-block-size: 1.25em; color: var(--text-muted); font-size: var(--text-sm); }
 /* Sample Knowledge rows at phone width: the cell is a flex row that squeezed the
@@ -9585,7 +9586,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   // [server sort, its fixed direction, the Sort button's label]
   var KNOWLEDGE_SORTS = { name: ['ascending', 'Sort: Name'], action_needed: ['descending', 'Sort: Action needed'], updated: ['descending', 'Sort: Recently updated'] };
   var KNOWLEDGE_COLS = [['Knowledge object', 'name'], ['Sources', null, 'num'], ['Approval'], ['Action needed', 'action_needed'],
-    ['Updated', 'updated'], ['Research workspace', null, 'th--center']];
+    ['Updated', 'updated'], ['Actions', null, 'th--center']];
   // Shared by the Knowledge and Sources lists. A disclosure panel under its button: Escape or a click elsewhere closes it.
   function popover(btn, id) {
     var wrap = el('span', 'know-pop-wrap'); btn.parentNode.insertBefore(wrap, btn); wrap.appendChild(btn);
@@ -10277,8 +10278,9 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       var appr = el('td'); appr.dataset.label = 'Approval'; appr.appendChild(approval(it.status));
       var act = el('td'); act.dataset.label = 'Action needed'; action(act, it.counts);
       var upd = el('td', 'updated-cell'); upd.dataset.label = 'Updated'; AIOL_I18N.set(upd, '{d}', { d: { date: it.updated_at, style: 'date' } });
-      var res = el('td', 'td--center'); res.dataset.label = 'Research workspace';
-      res.appendChild(workspaceButton(it));
+      var res = el('td', 'td--center'); res.dataset.label = 'Actions';
+      var actionList = res.appendChild(el('div', 'know-actions'));
+      actionList.appendChild(workspaceButton(it)); actionList.appendChild(knowledgeLogButton(it));
       [name, sources, appr, act, upd, res].forEach(function (td) { tr.appendChild(td); });
       return tr;
     }
@@ -10295,8 +10297,18 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
        ['Updated', function (dd) { AIOL_I18N.set(dd, '{d}', { d: { date: it.updated_at, style: 'date' } }); }]].forEach(function (p) {
         dl.appendChild(el('dt', null, p[0])); var dd = dl.appendChild(el('dd')); p[1](dd);
       });
-      c.appendChild(workspaceButton(it));
+      var actions = c.appendChild(el('div', 'page-actions know-actions'));
+      actions.appendChild(workspaceButton(it)); actions.appendChild(knowledgeLogButton(it));
       return c;
+    }
+    function knowledgeLogButton(it) {
+      var link = el('a', 'btn btn--quiet research-workspace-btn');
+      link.href = '#screen-knowledge-detail?id=' + encodeURIComponent(it.id) + '&view=updates';
+      var shown = link.appendChild(el('span')), spoken = link.appendChild(el('span', 'visually-hidden'));
+      shown.setAttribute('aria-hidden', 'true');
+      AIOL_I18N.set(shown, 'Knowledge log');
+      AIOL_I18N.set(spoken, 'Knowledge log for {name}', { name: it.canonical_name });
+      return link;
     }
     // Same visible label on every row, so the accessible name carries the object's name too.
     function workspaceButton(it) {
@@ -12968,6 +12980,25 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   // GET /knowledge/{id}/claims, in parallel — two calls, whatever the number of claims (Rule 17).
   var KO_STATUS = { draft: ['Draft', 'badge--unknown'], in_review: ['In review', 'badge--info'],
     published: ['Published', 'badge--success'], archived: ['Archived', 'badge--unknown'] };
+  var UPDATE_STATUS = {
+    queued: 'Queued', running: 'Running', paused: 'Paused', pause_requested: 'Pause requested',
+    blocked: 'Blocked', completed: 'Completed', completed_with_failures: 'Completed with failures',
+    cancelled: 'Cancelled', cancel_requested: 'Cancellation requested',
+    succeeded: 'Succeeded', failed: 'Failed', abandoned: 'Abandoned', timeout: 'Timed out',
+    rate_limited: 'Rate limited', running_call: 'Running'
+  };
+  var UPDATE_STOP = { COMPLETED: 'Completed', ITEMS_FAILED: 'Items failed' };
+  var UPDATE_EVENT = {
+    job_state: 'Job state', processing_checkpoint: 'Processing checkpoint',
+    ai_handoff: 'AI handoff', next_action: 'Next action', ai_execution: 'AI model call'
+  };
+  function formatMinute(value) {
+    if (!value) return '—';
+    var date = new Date(value);
+    return new Intl.DateTimeFormat(undefined, {
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+    }).format(date);
+  }
   var DETAIL_STRENGTH = Object.assign({ strong: 'Aggregate strength: strong', conflicting: 'Aggregate strength: conflicting' }, CLAIM_STRENGTH);
   var EVIDENCE_KIND = { traditional_use: 'Traditional use', compositional: 'Compositional', mechanistic: 'Mechanistic', animal: 'Animal',
     human_clinical: 'Human clinical', other: 'Other', unclassified: 'Not classified yet' };
@@ -13037,6 +13068,35 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     var historyStatus = messageBox(history), historyList = history.appendChild(el('ol', 'kd-history-list'));
     var historyBusy = false, historyOffset = 0, historyMore = history.appendChild(el('button', 'btn btn--quiet'));
     historyMore.type = 'button'; historyMore.hidden = true; AIOL_I18N.set(historyMore, 'Load older versions');
+
+    var updateCard = body.appendChild(el('section', 'card kd-updates')); updateCard.hidden = true;
+    var updateTitle = updateCard.appendChild(el('h2', 'card__title')); AIOL_I18N.set(updateTitle, 'Update knowledge from new sources');
+    var updateIntro = updateCard.appendChild(el('p', 'vis-note'));
+    AIOL_I18N.set(updateIntro, 'Select stored source documents with extracted text, then choose an AI routing policy. New claims remain drafts for review.');
+    var updateButtons = updateCard.appendChild(el('div', 'page-actions'));
+    var prepareUpdateButton = updateButtons.appendChild(el('button', 'btn btn--primary')); prepareUpdateButton.type = 'button';
+    AIOL_I18N.set(prepareUpdateButton, 'Prepare update');
+    var updateLogButton = updateButtons.appendChild(el('button', 'btn btn--quiet')); updateLogButton.type = 'button';
+    AIOL_I18N.set(updateLogButton, 'Update history');
+    var updateReportButton = updateButtons.appendChild(el('button', 'btn btn--quiet')); updateReportButton.type = 'button';
+    AIOL_I18N.set(updateReportButton, 'Download report');
+    var updateStatus = messageBox(updateCard);
+    var updateForm = updateCard.appendChild(el('div', 'kd-update-form')); updateForm.hidden = true;
+    var updatePolicyLabel = updateForm.appendChild(el('label', 'field'));
+    AIOL_I18N.set(updatePolicyLabel.appendChild(el('span', 'field__label')), 'AI routing policy');
+    var updatePolicy = updatePolicyLabel.appendChild(el('select')); updatePolicy.required = true;
+    var updateTokenLabel = updateForm.appendChild(el('label', 'field'));
+    AIOL_I18N.set(updateTokenLabel.appendChild(el('span', 'field__label')), 'Maximum output tokens');
+    var updateTokenLimit = updateTokenLabel.appendChild(el('input')); updateTokenLimit.type = 'number';
+    updateTokenLimit.min = '200'; updateTokenLimit.max = '4000'; updateTokenLimit.step = '100'; updateTokenLimit.value = '900';
+    var sourceStatus = messageBox(updateForm);
+    var updateSourceList = updateForm.appendChild(el('div', 'kd-update-sources'));
+    var updateMoreButton = updateForm.appendChild(el('button', 'btn btn--quiet')); updateMoreButton.type = 'button'; updateMoreButton.hidden = true;
+    AIOL_I18N.set(updateMoreButton, 'Load more documents');
+    var queueUpdateButton = updateForm.appendChild(el('button', 'btn btn--primary')); queueUpdateButton.type = 'button';
+    AIOL_I18N.set(queueUpdateButton, 'Start update');
+    var updateHistory = updateCard.appendChild(el('div', 'kd-update-history')); updateHistory.hidden = true;
+    var updateSourceOffset = 0, updateSourceTotal = 0, updateSourceBusy = false, updateQueueBusy = false, updateReportBusy = false, updateSourceRequest = 0, updateHistoryRequest = 0, updateQueueRequest = 0, updateReportRequest = 0;
     panel.insertAdjacentElement('afterend', body);
 
     function word(parent, map, v) {
@@ -13061,6 +13121,11 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       history.hidden = true; historyList.textContent = ''; historyStatus('');
       historyButton.disabled = false; historyButton.hidden = false; historyMore.hidden = true;
       historyMore.disabled = false; historyBusy = false; historyOffset = 0;
+      updateCard.hidden = !on; updateForm.hidden = true; updateHistory.hidden = true;
+      updateSourceList.textContent = ''; updateSourceOffset = updateSourceTotal = 0; updateSourceBusy = updateQueueBusy = false;
+      updateSourceRequest++; updateHistoryRequest++; updateQueueRequest++; updateReportRequest++;
+      updateMoreButton.disabled = queueUpdateButton.disabled = updateReportButton.disabled = false;
+      updateStatus(''); sourceStatus('');
       h1.textContent = ''; here.textContent = '';
       if (!on) h1.appendChild(AIOL_I18N.set(el('span'), 'Knowledge detail'));
     }
@@ -13082,6 +13147,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       if (s) AIOL_I18N.set(badge.appendChild(el('span')), s[0]); else badge.appendChild(el('bdi', null, ko.status));
       var trace = actions.appendChild(el('a', 'btn')); AIOL_I18N.set(trace, 'Trace a statement');
       trace.href = '#screen-provenance?id=' + encodeURIComponent(ko.id);
+      updateCard.dataset.objectId = ko.id; updateCard.hidden = false;
       stat('Sources', c.sources);
       stat('Claims', c.claims);
       stat('Evidence', c.evidence, 'of which {n} verified', { n: c.evidence_verified });
@@ -13102,6 +13168,222 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       addPathNode('knowledge_object', ko.id, ko.canonical_name);
       graph.hidden = false;
     }
+    function appendUpdateSource(doc) {
+      var label = updateSourceList.appendChild(el('label', 'field kd-update-source'));
+      label.style.display = 'flex'; label.style.alignItems = 'center'; label.style.gap = 'var(--space-2)';
+      var checkbox = label.appendChild(el('input')); checkbox.type = 'checkbox'; checkbox.value = doc.document_id;
+      var name = label.appendChild(el('bdi')); name.dir = 'auto';
+      name.textContent = (doc.document_title || doc.document_id) + ' — ' + (doc.source_title || doc.source_id);
+    }
+    function loadUpdateSources(reset) {
+      if (updateSourceBusy) return Promise.resolve();
+      var id = updateCard.dataset.objectId;
+      if (!id) return Promise.resolve();
+      if (reset) { updateSourceOffset = 0; updateSourceList.textContent = ''; }
+      var request = ++updateSourceRequest;
+      updateSourceBusy = true; updateMoreButton.disabled = true;
+      sourceStatus('loading', 'Loading source documents…');
+      var start = updateSourceOffset;
+      return api('/knowledge/' + encodeURIComponent(id) + '/update-sources?limit=100&offset=' + start).then(function (page) {
+        if (request !== updateSourceRequest || id !== updateCard.dataset.objectId) return;
+        (page.items || []).forEach(appendUpdateSource);
+        updateSourceOffset += (page.items || []).length; updateSourceTotal = page.total || 0;
+        updateMoreButton.hidden = updateSourceOffset >= updateSourceTotal;
+        if (!updateSourceOffset) sourceStatus('empty', 'No stored documents with extracted text are available.');
+        else sourceStatus('', '');
+      }).catch(function (error) {
+        if (request !== updateSourceRequest || id !== updateCard.dataset.objectId) return;
+        sourceStatus('error', 'Could not load documents ({error}).', { error: error.message }, 'Retry', function () { loadUpdateSources(start === 0); });
+      }).then(function () {
+        if (request === updateSourceRequest) { updateSourceBusy = false; updateMoreButton.disabled = false; }
+      });
+    }
+    function loadUpdatePolicies() {
+      updatePolicy.textContent = '';
+      var placeholder = updatePolicy.appendChild(el('option')); placeholder.value = '';
+      AIOL_I18N.set(placeholder, 'Choose a routing policy');
+      return api('/ai-center/routing-policies?limit=100').then(function (page) {
+        (page.items || []).forEach(function (policy) {
+          var option = updatePolicy.appendChild(el('option'));
+          option.value = policy.id; option.textContent = policy.name + ' (' + policy.mode + ')';
+        });
+        if (!(page.items || []).length) updateStatus('error', 'No AI routing policy is available for this account.');
+      }).catch(function (error) {
+        updateStatus('error', 'Could not load routing policies ({error}).', { error: error.message });
+      });
+    }
+    function prepareUpdate() {
+      updateForm.hidden = false; updateHistory.hidden = true; updateStatus(''); sourceStatus('');
+      updateSourceOffset = updateSourceTotal = 0; updateSourceList.textContent = '';
+      Promise.all([loadUpdateSources(true), loadUpdatePolicies()]);
+    }
+    function renderUpdateHistory(page) {
+      updateHistory.textContent = '';
+      var rows = page.items || [];
+      if (!rows.length) { updateHistory.appendChild(AIOL_I18N.set(el('p', 'vis-note'), 'No source update runs are recorded yet.')); return; }
+      var wrap = updateHistory.appendChild(el('div', 'table-wrap')), table = wrap.appendChild(el('table', 'table'));
+      var head = table.appendChild(el('thead')), header = head.appendChild(el('tr'));
+      ['Started', 'Last updated', 'Status', 'Progress', 'Source documents', 'Version', 'New claims', 'Evidence', 'Evidence links', 'Tokens', 'Retries / switches', 'AI models'].forEach(function (label) {
+        AIOL_I18N.set(header.appendChild(el('th')), label);
+      });
+      var body = table.appendChild(el('tbody'));
+      rows.forEach(function (run) {
+        var row = body.appendChild(el('tr'));
+        function cell(label, value) {
+          var td = row.appendChild(el('td')); td.setAttribute('data-label', label);
+          if (value && value.nodeType) td.appendChild(value); else td.textContent = value === null || value === undefined || value === '' ? '—' : String(value);
+          return td;
+        }
+        cell('Started', formatMinute(run.created_at));
+        cell('Last updated', formatMinute(run.updated_at));
+        var stateCell = cell('Status', ''); stateCell.textContent = ''; word(stateCell, UPDATE_STATUS, run.status);
+        if (run.stop_reason) {
+          stateCell.appendChild(document.createTextNode(' · '));
+          word(stateCell, UPDATE_STOP, run.stop_reason);
+        }
+        cell('Progress', (run.progress.completed || 0) + '/' + run.progress.total + ' · ' + (run.progress.failed || 0) + ' failed');
+        var sourceCell = el('div', 'kd-update-models');
+        (run.source_documents || []).forEach(function (doc) {
+          var line = sourceCell.appendChild(el('div'));
+          line.appendChild(el('bdi')).textContent = (doc.document_title || doc.document_id) + ' — ' + (doc.source_title || doc.source_id);
+          (doc.ai_usage || []).forEach(function (usage) {
+            var detail = line.appendChild(el('small'));
+            detail.appendChild(document.createTextNode(' · ' + usage.provider + '/' + usage.model + ' · '));
+            AIOL_I18N.set(detail.appendChild(el('span')), '{calls} calls · {tokens} tokens', {
+              calls: usage.calls, tokens: usage.total_tokens === null || usage.total_tokens === undefined ? '—' : usage.total_tokens,
+            });
+          });
+        });
+        cell('Source documents', sourceCell.childNodes.length ? sourceCell : '—');
+        cell('Version', run.knowledge_version ? 'v' + run.knowledge_version : '—');
+        cell('New claims', run.new_claims);
+        cell('Evidence', run.evidence_created);
+        cell('Evidence links', run.evidence_links_created);
+        cell('Tokens', run.total_tokens);
+        cell('Retries / switches', (run.retry_count || 0) + ' / ' + (run.switch_count || 0));
+        var modelCell = el('div', 'kd-update-models');
+        (run.ai_usage || []).forEach(function (usage) {
+          var line = modelCell.appendChild(el('div'));
+          line.appendChild(el('bdi')).textContent = usage.provider + '/' + usage.model;
+          AIOL_I18N.set(line.appendChild(el('small')), '{calls} calls · {tokens} tokens · {share}% of job tokens', {
+            calls: usage.calls,
+            tokens: usage.total_tokens === null || usage.total_tokens === undefined ? '—' : usage.total_tokens,
+            share: usage.share_percent === null || usage.share_percent === undefined ? '—' : usage.share_percent,
+          });
+        });
+        cell('AI models', modelCell.childNodes.length ? modelCell : '—');
+        if ((run.failures || []).length) {
+          var details = updateHistory.appendChild(el('details', 'kd-update-failures'));
+          var summary = details.appendChild(el('summary')); AIOL_I18N.set(summary, 'Failed items: {n}', { n: run.failures.length });
+          var list = details.appendChild(el('ul'));
+          run.failures.forEach(function (failure) {
+            var li = list.appendChild(el('li'));
+            li.textContent = [failure.document_title || failure.item_key, failure.source_title].filter(Boolean).join(' — ') +
+              ': ' + (failure.reason || 'failed');
+          });
+        }
+        if ((run.events || []).length) {
+          var eventDetails = updateHistory.appendChild(el('details', 'kd-update-events'));
+          var eventSummary = eventDetails.appendChild(el('summary')); AIOL_I18N.set(eventSummary, 'Event log: {n}', { n: run.events.length });
+          var eventList = eventDetails.appendChild(el('ol'));
+          run.events.forEach(function (event) {
+            var li = eventList.appendChild(el('li'));
+            if (event.created_at) li.appendChild(document.createTextNode(formatMinute(event.created_at) + ' · '));
+            word(li, UPDATE_EVENT, event.kind);
+            if (event.completed_at) li.appendChild(document.createTextNode(' · ' + formatMinute(event.completed_at)));
+            if (event.provider || event.model) li.appendChild(document.createTextNode(' · ' + [event.provider, event.model].filter(Boolean).join('/')));
+            if (event.status) { li.appendChild(document.createTextNode(' · ')); word(li, UPDATE_STATUS, event.status); }
+            if (event.action) li.appendChild(document.createTextNode(' · ' + event.action));
+            if (event.reason) li.appendChild(document.createTextNode(' · ' + event.reason));
+            if (event.item_key) li.appendChild(document.createTextNode(' · ' + event.item_key));
+            if (event.total_tokens !== null && event.total_tokens !== undefined) {
+              li.appendChild(document.createTextNode(' · '));
+              AIOL_I18N.set(li.appendChild(el('span')), '{n} tokens', { n: event.total_tokens });
+            }
+          });
+        }
+      });
+      var updateNote = updateHistory.appendChild(el('p', 'vis-note')); AIOL_I18N.set(updateNote, 'A version is recorded only when the run adds a claim or evidence link. Extracted claims stay drafts until reviewed.');
+    }
+    function loadUpdateHistory() {
+      var id = updateCard.dataset.objectId, request = ++updateHistoryRequest;
+      if (!id) return Promise.resolve();
+      updateHistory.textContent = ''; updateHistory.appendChild(AIOL_I18N.set(el('p', 'vis-note'), 'Loading…'));
+      return api('/knowledge/' + encodeURIComponent(id) + '/updates?limit=50&offset=0').then(function (page) {
+        if (request === updateHistoryRequest && id === updateCard.dataset.objectId) renderUpdateHistory(page);
+      }).catch(function (error) {
+        if (request !== updateHistoryRequest || id !== updateCard.dataset.objectId) return;
+        updateHistory.textContent = ''; updateHistory.appendChild(AIOL_I18N.set(el('p', 'vis-note'), 'Could not load the update history: {error}', { error: error.message }));
+      });
+    }
+    prepareUpdateButton.addEventListener('click', prepareUpdate);
+    updateMoreButton.addEventListener('click', function () {
+      if (updateSourceOffset < updateSourceTotal) loadUpdateSources(false);
+    });
+    queueUpdateButton.addEventListener('click', function () {
+      if (updateQueueBusy) return;
+      var id = updateCard.dataset.objectId;
+      var documentIds = Array.prototype.map.call(updateSourceList.querySelectorAll('input[type="checkbox"]:checked'), function (box) { return box.value; });
+      if (!documentIds.length) { updateStatus('error', 'Select at least one source document.'); return; }
+      if (documentIds.length > 100) { updateStatus('error', 'Select no more than 100 source documents at a time.'); return; }
+      if (!updatePolicy.value) { updateStatus('error', 'Choose a routing policy with an enabled AI resource.'); return; }
+      var maxOutputTokens = Number(updateTokenLimit.value);
+      if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 200 || maxOutputTokens > 4000) {
+        updateStatus('error', 'Maximum output tokens must be between 200 and 4000.'); return;
+      }
+      var queueRequest = ++updateQueueRequest;
+      updateQueueBusy = true; queueUpdateButton.disabled = true;
+      updateStatus('loading', 'Queueing source update…');
+      api('/knowledge/' + encodeURIComponent(id) + '/updates', { method: 'POST', body: {
+        document_ids: documentIds, policy_id: updatePolicy.value, max_output_tokens: maxOutputTokens,
+      }}).then(function (result) {
+        if (queueRequest !== updateQueueRequest || id !== updateCard.dataset.objectId) return;
+        updateForm.hidden = true;
+        updateStatus('', result.created ? 'Update queued ({items} extraction item(s)). Versioning waits for accepted content changes.' :
+          'This exact update already exists ({status}).', { items: result.item_count, status: result.status });
+        updateHistory.hidden = false;
+        return loadUpdateHistory();
+      }).catch(function (error) {
+        if (queueRequest !== updateQueueRequest || id !== updateCard.dataset.objectId) return;
+        updateStatus('error', 'Could not queue the update ({error}).', { error: error.message });
+      }).then(function () {
+        if (queueRequest === updateQueueRequest) { updateQueueBusy = false; queueUpdateButton.disabled = false; }
+      });
+    });
+    updateLogButton.addEventListener('click', function () {
+      updateHistory.hidden = false;
+      loadUpdateHistory();
+    });
+    updateReportButton.addEventListener('click', function () {
+      if (updateReportBusy) return;
+      var id = updateCard.dataset.objectId;
+      if (!id) return;
+      var request = ++updateReportRequest, offset = 0, items = [];
+      updateReportBusy = true; updateReportButton.disabled = true;
+      updateStatus('loading', 'Preparing report…');
+      function loadPage() {
+        return api('/knowledge/' + encodeURIComponent(id) + '/updates?limit=100&offset=' + offset).then(function (page) {
+          if (request !== updateReportRequest || id !== updateCard.dataset.objectId) return;
+          var rows = page.items || [];
+          items = items.concat(rows); offset += rows.length;
+          if (rows.length && offset < page.total) return loadPage();
+        });
+      }
+      loadPage().then(function () {
+        if (request !== updateReportRequest || id !== updateCard.dataset.objectId) return;
+        var report = JSON.stringify({ knowledge_object_id: id, generated_at: new Date().toISOString(), runs: items }, null, 2);
+        var url = URL.createObjectURL(new Blob([report], { type: 'application/json;charset=utf-8' }));
+        var link = el('a'); link.href = url; link.download = 'knowledge-update-log-' + id + '.json';
+        document.body.appendChild(link); link.click(); link.remove();
+        window.setTimeout(function () { URL.revokeObjectURL(url); }, 0);
+        updateStatus('', 'Report downloaded.');
+      }).catch(function (error) {
+        if (request !== updateReportRequest || id !== updateCard.dataset.objectId) return;
+        updateStatus('error', 'Could not download report ({error}).', { error: error.message });
+      }).then(function () {
+        if (request === updateReportRequest) { updateReportBusy = false; updateReportButton.disabled = false; }
+      });
+    });
     function addPathNode(type, id, label) {
       if (!id || !type) return;
       var key = type + '|' + id;
@@ -13544,7 +13826,10 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         api('/knowledge/' + encodeURIComponent(id) + '/claims?limit=200'),
         api('/knowledge/' + encodeURIComponent(id) + '/evidence-by-kind').catch(function () { return null; })]).then(function (r) {
         if (seq !== st.seq) return null;        // a newer request owns the screen
-        state(panel, 'ready'); status(''); render(r[0].items[0], r[1]); renderKinds(r[2]); return r[0].items[0];
+        state(panel, 'ready'); status(''); render(r[0].items[0], r[1]); renderKinds(r[2]);
+        var hashQuery = location.hash.indexOf('?') > -1 ? new URLSearchParams(location.hash.slice(location.hash.indexOf('?') + 1)) : new URLSearchParams();
+        if (hashQuery.get('view') === 'updates') { updateHistory.hidden = false; loadUpdateHistory(); }
+        return r[0].items[0];
       }).catch(function (e) {
         if (seq !== st.seq) return null;
         state(panel, 'ready');
@@ -19107,6 +19392,9 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "Erase": "پاک کردن",
     "Edit: {title}": "ویرایش: {title}",
     "New post": "نوشتهٔ تازه",
+    "Actions": "عملیات",
+    "Knowledge log": "لاگ دانش",
+    "Knowledge log for {name}": "لاگ دانش {name}",
     "Update history": "تاریخچهٔ به‌روزرسانی",
     "Show {label}": "نمایش {label}",
     "Heading for {label}": "عنوان برای {label}",
@@ -19665,7 +19953,67 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "Could not load conversion queue ({error}).": "بارگذاری صف تبدیل ممکن نشد ({error}).",
     "Allow answers to use online sources": "اجازهٔ استفاده از منابع آنلاین در پاسخ‌ها",
     "When enabled, chat may use your stored knowledge and online sources. When disabled, chat answers only from your stored knowledge.": "با روشن‌بودن، گفت‌وگو می‌تواند از دانش ذخیره‌شده و منابع آنلاین استفاده کند. با خاموش‌بودن، پاسخ‌ها فقط از دانش ذخیره‌شده ارائه می‌شوند.",
-    "Deleted users: {n|user|users}. They cannot sign in; restore one, or delete it permanently.": "کاربران حذف‌شده: {n}. نمی‌توانند وارد شوند؛ یکی را بازگردانید یا برای همیشه حذفش کنید."
+    "Deleted users: {n|user|users}. They cannot sign in; restore one, or delete it permanently.": "کاربران حذف‌شده: {n}. نمی‌توانند وارد شوند؛ یکی را بازگردانید یا برای همیشه حذفش کنید.",
+    "Update knowledge from new sources": "به‌روزرسانی دانش با منابع تازه",
+    "Select stored source documents with extracted text, then choose an AI routing policy. New claims remain drafts for review.": "اسناد منبع ذخیره‌شده و دارای متن استخراج‌شده را انتخاب و سپس سیاست مسیریابی هوش مصنوعی را برگزینید. ادعاهای تازه برای بازبینی پیش‌نویس می‌مانند.",
+    "Prepare update": "آماده‌سازی به‌روزرسانی",
+    "AI routing policy": "سیاست مسیریابی هوش مصنوعی",
+    "Maximum output tokens": "حداکثر توکن خروجی",
+    "Load more documents": "بارگذاری اسناد بیشتر",
+    "Start update": "شروع به‌روزرسانی",
+    "Choose a routing policy": "انتخاب سیاست مسیریابی",
+    "No AI routing policy is available for this account.": "برای این حساب سیاست مسیریابی هوش مصنوعی در دسترس نیست.",
+    "No stored documents with extracted text are available.": "سند ذخیره‌شده‌ای با متن استخراج‌شده در دسترس نیست.",
+    "Select at least one source document.": "حداقل یک سند منبع انتخاب کنید.",
+    "Select no more than 100 source documents at a time.": "در هر نوبت حداکثر ۱۰۰ سند منبع انتخاب کنید.",
+    "Choose a routing policy with an enabled AI resource.": "سیاستی را انتخاب کنید که منبع هوش مصنوعی فعال دارد.",
+    "Maximum output tokens must be between 200 and 4000.": "حداکثر توکن خروجی باید بین ۲۰۰ و ۴۰۰۰ باشد.",
+    "Queueing source update…": "در حال ثبت به‌روزرسانی منابع…",
+    "No source update runs are recorded yet.": "هنوز اجرای به‌روزرسانی منبعی ثبت نشده است.",
+    "Source documents": "اسناد منبع",
+    "New claims": "ادعاهای تازه",
+    "AI models": "مدل‌های هوش مصنوعی",
+    "Failed items: {n}": "موارد ناموفق: {n}",
+    "A version is recorded only when the run adds a claim or evidence link. Extracted claims stay drafts until reviewed.": "نسخه فقط زمانی ثبت می‌شود که اجرا ادعا یا پیوند شاهد جدیدی اضافه کند. ادعاهای استخراج‌شده تا زمان بازبینی پیش‌نویس می‌مانند.",
+    "Update queued ({items} extraction item(s)). Versioning waits for accepted content changes.": "به‌روزرسانی ثبت شد ({items} مورد استخراج). ثبت نسخه تا ایجاد تغییر محتوایی پذیرفته‌شده صبر می‌کند.",
+    "This exact update already exists ({status}).": "این به‌روزرسانی دقیق قبلاً ثبت شده است ({status}).",
+    "Could not load the update history: {error}": "بارگذاری تاریخچهٔ به‌روزرسانی ممکن نشد: {error}",
+    "Could not load documents ({error}).": "بارگذاری اسناد ممکن نشد ({error}).",
+    "Could not load routing policies ({error}).": "بارگذاری سیاست‌های مسیریابی ممکن نشد ({error}).",
+    "Could not queue the update ({error}).": "ثبت به‌روزرسانی ممکن نشد ({error}).",
+    "Evidence links": "پیوندهای شواهد",
+    "Retries / switches": "تلاش مجدد / جابه‌جایی",
+    "Event log: {n}": "گزارش رویدادها: {n}",
+    "Progress": "پیشرفت",
+    "Last updated": "آخرین به‌روزرسانی",
+    "Download report": "بارگیری گزارش",
+    "Preparing report…": "در حال آماده‌سازی گزارش…",
+    "Report downloaded.": "گزارش بارگیری شد.",
+    "Could not download report ({error}).": "بارگیری گزارش ناموفق بود ({error}).",
+    "Queued": "در صف",
+    "Running": "در حال اجرا",
+    "Paused": "متوقف‌شده",
+    "Pause requested": "درخواست توقف",
+    "Blocked": "مسدود",
+    "Completed": "تکمیل‌شده",
+    "Completed with failures": "تکمیل‌شده با خطا",
+    "Cancelled": "لغوشده",
+    "Cancellation requested": "درخواست لغو",
+    "Succeeded": "موفق",
+    "Failed": "ناموفق",
+    "Abandoned": "رهاشده",
+    "Timed out": "پایان مهلت",
+    "Rate limited": "محدودیت نرخ",
+    "Running": "در حال اجرا",
+    "Items failed": "موارد ناموفق",
+    "Job state": "وضعیت کار",
+    "Processing checkpoint": "نقطهٔ ذخیرهٔ پیشرفت",
+    "AI handoff": "واگذاری به هوش مصنوعی دیگر",
+    "Next action": "اقدام بعدی",
+    "AI model call": "فراخوانی مدل هوش مصنوعی",
+    "{calls} calls · {tokens} tokens": "{calls} فراخوانی · {tokens} توکن",
+    "{calls} calls · {tokens} tokens · {share}% of job tokens": "{calls} فراخوانی · {tokens} توکن · {share}٪ از توکن‌های کار",
+    "{n} tokens": "{n} توکن"
   };
   window.AIOL_I18N.register(FA);
   var PATTERNS = [

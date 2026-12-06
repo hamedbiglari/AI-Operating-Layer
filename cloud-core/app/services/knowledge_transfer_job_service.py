@@ -30,6 +30,7 @@ _PROMPT_VERSION = "document-claim-extraction-v1"
 _MAX_FRAGMENT_TOKENS = 650
 _MAX_ITEM_PROMPT_TOKENS = 2400
 _MAX_ITEMS = 1000
+_MAX_UPDATE_DOCUMENTS = 100
 _DEFAULT_OUTPUT_TOKENS = 900
 
 
@@ -178,12 +179,12 @@ def create_document_extraction_job(db: Session, *, organization_id: UUID, user_i
     ))
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found")
-    topic = get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=organization_id)
+    topic = get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=organization_id, user_id=user_id)
     source = db.scalar(select(Source).where(
         Source.id == document.source_id,
         Source.organization_id == organization_id,
     ))
-    if source is None:
+    if source is None or source.owner_user_id != user_id:
         raise HTTPException(status_code=404, detail="Document source not found")
     if not (document.content or "").strip():
         raise HTTPException(status_code=409, detail="Document has no stored text to extract claims from")
@@ -249,6 +250,133 @@ def create_document_extraction_job(db: Session, *, organization_id: UUID, user_i
         organization_id=organization_id,
         job_key=job_key,
         goal=f"Extract source-backed candidate Claims from document {document.id} for {topic.canonical_name}",
+        policy_id=policy_id,
+        items=items,
+        stage="claim_extraction",
+        user_id=user_id,
+        knowledge_object_id=knowledge_object_id,
+        max_output_tokens=max_output_tokens,
+        output_contract="ktp_v1",
+    )
+    return job, created, len(items)
+
+
+def create_knowledge_update_job(
+    db: Session,
+    *,
+    organization_id: UUID,
+    user_id: UUID,
+    knowledge_object_id: UUID,
+    document_ids: list[UUID],
+    policy_id: UUID,
+    max_output_tokens: int = _DEFAULT_OUTPUT_TOKENS,
+) -> tuple[AIJob, bool, int]:
+    """Queue one versioned update job from several of the owner's stored documents."""
+    if not document_ids or len(document_ids) > _MAX_UPDATE_DOCUMENTS:
+        raise HTTPException(status_code=422, detail=f"Select between 1 and {_MAX_UPDATE_DOCUMENTS} documents")
+    if len(set(document_ids)) != len(document_ids):
+        raise HTTPException(status_code=422, detail="A document may be selected only once")
+
+    topic = get_knowledge_object_or_404(
+        db, object_id=knowledge_object_id, organization_id=organization_id, user_id=user_id,
+    )
+    documents = db.execute(select(Document).where(
+        Document.organization_id == organization_id,
+        Document.id.in_(document_ids),
+    ).order_by(Document.id)).scalars().all()
+    if len(documents) != len(set(document_ids)):
+        raise HTTPException(status_code=404, detail="One or more documents were not found")
+
+    source_ids = {document.source_id for document in documents}
+    sources = db.execute(select(Source).where(
+        Source.organization_id == organization_id,
+        Source.id.in_(source_ids),
+    )).scalars().all()
+    source_by_id = {source.id: source for source in sources}
+    if len(source_by_id) != len(source_ids) or any(
+        source_by_id[document.source_id].owner_user_id != user_id for document in documents
+    ):
+        raise HTTPException(status_code=404, detail="One or more documents were not found")
+
+    prepared_documents = []
+    fingerprints = []
+    for document in documents:
+        if not (document.content or "").strip():
+            raise HTTPException(status_code=409, detail="Every selected document must have extracted text")
+        source = source_by_id[document.source_id]
+        segments, conversion_id, conversion_output_hash = _segments(
+            db, document=document, organization_id=organization_id,
+        )
+        prepared_documents.append((document, source, segments))
+        fingerprints.append(
+            f"{source.id}|{document.id}|"
+            f"{document.content_hash or hashlib.sha256((document.content or '').encode()).hexdigest()}|"
+            f"{conversion_id or ''}|{conversion_output_hash or ''}"
+        )
+
+    fingerprint_material = (
+        f"{_PROMPT_VERSION}|knowledge-update|{organization_id}|{knowledge_object_id}|"
+        f"{policy_id}|{max_output_tokens}|" + "|".join(sorted(fingerprints))
+    )
+    fingerprint = hashlib.sha256(fingerprint_material.encode("utf-8")).hexdigest()
+    job_key = f"knowledge-update-v1-{fingerprint}"
+    topic_entities = db.execute(select(Entity).where(
+        Entity.organization_id == organization_id,
+        Entity.knowledge_object_id == knowledge_object_id,
+    ).order_by(Entity.canonical_name, Entity.id)).scalars().all()
+
+    items: list[dict] = []
+    for document, source, segments in prepared_documents:
+        batches: list[list[dict]] = []
+        current: list[dict] = []
+        for segment in segments:
+            candidate = current + [segment]
+            prompt = _prompt(
+                topic=topic.canonical_name, source_id=source.id, source_title=source.title,
+                document_id=document.id, document_title=document.title, task_key=job_key,
+                segments=candidate,
+                entities=_entities_in_segments(topic_entities, segments=candidate),
+            )
+            if current and estimate_tokens(prompt) > _MAX_ITEM_PROMPT_TOKENS:
+                batches.append(current)
+                current = [segment]
+            else:
+                current = candidate
+            if len(current) == 1:
+                single = _prompt(
+                    topic=topic.canonical_name, source_id=source.id, source_title=source.title,
+                    document_id=document.id, document_title=document.title, task_key=job_key,
+                    segments=current,
+                    entities=_entities_in_segments(topic_entities, segments=current),
+                )
+                if estimate_tokens(single) > _MAX_ITEM_PROMPT_TOKENS:
+                    raise HTTPException(status_code=422, detail="An extraction item exceeds the safe input budget")
+        if current:
+            batches.append(current)
+        if not batches:
+            raise HTTPException(status_code=409, detail="A selected document has no extractable text")
+        for index, batch in enumerate(batches):
+            item_key = f"doc-{document.id.hex}-source-{index + 1:04d}"
+            prompt = _prompt(
+                topic=topic.canonical_name, source_id=source.id, source_title=source.title,
+                document_id=document.id, document_title=document.title, task_key=job_key,
+                segments=batch,
+                entities=_entities_in_segments(topic_entities, segments=batch),
+            )
+            items.append({
+                "key": item_key,
+                "prompt": prompt,
+                "source_id": source.id,
+                "document_id": document.id,
+            })
+            if len(items) > _MAX_ITEMS:
+                raise HTTPException(status_code=422, detail=f"Update requires more than {_MAX_ITEMS} extraction items")
+
+    job, created = ai_job_service.create_job(
+        db,
+        organization_id=organization_id,
+        job_key=job_key,
+        goal=f"Update {topic.canonical_name} from {len(documents)} selected source document(s)",
         policy_id=policy_id,
         items=items,
         stage="claim_extraction",

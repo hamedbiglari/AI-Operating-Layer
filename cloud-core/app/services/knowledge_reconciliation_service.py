@@ -5,7 +5,7 @@ Worker output -> VALIDATOR -> RECONCILER -> canonical state, deterministically a
 Validation (per item, never all-or-nothing unless the package itself is unreadable or truncated):
   * the package parses as KTP v1 (unknown keys refused) and was not cut off by the output limit;
   * every claim names an entity that exists in the topic, and has at least one usable evidence item;
-  * every evidence item's source/document/element belongs to the tenant and to each other;
+  * every evidence item's source/document/element belongs to the tenant, the knowledge owner and to each other;
   * the quote is found verbatim (whitespace- and case-insensitive) in text the system actually holds for that
     source — a quote it cannot find is a citation mismatch, and a source with no stored text cannot have been
     read, so nothing is accepted from it;
@@ -216,10 +216,12 @@ def _entity_resolution_suggestions(raw_name: str, entities: list[Entity]) -> lis
     return [{key: value for key, value in item.items() if key != "_sort_similarity"} for item in ranked]
 
 
-def _texts(db: Session, organization_id: UUID, ev: KTPEvidence) -> list[tuple[str, str, UUID | None]]:
+def _texts(db: Session, organization_id: UUID, ev: KTPEvidence, *,
+           owner_user_id: UUID) -> list[tuple[str, str, UUID | None]]:
     """(basis, text, document_id) actually stored for this evidence, in stable order."""
     source = db.execute(select(Source).where(
         Source.id == ev.source_id, Source.organization_id == organization_id,
+        Source.owner_user_id == owner_user_id,
     )).scalar_one_or_none()
     if source is None:
         return []
@@ -237,7 +239,7 @@ def _texts(db: Session, organization_id: UUID, ev: KTPEvidence) -> list[tuple[st
 
 
 def _check_evidence(db: Session, organization_id: UUID, claim: KTPClaim, ev: KTPEvidence,
-                    subject_names: set[str]) -> tuple[str | None, dict]:
+                    subject_names: set[str], owner_user_id: UUID) -> tuple[str | None, dict]:
     """Returns (rejection code or None, facts to store)."""
     try:
         _validate_provenance_chain(db, organization_id=organization_id, source_id=ev.source_id,
@@ -263,7 +265,10 @@ def _check_evidence(db: Session, organization_id: UUID, claim: KTPClaim, ev: KTP
             return "CITATION_LOCATION_MISMATCH", {"document_element_id": str(ev.document_element_id)}
     source = db.execute(select(Source).where(
         Source.id == ev.source_id, Source.organization_id == organization_id,
+        Source.owner_user_id == owner_user_id,
     )).scalar_one_or_none()
+    if source is None:
+        return "SOURCE_REFERENCE_INVALID", {"detail": "The source does not belong to this knowledge owner"}
     document = db.execute(select(Document).where(
         Document.id == ev.document_id, Document.organization_id == organization_id,
     )).scalar_one_or_none() if ev.document_id else None
@@ -280,7 +285,7 @@ def _check_evidence(db: Session, organization_id: UUID, claim: KTPClaim, ev: KTP
         else:
             location["provided_page"] = ev.page
             location["page_number_basis"] = "user_supplied_without_verified_element_page"
-    texts = _texts(db, organization_id, ev)
+    texts = _texts(db, organization_id, ev, owner_user_id=owner_user_id)
     if not texts:
         return "SOURCE_TEXT_UNAVAILABLE", {}
     q = _norm(ev.quote)
@@ -389,7 +394,11 @@ def ingest(db: Session, *, organization_id: UUID, knowledge_object_id: UUID, raw
            reprocessed_from_id: UUID | None = None,
            entity_resolution_overrides: dict[tuple[str, str], EntityResolutionOverride] | None = None
            ) -> KnowledgeTransferRecord:
-    get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=organization_id)
+    if actor_user_id is None:
+        raise HTTPException(status_code=403, detail="A user identity is required to update private knowledge")
+    get_knowledge_object_or_404(
+        db, object_id=knowledge_object_id, organization_id=organization_id, user_id=actor_user_id,
+    )
     entity_resolution_overrides = entity_resolution_overrides or {}
     resolution_decision_ids = [override.decision_id for override in entity_resolution_overrides.values()]
     h = _hash(organization_id, knowledge_object_id, raw, resolution_decision_ids)
@@ -508,7 +517,7 @@ def ingest(db: Session, *, organization_id: UUID, knowledge_object_id: UUID, raw
             if subject_override is not None:
                 subject_names.add(_norm(c.subject))
             for i, ev in enumerate(c.evidence):
-                code, facts = _check_evidence(db, organization_id, c, ev, subject_names)
+                code, facts = _check_evidence(db, organization_id, c, ev, subject_names, actor_user_id)
                 if code:
                     verdict["rejected_evidence"].append({"index": i, "code": code, **facts})
                 else:

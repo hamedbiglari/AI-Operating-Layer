@@ -30,7 +30,7 @@ from app.integrations.llm.base import ModelRequest
 from app.models.ai_center import AIJob, AIJobItem, AIProvider, AIProviderAccount, AIRoutingPolicy, AIRoutingStep, AIWorkingMemory
 from app.models.ai_execution import AIExecution
 from app.models.enums import AIAttemptReason, AIParentType
-from app.services import ai_center_service, ai_memory_service as memory
+from app.services import ai_center_service, ai_memory_service as memory, knowledge_update_service
 from app.services.ai_routing_service import decide, request_fit
 from app.ai.context_assembly import estimate_tokens
 
@@ -463,6 +463,27 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
             if job.chat_deleted_at is not None:
                 return _deleted_conversation_result(db, job)
         ex = out.execution
+        execution_tokens = ex.total_tokens
+        if execution_tokens is None and ex.input_tokens is not None and ex.output_tokens is not None:
+            execution_tokens = ex.input_tokens + ex.output_tokens
+        memory.write(
+            db, organization_id=org, job_key=job.job_key, kind="processing_checkpoint",
+            created_by=f"execution:{ex.id}", stage=job.stage, item_key=item.item_key,
+            source_id=item.source_id, document_id=item.document_id, commit=False,
+            content={
+                "event_kind": "ai_execution",
+                "status": ex.status,
+                "reason": ex.stop_reason or ex.error_code,
+                "provider": ex.provider,
+                "model": ex.model,
+                "started_at": ex.started_at.isoformat(),
+                "completed_at": ex.completed_at.isoformat() if ex.completed_at else None,
+                "input_tokens": ex.input_tokens,
+                "output_tokens": ex.output_tokens,
+                "total_tokens": execution_tokens,
+            },
+            provenance={"execution_id": str(ex.id), "provider": ex.provider, "model": ex.model},
+        )
         last = ex
         item.last_execution_id = ex.id
         c.account.last_used_at = _now()
@@ -505,7 +526,8 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
                 rec = reconciler.ingest(db, organization_id=org, knowledge_object_id=job.knowledge_object_id,
                                         raw=check.text, submitted_by=f"execution:{ex.id}", execution_id=ex.id,
                                         job_key=job.job_key, item_key=item.item_key,
-                                        truncated=ex.stop_reason == "TOKEN_LIMIT")
+                                        truncated=ex.stop_reason == "TOKEN_LIMIT",
+                                        actor_user_id=job.created_by_user_id)
                 if rec.status == "invalid":
                     item.status, item.failure_reason = "failed", f"OUTPUT_INVALID: {rec.invalid_reason}"[:300]
                 elif rec.status in ("reconciled", "partially_reconciled") and finding.status == "created":
@@ -534,6 +556,8 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
         job.status, job.stop_reason = "completed_with_failures", "ITEMS_FAILED"
     else:
         job.status, job.stop_reason = "completed", "COMPLETED"
+    if job.output_contract == "ktp_v1":
+        knowledge_update_service.finalize_source_update(db, job=job)
     findings, n = memory.list_items(db, organization_id=org, job_key=job.job_key, kind="intermediate_finding", limit=10000)
     memory.write(db, organization_id=org, job_key=job.job_key, kind="current_synthesis", created_by="system", commit=False,
                  content={"method": "mechanical merge of per-item findings (not an AI synthesis)",

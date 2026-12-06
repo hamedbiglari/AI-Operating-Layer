@@ -18,9 +18,9 @@ GET  /knowledge/{id}/gaps
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -45,7 +45,8 @@ from app.security.dependencies import get_current_user, require_roles
 from app.services import entity_service, knowledge_gap_service, knowledge_service, knowledge_representation
 from app.services import claim_service, knowledge_overview_service, provenance_service
 from app.services import knowledge_graph_version_service
-from app.services import knowledge_sharing_service
+from app.services import knowledge_sharing_service, knowledge_update_service
+from app.services import knowledge_transfer_job_service
 from app.services.relationship_service import list_relationships_for_node
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
@@ -53,6 +54,14 @@ router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 
 class KnowledgeShareIn(BaseModel):
     recipient_email: EmailStr
+
+    model_config = {"extra": "forbid"}
+
+
+class KnowledgeUpdateIn(BaseModel):
+    document_ids: list[UUID] = Field(min_length=1, max_length=100)
+    policy_id: UUID
+    max_output_tokens: int = Field(default=900, ge=200, le=4000)
 
     model_config = {"extra": "forbid"}
 
@@ -426,6 +435,56 @@ def list_versions_for_knowledge_object(
     )
     return knowledge_service.list_knowledge_versions(
         db, knowledge_object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
+    )
+
+
+@router.get("/{object_id}/update-sources")
+def list_sources_for_knowledge_update(
+    object_id: UUID,
+    pagination: PaginationParams = Depends(),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    return knowledge_update_service.list_update_sources(
+        db, organization_id=current_user.organization_id, user_id=current_user.id,
+        knowledge_object_id=object_id, limit=pagination.limit, offset=pagination.offset,
+    )
+
+
+@router.post("/{object_id}/updates", status_code=status.HTTP_202_ACCEPTED)
+def create_knowledge_update(
+    object_id: UUID,
+    body: KnowledgeUpdateIn,
+    background: BackgroundTasks,
+    current_user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    job, created, item_count = knowledge_transfer_job_service.create_knowledge_update_job(
+        db, organization_id=current_user.organization_id, user_id=current_user.id,
+        knowledge_object_id=object_id, document_ids=body.document_ids, policy_id=body.policy_id,
+        max_output_tokens=body.max_output_tokens,
+    )
+    if created:
+        from app.api.v1.ai_center import _run_in_background
+        background.add_task(_run_in_background, job.id)
+    from app.services import ai_job_service
+    return {
+        "created": created, "job_id": str(job.id), "job_key": job.job_key,
+        "status": job.status, "item_count": item_count, "counts": ai_job_service._counts(db, job),
+        "versioning": "A new version is recorded after accepted new claims or evidence links are created.",
+    }
+
+
+@router.get("/{object_id}/updates")
+def list_knowledge_updates(
+    object_id: UUID,
+    pagination: PaginationParams = Depends(),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    return knowledge_update_service.list_updates(
+        db, organization_id=current_user.organization_id, user_id=current_user.id,
+        knowledge_object_id=object_id, limit=pagination.limit, offset=pagination.offset,
     )
 
 
