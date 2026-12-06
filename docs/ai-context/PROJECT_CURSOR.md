@@ -428,3 +428,17 @@ Next exact action:
 - The Dashboard waiting-on-a-person values are populated from `/dashboard/summary`; visibility figures are populated from the tenant-scoped `/visibility/aggregates?days=30` contract, while Coverage honesty remains explicitly Not available because no valid aggregate contract exists yet.
 - Added the account-level `online_search_enabled` control to Dashboard Settings using the same `GET/PUT /users/me/preferences` contract consumed by the native clients; it defaults off and is reset to off with the account-preference reset.
 - Static validation is performed now; PostgreSQL/browser/E2E execution remains intentionally deferred to the laptop.
+
+
+
+### Dashboard menu audit — 2026-12-06 (Asia/Tehran)
+
+- Reviewed the live dashboard navigation in `visual-harness/index.html`: 31 sidebar links all map to existing screens among the 47 screen sections. The two disclosure controls reference existing submenu IDs and have keyboard/click handling. This is a source-structure audit, not a browser interaction run.
+- Account menu actions are Settings, Admin console, Language, Get help, Upgrade plan, Get apps and extensions, Learn more, and Log out. The Admin console link was not role-gated although its destination was. Added the same platform-admin gate to the link and preserved its flex row display for platform admins. Updated `visual-harness/e2e/admin.js` to assert sample, organization-admin, and platform-admin visibility.
+- Source-driven knowledge update is present in the live harness and backend: stored-text sources can be selected, an update is queued, and the completed run produces a new knowledge version and history entry. The static `website/dashboard` prototype has no equivalent update flow; do not describe that prototype as verified.
+- Platform user detail is live-wired for scoped user data, sources/files, knowledge, support audit history, sessions, and session revocation. Password reset, email, complimentary-plan, and credit/refund workflows remain open under `V5-admin-user-actions`.
+- `V5-admin-billing` remains hidden because its screen contains sample balances and placeholder actions and lacks a global admin billing read/action contract. `V5-admin-trash-sample` is a hidden client-only demo; live user trash is separate. `V5-add-source-research` and `V5-add-source-ui-merge` remain open.
+- Commit `6ceb3004e4a50892abca3c677f9509dfdfa2f5ea` contains the role-gate fix and regression assertions. The regression and all other tests were not run in this turn; execution remains deferred to the laptop.
+- The commit's Backend CI (run 367) and WordPress plugin CI (run 216) both reported failure. GitHub returned no job steps and log downloads returned `BlobNotFound`, so the cause is unknown; do not attribute either failure to this UI change without logs.
+
+Next: continue the open dashboard debts with backend contracts and real UI actions; keep demo-only billing/trash hidden, and inspect/retest the CI runs when GitHub exposes job steps or logs.
