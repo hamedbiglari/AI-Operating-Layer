@@ -240,6 +240,12 @@ not on preference.
 
 No test suite or browser run was executed for these changes; the user deferred local verification to the laptop.
 
+### Wallet idempotency request privacy — 2026-12-06
+
+| ID | Status | Open requirement |
+|---|---|---|
+| `BILLING-IDEMPOTENCY-OWNER` | OPEN — FIX COMMITTED; TEST PENDING | Commit `8f430ec0` checks the request owner on both the pre-lock and post-lock idempotency lookups, preventing a member from reading another member's finance request by replaying the same organization key. On the laptop, add and run a regression proving another member receives 404 while the original requester still gets an idempotent retry. |
+
 ### Renewal terminal-state behavior — 2026-12-06
 
 | ID | Status | Open requirement |
