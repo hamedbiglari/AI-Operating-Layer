@@ -72,6 +72,8 @@ def create_finance_request(
         WalletFinanceRequest.idempotency_key == idempotency_key,
     ))
     if existing is not None:
+        if existing.requested_by_user_id != user_id:
+            raise HTTPException(404, "Wallet request not found.")
         if existing.request_type != request_type or existing.amount_cents != amount:
             raise HTTPException(409, "This request key was already used with different finance details.")
         return _request_data(existing)
@@ -83,6 +85,9 @@ def create_finance_request(
         WalletFinanceRequest.idempotency_key == idempotency_key,
     ))
     if existing is not None:
+        if existing.requested_by_user_id != user_id:
+            db.rollback()
+            raise HTTPException(404, "Wallet request not found.")
         if existing.request_type != request_type or existing.amount_cents != amount:
             db.rollback()
             raise HTTPException(409, "This request key was already used with different finance details.")
