@@ -19,6 +19,7 @@ from app.models.user import User
 from app.schemas.common import Page, PaginationParams, SortDirection, SortParams, apply_sort
 from app.security.dependencies import get_current_user, require_roles
 from app.services import billing_service as svc
+from app.services import wallet_finance_service as finance_svc
 
 router = APIRouter(prefix="/billing", tags=["billing"])
 Admin = Depends(require_roles(UserRole.OWNER, UserRole.ADMIN))
@@ -38,6 +39,31 @@ class SettleIn(BaseModel):
 class PaymentIn(BaseModel):
     amount_cents: int = Field(gt=0)
     idempotency_key: str = Field(min_length=8, max_length=200)
+
+class FinanceRequestIn(BaseModel):
+    amount_cents: int = Field(gt=0)
+    idempotency_key: str = Field(min_length=8, max_length=200)
+    customer_note: str | None = Field(default=None, max_length=1000)
+
+    model_config = {"extra": "forbid"}
+
+
+class RenewalPlanIn(BaseModel):
+    enabled: bool
+    amount_cents: int = Field(gt=0)
+    renewal_day: int = Field(ge=1, le=28)
+    notice_days: int = Field(default=5, ge=1, le=30)
+
+    model_config = {"extra": "forbid"}
+
+
+class FinanceReviewIn(BaseModel):
+    action: Literal["complete", "reject"]
+    external_reference: str | None = Field(default=None, max_length=200)
+    note: str | None = Field(default=None, max_length=1000)
+
+    model_config = {"extra": "forbid"}
+
 
 
 class LedgerExportEntry(BaseModel):
@@ -72,7 +98,11 @@ def _pay(p: Payment) -> dict:
 def get_wallet(user: User = Reader, db: Session = Depends(get_db)) -> dict:
     w = svc.wallet(db, user.organization_id)
     db.commit()
-    return {**svc.balances(db, w), "payment_provider": svc.provider_status()}
+    return {
+        **svc.balances(db, w),
+        "payment_provider": svc.provider_status(),
+        "manual_payment": finance_svc.payment_instructions(),
+    }
 
 
 def _page(db, stmt, model, p, sort, default):  # noqa: ANN001, ANN202
@@ -137,6 +167,97 @@ def reservations(p: PaginationParams = Depends(), sort: SortParams = Depends(), 
     total, rows = _page(db, select(WalletReservation).where(WalletReservation.organization_id == user.organization_id),
                         WalletReservation, p, sort, "created_at")
     return Page(items=[_res(r) for r in rows], total=total, limit=p.limit, offset=p.offset)
+
+
+@router.post("/wallet/top-up-requests", status_code=201)
+def create_top_up_request(body: FinanceRequestIn, user: User = Reader, db: Session = Depends(get_db)) -> dict:
+    """Create a pending manual top-up request. Credit is posted only after staff verifies payment."""
+    return finance_svc.create_finance_request(
+        db, organization_id=user.organization_id, user_id=user.id, request_type="top_up",
+        amount_cents=body.amount_cents, idempotency_key=body.idempotency_key,
+        customer_note=body.customer_note,
+    )
+
+
+@router.post("/wallet/withdrawal-requests", status_code=201)
+def create_withdrawal_request(body: FinanceRequestIn, user: User = Admin, db: Session = Depends(get_db)) -> dict:
+    """Hold the requested funds atomically until the organization operator completes or rejects payout."""
+    return finance_svc.create_finance_request(
+        db, organization_id=user.organization_id, user_id=user.id, request_type="withdrawal",
+        amount_cents=body.amount_cents, idempotency_key=body.idempotency_key,
+        customer_note=body.customer_note,
+    )
+
+
+@router.get("/wallet/finance-requests")
+def finance_requests(
+    p: PaginationParams = Depends(),
+    include_organization: bool = False,
+    user: User = Reader,
+    db: Session = Depends(get_db),
+) -> dict:
+    can_manage = user.role in (UserRole.OWNER, UserRole.ADMIN)
+    if include_organization and not can_manage:
+        raise HTTPException(403, "Only account owners and admins can review organization finance requests.")
+    return finance_svc.list_finance_requests(
+        db, organization_id=user.organization_id, user_id=user.id,
+        include_organization=include_organization and can_manage, limit=p.limit, offset=p.offset,
+    )
+
+
+@router.post("/wallet/finance-requests/{request_id}/cancel")
+def cancel_finance_request(request_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> dict:
+    return finance_svc.cancel_finance_request(
+        db, organization_id=user.organization_id, user_id=user.id, request_id=request_id,
+        can_manage_all=user.role in (UserRole.OWNER, UserRole.ADMIN),
+    )
+
+
+@router.post("/wallet/finance-requests/{request_id}/review")
+def review_finance_request(
+    request_id: UUID, body: FinanceReviewIn, user: User = Admin, db: Session = Depends(get_db),
+) -> dict:
+    return finance_svc.review_finance_request(
+        db, organization_id=user.organization_id, actor_user_id=user.id, request_id=request_id,
+        action=body.action, external_reference=body.external_reference, note=body.note,
+    )
+
+
+@router.get("/wallet/renewal")
+def renewal_plan(user: User = Reader, db: Session = Depends(get_db)) -> dict:
+    return finance_svc.get_renewal_plan(db, organization_id=user.organization_id, user_id=user.id)
+
+
+@router.put("/wallet/renewal")
+def update_renewal_plan(body: RenewalPlanIn, user: User = Admin, db: Session = Depends(get_db)) -> dict:
+    return finance_svc.save_renewal_plan(
+        db, organization_id=user.organization_id, user_id=user.id, enabled=body.enabled,
+        amount_cents=body.amount_cents, renewal_day=body.renewal_day, notice_days=body.notice_days,
+    )
+
+
+@router.post("/wallet/renewal/check")
+def check_wallet_renewal(user: User = Reader, db: Session = Depends(get_db)) -> dict:
+    """Idempotently create the monthly renewal request once its reminder window opens."""
+    return finance_svc.check_renewal_notice(db, organization_id=user.organization_id, user_id=user.id)
+
+
+@router.get("/wallet/notifications")
+def wallet_notifications(
+    p: PaginationParams = Depends(), user: User = Reader, db: Session = Depends(get_db),
+) -> dict:
+    return finance_svc.list_notifications(
+        db, organization_id=user.organization_id, user_id=user.id, limit=p.limit, offset=p.offset,
+    )
+
+
+@router.post("/wallet/notifications/{notification_id}/read")
+def mark_wallet_notification_read(
+    notification_id: UUID, user: User = Reader, db: Session = Depends(get_db),
+) -> dict:
+    return finance_svc.mark_notification_read(
+        db, organization_id=user.organization_id, user_id=user.id, notification_id=notification_id,
+    )
 
 
 @router.post("/wallet/reservations", status_code=201)
