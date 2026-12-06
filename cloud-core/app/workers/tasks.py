@@ -252,3 +252,125 @@ def purge_expired_device_data() -> dict:
         return device_intelligence_service.purge_expired(db)
     finally:
         db.close()
+
+
+@celery_app.task(name="billing.process_wallet_renewals_and_notifications")
+def process_wallet_renewals_and_notifications(limit: int = 100) -> dict[str, int]:
+    """Create due renewal requests and deliver queued wallet notices by SMTP.
+
+    This task runs from Celery beat. Renewal requests and in-app notices are
+    persisted before mail delivery; the database remains the source of truth
+    when SMTP is unavailable. Failed email delivery is retried after six hours.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import or_, select
+
+    from app.models.enums import UserStatus
+    from app.models.user import User
+    from app.models.wallet_finance import WalletNotification, WalletRenewalPlan
+    from app.services import email_delivery, wallet_finance_service
+
+    db = SessionLocal()
+    renewal_scopes = 0
+    renewal_requests_ready = 0
+    renewal_errors = 0
+    attempted = sent = failed = 0
+    try:
+        # The maximum supported reminder window is 30 days; plans outside it
+        # cannot need a request yet. Process batches so large deployments do not
+        # silently skip later organizations.
+        horizon = datetime.now(timezone.utc) + timedelta(days=30)
+        offset = 0
+        batch_size = 500
+        while True:
+            scopes = db.execute(
+                select(WalletRenewalPlan.organization_id, WalletRenewalPlan.user_id)
+                .where(
+                    WalletRenewalPlan.enabled.is_(True),
+                    WalletRenewalPlan.next_due_at <= horizon,
+                )
+                .order_by(WalletRenewalPlan.next_due_at, WalletRenewalPlan.id)
+                .limit(batch_size)
+                .offset(offset)
+            ).all()
+            if not scopes:
+                break
+            for organization_id, user_id in scopes:
+                renewal_scopes += 1
+                try:
+                    result = wallet_finance_service.check_renewal_notice(
+                        db, organization_id=organization_id, user_id=user_id,
+                    )
+                    if result.get("notice_due") and result.get("request"):
+                        renewal_requests_ready += 1
+                    db.commit()
+                except Exception:  # noqa: BLE001
+                    db.rollback()
+                    renewal_errors += 1
+            offset += len(scopes)
+
+        retry_before = datetime.now(timezone.utc) - timedelta(hours=6)
+        for _ in range(max(1, min(int(limit), 500))):
+            row = db.scalar(
+                select(WalletNotification)
+                .where(
+                    WalletNotification.email_sent_at.is_(None),
+                    or_(
+                        WalletNotification.email_last_attempt_at.is_(None),
+                        WalletNotification.email_last_attempt_at <= retry_before,
+                    ),
+                )
+                .order_by(WalletNotification.created_at, WalletNotification.id)
+                .limit(1)
+                .with_for_update(skip_locked=True)
+            )
+            if row is None:
+                db.rollback()
+                break
+
+            attempted += 1
+            row.email_attempts = (row.email_attempts or 0) + 1
+            row.email_last_attempt_at = datetime.now(timezone.utc)
+            user = db.get(User, row.user_id)
+            if user is None or user.status != UserStatus.ACTIVE:
+                row.email_error = "Account is not active."
+                failed += 1
+                db.commit()
+                continue
+
+            subject = "AIOL wallet — " + row.title
+            body = row.title + "\n\n" + row.body
+            if row.finance_request_id:
+                from app.models.wallet_finance import WalletFinanceRequest
+
+                request = db.get(WalletFinanceRequest, row.finance_request_id)
+                if request is not None:
+                    body += "\n\nReference: " + request.public_reference
+            body += "\n\nSign in to your AIOL account to review this wallet notice."
+            try:
+                email_delivery.send(to=user.email, subject=subject, body=body)
+            except email_delivery.DeliveryNotConfigured as exc:
+                row.email_error = str(exc)[:500]
+                failed += 1
+            except email_delivery.DeliveryFailed as exc:
+                row.email_error = str(exc)[:500] or "Email delivery failed."
+                failed += 1
+            except Exception as exc:  # noqa: BLE001
+                row.email_error = type(exc).__name__[:500]
+                failed += 1
+            else:
+                row.email_sent_at = datetime.now(timezone.utc)
+                row.email_error = None
+                sent += 1
+            db.commit()
+        return {
+            "renewal_scopes_checked": renewal_scopes,
+            "renewal_requests_ready": renewal_requests_ready,
+            "renewal_errors": renewal_errors,
+            "email_attempted": attempted,
+            "email_sent": sent,
+            "email_failed": failed,
+        }
+    finally:
+        db.close()
