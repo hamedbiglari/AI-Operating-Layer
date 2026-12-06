@@ -32,9 +32,11 @@ class SlugConflictError(Exception):
 
 def _serialize_snapshot(obj: KnowledgeObject) -> dict:
     return {
+        "snapshot_schema": 2,
         "canonical_name": obj.canonical_name,
         "slug": obj.slug,
         "object_type": obj.object_type,
+        "category_id": str(obj.category_id) if obj.category_id is not None else None,
         "description": obj.description,
         "status": obj.status.value,
         "language": obj.language,
