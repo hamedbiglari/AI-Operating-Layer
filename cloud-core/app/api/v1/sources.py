@@ -224,6 +224,104 @@ def get_source_history(
     }
 
 
+@router.get("/{source_id}/research-projects")
+def list_source_research_projects(
+    source_id: UUID,
+    pagination: PaginationParams = Depends(),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """List visible research projects whose task provenance references this source or its derived evidence."""
+    from sqlalchemy import and_, func, or_, select
+    from app.models.document import Document
+    from app.models.enums import ResearchReferenceType
+    from app.models.evidence import Evidence
+    from app.models.research_project import ResearchProject
+    from app.models.research_task import ResearchTask
+    from app.models.research_task_reference import ResearchTaskReference
+    from app.schemas.research_project import ResearchProjectRead
+    from app.security.chat_ownership import readable_research_project_clause
+
+    source = source_service.get_source_or_404(
+        db, source_id=source_id, organization_id=current_user.organization_id, user_id=current_user.id,
+    )
+    document_ids = select(Document.id).where(
+        Document.organization_id == current_user.organization_id, Document.source_id == source.id,
+    )
+    evidence_ids = select(Evidence.id).where(
+        Evidence.organization_id == current_user.organization_id, Evidence.source_id == source.id,
+    )
+    reference_filter = or_(
+        and_(ResearchTaskReference.reference_type == ResearchReferenceType.SOURCE,
+             ResearchTaskReference.reference_id == source.id),
+        and_(ResearchTaskReference.reference_type == ResearchReferenceType.DOCUMENT,
+             ResearchTaskReference.reference_id.in_(document_ids)),
+        and_(ResearchTaskReference.reference_type == ResearchReferenceType.EVIDENCE,
+             ResearchTaskReference.reference_id.in_(evidence_ids)),
+    )
+    stmt = (select(ResearchProject)
+            .join(ResearchTask, ResearchTask.research_project_id == ResearchProject.id)
+            .join(ResearchTaskReference, ResearchTaskReference.research_task_id == ResearchTask.id)
+            .where(
+                ResearchProject.organization_id == current_user.organization_id,
+                ResearchTask.organization_id == current_user.organization_id,
+                ResearchTaskReference.organization_id == current_user.organization_id,
+                reference_filter, readable_research_project_clause(current_user.id),
+            ).distinct())
+    total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
+    projects = db.scalars(stmt.order_by(ResearchProject.updated_at.desc(), ResearchProject.id)
+                          .limit(pagination.limit).offset(pagination.offset)).unique().all()
+    return {
+        "items": [ResearchProjectRead.model_validate(item).model_dump(mode="json") for item in projects],
+        "total": total, "limit": pagination.limit, "offset": pagination.offset,
+    }
+
+
+@router.get("/{source_id}/knowledge-gaps")
+def list_source_knowledge_gaps(
+    source_id: UUID,
+    pagination: PaginationParams = Depends(),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """List gaps for knowledge objects with claims backed by evidence from this source."""
+    from sqlalchemy import func, select
+    from sqlalchemy.orm import joinedload
+    from app.models.claim import Claim
+    from app.models.claim_evidence import ClaimEvidence
+    from app.models.evidence import Evidence
+    from app.models.knowledge_gap import KnowledgeGap
+    from app.schemas.knowledge_gap import KnowledgeGapRead
+    from app.security.chat_ownership import readable_knowledge_gap_clause
+
+    source = source_service.get_source_or_404(
+        db, source_id=source_id, organization_id=current_user.organization_id, user_id=current_user.id,
+    )
+    linked_claims = (select(ClaimEvidence.claim_id)
+                     .join(Evidence, Evidence.id == ClaimEvidence.evidence_id)
+                     .where(
+                         ClaimEvidence.organization_id == current_user.organization_id,
+                         Evidence.organization_id == current_user.organization_id,
+                         Evidence.source_id == source.id,
+                     ))
+    stmt = (select(KnowledgeGap)
+            .join(Claim, Claim.knowledge_object_id == KnowledgeGap.knowledge_object_id)
+            .where(
+                KnowledgeGap.organization_id == current_user.organization_id,
+                Claim.organization_id == current_user.organization_id,
+                Claim.id.in_(linked_claims),
+                readable_knowledge_gap_clause(current_user.id),
+            ).distinct())
+    total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
+    gaps = db.execute(stmt.options(joinedload(KnowledgeGap.knowledge_object))
+                      .order_by(KnowledgeGap.updated_at.desc(), KnowledgeGap.id)
+                      .limit(pagination.limit).offset(pagination.offset)).scalars().unique().all()
+    return {
+        "items": [KnowledgeGapRead.model_validate(item).model_dump(mode="json") for item in gaps],
+        "total": total, "limit": pagination.limit, "offset": pagination.offset,
+    }
+
+
 @router.patch("/{source_id}", response_model=SourceRead)
 def update_source(
     source_id: UUID,

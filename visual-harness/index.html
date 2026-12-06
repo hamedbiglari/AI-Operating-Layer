@@ -11371,6 +11371,22 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
           var extraction = conversion ? conversion.status + (conversion.needs_review ? ' · review required' : '') : 'Not processed';
           return [text(doc.title), text(extraction), artifactCell(doc)];
         }, 'This source has no documents yet.'),
+      relatedTab('research', 'Research projects', 'Research projects that referenced this source',
+        ['Project', 'Mode', 'Status', 'Objective'],
+        function (id, limit, offset) { return '/sources/' + id + '/research-projects?limit=' + limit + '&offset=' + offset; },
+        function (project) {
+          var mode = AIOL_I18N.set(el('span'), project.mode);
+          var status = AIOL_I18N.set(el('span'), project.status);
+          return [text(project.name), mode, status, text(project.objective)];
+        }, 'No research project has referenced this source yet.'),
+      relatedTab('gaps', 'Knowledge gaps affected', 'Knowledge gaps linked to claims backed by this source',
+        ['Knowledge object', 'Gap', 'Priority', 'Status', ''],
+        function (id, limit, offset) { return '/sources/' + id + '/knowledge-gaps?limit=' + limit + '&offset=' + offset; },
+        function (gap) {
+          var open = el('a', 'btn btn--quiet'); open.href = '#screen-gap?id=' + encodeURIComponent(gap.id); AIOL_I18N.set(open, 'Open');
+          return [text(gap.knowledge_object_name || '—'), text(gap.description), AIOL_I18N.set(el('span'), gap.priority),
+            AIOL_I18N.set(el('span'), gap.status), open];
+        }, 'No knowledge gaps are linked to this source yet.'),
     ];
     docs.setAttribute('role', 'tabpanel'); docs.id = 'src-tab-documents';
     related.forEach(function (t, i) {
@@ -20398,6 +20414,14 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "Could not load artifacts ({error}).": "بارگیری مصنوعات ناموفق بود ({error}).",
     "Not processed": "پردازش‌نشده",
     "review required": "نیازمند بازبینی",
+,
+    "Research projects": "پروژه‌های پژوهشی",
+    "Research projects that referenced this source": "پروژه‌های پژوهشی که به این منبع ارجاع داده‌اند",
+    "Knowledge gaps affected": "شکاف‌های دانشی مرتبط",
+    "Knowledge gaps linked to claims backed by this source": "شکاف‌های دانشی پیوندخورده با ادعاهای دارای شواهد از این منبع",
+    "Objective": "هدف",
+    "No research project has referenced this source yet.": "هنوز پروژهٔ پژوهشی‌ای به این منبع ارجاع نداده است.",
+    "No knowledge gaps are linked to this source yet.": "هنوز شکاف دانشی‌ای به این منبع پیوند نخورده است.",
   };
   window.AIOL_I18N.register(FA);
   var PATTERNS = [
