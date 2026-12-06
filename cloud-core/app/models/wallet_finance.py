@@ -54,6 +54,7 @@ class WalletNotification(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("organization_id", "idempotency_key", name="uq_wallet_notification_idempotency"),
         Index("ix_wallet_notification_unread", "organization_id", "user_id", "read_at"),
+        Index("ix_wallet_notification_email_pending", "email_sent_at", "email_last_attempt_at"),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -64,6 +65,10 @@ class WalletNotification(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     body: Mapped[str] = mapped_column(Text, nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)
     read_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    email_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    email_last_attempt_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    email_sent_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    email_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
 
 class WalletRenewalPlan(UUIDPrimaryKeyMixin, TimestampMixin, Base):
