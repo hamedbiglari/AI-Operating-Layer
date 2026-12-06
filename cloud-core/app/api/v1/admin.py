@@ -798,3 +798,31 @@ def get_support_sessions(
             "keep_signed_in": session.keep_signed_in,
         })
     return {"items": items, "total": total, "limit": p.limit, "offset": p.offset}
+
+
+@router.post("/support/users/{user_id}/sessions/revoke")
+def revoke_support_sessions(
+    user_id: UUID, actor: User = PlatformAdmin, db: Session = Depends(get_db),
+) -> dict:
+    """Revoke refresh sessions and invalidate every currently issued access token for a user."""
+    target = db.scalar(select(User).where(User.id == user_id).with_for_update())
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if target.id == actor.id:
+        raise HTTPException(status_code=409, detail="Administrators cannot revoke their own session from this action.")
+    now = datetime.now(timezone.utc)
+    sessions = db.scalars(select(AuthSession).where(
+        AuthSession.organization_id == target.organization_id,
+        AuthSession.user_id == target.id,
+        AuthSession.revoked_at.is_(None),
+    ).with_for_update()).all()
+    for session in sessions:
+        session.revoked_at = now
+        session.revoked_reason = "admin_revoked"
+    target.auth_version += 1
+    _support_access_audit(
+        db, actor=actor, target=target, scope="sessions_revoked",
+        details={"revoked_sessions": len(sessions), "auth_version": target.auth_version},
+    )
+    db.commit()
+    return {"revoked_sessions": len(sessions), "access_tokens_invalidated": True}

@@ -13287,6 +13287,21 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       p.sessionsNote = p.sessionsCard.appendChild(el('p', 'vis-note'));
       p.sessionsRows = p.sessionsCard.appendChild(el('div'));
       p.sessionsPager = adminPager(p.sessionsCard, sessionsState, sessionsState.limit, function () { panel.__visLoad(); });
+      p.revokeSessionsButton = actionButton(p.sessionsCard, 'Sign out on all devices', true);
+      p.revokeSessionsButton.addEventListener('click', function () {
+        var userId = p.sessionsCard.dataset.userId;
+        if (!userId || !window.confirm(AIOL_I18N.format(
+            'Sign out this user on all devices? Their access tokens will stop working and they will need to sign in again.',
+            null, AIOL_I18N.lang()))) return;
+        p.revokeSessionsButton.disabled = true;
+        api('/admin/support/users/' + encodeURIComponent(userId) + '/sessions/revoke', { method: 'POST' }).then(function (result) {
+          return panel.__visLoad().then(function () {
+            if (p.say) p.say('done', 'Signed out on all devices ({count} sessions).', { count: result.revoked_sessions });
+          });
+        }).catch(function (error) {
+          if (p.say) p.say('error', 'Sign out failed ({error}).', { error: error.message });
+        }).then(function () { p.revokeSessionsButton.disabled = false; });
+      });
       p.sourceForm.addEventListener('submit', function (event) {
         event.preventDefault();
         var userId = p.sourceForm.dataset.userId;
@@ -13312,7 +13327,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         if (state.userId !== id) { state.userId = id; state.offset = 0; }
       });
       return connectionMe().then(function (me) {
-        var platform = !!(me && me.is_platform_admin);
+        var platform = !!(me && me.is_platform_admin), actorUserId = me && me.user ? me.user.id : null;
         return api((platform ? '/admin/users/' : '/users/') + encodeURIComponent(id)).then(function (u) {
           if (!platform) return { user: u, platform: false };
           return Promise.all([
@@ -13321,7 +13336,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
             api(supportPath(id, 'audit', auditState)),
             api(supportPath(id, 'sessions', sessionsState))
           ]).then(function (support) {
-            return { user: u, platform: true, sources: support[0], knowledge: support[1], audit: support[2], sessions: support[3] };
+            return { user: u, platform: true, actorUserId: actorUserId, sources: support[0], knowledge: support[1], audit: support[2], sessions: support[3] };
           });
         }, function (e) { if (e.status === 404 || e.status === 422) return { missing: true }; throw e; });
       });
@@ -13349,6 +13364,8 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       if (!r.platform) return;
 
       var userId = u.id;
+      p.sessionsCard.dataset.userId = userId;
+      p.revokeSessionsButton.hidden = r.actorUserId === userId;
       p.sourceForm.dataset.userId = userId;
       AIOL_I18N.set(p.resourcesNote, 'Sources: {shown} of {total}. Archived sources are included.', {
         shown: r.sources.items.length, total: r.sources.total
@@ -13483,7 +13500,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         ['Started', 'Last used', 'Device', 'IP address', 'Session type', 'State']);
       var sessionStateLabels = {
         active: 'Active', expired: 'Expired', logout: 'Logged out',
-        reuse_detected: 'Revoked after token reuse'
+        reuse_detected: 'Revoked after token reuse', admin_revoked: 'Signed out by platform admin'
       };
       r.sessions.items.forEach(function (session) {
         var stateNode = el('span');
@@ -20619,6 +20636,11 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "Administrator": "مدیر",
     "No support accesses recorded yet.": "هنوز دسترسی پشتیبانی ثبت نشده است.",
     "Revoked after token reuse": "به‌دلیل استفادهٔ دوباره باطل شد",
+    "Signed out by platform admin": "با اقدام مدیر اصلی خارج شد",
+    "Sign out failed ({error}).": "خروج ناموفق بود ({error}).",
+    "Signed out on all devices ({count} sessions).": "از همهٔ دستگاه‌ها خارج شد ({count} نشست).",
+    "Sign out this user on all devices? Their access tokens will stop working and they will need to sign in again.": "از حساب این کاربر در همهٔ دستگاه‌ها خارج شود؟ دسترسی فعلی قطع می‌شود و ورود دوباره لازم خواهد بود.",
+    "Sign out on all devices": "خروج از همهٔ دستگاه‌ها",
     "Logged out": "خارج‌شده",
     "Expired": "منقضی",
     "Session type": "نوع نشست",

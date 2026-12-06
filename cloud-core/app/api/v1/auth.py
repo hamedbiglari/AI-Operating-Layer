@@ -49,6 +49,7 @@ def _issue_token(user: User) -> TokenResponse:
         user_id=str(user.id),
         organization_id=str(user.organization_id),
         role=user.role.value,
+        auth_version=user.auth_version,
     )
     return TokenResponse(access_token=token, expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
 
@@ -291,6 +292,7 @@ def _browser_token(user: User, expires_at: datetime) -> BrowserTokenResponse:
         user_id=str(user.id),
         organization_id=str(user.organization_id),
         role=user.role.value,
+        auth_version=user.auth_version,
         expires_delta=timedelta(seconds=seconds),
     )
     return BrowserTokenResponse(access_token=token, expires_in_minutes=max(1, (seconds + 59) // 60),
@@ -488,7 +490,8 @@ def _native_response(outcome) -> NativeSessionResponse:  # noqa: ANN001
     minutes = settings.NATIVE_ACCESS_TOKEN_EXPIRE_MINUTES
     user = outcome.user
     token = create_access_token(user_id=str(user.id), organization_id=str(user.organization_id),
-                                role=user.role.value, expires_delta=timedelta(minutes=minutes))
+                                role=user.role.value, auth_version=user.auth_version,
+                                expires_delta=timedelta(minutes=minutes))
     return NativeSessionResponse(access_token=token, expires_in_minutes=minutes, refresh_token=outcome.cookie,
                                  refresh_expires_at=outcome.session.expires_at)
 

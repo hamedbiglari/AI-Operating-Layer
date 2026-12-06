@@ -41,7 +41,7 @@ from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 # Why a session stopped being usable. Recorded rather than inferred, because "the user signed out" and
 # "someone replayed a rotated cookie" need different answers from support.
-REVOKED_REASONS = ("logout", "reuse_detected", "expired")
+REVOKED_REASONS = ("logout", "reuse_detected", "expired", "admin_revoked")
 
 
 class AuthSession(UUIDPrimaryKeyMixin, TimestampMixin, Base):
