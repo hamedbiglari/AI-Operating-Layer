@@ -295,6 +295,29 @@ def check_renewal_notice(db: Session, *, organization_id: UUID, user_id: UUID) -
             "plan": get_renewal_plan(db, organization_id=organization_id, user_id=user_id)}
 
 
+def _advance_renewal_period(
+    db: Session, *, row: WalletFinanceRequest, actor_user_id: UUID, outcome: str,
+) -> None:
+    if row.request_type != "renewal" or not row.billing_period or not row.requested_by_user_id:
+        return
+    plan = db.scalar(select(WalletRenewalPlan).where(
+        WalletRenewalPlan.organization_id == row.organization_id,
+        WalletRenewalPlan.user_id == row.requested_by_user_id,
+    ).with_for_update())
+    if plan is None or plan.next_due_at.strftime("%Y-%m") != row.billing_period:
+        return
+    previous_due = plan.next_due_at
+    plan.next_due_at = _next_due_after(plan.next_due_at, plan.renewal_day)
+    record_audit_log(
+        db, organization_id=row.organization_id, user_id=actor_user_id,
+        action="wallet.renewal_plan.period_advanced",
+        resource_type="wallet_renewal_plan", resource_id=plan.id,
+        old_value={"next_due_at": previous_due.isoformat(), "billing_period": row.billing_period},
+        new_value={"next_due_at": plan.next_due_at.isoformat(), "outcome": outcome,
+                   "finance_request_id": str(row.id)},
+    )
+
+
 def cancel_finance_request(
     db: Session, *, organization_id: UUID, user_id: UUID, request_id: UUID, can_manage_all: bool,
 ) -> dict:
@@ -315,6 +338,7 @@ def cancel_finance_request(
                            f"withdrawal-release:{row.id}", reservation_id=reservation.id,
                            reference=row.public_reference, note="withdrawal request cancelled")
             reservation.status, reservation.closed_at = "released", _now()
+    _advance_renewal_period(db, row=row, actor_user_id=user_id, outcome="cancelled")
     row.status, row.closed_at, row.processed_at = "cancelled", _now(), _now()
     _notify(db, organization_id=organization_id, user_id=row.requested_by_user_id or user_id,
             request_id=row.id, notification_type="wallet_request_cancelled",
@@ -374,13 +398,7 @@ def review_finance_request(
             note=f"manually verified funding for {row.public_reference}",
         )
         row.payment_id = payment.id
-        if row.request_type == "renewal":
-            plan = db.scalar(select(WalletRenewalPlan).where(
-                WalletRenewalPlan.organization_id == organization_id,
-                WalletRenewalPlan.user_id == row.requested_by_user_id,
-            ).with_for_update())
-            if plan is not None and row.billing_period == plan.next_due_at.strftime("%Y-%m"):
-                plan.next_due_at = _next_due_after(plan.next_due_at, plan.renewal_day)
+        _advance_renewal_period(db, row=row, actor_user_id=actor_user_id, outcome="completed")
     elif row.request_type == "withdrawal":
         reservation = db.scalar(select(WalletReservation).where(
             WalletReservation.id == row.reservation_id,
@@ -407,6 +425,8 @@ def review_finance_request(
                 note="withdrawal request rejected; hold released",
             )
             reservation.status, reservation.closed_at = "released", _now()
+    if row.request_type == "renewal" and action == "reject":
+        _advance_renewal_period(db, row=row, actor_user_id=actor_user_id, outcome="rejected")
     row.status = "completed" if action == "complete" else "rejected"
     row.external_reference = external_reference or None
     row.processing_note = (note or "").strip()[:1000] or None
