@@ -43,9 +43,10 @@ def snapshot_entity(row: Entity | None) -> dict | None:
     if row is None:
         return None
     return _value({
-        "id": row.id, "entity_type": row.entity_type, "canonical_name": row.canonical_name,
+        "snapshot_schema": 2, "id": row.id, "entity_type": row.entity_type, "canonical_name": row.canonical_name,
         "aliases": row.aliases or [], "external_ids": row.external_ids or {}, "language": row.language,
         "merged_into_entity_id": row.merged_into_entity_id, "merged_at": row.merged_at,
+        "merged_by_user_id": row.merged_by_user_id,
     })
 
 
@@ -53,10 +54,10 @@ def snapshot_claim(row: Claim | None) -> dict | None:
     if row is None:
         return None
     return _value({
-        "id": row.id, "subject_entity_id": row.subject_entity_id, "predicate": row.predicate,
+        "snapshot_schema": 2, "id": row.id, "subject_entity_id": row.subject_entity_id, "predicate": row.predicate,
         "object_entity_id": row.object_entity_id, "object_value": row.object_value,
         "claim_type": row.claim_type, "section_key": row.section_key, "status": row.status,
-        "evidence_strength": row.evidence_strength, "human_reviewed": row.human_reviewed,
+        "evidence_strength": row.evidence_strength, "confidence": row.confidence, "human_reviewed": row.human_reviewed,
         "source_generated": row.source_generated, "relationship_origin": row.relationship_origin,
     })
 
@@ -65,7 +66,8 @@ def snapshot_relationship(row: Relationship | None) -> dict | None:
     if row is None:
         return None
     return _value({
-        "id": row.id, "subject_type": row.subject_type, "subject_id": row.subject_id,
+        "snapshot_schema": 2, "id": row.id, "owner_user_id": row.owner_user_id,
+        "subject_type": row.subject_type, "subject_id": row.subject_id,
         "predicate": row.predicate, "object_type": row.object_type, "object_id": row.object_id,
         "status": row.status, "validation_status": row.validation_status, "origin": row.origin,
         "confidence": row.confidence, "source_id": row.source_id, "source_claim_id": row.source_claim_id,
@@ -76,8 +78,8 @@ def snapshot_claim_evidence(row: ClaimEvidence | None) -> dict | None:
     if row is None:
         return None
     return _value({
-        "id": row.id, "claim_id": row.claim_id, "evidence_id": row.evidence_id,
-        "relation": row.relation, "weight": row.weight,
+        "snapshot_schema": 2, "id": row.id, "claim_id": row.claim_id, "evidence_id": row.evidence_id,
+        "relation": row.relation, "weight": row.weight, "notes": row.notes,
     })
 
 
@@ -85,8 +87,8 @@ def snapshot_relationship_evidence(row: RelationshipEvidence | None) -> dict | N
     if row is None:
         return None
     return _value({
-        "id": row.id, "relationship_id": row.relationship_id, "evidence_id": row.evidence_id,
-        "relation": row.relation,
+        "snapshot_schema": 2, "id": row.id, "relationship_id": row.relationship_id, "evidence_id": row.evidence_id,
+        "relation": row.relation, "notes": row.notes,
     })
 
 
@@ -94,15 +96,16 @@ def snapshot_evidence(row: Evidence | None) -> dict | None:
     if row is None:
         return None
     return _value({
-        "id": row.id, "source_id": row.source_id, "document_id": row.document_id,
+        "snapshot_schema": 2, "id": row.id, "source_id": row.source_id, "document_id": row.document_id,
         "document_element_id": row.document_element_id, "document_chunk_id": row.document_chunk_id,
         "page_number": row.page_number, "location": row.location, "kind": row.kind,
         "study_type": row.study_type, "summary": row.summary, "sample_size": row.sample_size,
         "population": row.population, "directness": row.directness,
         "evidence_route": row.evidence_route, "evidence_about": row.evidence_about,
+        "subject_tested": row.subject_tested, "extraction_note": row.extraction_note,
         "basis": row.basis, "extraction_confidence": row.extraction_confidence,
         "status": row.status, "human_reviewed": row.human_reviewed,
-        "evidence_strength": row.evidence_strength,
+        "evidence_strength": row.evidence_strength, "source_generated": row.source_generated,
     })
 
 
@@ -110,8 +113,10 @@ def snapshot_conflict(row: EvidenceConflict | None) -> dict | None:
     if row is None:
         return None
     return _value({
-        "id": row.id, "claim_id": row.claim_id, "status": row.status,
-        "supporting_evidence_id": row.supporting_evidence_id,
+        "snapshot_schema": 2, "id": row.id, "claim_id": row.claim_id,
+        "knowledge_object_id": row.knowledge_object_id, "status": row.status,
+        "comparison": row.comparison, "reviewed_by_user_id": row.reviewed_by_user_id,
+        "reviewed_at": row.reviewed_at, "supporting_evidence_id": row.supporting_evidence_id,
         "contradicting_evidence_id": row.contradicting_evidence_id,
         "resolution_note": row.resolution_note,
     })
@@ -121,7 +126,8 @@ def snapshot_gap(row: KnowledgeGap | None) -> dict | None:
     if row is None:
         return None
     return _value({
-        "id": row.id, "gap_type": row.gap_type, "description": row.description,
+        "snapshot_schema": 2, "id": row.id, "privacy_state": row.privacy_state,
+        "owner_user_id": row.owner_user_id, "gap_type": row.gap_type, "description": row.description,
         "priority": row.priority, "status": row.status,
         "recommended_action": row.recommended_action,
         "source_evidence_conflict_id": row.source_evidence_conflict_id,
