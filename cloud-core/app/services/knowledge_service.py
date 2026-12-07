@@ -150,6 +150,8 @@ def create_knowledge_object(
     language: str,
     confidence: float | None,
     actor_user_id: UUID,
+    owner_user_id: UUID | None = None,
+    commit: bool = True,
 ) -> KnowledgeObject:
     base_slug = slugify(slug or canonical_name)
     candidate = base_slug
@@ -164,7 +166,7 @@ def create_knowledge_object(
 
     obj = KnowledgeObject(
         organization_id=organization_id,
-        owner_user_id=actor_user_id,
+        owner_user_id=owner_user_id if owner_user_id is not None else actor_user_id,
         canonical_name=canonical_name,
         slug=candidate,
         object_type=object_type,
@@ -200,8 +202,9 @@ def create_knowledge_object(
         resource_id=obj.id,
         new_value={"canonical_name": obj.canonical_name, "slug": obj.slug},
     )
-    db.commit()
-    db.refresh(obj)
+    if commit:
+        db.commit()
+        db.refresh(obj)
     return obj
 
 

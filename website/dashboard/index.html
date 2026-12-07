@@ -6705,13 +6705,13 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
 <section class="screen admin-screen" id="screen-admin-users" aria-labelledby="h-admin-users">
   <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="#screen-admin-overview">Admin</a><span class="breadcrumbs__sep" aria-hidden="true"><svg aria-hidden="true" class="icon icon--mirror" focusable="false" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></span><span>Users</span></nav>
   <div class="page-header">
-    <div><h1 id="h-admin-users"><svg class="icon icon--heading" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/><path d="M4 20c0-3.3 3.6-6 8-6s8 2.7 8 6"/></svg> Users &amp; organizations</h1><div class="callout page-intro" role="note"><span class="callout__icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8.2h.01"/></svg></span><div><p>Account identity fields stay hidden unless the user has an active support grant. Consent-based diagnostics show the account profile and aggregate library structure only; source text, files, evidence, chats, and generated knowledge remain private.</p></div></div></div>
+    <div><h1 id="h-admin-users"><svg class="icon icon--heading" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/><path d="M4 20c0-3.3 3.6-6 8-6s8 2.7 8 6"/></svg> Users &amp; organizations</h1><div class="callout page-intro" role="note"><span class="callout__icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8.2h.01"/></svg></span><div><p>Platform administrators can search accounts by user ID and review or manage user workspaces across organizations. Each privileged read and change is audited. Access is available to authorized platform administrators; user and organization roles do not grant platform-wide access.</p></div></div></div>
   </div>
   <div class="toolbar" style="display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:center;margin-block-end:var(--space-4)">
     <div class="search-combo">
       <label>
         <span class="visually-hidden">Search users</span>
-        <input type="search" placeholder="Search by name, email or organization…">
+        <input type="search" placeholder="Search by user ID, name, email or organization…">
       </label>
       <button class="btn btn--primary search-combo__btn" type="button"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>Search</button>
     </div>
@@ -9244,8 +9244,8 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       filter: ['status', ['', 'pending', 'queued', 'running', 'completed', 'failed', 'cancelled']] },
     'screen-operations': { kind: 'table', title: 'Adapter installations (Cloud Core)', endpoint: '/installations',
       cols: [['Installation', 'name'], ['Adapter', 'adapter_type'], ['Status', 'status', 'badge'], ['URL', 'external_url'], ['Created', 'created_at', 'date']] },
-    'screen-admin-users': { kind: 'table', title: 'Platform users (privacy-scoped, Cloud Core)', endpoint: '/admin/users', search: 'q',
-      cols: [['Name', 'name'], ['Email', 'email'], ['Organization', 'organization_name'], ['Support consent', 'support_access_active', 'bool'],
+    'screen-admin-users': { kind: 'table', title: 'Platform users (platform-admin protected, Cloud Core)', endpoint: '/admin/users', search: 'q',
+      cols: [['User ID', 'id'], ['Name', 'name'], ['Email', 'email'], ['Organization', 'organization_name'], ['Platform admin', 'is_platform_admin', 'bool'],
         ['Role', 'role'], ['Status', 'status', 'badge'], ['Created', 'created_at', 'date']] },
     'screen-settings': { kind: 'org', title: 'Organization (Cloud Core)' }
   };
@@ -10071,104 +10071,697 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       if (cfg.kind === 'overview') overview(panel); else if (cfg.kind === 'org') org(panel); else table(panel, cfg, st);
     });
   });
-  // Support diagnostics are a separate, consent-only surface. The API lists only active grants,
-  // audits profile-list reads, and each detail request rechecks consent before returning metadata.
-  (function installSupportDiagnostics() {
-    var screen = document.getElementById('screen-admin-users');
+  // Platform-admin workspace. All reads and writes go through the audited support API.
+  (function installPlatformSupportWorkspace() {
     var usersPanel = document.getElementById('live-screen-admin-users');
-    if (!screen || !usersPanel) return;
+    if (!usersPanel) return;
     var panel = el('section', 'card live-panel');
-    panel.id = 'admin-support-diagnostics';
-    panel.setAttribute('aria-label', 'Consent-based support diagnostics');
-    panel.appendChild(el('h2', 'card__title', 'Consent-based support diagnostics'));
-    panel.appendChild(el('p', 'live-note', 'Only users with active support consent appear here. Profile reads are audited. This view returns aggregate library counts only; it never exposes source text, uploaded files, evidence, chats, or generated knowledge.'));
+    panel.id = 'admin-support-workspace';
+    panel.setAttribute('aria-label', 'Platform administrator user workspace');
+    panel.appendChild(el('h2', 'card__title', 'User support workspace'));
+    panel.appendChild(el('p', 'live-note', 'Platform administrators can inspect and manage a selected account across organizations. Support access is checked on every request and recorded in the audit log; user consent is not required for platform administrators.'));
     var toolbar = el('div', 'live-toolbar');
     var searchLabel = el('label', 'field');
-    searchLabel.appendChild(el('span', 'field__label', 'Find a consenting user'));
-    var search = el('input'); search.type = 'search'; search.autocomplete = 'off'; search.setAttribute('aria-label', 'Find a consenting user');
+    searchLabel.appendChild(el('span', 'field__label', 'Search by user ID, email, name, or organization'));
+    var search = el('input'); search.type = 'search'; search.autocomplete = 'off';
+    search.setAttribute('aria-label', 'Search platform users by user ID, email, name, or organization');
+    search.placeholder = 'Paste a user ID or enter name, email, or organization';
     searchLabel.appendChild(search);
-    var refresh = el('button', 'btn', 'Refresh consent list'); refresh.type = 'button';
-    toolbar.appendChild(searchLabel); toolbar.appendChild(refresh); panel.appendChild(toolbar);
+    var find = el('button', 'btn btn--primary', 'Search accounts'); find.type = 'button';
+    toolbar.appendChild(searchLabel); toolbar.appendChild(find); panel.appendChild(toolbar);
     var liveState = el('div', 'live-state callout'); liveState.setAttribute('role', 'status');
     liveState.setAttribute('aria-live', 'polite'); panel.appendChild(liveState);
-    var body = el('div', 'live-body'); panel.appendChild(body);
+    var results = el('div', 'live-body'); panel.appendChild(results);
     var detailBox = el('div', 'live-detail'); detailBox.hidden = true; panel.appendChild(detailBox);
     usersPanel.insertAdjacentElement('afterend', panel);
-    var offset = 0, pageSize = 20, query = '', listTicket = 0, detailTicket = 0;
-
-    function showDetails(user) {
+    var pageSize = 20, listOffset = 0, selectedUser = null, listTicket = 0, detailTicket = 0;
+    var documentHost = null, actionStatus = null;
+    var uploadOptions = { language: 'fa', ocrLanguages: 'fas+eng', enableOcr: true };
+    var documentLanguageInput = null, ocrLanguagesInput = null, ocrEnabledInput = null;
+        function apiPath(userId, suffix) {
+      return '/admin/support/users/' + encodeURIComponent(userId) + suffix;
+    }
+    function saveUploadOptions() {
+      if (documentLanguageInput) uploadOptions.language = documentLanguageInput.value.trim() || 'fa';
+      if (ocrLanguagesInput) uploadOptions.ocrLanguages = ocrLanguagesInput.value.trim() || 'eng';
+      if (ocrEnabledInput) uploadOptions.enableOcr = ocrEnabledInput.checked;
+    }
+    function appendPager(host, page, onMove, noun) {
+      if (!page || page.total <= page.limit) return;
+      var pager = el('div', 'live-pager');
+      var first = page.total ? page.offset + 1 : 0;
+      var last = Math.min(page.offset + page.items.length, page.total);
+      pager.appendChild(el('span', null, first + '–' + last + ' of ' + page.total + ' ' + noun));
+      var previous = el('button', 'btn btn--quiet', 'Previous');
+      var next = el('button', 'btn btn--quiet', 'Next');
+      previous.type = next.type = 'button';
+      previous.disabled = page.offset <= 0;
+      next.disabled = last >= page.total;
+      previous.addEventListener('click', function () { onMove(Math.max(0, page.offset - page.limit)); });
+      next.addEventListener('click', function () { onMove(page.offset + page.limit); });
+      var nav = el('span'); nav.appendChild(previous); nav.appendChild(document.createTextNode(' ')); nav.appendChild(next);
+      pager.appendChild(nav); host.appendChild(pager);
+    }
+    function renderSearchResults(page, ticket) {
+      if (ticket !== listTicket) return;
+      results.textContent = '';
+      if (!page.items || !page.items.length) {
+        state(panel, 'empty', 'No accounts match this search.');
+        return;
+      }
+      var wrap = el('div', 'table-wrap'), tableEl = el('table', 'table');
+      var head = el('thead'), headRow = el('tr');
+      ['User ID', 'Name', 'Email', 'Organization', 'Role', 'Status', ''].forEach(function (label) {
+        var th = el('th', null, label); th.scope = 'col'; headRow.appendChild(th);
+      });
+      head.appendChild(headRow); tableEl.appendChild(head);
+      var tbody = el('tbody');
+      page.items.forEach(function (user) {
+        var row = el('tr');
+        [[user.id || user.user_id, 'User ID'], [user.name, 'Name'], [user.email, 'Email'],
+          [user.organization_name, 'Organization'], [user.role, 'Role'], [user.status, 'Status']].forEach(function (pair) {
+          var cell = el('td'); cell.setAttribute('data-label', pair[1]);
+          var value = el('bdi', null, pair[0] || '—'); cell.appendChild(value); row.appendChild(cell);
+        });
+        var action = el('td'); action.setAttribute('data-label', 'Actions');
+        var open = el('button', 'btn btn--quiet', 'Open account workspace'); open.type = 'button';
+        open.addEventListener('click', function () { openWorkspace(user.id || user.user_id); });
+        action.appendChild(open); row.appendChild(action); tbody.appendChild(row);
+      });
+      tableEl.appendChild(tbody); wrap.appendChild(tableEl); results.appendChild(wrap);
+      appendPager(results, page, function (offset) { searchUsers(search.value.trim(), offset); }, 'accounts');
+      state(panel, 'ready');
+    }
+    function searchUsers(query, offset) {
+      var ticket = ++listTicket;
+      if (!LIVE) { state(panel, 'error', 'Connect to Cloud Core as a platform administrator first.'); return; }
+      if (!query) { state(panel, 'error', 'Enter a user ID, email, name, or organization to search.'); return; }
+      listOffset = Math.max(0, offset || 0);
+      state(panel, 'loading', 'Searching platform accounts…');
+      results.textContent = ''; detailBox.textContent = ''; detailBox.hidden = true; detailTicket++;
+      var path = '/admin/users?q=' + encodeURIComponent(query) + '&limit=' + pageSize
+        + '&offset=' + listOffset + '&include_deleted=true';
+      api(path).then(function (page) { renderSearchResults(page, ticket); })
+        .catch(function (error) {
+          if (ticket === listTicket) state(panel, 'error', 'Account search failed: ' + error.message);
+        });
+    }
+    function supportFetch(path, mode, filename) {
+      if (!LIVE) return Promise.reject(new Error('Connect to Cloud Core first.'));
+      return fetch(LIVE.base + '/api/v1' + path, { headers: { Authorization: 'Bearer ' + LIVE.token } })
+        .then(function (response) {
+          if (!response.ok) throw new Error('HTTP ' + response.status);
+          return mode === 'blob' ? response.blob() : response.text();
+        }).then(function (payload) {
+          if (mode === 'blob') {
+            var url = URL.createObjectURL(payload), link = el('a');
+            link.href = url; link.download = filename || 'download';
+            document.body.appendChild(link); link.click(); link.remove();
+            window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+            return;
+          }
+          var pre = el('pre', 'live-code'); pre.textContent = payload;
+          detailBox.appendChild(pre);
+        });
+    }
+    function showDocuments(userId, source, host, offset) {
+      host.textContent = ''; host.appendChild(el('h4', null, 'Documents · ' + (source.title || source.id)));
+      var loading = el('p', 'live-state callout', 'Loading document records…'); host.appendChild(loading);
+      api(apiPath(userId, '/sources/' + encodeURIComponent(source.id) + '/documents?limit=' + pageSize + '&offset=' + (offset || 0)))
+        .then(function (page) {
+          loading.remove();
+          if (!page.items || !page.items.length) { host.appendChild(el('p', 'live-note', 'No document records are attached to this source.')); return; }
+          var wrap = el('div', 'table-wrap'), tableEl = el('table', 'table');
+          var head = el('thead'), headRow = el('tr');
+          ['Document', 'Extraction', 'Original file', 'Actions'].forEach(function (label) {
+            var th = el('th', null, label); th.scope = 'col'; headRow.appendChild(th);
+          });
+          head.appendChild(headRow); tableEl.appendChild(head);
+          var tbody = el('tbody');
+          page.items.forEach(function (doc) {
+            var row = el('tr');
+            [[doc.title || doc.id, 'Document'], [doc.extraction_status || doc.conversion_status || '—', 'Extraction'],
+              [doc.original_filename || (doc.has_original ? 'Original available' : 'No original retained'), 'Original file']].forEach(function (pair) {
+              var cell = el('td', null, pair[0]); cell.setAttribute('data-label', pair[1]); row.appendChild(cell);
+            });
+            var actions = el('td'); actions.setAttribute('data-label', 'Actions');
+            if (doc.has_markdown) {
+              var textButton = el('button', 'btn btn--quiet', 'View extracted text'); textButton.type = 'button';
+              textButton.addEventListener('click', function () {
+                detailBox.appendChild(el('h4', null, doc.title || 'Extracted text'));
+                supportFetch(apiPath(userId, '/sources/' + encodeURIComponent(source.id) + '/documents/'
+                  + encodeURIComponent(doc.id) + '/markdown'), 'text').catch(function (error) {
+                  host.appendChild(el('p', 'callout callout--danger', 'Could not load extracted text: ' + error.message));
+                });
+              });
+              actions.appendChild(textButton);
+            }
+            if (doc.has_original) {
+              var download = el('button', 'btn btn--quiet', 'Download original'); download.type = 'button';
+              download.addEventListener('click', function () {
+                supportFetch(apiPath(userId, '/sources/' + encodeURIComponent(source.id) + '/documents/'
+                  + encodeURIComponent(doc.id) + '/original'), 'blob', doc.original_filename || doc.title || 'source-file')
+                  .catch(function (error) { host.appendChild(el('p', 'callout callout--danger', 'Could not download the original: ' + error.message)); });
+              });
+              actions.appendChild(download);
+            }
+            row.appendChild(actions); tbody.appendChild(row);
+          });
+          tableEl.appendChild(tbody); wrap.appendChild(tableEl); host.appendChild(wrap);
+          appendPager(host, page, function (newOffset) { showDocuments(userId, source, host, newOffset); }, 'documents');
+        }).catch(function (error) {
+          loading.classList.add('callout--danger'); loading.textContent = 'Could not load document records: ' + error.message;
+        });
+    }
+    function uploadFile(userId, source, input, button, statusLine) {
+      var file = input.files && input.files[0];
+      if (!file) return;
+      if (!LIVE) { statusLine.textContent = 'Connect to Cloud Core first.'; return; }
+      var data = new FormData(); data.append('file', file, file.name); data.append('language', uploadOptions.language);
+      data.append('ocr_languages', uploadOptions.ocrLanguages); data.append('enable_ocr', String(uploadOptions.enableOcr));
+      button.disabled = true; statusLine.textContent = 'Uploading and queuing document ingestion…';
+      fetch(LIVE.base + '/api/v1' + apiPath(userId, '/sources/' + encodeURIComponent(source.id) + '/upload'), {
+        method: 'POST', headers: { Authorization: 'Bearer ' + LIVE.token }, body: data
+      }).then(function (response) {
+        return response.json().then(function (payload) {
+          if (!response.ok) throw new Error(payload.detail || ('HTTP ' + response.status));
+          return payload;
+        });
+      }).then(function (job) {
+        statusLine.textContent = 'Upload saved. Ingestion job ' + job.job_id + ' (' + job.status + ').';
+        input.value = '';
+      }).catch(function (error) {
+        statusLine.textContent = 'Upload failed: ' + error.message;
+      }).then(function () { button.disabled = false; });
+    }
+    function loadSources(userId, sourceHost, offset) {
+      sourceHost.textContent = ''; var loading = el('p', 'live-state callout', 'Loading sources…'); sourceHost.appendChild(loading);
+      var path = apiPath(userId, '/sources?limit=' + pageSize + '&offset=' + (offset || 0) + '&include_archived=true');
+      return api(path).then(function (page) {
+        loading.remove();
+        if (!page.items || !page.items.length) { sourceHost.appendChild(el('p', 'live-note', 'This account has no sources.')); return; }
+        var wrap = el('div', 'table-wrap'), tableEl = el('table', 'table');
+        var head = el('thead'), headRow = el('tr');
+        ['Source', 'Type', 'URL', 'State', 'Actions'].forEach(function (label) {
+          var th = el('th', null, label); th.scope = 'col'; headRow.appendChild(th);
+        });
+        head.appendChild(headRow); tableEl.appendChild(head);
+        var tbody = el('tbody');
+        page.items.forEach(function (source) {
+          var row = el('tr');
+          [[source.title, 'Source'], [source.source_type, 'Type'], [source.url, 'URL'],
+            [source.is_archived ? 'Archived' : 'Active', 'State']].forEach(function (pair) {
+            var cell = el('td'); cell.setAttribute('data-label', pair[1]);
+            cell.appendChild(el('bdi', null, pair[0] || '—')); row.appendChild(cell);
+          });
+          var actions = el('td'); actions.setAttribute('data-label', 'Actions');
+          var docs = el('button', 'btn btn--quiet', 'Documents'); docs.type = 'button';
+          docs.addEventListener('click', function () { showDocuments(userId, source, documentHost, 0); });
+          actions.appendChild(docs);
+          var editSource = el('button', 'btn btn--quiet', 'Edit details'); editSource.type = 'button';
+          editSource.addEventListener('click', function () {
+            documentHost.textContent = '';
+            var editForm = el('form', 'live-connect'); editForm.noValidate = true;
+            var fields = {};
+            [['title', 'Title', source.title], ['author', 'Author', source.author], ['url', 'URL', source.url],
+              ['doi', 'DOI', source.doi], ['publisher', 'Publisher', source.publisher]].forEach(function (spec) {
+              var field = el('label', 'field'); field.appendChild(el('span', 'field__label', spec[1]));
+              var input = el('input'); input.value = spec[2] || ''; input.maxLength = { title: 500, author: 500, url: 2000, doi: 255, publisher: 255 }[spec[0]];
+              if (spec[0] === 'url') { input.type = 'url'; input.dir = 'ltr'; }
+              fields[spec[0]] = input; field.appendChild(input); editForm.appendChild(field);
+            });
+            var saveSource = el('button', 'btn btn--primary', 'Save source details'); saveSource.type = 'submit';
+            var editNote = el('p', 'live-note', 'Leave optional fields blank to keep their current values.'); editForm.appendChild(saveSource); editForm.appendChild(editNote);
+            documentHost.appendChild(editForm);
+            editForm.addEventListener('submit', function (event) {
+              event.preventDefault();
+              if (!fields.title.value.trim()) { editNote.textContent = 'A source title is required.'; return; }
+              var payload = { title: fields.title.value.trim() };
+              ['author', 'url', 'doi', 'publisher'].forEach(function (key) { if (fields[key].value.trim()) payload[key] = fields[key].value.trim(); });
+              saveSource.disabled = true; editNote.textContent = 'Saving source details…';
+              api(apiPath(userId, '/sources/' + encodeURIComponent(source.id)), { method: 'PATCH', body: payload })
+                .then(function () { editNote.textContent = 'Saved and audit logged.'; loadSources(userId, sourceHost, offset); })
+                .catch(function (error) { editNote.textContent = 'Source details were not saved: ' + error.message; saveSource.disabled = false; });
+            });
+          });
+          actions.appendChild(editSource);
+          var fileInput = el('input'); fileInput.type = 'file'; fileInput.hidden = true;
+          var upload = el('button', 'btn btn--quiet', 'Upload file'); upload.type = 'button';
+          upload.addEventListener('click', function () { fileInput.click(); });
+          fileInput.addEventListener('change', function () { saveUploadOptions(); uploadFile(userId, source, fileInput, upload, actionStatus); });
+          actions.appendChild(upload); actions.appendChild(fileInput);
+          var archive = el('button', 'btn btn--quiet', source.is_archived ? 'Restore source' : 'Archive source'); archive.type = 'button';
+          archive.addEventListener('click', function () {
+            var path = apiPath(userId, '/sources/' + encodeURIComponent(source.id) + '/archive');
+            var request = source.is_archived
+              ? api(path, { method: 'DELETE' })
+              : api(path, { method: 'POST', body: { reason: 'Platform administrator action' } });
+            request.then(function () { return loadSources(userId, sourceHost, offset); })
+              .catch(function (error) { actionStatus.textContent = 'Source update failed: ' + error.message; });
+          });
+          actions.appendChild(archive);
+          var remove = el('button', 'btn btn--quiet', 'Delete source'); remove.type = 'button';
+          remove.addEventListener('click', function () {
+            if (!window.confirm('Delete this source and its retained documents? Evidence or research dependencies can block deletion.')) return;
+            api(apiPath(userId, '/sources/' + encodeURIComponent(source.id)), { method: 'DELETE' })
+              .then(function () { return loadSources(userId, sourceHost, offset); })
+              .catch(function (error) { actionStatus.textContent = 'Source was not deleted: ' + error.message; });
+          });
+          actions.appendChild(remove); row.appendChild(actions); tbody.appendChild(row);
+        });
+        tableEl.appendChild(tbody); wrap.appendChild(tableEl); sourceHost.appendChild(wrap);
+        appendPager(sourceHost, page, function (newOffset) { loadSources(userId, sourceHost, newOffset); }, 'sources');
+      }).catch(function (error) {
+        loading.classList.add('callout--danger'); loading.textContent = 'Could not load sources: ' + error.message;
+      });
+    }
+    function editKnowledge(userId, item, host) {
+      var prior = host.querySelector('.support-knowledge-editor'); if (prior) prior.remove();
+      var form = el('form', 'live-connect'); form.noValidate = true; form.className += ' support-knowledge-editor';
+      var nameLabel = el('label', 'field'); nameLabel.appendChild(el('span', 'field__label', 'Knowledge name'));
+      var nameInput = el('input'); nameInput.value = item.canonical_name || ''; nameInput.required = true; nameInput.maxLength = 500; nameLabel.appendChild(nameInput);
+      var langLabel = el('label', 'field'); langLabel.appendChild(el('span', 'field__label', 'Language'));
+      var langInput = el('input'); langInput.value = item.language || 'fa'; langInput.maxLength = 10; langLabel.appendChild(langInput);
+      var descriptionLabel = el('label', 'field'); descriptionLabel.appendChild(el('span', 'field__label', 'Description'));
+      var descriptionInput = el('textarea'); descriptionInput.value = item.description || ''; descriptionInput.rows = 4; descriptionLabel.appendChild(descriptionInput);
+      var summaryLabel = el('label', 'field'); summaryLabel.appendChild(el('span', 'field__label', 'Version change note'));
+      var summaryInput = el('input'); summaryInput.maxLength = 2000; summaryLabel.appendChild(summaryInput);
+      var save = el('button', 'btn btn--primary', 'Save knowledge details'); save.type = 'submit';
+      var cancel = el('button', 'btn btn--quiet', 'Cancel'); cancel.type = 'button'; cancel.addEventListener('click', function () { form.remove(); });
+      var statusLine = el('p', 'live-note'); statusLine.setAttribute('role', 'status');
+      form.appendChild(nameLabel); form.appendChild(langLabel); form.appendChild(descriptionLabel); form.appendChild(summaryLabel);
+      form.appendChild(save); form.appendChild(cancel); form.appendChild(statusLine); host.appendChild(form);
+      form.addEventListener('submit', function (event) {
+        event.preventDefault();
+        if (!nameInput.value.trim()) { statusLine.textContent = 'A knowledge name is required.'; return; }
+        save.disabled = true; statusLine.textContent = 'Saving a new knowledge version…';
+        api(apiPath(userId, '/knowledge/' + encodeURIComponent(item.id)), { method: 'PATCH', body: {
+          canonical_name: nameInput.value.trim(), description: descriptionInput.value,
+          language: langInput.value.trim() || 'fa', change_summary: summaryInput.value.trim() || 'Platform administrator update'
+        }}).then(function () {
+          statusLine.textContent = 'Saved. A new knowledge version and audit record were created.';
+          loadKnowledge(userId, host, 0);
+        }).catch(function (error) {
+          statusLine.textContent = 'Knowledge details were not saved: ' + error.message; save.disabled = false;
+        });
+      });
+    }
+    function loadKnowledgeDetail(userId, item, host, offset) {
+      var prior = host.querySelector('.support-knowledge-detail');
+      if (prior) prior.remove();
+      var region = el('div', 'support-knowledge-detail'); host.appendChild(region);
+      var loading = el('p', 'live-state callout', 'Loading full knowledge and evidence provenance…'); region.appendChild(loading);
+      return api(apiPath(userId, '/knowledge/' + encodeURIComponent(item.id)
+        + '?limit=' + pageSize + '&offset=' + (offset || 0))).then(function (payload) {
+        loading.remove();
+        var block = el('details', 'live-detail'), summary = el('summary', null, 'Full detail · ' + item.canonical_name);
+        var objectInfo = el('p', 'live-note', 'Claims shown: ' + (payload.provenance.claims || []).length
+          + ' of ' + payload.provenance.total_claims + '; linked evidence in this page: ' + payload.provenance.total_evidence + '.');
+        var pre = el('pre', 'live-code'); pre.textContent = JSON.stringify(payload, null, 2);
+        block.appendChild(summary); block.appendChild(objectInfo); block.appendChild(pre); region.appendChild(block);
+        appendPager(region, { items: payload.provenance.claims || [], total: payload.provenance.total_claims || 0,
+          limit: pageSize, offset: offset || 0 },
+          function (newOffset) { loadKnowledgeDetail(userId, item, host, newOffset); }, 'claims');
+      }).catch(function (error) {
+        loading.classList.add('callout--danger'); loading.textContent = 'Could not load knowledge details: ' + error.message;
+      });
+    }
+    function loadKnowledge(userId, host, offset) {
+      host.textContent = ''; var loading = el('p', 'live-state callout', 'Loading knowledge objects…'); host.appendChild(loading);
+      return api(apiPath(userId, '/knowledge?limit=' + pageSize + '&offset=' + (offset || 0))).then(function (page) {
+        loading.remove();
+        if (!page.items || !page.items.length) { host.appendChild(el('p', 'live-note', 'This account has no knowledge objects.')); return; }
+        var wrap = el('div', 'table-wrap'), tableEl = el('table', 'table'), head = el('thead'), hr = el('tr');
+        ['Knowledge object', 'Type', 'Status', 'Version', 'Updated', 'Details'].forEach(function (label) {
+          var th = el('th', null, label); th.scope = 'col'; hr.appendChild(th);
+        });
+        head.appendChild(hr); tableEl.appendChild(head);
+        var tbody = el('tbody');
+        page.items.forEach(function (item) {
+          var row = el('tr');
+          [[item.canonical_name, 'Knowledge object'], [item.object_type, 'Type'],
+            [item.status, 'Status'], [item.version, 'Version'], [fmt(item.updated_at, 'date'), 'Updated']].forEach(function (pair) {
+            var cell = el('td', null, pair[0] === null || pair[0] === undefined ? '—' : String(pair[0]));
+            cell.setAttribute('data-label', pair[1]); row.appendChild(cell);
+          });
+          var action = el('td'); action.setAttribute('data-label', 'Details and actions');
+          var detail = el('button', 'btn btn--quiet', 'View claims and evidence'); detail.type = 'button';
+          detail.addEventListener('click', function () { loadKnowledgeDetail(userId, item, host, 0); });
+          var edit = el('button', 'btn btn--quiet', 'Edit details'); edit.type = 'button';
+          edit.addEventListener('click', function () { editKnowledge(userId, item, host); });
+          var archive = el('button', 'btn btn--quiet', 'Archive'); archive.type = 'button';
+          archive.addEventListener('click', function () {
+            if (!window.confirm('Archive this knowledge object? Its version and evidence history will be preserved.')) return;
+            api(apiPath(userId, '/knowledge/' + encodeURIComponent(item.id)), { method: 'DELETE' })
+              .then(function () { loadKnowledge(userId, host, offset || 0); })
+              .catch(function (error) { host.appendChild(el('p', 'callout callout--danger', 'Knowledge object was not archived: ' + error.message)); });
+          });
+          action.appendChild(detail); action.appendChild(edit); action.appendChild(archive);
+          row.appendChild(action); tbody.appendChild(row);
+        });
+        tableEl.appendChild(tbody); wrap.appendChild(tableEl); host.appendChild(wrap);
+        appendPager(host, page, function (newOffset) { loadKnowledge(userId, host, newOffset); }, 'knowledge objects');
+      }).catch(function (error) { loading.classList.add('callout--danger'); loading.textContent = 'Could not load knowledge objects: ' + error.message; });
+    }
+    function loadConversationMessages(userId, conversation, host, offset, uploadOffset) {
+      host.textContent = '';
+      var back = el('button', 'btn btn--quiet', 'Back to conversations'); back.type = 'button';
+      back.addEventListener('click', function () { loadConversations(userId, host, 0); }); host.appendChild(back);
+      host.appendChild(el('h5', null, conversation.title || 'Untitled conversation'));
+      var fileHost = el('div', 'live-body'), transcript = el('div', 'live-body');
+      host.appendChild(el('h5', null, 'Private chat attachments')); host.appendChild(fileHost);
+      host.appendChild(el('h5', null, 'Conversation transcript')); host.appendChild(transcript);
+      var loading = el('p', 'live-state callout', 'Loading transcript and attachments…'); host.appendChild(loading);
+      var base = '/conversations/' + encodeURIComponent(conversation.id);
+      Promise.all([
+        api(apiPath(userId, base + '/messages?limit=' + pageSize + '&offset=' + (offset || 0))),
+        api(apiPath(userId, base + '/uploads?limit=' + pageSize + '&offset=' + (uploadOffset || 0)))
+      ]).then(function (pages) {
+        loading.remove();
+        var messagePage = pages[0], uploadPage = pages[1];
+        fileHost.textContent = '';
+        if (!uploadPage.items || !uploadPage.items.length) {
+          fileHost.appendChild(el('p', 'live-note', 'No private chat attachments.'));
+        } else {
+          uploadPage.items.forEach(function (file) {
+            var row = el('p', 'live-note');
+            row.appendChild(el('bdi', null, file.filename + ' · ' + file.byte_size + ' bytes · ' + fmt(file.created_at, 'date') + ' '));
+            var download = el('button', 'btn btn--quiet', 'Download attachment'); download.type = 'button';
+            download.addEventListener('click', function () {
+              supportFetch(apiPath(userId, base + '/uploads/' + encodeURIComponent(file.id)), 'blob', file.filename)
+                .catch(function (error) { row.appendChild(el('span', 'callout--danger', ' Download failed: ' + error.message)); });
+            });
+            row.appendChild(download); fileHost.appendChild(row);
+          });
+          appendPager(fileHost, uploadPage, function (newOffset) {
+            loadConversationMessages(userId, conversation, host, offset || 0, newOffset);
+          }, 'attachments');
+        }
+        transcript.textContent = '';
+        if (!messagePage.items || !messagePage.items.length) {
+          transcript.appendChild(el('p', 'live-note', 'This conversation has no messages.'));
+        } else {
+          messagePage.items.forEach(function (message) {
+            var card = el('article', 'card');
+            card.appendChild(el('h6', null, (message.role || 'message') + (message.answer_state ? ' · ' + message.answer_state : '')
+              + ' · ' + fmt(message.created_at, 'date')));
+            var text = el('p', 'live-note', message.text || ''); text.style.whiteSpace = 'pre-wrap'; text.style.overflowWrap = 'anywhere';
+            card.appendChild(text);
+            if (message.limitation) card.appendChild(el('p', 'live-note', message.limitation));
+            var details = el('details', 'live-detail'), summary = el('summary', null, 'Citations and processing metadata');
+            var pre = el('pre', 'live-code'); pre.textContent = JSON.stringify({
+              citations: message.citations || [], attachments: message.attachments || [],
+              retrieval: message.retrieval, grounding: message.grounding,
+              tokens: { input: message.input_tokens, output: message.output_tokens, cost: message.cost, currency: message.cost_currency },
+              stop_reason: message.stop_reason, error: message.error
+            }, null, 2);
+            details.appendChild(summary); details.appendChild(pre); card.appendChild(details); transcript.appendChild(card);
+          });
+        }
+        appendPager(transcript, messagePage, function (newOffset) {
+          loadConversationMessages(userId, conversation, host, newOffset, uploadOffset || 0);
+        }, 'messages');
+      }).catch(function (error) {
+        loading.classList.add('callout--danger'); loading.textContent = 'Could not load conversation data: ' + error.message;
+      });
+    }
+    function loadConversations(userId, host, offset) {
+      host.textContent = ''; var loading = el('p', 'live-state callout', 'Loading conversations…'); host.appendChild(loading);
+      api(apiPath(userId, '/conversations?limit=' + pageSize + '&offset=' + (offset || 0))).then(function (page) {
+        loading.remove();
+        if (!page.items || !page.items.length) { host.appendChild(el('p', 'live-note', 'This account has no conversations.')); return; }
+        var wrap = el('div', 'table-wrap'), tableEl = el('table', 'table'), head = el('thead'), hr = el('tr');
+        ['Conversation', 'State', 'Messages', 'Last activity', 'Actions'].forEach(function (label) {
+          var th = el('th', null, label); th.scope = 'col'; hr.appendChild(th);
+        });
+        head.appendChild(hr); tableEl.appendChild(head);
+        var tbody = el('tbody');
+        page.items.forEach(function (conversation) {
+          var row = el('tr');
+          [[conversation.title || 'Untitled', 'Conversation'], [conversation.state, 'State'],
+            [conversation.message_count, 'Messages'], [fmt(conversation.last_message_at, 'date'), 'Last activity']].forEach(function (pair) {
+            var cell = el('td', null, pair[0] === null || pair[0] === undefined ? '—' : String(pair[0]));
+            cell.setAttribute('data-label', pair[1]); row.appendChild(cell);
+          });
+          var actions = el('td'); actions.setAttribute('data-label', 'Actions');
+          var view = el('button', 'btn btn--quiet', 'Read transcript'); view.type = 'button';
+          view.addEventListener('click', function () { loadConversationMessages(userId, conversation, host, 0); });
+          var remove = el('button', 'btn btn--quiet', 'Delete conversation'); remove.type = 'button';
+          remove.addEventListener('click', function () {
+            if (!window.confirm('Delete this conversation, its private uploads, and linked chat task content?')) return;
+            api(apiPath(userId, '/conversations/' + encodeURIComponent(conversation.id)), { method: 'DELETE' })
+              .then(function () { loadConversations(userId, host, offset || 0); })
+              .catch(function (error) { host.appendChild(el('p', 'callout callout--danger', 'Conversation was not deleted: ' + error.message)); });
+          });
+          actions.appendChild(view); actions.appendChild(remove); row.appendChild(actions); tbody.appendChild(row);
+        });
+        tableEl.appendChild(tbody); wrap.appendChild(tableEl); host.appendChild(wrap);
+        appendPager(host, page, function (newOffset) { loadConversations(userId, host, newOffset); }, 'conversations');
+      }).catch(function (error) { loading.classList.add('callout--danger'); loading.textContent = 'Could not load conversations: ' + error.message; });
+    }
+    function loadActivity(userId, sessionsHost, auditHost, sessionOffset, auditOffset) {
+      sessionsHost.textContent = ''; auditHost.textContent = '';
+      var sLoad = el('p', 'live-state callout', 'Loading sessions…'), aLoad = el('p', 'live-state callout', 'Loading audit history…');
+      sessionsHost.appendChild(sLoad); auditHost.appendChild(aLoad);
+      var sessions = api(apiPath(userId, '/sessions?limit=' + pageSize + '&offset=' + (sessionOffset || 0)));
+      var audit = api(apiPath(userId, '/audit?limit=' + pageSize + '&offset=' + (auditOffset || 0)));
+      Promise.all([sessions, audit]).then(function (pages) {
+        sLoad.remove(); aLoad.remove();
+        var sessionPage = pages[0], auditPage = pages[1];
+        var sessionTable = el('div', 'table-wrap'), st = el('table', 'table'), sh = el('thead'), shr = el('tr');
+        ['Session type', 'State', 'Started', 'Last used', 'Expires', 'IP'].forEach(function (label) {
+          var th = el('th', null, label); th.scope = 'col'; shr.appendChild(th);
+        });
+        sh.appendChild(shr); st.appendChild(sh);
+        var sb = el('tbody');
+        (sessionPage.items || []).forEach(function (item) {
+          var row = el('tr');
+          [[item.session_kind, 'Session type'], [item.state, 'State'], [fmt(item.started_at, 'date'), 'Started'],
+            [fmt(item.last_used_at, 'date'), 'Last used'], [fmt(item.expires_at, 'date'), 'Expires'], [item.ip, 'IP']].forEach(function (pair) {
+            var cell = el('td', null, pair[0] || '—'); cell.setAttribute('data-label', pair[1]); row.appendChild(cell);
+          });
+          sb.appendChild(row);
+        });
+        st.appendChild(sb); sessionTable.appendChild(st); sessionsHost.appendChild(sessionTable);
+        appendPager(sessionsHost, sessionPage, function (newOffset) { loadActivity(userId, sessionsHost, auditHost, newOffset, auditOffset || 0); }, 'sessions');
+        var auditTable = el('div', 'table-wrap'), at = el('table', 'table'), ah = el('thead'), ahr = el('tr');
+        ['Action', 'Scope', 'Target', 'When'].forEach(function (label) {
+          var th = el('th', null, label); th.scope = 'col'; ahr.appendChild(th);
+        });
+        ah.appendChild(ahr); at.appendChild(ah);
+        var ab = el('tbody');
+        (auditPage.items || []).forEach(function (item) {
+          var row = el('tr');
+          [[item.action, 'Action'], [item.scope, 'Scope'],
+            [(item.target_resource_type || '') + (item.target_resource_id ? ' · ' + item.target_resource_id : ''), 'Target'],
+            [fmt(item.created_at, 'date'), 'When']].forEach(function (pair) {
+            var cell = el('td', null, pair[0] || '—'); cell.setAttribute('data-label', pair[1]); row.appendChild(cell);
+          });
+          ab.appendChild(row);
+        });
+        at.appendChild(ab); auditTable.appendChild(at); auditHost.appendChild(auditTable);
+        appendPager(auditHost, auditPage, function (newOffset) { loadActivity(userId, sessionsHost, auditHost, sessionOffset || 0, newOffset); }, 'audit events');
+      }).catch(function (error) {
+        sLoad.classList.add('callout--danger'); sLoad.textContent = 'Could not load account activity: ' + error.message;
+        aLoad.textContent = '';
+      });
+    }
+    function openWorkspace(userId) {
       var ticket = ++detailTicket;
       detailBox.hidden = false; detailBox.textContent = '';
-      detailBox.appendChild(el('h3', null, 'Support diagnostic details'));
-      detailBox.appendChild(el('p', 'live-note', 'The user granted temporary access. This diagnostic view contains account profile fields and aggregate counts only.'));
-      var statusLine = el('p', 'live-state callout'); statusLine.setAttribute('role', 'status');
-      statusLine.setAttribute('aria-live', 'polite'); statusLine.textContent = 'Checking the active grant…'; detailBox.appendChild(statusLine);
+      var statusLine = el('p', 'live-state callout', 'Loading account details and private workspace…');
+      statusLine.setAttribute('role', 'status'); statusLine.setAttribute('aria-live', 'polite'); detailBox.appendChild(statusLine);
+      if (!LIVE) { statusLine.classList.add('callout--danger'); statusLine.textContent = 'Connect to Cloud Core first.'; return; }
       Promise.all([
-        api('/admin/support/users/' + encodeURIComponent(user.user_id) + '/profile'),
-        api('/admin/support/users/' + encodeURIComponent(user.user_id) + '/structure')
-      ]).then(function (results) {
+        api('/admin/users/' + encodeURIComponent(userId)),
+        api(apiPath(userId, '/profile')),
+        api(apiPath(userId, '/structure'))
+      ]).then(function (values) {
         if (ticket !== detailTicket) return;
-        var profile = results[0], structure = results[1], counts = structure.counts || {};
-        statusLine.remove();
-        detailBox.appendChild(el('h4', null, 'Account profile'));
-        detailBox.appendChild(kv([['Name', profile.name], ['Email', profile.email], ['Role', profile.role],
-          ['Status', profile.status], ['Organization', profile.organization_name],
-          ['Consent expires', profile.support_access_expires_at, 'date']]));
+        var user = values[0], profile = values[1], structure = values[2], counts = structure.counts || {};
+        selectedUser = user;
+        detailBox.textContent = '';
+        detailBox.appendChild(el('h3', null, 'Account workspace'));
+        detailBox.appendChild(el('p', 'live-note', 'Selected user ID: ' + userId + '. Account, source, document, session, and audit reads are attributed to the acting platform administrator.'));
+        detailBox.appendChild(kv([['User ID', user.user_id], ['Name', profile.name], ['Email', profile.email],
+          ['Role', profile.role], ['Status', profile.status], ['Organization', profile.organization_name],
+          ['Created', user.created_at, 'date'], ['Deleted at', user.deleted_at, 'date'],
+          ['Platform administrator', user.is_platform_admin ? 'Yes' : 'No']]));
         detailBox.appendChild(el('h4', null, 'Library structure'));
         detailBox.appendChild(kv([['Knowledge objects', counts.knowledge_objects], ['Sources', counts.sources],
-          ['Documents', counts.documents], ['Claims', counts.claims], ['Evidence records', counts.evidence],
+          ['Documents', counts.documents], ['Claims', counts.claims], ['Evidence', counts.evidence],
           ['Active sources', structure.sources_active], ['Archived sources', structure.sources_archived]]));
-        var statuses = structure.knowledge_objects_by_status || {};
-        var statusPairs = Object.keys(statuses).sort().map(function (key) { return ['Knowledge objects · ' + key, statuses[key]]; });
-        if (statusPairs.length) detailBox.appendChild(kv(statusPairs));
-        detailBox.appendChild(el('p', 'live-note', 'Content returned: no. Source text, files, evidence details, chats, and generated knowledge are excluded by the server.'));
+        var sections = {};
+        ['Sources and files', 'Knowledge objects', 'Conversations', 'Sessions', 'Support audit'].forEach(function (label) {
+          var section = el('section', 'live-detail-section');
+          section.appendChild(el('h4', null, label));
+          sections[label] = el('div', 'live-body'); section.appendChild(sections[label]); detailBox.appendChild(section);
+        });
+        var knowledgeHeader = sections['Knowledge objects'].parentNode;
+        var createForm = el('form', 'live-connect'); createForm.noValidate = true;
+        var createNameLabel = el('label', 'field'); createNameLabel.appendChild(el('span', 'field__label', 'New knowledge name'));
+        var createName = el('input'); createName.required = true; createName.maxLength = 500; createNameLabel.appendChild(createName);
+        var createTypeLabel = el('label', 'field'); createTypeLabel.appendChild(el('span', 'field__label', 'Knowledge type'));
+        var createType = el('input'); createType.value = 'topic'; createType.maxLength = 100; createTypeLabel.appendChild(createType);
+        var createLangLabel = el('label', 'field'); createLangLabel.appendChild(el('span', 'field__label', 'Language'));
+        var createLang = el('input'); createLang.value = 'fa'; createLang.maxLength = 10; createLangLabel.appendChild(createLang);
+        var createDescriptionLabel = el('label', 'field'); createDescriptionLabel.appendChild(el('span', 'field__label', 'Description'));
+        var createDescription = el('textarea'); createDescription.rows = 3; createDescriptionLabel.appendChild(createDescription);
+        var createButton = el('button', 'btn btn--primary', 'Create draft knowledge'); createButton.type = 'submit';
+        var createStatus = el('p', 'live-note'); createStatus.setAttribute('role', 'status');
+        createForm.appendChild(createNameLabel); createForm.appendChild(createTypeLabel); createForm.appendChild(createLangLabel);
+        createForm.appendChild(createDescriptionLabel); createForm.appendChild(createButton); createForm.appendChild(createStatus);
+        knowledgeHeader.insertBefore(createForm, sections['Knowledge objects']);
+        createForm.addEventListener('submit', function (event) {
+          event.preventDefault();
+          if (!createName.value.trim() || !createType.value.trim()) { createStatus.textContent = 'Knowledge name and type are required.'; return; }
+          createButton.disabled = true; createStatus.textContent = 'Creating a draft knowledge object…';
+          api(apiPath(userId, '/knowledge'), { method: 'POST', body: {
+            canonical_name: createName.value.trim(), object_type: createType.value.trim(),
+            language: createLang.value.trim() || 'fa', description: createDescription.value || null
+          }}).then(function () {
+            createName.value = ''; createDescription.value = ''; createStatus.textContent = 'Draft knowledge object created and audit logged.';
+            loadKnowledge(userId, sections['Knowledge objects'], 0);
+          }).catch(function (error) { createStatus.textContent = 'Knowledge object was not created: ' + error.message; })
+            .then(function () { createButton.disabled = false; });
+        });
+
+        var sourcesHeader = sections['Sources and files'].parentNode;
+        var form = el('form', 'live-connect'); form.noValidate = true;
+        var typeLabel = el('label', 'field'); typeLabel.appendChild(el('span', 'field__label', 'Source type'));
+        var sourceType = el('input'); sourceType.value = 'website'; sourceType.maxLength = 100; typeLabel.appendChild(sourceType);
+        var titleLabel = el('label', 'field'); titleLabel.appendChild(el('span', 'field__label', 'Source title'));
+        var sourceTitle = el('input'); sourceTitle.maxLength = 500; sourceTitle.required = true; titleLabel.appendChild(sourceTitle);
+        var urlLabel = el('label', 'field'); urlLabel.appendChild(el('span', 'field__label', 'Source URL (optional)'));
+        var sourceUrl = el('input'); sourceUrl.type = 'url'; sourceUrl.dir = 'ltr'; sourceUrl.maxLength = 2000; urlLabel.appendChild(sourceUrl);
+        var languageLabel = el('label', 'field'); languageLabel.appendChild(el('span', 'field__label', 'Uploaded document language'));
+        documentLanguageInput = el('input'); documentLanguageInput.value = 'fa'; documentLanguageInput.maxLength = 10; languageLabel.appendChild(documentLanguageInput);
+        var ocrLabel = el('label', 'field'); ocrLabel.appendChild(el('span', 'field__label', 'OCR languages (Tesseract codes, e.g. eng+fas)'));
+        ocrLanguagesInput = el('input'); ocrLanguagesInput.value = 'fas+eng'; ocrLanguagesInput.maxLength = 100; ocrLabel.appendChild(ocrLanguagesInput);
+        var ocrToggle = el('label', 'field'); ocrEnabledInput = el('input'); ocrEnabledInput.type = 'checkbox'; ocrEnabledInput.checked = true;
+        ocrToggle.appendChild(ocrEnabledInput); ocrToggle.appendChild(el('span', 'field__label', 'Enable OCR for scanned or image-based files'));
+        documentLanguageInput.addEventListener('change', saveUploadOptions);
+        ocrLanguagesInput.addEventListener('change', saveUploadOptions);
+        ocrEnabledInput.addEventListener('change', saveUploadOptions);
+        var add = el('button', 'btn btn--primary', 'Add source'); add.type = 'submit';
+        actionStatus = el('p', 'live-note'); actionStatus.setAttribute('role', 'status');
+        form.appendChild(typeLabel); form.appendChild(titleLabel); form.appendChild(urlLabel);
+        form.appendChild(languageLabel); form.appendChild(ocrLabel); form.appendChild(ocrToggle); form.appendChild(add);
+        sourcesHeader.insertBefore(form, sections['Sources and files']);
+        sourcesHeader.insertBefore(actionStatus, sections['Sources and files']);
+        documentHost = el('div', 'live-detail'); sourcesHeader.appendChild(documentHost);
+        form.addEventListener('submit', function (event) {
+          event.preventDefault();
+          if (!sourceType.value.trim() || !sourceTitle.value.trim()) { actionStatus.textContent = 'Source type and title are required.'; return; }
+          add.disabled = true; actionStatus.textContent = 'Adding source…';
+          api(apiPath(userId, '/sources'), { method: 'POST', body: {
+            source_type: sourceType.value.trim(), title: sourceTitle.value.trim(), url: sourceUrl.value.trim() || null
+          }}).then(function () {
+            sourceTitle.value = ''; sourceUrl.value = ''; actionStatus.textContent = 'Source added and audit logged.';
+            return loadSources(userId, sections['Sources and files'], 0);
+          }).catch(function (error) { actionStatus.textContent = 'Source was not added: ' + error.message; })
+            .then(function () { add.disabled = false; });
+        });
+        loadSources(userId, sections['Sources and files'], 0);
+        loadKnowledge(userId, sections['Knowledge objects'], 0);
+        loadConversations(userId, sections['Conversations'], 0);
+        loadActivity(userId, sections['Sessions'], sections['Support audit'], 0, 0);
+        var revoke = el('button', 'btn btn--quiet', 'Revoke all sessions and access tokens');
+        revoke.type = 'button'; revoke.addEventListener('click', function () {
+          if (!window.confirm('Sign this user out of all devices and invalidate current access tokens?')) return;
+          revoke.disabled = true; actionStatus.textContent = 'Revoking sessions…';
+          api(apiPath(userId, '/sessions/revoke'), { method: 'POST' }).then(function (result) {
+            actionStatus.textContent = 'Revoked ' + result.revoked_sessions + ' refresh sessions; access tokens invalidated.';
+            loadActivity(userId, sections['Sessions'], sections['Support audit'], 0, 0);
+          }).catch(function (error) { actionStatus.textContent = 'Sessions were not revoked: ' + error.message; })
+            .then(function () { revoke.disabled = false; });
+        });
+        var activityHead = sections['Sessions'].parentNode;
+        activityHead.insertBefore(revoke, sections['Sessions']);
+        statusLine.remove();
+        state(panel, 'ready');
       }).catch(function (error) {
         if (ticket !== detailTicket) return;
         statusLine.classList.add('callout--danger');
-        statusLine.textContent = 'Could not load consent-limited diagnostics: ' + error.message;
+        statusLine.textContent = 'Could not open this account workspace: ' + error.message;
       });
     }
-
-    function load(pageOffset) {
-      var ticket = ++listTicket;
-      if (!LIVE) { state(panel, 'error', 'Connect to Cloud Core to load active consent grants.'); return; }
-      offset = Math.max(0, pageOffset || 0);
-      state(panel, 'loading', 'Loading active support grants…');
-      body.textContent = ''; detailBox.textContent = ''; detailBox.hidden = true; detailTicket++;
-      var path = '/admin/support/consents?limit=' + pageSize + '&offset=' + offset;
+    find.addEventListener('click', function () { searchUsers(search.value.trim(), 0); });
+    search.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') { event.preventDefault(); searchUsers(search.value.trim(), 0); }
+    });
+    document.addEventListener('aiol:live', function () {
+      state(panel, 'empty', 'Connected. Search by a user ID or account field to open the cross-organization support workspace.');
+    });
+  })();
+  // Platform-wide wallet directory is read-only; money movement stays behind the separately scoped finance API.
+  (function installPlatformWalletDirectory() {
+    var screen = document.getElementById('screen-admin-billing');
+    if (!screen) return;
+    var panel = el('section', 'card live-panel');
+    panel.id = 'admin-platform-wallet-directory';
+    panel.setAttribute('aria-label', 'Platform-wide wallet balances');
+    panel.appendChild(el('h2', 'card__title', 'Platform-wide wallet balances'));
+    panel.appendChild(el('p', 'live-note', 'Read-only across organizations. Currencies are displayed separately without conversion; finance requests and ledger operations remain on the organization wallet screen.'));
+    var toolbar = el('div', 'live-toolbar');
+    var label = el('label', 'field'); label.appendChild(el('span', 'field__label', 'Find organization by name, ID, or slug'));
+    var search = el('input'); search.type = 'search'; search.autocomplete = 'off'; label.appendChild(search);
+    var refresh = el('button', 'btn btn--primary', 'Load balances'); refresh.type = 'button';
+    toolbar.appendChild(label); toolbar.appendChild(refresh); panel.appendChild(toolbar);
+    var statusLine = el('div', 'live-state callout'); statusLine.setAttribute('role', 'status');
+    statusLine.setAttribute('aria-live', 'polite'); panel.appendChild(statusLine);
+    var body = el('div', 'live-body'); panel.appendChild(body); screen.appendChild(panel);
+    var ticket = 0, pageSize = 20;
+    function money(cents, currency) {
+      if (cents === null || cents === undefined) return '—';
+      try { return new Intl.NumberFormat(undefined, { style: 'currency', currency: currency }).format(Number(cents) / 100); }
+      catch (_) { return (Number(cents) / 100).toFixed(2) + ' ' + currency; }
+    }
+    function load(offset) {
+      var current = ++ticket, query = search.value.trim();
+      if (!LIVE) { state(panel, 'error', 'Connect to Cloud Core as a platform administrator first.'); return; }
+      state(panel, 'loading', 'Loading platform wallet balances…'); body.textContent = '';
+      var path = '/admin/billing/wallets?limit=' + pageSize + '&offset=' + (offset || 0);
       if (query) path += '&q=' + encodeURIComponent(query);
       api(path).then(function (page) {
-        if (ticket !== listTicket) return;
-        if (!page.items || !page.items.length) { state(panel, 'empty', 'No active support grants match this search.'); return; }
-        var wrap = el('div', 'table-wrap'), tableEl = el('table', 'table'), head = el('thead'), headRow = el('tr');
-        ['Account', 'Organization', 'Access expires', ''].forEach(function (label) { var th = el('th', null, label); th.scope = 'col'; headRow.appendChild(th); });
-        head.appendChild(headRow); tableEl.appendChild(head);
+        if (current !== ticket) return;
+        if (!page.items || !page.items.length) { state(panel, 'empty', 'No organization wallets match this search.'); return; }
+        var wrap = el('div', 'table-wrap'), tableEl = el('table', 'table'), head = el('thead'), hr = el('tr');
+        ['Organization', 'Organization ID', 'Status', 'Available', 'Reserved', 'AI usage', 'Balance'].forEach(function (name) {
+          var th = el('th', null, name); th.scope = 'col'; hr.appendChild(th);
+        });
+        head.appendChild(hr); tableEl.appendChild(head);
         var tbody = el('tbody');
-        page.items.forEach(function (user) {
-          var row = el('tr'), account = el('td'), identity = el('bdi');
-          account.setAttribute('data-label', 'Account'); identity.textContent = user.name + ' · ' + user.email; account.appendChild(identity);
-          var org = el('td'); org.setAttribute('data-label', 'Organization'); org.appendChild(el('bdi', null, user.organization_name));
-          var expiry = el('td'); expiry.setAttribute('data-label', 'Access expires'); expiry.textContent = fmt(user.expires_at, 'date');
-          var action = el('td'); action.setAttribute('data-label', 'Actions');
-          var open = el('button', 'btn btn--quiet', 'View allowed diagnostics'); open.type = 'button';
-          open.addEventListener('click', function () { showDetails(user); }); action.appendChild(open);
-          row.appendChild(account); row.appendChild(org); row.appendChild(expiry); row.appendChild(action); tbody.appendChild(row);
+        page.items.forEach(function (wallet) {
+          var row = el('tr');
+          [[wallet.organization_name, 'Organization'], [wallet.organization_id, 'Organization ID'],
+            [wallet.status, 'Status'], [money(wallet.available_cents, wallet.currency), 'Available'],
+            [money(wallet.reserved_cents, wallet.currency), 'Reserved'],
+            [money(wallet.consumed_cents, wallet.currency), 'AI usage'],
+            [money(wallet.balance_cents, wallet.currency), 'Balance']].forEach(function (pair) {
+            var cell = el('td'); cell.setAttribute('data-label', pair[1]); cell.appendChild(el('bdi', null, pair[0] || '—')); row.appendChild(cell);
+          });
+          tbody.appendChild(row);
         });
         tableEl.appendChild(tbody); wrap.appendChild(tableEl); body.appendChild(wrap);
-        var end = Math.min(page.offset + page.items.length, page.total), pager = el('div', 'live-pager');
-        pager.appendChild(el('span', null, (page.offset + 1) + '–' + end + ' of ' + page.total + ' consenting users'));
-        var prev = el('button', 'btn btn--quiet', 'Previous'), next = el('button', 'btn btn--quiet', 'Next');
-        prev.type = next.type = 'button'; prev.disabled = page.offset === 0; next.disabled = end >= page.total;
-        prev.addEventListener('click', function () { load(Math.max(0, offset - pageSize)); });
-        next.addEventListener('click', function () { load(offset + pageSize); });
-        var nav = el('span'); nav.appendChild(prev); nav.appendChild(document.createTextNode(' ')); nav.appendChild(next);
+        var pager = el('div', 'live-pager'), end = Math.min(page.offset + page.items.length, page.total);
+        pager.appendChild(el('span', null, (page.offset + 1) + '–' + end + ' of ' + page.total + ' organizations'));
+        var previous = el('button', 'btn btn--quiet', 'Previous'), next = el('button', 'btn btn--quiet', 'Next');
+        previous.type = next.type = 'button'; previous.disabled = page.offset <= 0; next.disabled = end >= page.total;
+        previous.addEventListener('click', function () { load(Math.max(0, page.offset - page.limit)); });
+        next.addEventListener('click', function () { load(page.offset + page.limit); });
+        var nav = el('span'); nav.appendChild(previous); nav.appendChild(document.createTextNode(' ')); nav.appendChild(next);
         pager.appendChild(nav); body.appendChild(pager); state(panel, 'ready');
-      }).catch(function (error) { if (ticket === listTicket) state(panel, 'error', error.message); });
+      }).catch(function (error) {
+        if (current === ticket) state(panel, 'error', 'Could not load platform balances: ' + error.message);
+      });
     }
     refresh.addEventListener('click', function () { load(0); });
-    search.addEventListener('change', function () { query = search.value.trim(); load(0); });
+    search.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') { event.preventDefault(); load(0); }
+    });
     document.addEventListener('aiol:live', function () {
-      state(panel, 'empty', 'Connected. Click “Refresh consent list” only when you need to review support access.');
+      state(panel, 'empty', 'Connected. Load balances only when a platform-wide view is needed.');
     });
   })();
   // The AI-executions screen's own connection also connects the wired screens.

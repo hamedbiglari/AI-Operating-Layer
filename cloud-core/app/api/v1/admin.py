@@ -38,7 +38,8 @@ from app.schemas.organization import OrganizationRead
 from app.schemas.user import UserRead
 from app.security.dependencies import is_platform_admin, require_platform_admin
 from app.ingestion.storage import get_store
-from app.schemas.source import SourceArchive, SourceCreate, SourceRead
+from app.schemas.source import SourceArchive, SourceCreate, SourceRead, SourceUpdate
+from app.schemas.knowledge_object import KnowledgeObjectCreate, KnowledgeObjectRead, KnowledgeObjectUpdate
 from app.services import ingestion_job_service, ingestion_service, source_service
 from app.services.audit import record_audit_log
 from app.workers.tasks import ingest_document_job
@@ -609,6 +610,23 @@ def create_support_source(
     return source
 
 
+@router.patch("/support/users/{user_id}/sources/{source_id}", response_model=SourceRead)
+def update_support_source(
+    user_id: UUID, source_id: UUID, payload: SourceUpdate,
+    actor: User = PlatformAdmin, db: Session = Depends(get_db),
+) -> Source:
+    """Edit a selected user's source; the platform administrator remains the audit actor."""
+    target = _support_target_user(db, user_id)
+    source = _support_source(db, target=target, source_id=source_id)
+    updated = source_service.update_source(
+        db, source=source, actor_user_id=actor.id, **payload.model_dump(exclude_unset=True),
+    )
+    _support_access_audit(db, actor=actor, target=target, scope="source_updated",
+                          target_resource_type="source", target_resource_id=source.id)
+    db.commit()
+    return updated
+
+
 @router.post("/support/users/{user_id}/sources/{source_id}/archive")
 def archive_support_source(
     user_id: UUID, source_id: UUID, payload: SourceArchive,
@@ -815,6 +833,268 @@ def get_support_knowledge(
                           details={"count": len(items)})
     db.commit()
     return {"items": items, "total": total, "limit": p.limit, "offset": p.offset}
+
+
+@router.post("/support/users/{user_id}/knowledge", response_model=KnowledgeObjectRead, status_code=201)
+def create_support_knowledge(
+    user_id: UUID, payload: KnowledgeObjectCreate, actor: User = PlatformAdmin,
+    db: Session = Depends(get_db),
+) -> KnowledgeObject:
+    """Create a draft Knowledge object assigned to the selected user, with the administrator as audit actor."""
+    from app.services import knowledge_service
+
+    target = _support_target_user(db, user_id)
+    try:
+        item = knowledge_service.create_knowledge_object(
+            db, organization_id=target.organization_id, canonical_name=payload.canonical_name,
+            slug=payload.slug, object_type=payload.object_type, description=payload.description,
+            language=payload.language, confidence=payload.confidence, actor_user_id=actor.id,
+            owner_user_id=target.id, commit=False,
+        )
+    except knowledge_service.SlugConflictError:
+        raise HTTPException(status_code=409, detail="A knowledge object with this slug already exists.") from None
+    _support_access_audit(
+        db, actor=actor, target=target, scope="knowledge_created",
+        target_resource_type="knowledge_object", target_resource_id=item.id,
+    )
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@router.patch("/support/users/{user_id}/knowledge/{knowledge_id}", response_model=KnowledgeObjectRead)
+def update_support_knowledge(
+    user_id: UUID, knowledge_id: UUID, payload: KnowledgeObjectUpdate,
+    actor: User = PlatformAdmin, db: Session = Depends(get_db),
+) -> KnowledgeObject:
+    """Update a selected user's Knowledge metadata while preserving version history."""
+    from app.services import knowledge_service
+
+    target = _support_target_user(db, user_id)
+    item = knowledge_service.get_knowledge_object_or_404(
+        db, object_id=knowledge_id, organization_id=target.organization_id, user_id=target.id,
+    )
+    _support_access_audit(
+        db, actor=actor, target=target, scope="knowledge_updated",
+        target_resource_type="knowledge_object", target_resource_id=item.id,
+    )
+    return knowledge_service.update_knowledge_object(
+        db, obj=item, canonical_name=payload.canonical_name, description=payload.description,
+        status=payload.status, language=payload.language, confidence=payload.confidence,
+        public_visibility=payload.public_visibility, ai_visibility=payload.ai_visibility,
+        change_summary=payload.change_summary, actor_user_id=actor.id, category_id=payload.category_id,
+    )
+
+
+@router.delete("/support/users/{user_id}/knowledge/{knowledge_id}", response_model=KnowledgeObjectRead)
+def archive_support_knowledge(
+    user_id: UUID, knowledge_id: UUID, actor: User = PlatformAdmin,
+    db: Session = Depends(get_db),
+) -> KnowledgeObject:
+    """Archive a selected user's Knowledge object without erasing its history or evidence."""
+    from app.services import knowledge_service
+
+    target = _support_target_user(db, user_id)
+    item = knowledge_service.get_knowledge_object_or_404(
+        db, object_id=knowledge_id, organization_id=target.organization_id, user_id=target.id,
+    )
+    _support_access_audit(
+        db, actor=actor, target=target, scope="knowledge_archived",
+        target_resource_type="knowledge_object", target_resource_id=item.id,
+    )
+    return knowledge_service.archive_knowledge_object(db, obj=item, actor_user_id=actor.id)
+
+
+@router.get("/support/users/{user_id}/knowledge/{knowledge_id}")
+def get_support_knowledge_detail(
+    user_id: UUID, knowledge_id: UUID, p: PaginationParams = Depends(),
+    actor: User = PlatformAdmin, db: Session = Depends(get_db),
+) -> dict:
+    """Read one user's Knowledge object with paged claims, evidence, sources and document provenance."""
+    from fastapi.encoders import jsonable_encoder
+
+    from app.schemas.knowledge_object import KnowledgeObjectRead
+    from app.services import knowledge_service, provenance_service
+
+    target = _support_target_user(db, user_id)
+    item = knowledge_service.get_knowledge_object_or_404(
+        db, object_id=knowledge_id, organization_id=target.organization_id, user_id=target.id,
+    )
+    provenance = provenance_service.get_knowledge_provenance(
+        db, ko_id=item.id, org_id=target.organization_id, user_id=target.id,
+        limit=p.limit, offset=p.offset,
+    )
+    versions = knowledge_service.list_knowledge_versions(
+        db, knowledge_object_id=item.id, organization_id=target.organization_id, user_id=target.id,
+    )
+    knowledge_data = KnowledgeObjectRead.model_validate(item).model_dump(mode="json")
+    version_data = [version.model_dump(mode="json") for version in versions]
+    _support_access_audit(
+        db, actor=actor, target=target, scope="knowledge_detail_read",
+        target_resource_type="knowledge_object", target_resource_id=item.id,
+        details={"claim_offset": p.offset, "claim_limit": p.limit},
+    )
+    db.commit()
+    return jsonable_encoder({"knowledge_object": knowledge_data, "provenance": provenance, "versions": version_data})
+
+
+@router.get("/support/users/{user_id}/conversations")
+def get_support_conversations(
+    user_id: UUID, p: PaginationParams = Depends(),
+    actor: User = PlatformAdmin, db: Session = Depends(get_db),
+) -> dict:
+    """List conversations owned by one selected user; every read is attributed to the platform administrator."""
+    from app.models.conversation import Conversation
+    from app.services import chat_service
+
+    target = _support_target_user(db, user_id)
+    stmt = select(Conversation).where(
+        Conversation.organization_id == target.organization_id, Conversation.user_id == target.id,
+    )
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.order_by(
+        Conversation.last_message_at.desc().nullslast(), Conversation.id.desc(),
+    ).limit(p.limit).offset(p.offset)).all()
+    items = [chat_service.conversation_out(row) for row in rows]
+    _support_access_audit(
+        db, actor=actor, target=target, scope="chat_conversations_list",
+        details={"count": len(rows), "offset": p.offset},
+    )
+    db.commit()
+    return {"items": items, "total": total, "limit": p.limit, "offset": p.offset}
+
+
+@router.get("/support/users/{user_id}/conversations/{conversation_id}/messages")
+def get_support_conversation_messages(
+    user_id: UUID, conversation_id: UUID, p: PaginationParams = Depends(),
+    actor: User = PlatformAdmin, db: Session = Depends(get_db),
+) -> dict:
+    """Read the selected user's transcript with stored answer state and citations."""
+    from app.models.conversation import Conversation, ConversationMessage
+    from app.services import chat_service
+
+    target = _support_target_user(db, user_id)
+    conversation = db.scalar(select(Conversation).where(
+        Conversation.id == conversation_id,
+        Conversation.organization_id == target.organization_id,
+        Conversation.user_id == target.id,
+    ))
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    stmt = select(ConversationMessage).where(
+        ConversationMessage.organization_id == target.organization_id,
+        ConversationMessage.conversation_id == conversation.id,
+    )
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.order_by(ConversationMessage.position.asc())
+                      .limit(p.limit).offset(p.offset)).all()
+    items = [chat_service.message_out(db, row) for row in rows]
+    _support_access_audit(
+        db, actor=actor, target=target, scope="chat_messages_read",
+        target_resource_type="conversation", target_resource_id=conversation.id,
+        details={"count": len(rows), "offset": p.offset},
+    )
+    db.commit()
+    return {"items": items, "total": total, "limit": p.limit, "offset": p.offset}
+
+
+@router.get("/support/users/{user_id}/conversations/{conversation_id}/uploads")
+def get_support_conversation_uploads(
+    user_id: UUID, conversation_id: UUID, p: PaginationParams = Depends(),
+    actor: User = PlatformAdmin, db: Session = Depends(get_db),
+) -> dict:
+    """List private files attached to the selected user's conversation without returning their bytes."""
+    from app.models.conversation import Conversation, ConversationUpload
+
+    target = _support_target_user(db, user_id)
+    conversation = db.scalar(select(Conversation).where(
+        Conversation.id == conversation_id,
+        Conversation.organization_id == target.organization_id,
+        Conversation.user_id == target.id,
+    ))
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    stmt = select(
+        ConversationUpload.id, ConversationUpload.filename, ConversationUpload.created_at,
+        func.length(ConversationUpload.content).label("byte_size"),
+    ).where(
+        ConversationUpload.organization_id == target.organization_id,
+        ConversationUpload.conversation_id == conversation.id,
+    )
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.execute(stmt.order_by(ConversationUpload.created_at.desc(), ConversationUpload.id.desc())
+                      .limit(p.limit).offset(p.offset)).all()
+    items = [{"id": str(row.id), "filename": row.filename, "created_at": row.created_at,
+              "byte_size": row.byte_size} for row in rows]
+    _support_access_audit(
+        db, actor=actor, target=target, scope="chat_uploads_list",
+        target_resource_type="conversation", target_resource_id=conversation.id,
+        details={"count": len(rows), "offset": p.offset},
+    )
+    db.commit()
+    return {"items": items, "total": total, "limit": p.limit, "offset": p.offset}
+
+
+@router.get("/support/users/{user_id}/conversations/{conversation_id}/uploads/{upload_id}")
+def download_support_conversation_upload(
+    user_id: UUID, conversation_id: UUID, upload_id: UUID,
+    actor: User = PlatformAdmin, db: Session = Depends(get_db),
+) -> Response:
+    """Download a private chat attachment after checking both its owner and organization."""
+    from app.models.conversation import Conversation, ConversationUpload
+
+    target = _support_target_user(db, user_id)
+    conversation = db.scalar(select(Conversation).where(
+        Conversation.id == conversation_id,
+        Conversation.organization_id == target.organization_id,
+        Conversation.user_id == target.id,
+    ))
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    upload = db.scalar(select(ConversationUpload).where(
+        ConversationUpload.id == upload_id,
+        ConversationUpload.organization_id == target.organization_id,
+        ConversationUpload.conversation_id == conversation.id,
+    ))
+    if upload is None:
+        raise HTTPException(status_code=404, detail="Conversation attachment not found.")
+    _support_access_audit(
+        db, actor=actor, target=target, scope="chat_upload_read",
+        target_resource_type="conversation_upload", target_resource_id=upload.id,
+    )
+    db.commit()
+    filename = (upload.filename or "attachment").replace("\r", "").replace("\n", "").replace('"', "'")
+    return Response(
+        content=upload.content, media_type="application/octet-stream",
+        headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename, safe=""),
+                 "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.delete("/support/users/{user_id}/conversations/{conversation_id}", status_code=204)
+def delete_support_conversation(
+    user_id: UUID, conversation_id: UUID, actor: User = PlatformAdmin,
+    db: Session = Depends(get_db),
+) -> Response:
+    """Delete a selected user's conversation with the shared chat cleanup path."""
+    from app.models.conversation import Conversation
+    from app.services.chat_deletion_service import delete_locked_conversation
+
+    target = _support_target_user(db, user_id)
+    conversation = db.scalar(select(Conversation).where(
+        Conversation.id == conversation_id,
+        Conversation.organization_id == target.organization_id,
+        Conversation.user_id == target.id,
+    ).with_for_update())
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    _support_access_audit(
+        db, actor=actor, target=target, scope="conversation_deleted",
+        target_resource_type="conversation", target_resource_id=conversation.id,
+    )
+    delete_locked_conversation(db, conversation, actor_id=actor.id, actor_kind="platform_admin")
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.get("/support/users/{user_id}/audit")
