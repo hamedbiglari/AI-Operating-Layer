@@ -6,9 +6,11 @@ are delivered from a retryable database outbox.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
+import mimetypes
 import re
 import secrets
 import urllib.error
@@ -16,14 +18,14 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.support_channel import SupportChannelLink, SupportChannelLinkToken, SupportChannelOutbox
-from app.models.support_ticket import SupportTicket, SupportTicketMessage
+from app.models.support_ticket import SupportTicket, SupportTicketAttachment, SupportTicketMessage
 from app.models.user import User
 from app.services import email_campaign_service
 from app.services.audit import record_audit_log
@@ -32,6 +34,8 @@ SUPPORTED_CHANNELS = ("telegram", "whatsapp")
 LINK_TOKEN_TTL_SECONDS = 600
 WHATSAPP_FREEFORM_WINDOW = timedelta(hours=24)
 OUTBOX_MAX_ATTEMPTS = 8
+MAX_SUPPORT_ATTACHMENT_BYTES = 5 * 1024 * 1024
+MAX_PROVIDER_MEDIA_RESPONSE_BYTES = 1024 * 1024
 
 
 class ChannelNotConfigured(ValueError):
@@ -53,6 +57,315 @@ def _secret(name: str) -> str:
     if value is None:
         return ""
     return value.get_secret_value().strip() if hasattr(value, "get_secret_value") else str(value).strip()
+
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, new_url):
+        return None
+
+
+def _allowed_media_host(host: str, *, channel: str) -> bool:
+    host = host.lower().rstrip(".")
+    if channel == "telegram":
+        return host == "api.telegram.org"
+    return (
+        host == "graph.facebook.com"
+        or host == "lookaside.fbsbx.com"
+        or host.endswith(".fbcdn.net")
+    )
+
+
+def _validate_media_url(url: str, *, channel: str) -> None:
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        raise ChannelDeliveryError("The provider returned an invalid media URL.", blocked=True) from None
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or port not in (None, 443)
+        or not _allowed_media_host(parsed.hostname, channel=channel)
+    ):
+        raise ChannelDeliveryError("The provider returned an untrusted media URL.", blocked=True)
+
+
+def _download_provider_bytes(
+    url: str, *, channel: str, headers: dict[str, str] | None = None,
+    max_bytes: int = MAX_SUPPORT_ATTACHMENT_BYTES,
+) -> tuple[bytes, str | None]:
+    current_url = url
+    request_headers = {"Accept": "*/*"}
+    request_headers.update(headers or {})
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    for hop in range(4):
+        _validate_media_url(current_url, channel=channel)
+        request = urllib.request.Request(current_url, headers=request_headers, method="GET")
+        try:
+            response = opener.open(request, timeout=15)
+        except urllib.error.HTTPError as exc:
+            code = exc.code
+            location = exc.headers.get("Location") if exc.headers else None
+            try:
+                exc.close()
+            except Exception:  # noqa: BLE001
+                pass
+            if 300 <= code < 400 and location and hop < 3:
+                current_url = urllib.parse.urljoin(current_url, location)
+                _validate_media_url(current_url, channel=channel)
+                continue
+            if 300 <= code < 400:
+                raise ChannelDeliveryError("The provider media redirect was rejected.", blocked=True) from None
+            raise ChannelDeliveryError(
+                f"The provider media request failed (HTTP {code}).",
+                blocked=(code < 500 and code != 429),
+            ) from None
+        except (urllib.error.URLError, TimeoutError):
+            raise ChannelDeliveryError("The provider media service is temporarily unreachable.") from None
+        try:
+            _validate_media_url(response.geturl(), channel=channel)
+            declared = response.headers.get("Content-Length")
+            if declared:
+                try:
+                    if int(declared) > max_bytes:
+                        raise ChannelDeliveryError("The attachment exceeds the 5 MiB limit.", blocked=True)
+                except ValueError:
+                    raise ChannelDeliveryError("The provider returned an invalid media size.", blocked=True) from None
+            data = response.read(max_bytes + 1)
+            content_type = response.headers.get_content_type() if response.headers else None
+        except ChannelDeliveryError:
+            raise
+        except (OSError, TimeoutError):
+            raise ChannelDeliveryError("The provider media download was interrupted.") from None
+        finally:
+            response.close()
+        if len(data) > max_bytes:
+            raise ChannelDeliveryError("The attachment exceeds the 5 MiB limit.", blocked=True)
+        if not data:
+            raise ChannelDeliveryError("The provider returned an empty attachment.", blocked=True)
+        return data, content_type
+    raise ChannelDeliveryError("The provider media redirect limit was exceeded.", blocked=True)
+
+
+def _provider_get_json(url: str, *, channel: str, headers: dict[str, str] | None = None) -> dict[str, Any]:
+    raw, _ = _download_provider_bytes(
+        url, channel=channel, headers={"Accept": "application/json", **(headers or {})},
+        max_bytes=MAX_PROVIDER_MEDIA_RESPONSE_BYTES,
+    )
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ChannelDeliveryError("The provider returned invalid media metadata.", blocked=True) from None
+    if not isinstance(data, dict):
+        raise ChannelDeliveryError("The provider returned invalid media metadata.", blocked=True)
+    return data
+
+
+def _safe_media_content_type(value: str | None) -> str:
+    candidate = (value or "").split(";", 1)[0].strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9!#$&^_.+-]{0,62}/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}", candidate):
+        return "application/octet-stream"
+    return candidate
+
+
+def _safe_media_filename(value: str | None, fallback: str) -> str:
+    name = (value or fallback).replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(ch for ch in name if ch.isprintable() and ord(ch) >= 32).strip()
+    return name[:255] or fallback
+
+
+def _validate_reported_media_size(value: object) -> None:
+    if value is None:
+        return
+    try:
+        size = int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ChannelDeliveryError("The provider returned an invalid media size.", blocked=True) from None
+    if size < 1:
+        raise ChannelDeliveryError("The provider returned an invalid media size.", blocked=True)
+    if size > MAX_SUPPORT_ATTACHMENT_BYTES:
+        raise ChannelDeliveryError("The attachment exceeds the 5 MiB limit.", blocked=True)
+
+
+def _media_hash_matches(value: str | None, data: bytes) -> bool:
+    if not value:
+        return True
+    digest = hashlib.sha256(data).digest()
+    candidates = {
+        digest.hex(),
+        base64.b64encode(digest).decode("ascii"),
+        base64.urlsafe_b64encode(digest).decode("ascii").rstrip("="),
+    }
+    return value.strip() in candidates
+
+
+def telegram_media_reference(message: dict[str, Any]) -> dict[str, Any] | None:
+    message_id = str(message.get("message_id") or "file")
+    for kind in ("document", "photo", "video", "audio", "voice", "animation"):
+        raw = message.get(kind)
+        if kind == "photo" and isinstance(raw, list):
+            raw = max(raw, key=lambda item: int(item.get("file_size") or 0)) if raw else None
+        if not isinstance(raw, dict) or not raw.get("file_id"):
+            continue
+        file_path = raw.get("file_name")
+        guessed = mimetypes.guess_type(str(file_path or ""))[0]
+        defaults = {
+            "photo": ("image/jpeg", f"telegram-photo-{message_id}.jpg"),
+            "video": ("video/mp4", f"telegram-video-{message_id}.mp4"),
+            "audio": ("audio/mpeg", f"telegram-audio-{message_id}.mp3"),
+            "voice": ("audio/ogg", f"telegram-voice-{message_id}.ogg"),
+            "animation": ("image/gif", f"telegram-animation-{message_id}.gif"),
+        }
+        default_type, default_name = defaults.get(kind, ("application/octet-stream", f"telegram-file-{message_id}"))
+        return {
+            "kind": kind,
+            "file_id": str(raw["file_id"]),
+            "filename": _safe_media_filename(raw.get("file_name"), default_name),
+            "content_type": _safe_media_content_type(raw.get("mime_type") or guessed or default_type),
+        }
+    return None
+
+
+def download_telegram_media(message: dict[str, Any]) -> dict[str, Any] | None:
+    reference = telegram_media_reference(message)
+    if reference is None:
+        return None
+    token = _secret("TELEGRAM_BOT_TOKEN")
+    if not token:
+        raise ChannelDeliveryError("Telegram support is not configured.", blocked=True)
+    metadata_url = (
+        f"https://api.telegram.org/bot{token}/getFile?"
+        + urllib.parse.urlencode({"file_id": reference["file_id"]})
+    )
+    metadata = _provider_get_json(metadata_url, channel="telegram")
+    if metadata.get("ok") is not True or not isinstance(metadata.get("result"), dict):
+        raise ChannelDeliveryError("Telegram did not provide the requested file.", blocked=True)
+    result = metadata["result"]
+    _validate_reported_media_size(result.get("file_size"))
+    file_path = result.get("file_path")
+    if (
+        not isinstance(file_path, str)
+        or not re.fullmatch(r"[A-Za-z0-9_./-]{1,512}", file_path)
+        or any(part in (".", "..") for part in file_path.split("/"))
+    ):
+        raise ChannelDeliveryError("Telegram returned an invalid file path.", blocked=True)
+    encoded_path = urllib.parse.quote(file_path, safe="/_-")
+    file_url = f"https://api.telegram.org/file/bot{token}/{encoded_path}"
+    data, response_type = _download_provider_bytes(file_url, channel="telegram")
+    content_type = _safe_media_content_type(reference["content_type"])
+    if content_type == "application/octet-stream" and response_type:
+        content_type = _safe_media_content_type(response_type)
+    filename = reference["filename"]
+    if filename.startswith("telegram-file-"):
+        filename = _safe_media_filename(file_path.rsplit("/", 1)[-1], filename)
+    return {"data": data, "filename": filename, "content_type": content_type}
+
+
+def whatsapp_media_reference(message: dict[str, Any]) -> dict[str, Any] | None:
+    kind = message.get("type")
+    if kind not in ("image", "document", "video", "audio"):
+        return None
+    media = message.get(kind)
+    if not isinstance(media, dict) or not media.get("id"):
+        return None
+    fallback_ext = {"image": ".jpg", "video": ".mp4", "audio": ".ogg", "document": ""}[kind]
+    filename = media.get("filename") or f"whatsapp-{kind}-{str(media.get('id'))[:24]}{fallback_ext}"
+    return {
+        "kind": kind,
+        "media_id": str(media["id"]),
+        "filename": _safe_media_filename(filename, f"whatsapp-{kind}"),
+        "content_type": _safe_media_content_type(media.get("mime_type")),
+        "sha256": str(media.get("sha256") or ""),
+    }
+
+
+def download_whatsapp_media(message: dict[str, Any]) -> dict[str, Any] | None:
+    reference = whatsapp_media_reference(message)
+    if reference is None:
+        return None
+    version = (getattr(settings, "WHATSAPP_GRAPH_API_VERSION", "v27.0") or "v27.0").strip()
+    if not re.fullmatch(r"v\d+\.\d+", version):
+        raise ChannelDeliveryError("WhatsApp Graph API version is invalid.", blocked=True)
+    phone_id = _secret("WHATSAPP_PHONE_NUMBER_ID")
+    access_token = _secret("WHATSAPP_ACCESS_TOKEN")
+    if not phone_id or not access_token:
+        raise ChannelDeliveryError("WhatsApp support is not configured.", blocked=True)
+    metadata_url = (
+        f"https://graph.facebook.com/{version}/{urllib.parse.quote(reference['media_id'], safe='')}"
+        f"?{urllib.parse.urlencode({'phone_number_id': phone_id})}"
+    )
+    metadata = _provider_get_json(
+        metadata_url, channel="whatsapp",
+        headers={"Authorization": f"Bearer {access_token}"},
+    )
+    media_url = metadata.get("url")
+    if not isinstance(media_url, str):
+        raise ChannelDeliveryError("WhatsApp did not provide the requested file URL.", blocked=True)
+    _validate_reported_media_size(metadata.get("file_size"))
+    try:
+        data, response_type = _download_provider_bytes(
+            media_url, channel="whatsapp",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+    except ChannelDeliveryError as exc:
+        if "(HTTP 404)" not in str(exc):
+            raise
+        # Meta recommends refreshing the short-lived URL once after a 404.
+        metadata = _provider_get_json(
+            metadata_url, channel="whatsapp",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        media_url = metadata.get("url")
+        if not isinstance(media_url, str):
+            raise ChannelDeliveryError("WhatsApp did not provide a refreshed media URL.", blocked=True) from None
+        _validate_reported_media_size(metadata.get("file_size"))
+        data, response_type = _download_provider_bytes(
+            media_url, channel="whatsapp",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+    reported_hash = reference["sha256"] or str(metadata.get("sha256") or "")
+    if not _media_hash_matches(reported_hash, data):
+        raise ChannelDeliveryError("WhatsApp media integrity verification failed.", blocked=True)
+    content_type = _safe_media_content_type(
+        metadata.get("mime_type") or reference["content_type"]
+    )
+    if content_type == "application/octet-stream" and response_type:
+        content_type = _safe_media_content_type(response_type)
+    filename = _safe_media_filename(metadata.get("filename") or reference["filename"], reference["filename"])
+    return {"data": data, "filename": filename, "content_type": content_type}
+
+
+def has_active_channel_link(db: Session, *, channel: str, external_chat_id: str) -> bool:
+    return db.scalar(select(SupportChannelLink.id).where(
+        SupportChannelLink.channel == channel,
+        SupportChannelLink.external_chat_id == external_chat_id,
+        SupportChannelLink.revoked_at.is_(None),
+    )) is not None
+
+
+def inbound_message_exists(db: Session, *, channel: str, external_message_id: str) -> bool:
+    return db.scalar(select(SupportTicketMessage.id).where(
+        SupportTicketMessage.provider == channel,
+        SupportTicketMessage.external_message_id == external_message_id,
+    )) is not None
+
+
+def discard_inbound_attachment(cleanup: dict[str, str] | None) -> None:
+    if not cleanup:
+        return
+    try:
+        from app.services.support_attachment_storage import get_support_attachment_store
+
+        get_support_attachment_store().delete(
+            organization_id=UUID(cleanup["organization_id"]),
+            owner_user_id=UUID(cleanup["owner_user_id"]),
+            attachment_id=UUID(cleanup["attachment_id"]),
+        )
+    except (KeyError, ValueError, OSError, PermissionError):
+        return
 
 
 def channel_config(channel: str) -> dict[str, Any]:
@@ -315,6 +628,8 @@ def _guess_language(text: str) -> str:
 def _extract_telegram_text(message: dict[str, Any]) -> str | None:
     body = message.get("text")
     if not isinstance(body, str):
+        body = message.get("caption")
+    if not isinstance(body, str):
         return None
     return body.strip()
 
@@ -357,16 +672,23 @@ def ingest_text_message(
     display_name: str | None = None,
     now: datetime | None = None,
     received_at: datetime | None = None,
+    attachment: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if channel not in SUPPORTED_CHANNELS:
         raise ValueError("Unsupported support channel.")
     event_at = now or datetime.now(timezone.utc)
     received_at = received_at or datetime.now(timezone.utc)
     text = (text or "").strip()
-    if not text:
+    if not text and not attachment:
         return {"state": "empty"}
     if len(text) > 8000:
         return {"state": "too_long"}
+    if attachment:
+        data = attachment.get("data")
+        if not isinstance(data, bytes) or not data:
+            return {"state": "invalid_attachment"}
+        if len(data) > MAX_SUPPORT_ATTACHMENT_BYTES:
+            return {"state": "attachment_too_large"}
     if not external_chat_id or not external_message_id:
         return {"state": "invalid"}
 
@@ -390,14 +712,15 @@ def ingest_text_message(
     if user is None:
         return {"state": "unlinked"}
 
-    ticket = _get_or_create_ticket(db, link, user, text, received_at)
+    ticket = _get_or_create_ticket(db, link, user, text or "Support attachment", received_at)
+    message_body = text or f"Attachment received: {attachment.get('filename', 'file')}"
     row = SupportTicketMessage(
         organization_id=ticket.organization_id,
         ticket_id=ticket.id,
         author_user_id=user.id,
         author_kind="user",
         source=channel,
-        body=text,
+        body=message_body,
         provider=channel,
         external_message_id=external_message_id,
         created_at=event_at,
@@ -413,13 +736,70 @@ def ingest_text_message(
         link.display_name = display_name.strip()[:120] or None
     db.add(row)
     db.flush()
-    email_campaign_service.enqueue_support_message(db, ticket=ticket, message=row)
-    record_audit_log(
-        db, organization_id=ticket.organization_id, user_id=user.id,
-        action="support_channel.message_received", resource_type="support_ticket",
-        resource_id=ticket.id, new_value={"channel": channel, "provider_message_id": external_message_id},
-    )
-    return {"state": "received", "ticket_id": str(ticket.id), "message_id": str(row.id), "user_id": str(user.id)}
+    cleanup = None
+    if attachment:
+        attachment_id = uuid4()
+        try:
+            from app.services.support_attachment_storage import get_support_attachment_store
+
+            store = get_support_attachment_store()
+            store.put(
+                organization_id=ticket.organization_id,
+                owner_user_id=ticket.user_id,
+                attachment_id=attachment_id,
+                data=attachment["data"],
+            )
+            item = SupportTicketAttachment(
+                id=attachment_id,
+                organization_id=ticket.organization_id,
+                ticket_id=ticket.id,
+                message_id=row.id,
+                uploaded_by_user_id=user.id,
+                filename=_safe_media_filename(attachment.get("filename"), "attachment"),
+                content_type=_safe_media_content_type(attachment.get("content_type")),
+                byte_size=len(attachment["data"]),
+                sha256=hashlib.sha256(attachment["data"]).hexdigest(),
+                expires_at=None,
+            )
+            db.add(item)
+            db.flush()
+            cleanup = {
+                "organization_id": str(ticket.organization_id),
+                "owner_user_id": str(ticket.user_id),
+                "attachment_id": str(attachment_id),
+            }
+        except Exception:
+            try:
+                from app.services.support_attachment_storage import get_support_attachment_store
+
+                get_support_attachment_store().delete(
+                    organization_id=ticket.organization_id,
+                    owner_user_id=ticket.user_id,
+                    attachment_id=attachment_id,
+                )
+            except (OSError, PermissionError, ValueError):
+                pass
+            raise
+    try:
+        email_campaign_service.enqueue_support_message(db, ticket=ticket, message=row)
+        record_audit_log(
+            db, organization_id=ticket.organization_id, user_id=user.id,
+            action="support_channel.message_received", resource_type="support_ticket",
+            resource_id=ticket.id, new_value={
+                "channel": channel, "provider_message_id": external_message_id,
+                "attachment_count": 1 if attachment else 0,
+            },
+        )
+    except Exception:
+        discard_inbound_attachment(cleanup)
+        raise
+    result = {
+        "state": "received", "ticket_id": str(ticket.id), "message_id": str(row.id),
+        "user_id": str(user.id),
+    }
+    if cleanup:
+        result["attachment_cleanup"] = cleanup
+    return result
 
 
 def record_inbound_activity(
@@ -441,7 +821,7 @@ def _request_json(url: str, payload: dict[str, Any], headers: dict[str, str] | N
     request_headers.update(headers or {})
     req = urllib.request.Request(url, data=body, headers=request_headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=12) as response:
+        with urllib.request.build_opener(_NoRedirectHandler()).open(req, timeout=12) as response:
             raw = response.read(1_000_001)
             if len(raw) > 1_000_000:
                 raise ChannelDeliveryError("The provider returned an oversized response.", blocked=True)
@@ -465,6 +845,164 @@ def _request_json(url: str, payload: dict[str, Any], headers: dict[str, str] | N
         raise ChannelDeliveryError("The provider request timed out.") from None
     except (UnicodeDecodeError, json.JSONDecodeError):
         raise ChannelDeliveryError("The provider returned an invalid response.", blocked=True) from None
+
+
+
+def _multipart_body(
+    fields: dict[str, str], *, file_field: str, filename: str,
+    content_type: str, data: bytes,
+) -> tuple[bytes, str]:
+    boundary = "aiol-" + secrets.token_hex(18)
+    chunks: list[bytes] = []
+    for key, value in fields.items():
+        safe_key = re.sub(r"[^A-Za-z0-9_-]", "", key)
+        if not safe_key or any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ChannelDeliveryError("The multipart request contains an invalid form field.", blocked=True)
+        chunks.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{safe_key}\"\r\n\r\n"
+            f"{value}\r\n".encode("utf-8")
+        )
+    safe_name = _safe_media_filename(filename, "attachment")
+    ascii_name = safe_name.encode("ascii", "ignore").decode("ascii")
+    ascii_name = re.sub(r"[^A-Za-z0-9._-]", "_", ascii_name)[:100] or "attachment"
+    encoded_name = urllib.parse.quote(safe_name, safe="")
+    chunks.append(
+        (
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; "
+            f"filename=\"{ascii_name}\"; filename*=UTF-8''{encoded_name}\r\n"
+            f"Content-Type: {_safe_media_content_type(content_type)}\r\n\r\n"
+        ).encode("ascii")
+    )
+    chunks.extend([data, f"\r\n--{boundary}--\r\n".encode("ascii")])
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+def _request_multipart_json(
+    url: str, *, fields: dict[str, str], file_field: str,
+    filename: str, content_type: str, data: bytes,
+    headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    body, media_type = _multipart_body(
+        fields, file_field=file_field, filename=filename,
+        content_type=content_type, data=data,
+    )
+    request_headers = {"Content-Type": media_type, "Accept": "application/json"}
+    request_headers.update(headers or {})
+    req = urllib.request.Request(url, data=body, headers=request_headers, method="POST")
+    try:
+        opener = urllib.request.build_opener(_NoRedirectHandler())
+        with opener.open(req, timeout=20) as response:
+            raw = response.read(1_000_001)
+            if len(raw) > 1_000_000:
+                raise ChannelDeliveryError("The provider returned an oversized response.", blocked=True)
+            result = json.loads(raw.decode("utf-8"))
+            if not isinstance(result, dict):
+                raise ChannelDeliveryError("The provider returned an invalid response.", blocked=True)
+            return result
+    except urllib.error.HTTPError as exc:
+        code = exc.code
+        try:
+            exc.close()
+        except Exception:  # noqa: BLE001
+            pass
+        raise ChannelDeliveryError(
+            f"The provider rejected the attachment (HTTP {code}).",
+            blocked=(code < 500 and code != 429),
+        ) from None
+    except urllib.error.URLError:
+        raise ChannelDeliveryError("The provider is temporarily unreachable.") from None
+    except TimeoutError:
+        raise ChannelDeliveryError("The provider request timed out.") from None
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ChannelDeliveryError("The provider returned an invalid response.", blocked=True) from None
+
+
+def _telegram_send_document(chat_id: str, attachment: dict[str, Any]) -> str:
+    _require_configured("telegram")
+    token = _secret("TELEGRAM_BOT_TOKEN")
+    result = _request_multipart_json(
+        f"https://api.telegram.org/bot{token}/sendDocument",
+        fields={"chat_id": chat_id},
+        file_field="document",
+        filename=attachment["filename"],
+        content_type=attachment["content_type"],
+        data=attachment["data"],
+    )
+    if result.get("ok") is not True:
+        raise ChannelDeliveryError("Telegram did not accept the attachment.", blocked=True)
+    message_id = (result.get("result") or {}).get("message_id")
+    if message_id is None:
+        raise ChannelDeliveryError("Telegram did not return an attachment message identifier.", blocked=True)
+    return str(message_id)
+
+
+def _whatsapp_media_type(content_type: str) -> str:
+    if content_type in ("image/jpeg", "image/png"):
+        return "image"
+    if content_type == "video/mp4":
+        return "video"
+    if content_type in ("audio/aac", "audio/amr", "audio/mpeg", "audio/mp4", "audio/ogg"):
+        return "audio"
+    return "document"
+
+
+def _whatsapp_service_window_open(link: SupportChannelLink, now: datetime) -> bool:
+    last_inbound = link.last_inbound_at
+    if last_inbound is not None and last_inbound.tzinfo is None:
+        last_inbound = last_inbound.replace(tzinfo=timezone.utc)
+    return last_inbound is not None and now - last_inbound <= WHATSAPP_FREEFORM_WINDOW
+
+
+def _whatsapp_send_media(
+    link: SupportChannelLink, attachment: dict[str, Any], now: datetime,
+    caption: str | None = None,
+) -> str:
+    _require_configured("whatsapp")
+    if not _whatsapp_service_window_open(link, now):
+        raise ChannelDeliveryError(
+            "WhatsApp media replies require an active 24-hour customer-service window. Ask the user to message again.",
+            blocked=True,
+        )
+    version = (getattr(settings, "WHATSAPP_GRAPH_API_VERSION", "v27.0") or "v27.0").strip()
+    if not re.fullmatch(r"v\d+\.\d+", version):
+        raise ChannelDeliveryError("WhatsApp Graph API version is invalid.", blocked=True)
+    phone_number_id = _secret("WHATSAPP_PHONE_NUMBER_ID")
+    access_token = _secret("WHATSAPP_ACCESS_TOKEN")
+    mime = _safe_media_content_type(attachment["content_type"])
+    upload = _request_multipart_json(
+        f"https://graph.facebook.com/{version}/{phone_number_id}/media",
+        fields={"messaging_product": "whatsapp", "type": mime},
+        file_field="file",
+        filename=attachment["filename"],
+        content_type=mime,
+        data=attachment["data"],
+        headers={"Authorization": f"Bearer {access_token}"},
+    )
+    media_id = upload.get("id")
+    if not isinstance(media_id, str) or not media_id:
+        raise ChannelDeliveryError("WhatsApp did not return an uploaded media identifier.", blocked=True)
+    media_type = _whatsapp_media_type(mime)
+    media: dict[str, Any] = {"id": media_id}
+    if media_type == "document":
+        media["filename"] = attachment["filename"]
+    if media_type in ("image", "video", "document") and caption:
+        media["caption"] = caption
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": link.external_chat_id,
+        "type": media_type,
+        media_type: media,
+    }
+    result = _request_json(
+        f"https://graph.facebook.com/{version}/{phone_number_id}/messages",
+        payload,
+        {"Authorization": f"Bearer {access_token}"},
+    )
+    messages = result.get("messages") or []
+    message_id = messages[0].get("id") if messages and isinstance(messages[0], dict) else None
+    if not message_id:
+        raise ChannelDeliveryError("WhatsApp did not accept the media message.", blocked=True)
+    return str(message_id)
 
 
 def _telegram_send(chat_id: str, text: str) -> str:
@@ -491,10 +1029,7 @@ def _whatsapp_send(link: SupportChannelLink, text: str, now: datetime) -> str:
         raise ChannelDeliveryError("WhatsApp Graph API version is invalid.", blocked=True)
     access_token = _secret("WHATSAPP_ACCESS_TOKEN")
     payload: dict[str, Any] = {"messaging_product": "whatsapp", "to": link.external_chat_id}
-    last_inbound = link.last_inbound_at
-    if last_inbound is not None and last_inbound.tzinfo is None:
-        last_inbound = last_inbound.replace(tzinfo=timezone.utc)
-    within_window = last_inbound is not None and now - last_inbound <= WHATSAPP_FREEFORM_WINDOW
+    within_window = _whatsapp_service_window_open(link, now)
     if within_window:
         payload.update({"type": "text", "text": {"preview_url": False, "body": text}})
     else:
@@ -557,13 +1092,38 @@ def _split_text(text: str, max_units: int = 3500) -> list[str]:
     return parts or [""]
 
 
-def _deliver(link: SupportChannelLink, text: str, now: datetime) -> list[str]:
-    pieces = _split_text(text)
-    ids = []
-    for piece in pieces:
-        external_id = _telegram_send(link.external_chat_id, piece) if link.channel == "telegram" else _whatsapp_send(link, piece, now)
-        if external_id:
-            ids.append(external_id)
+def _deliver(
+    link: SupportChannelLink, text: str, now: datetime,
+    attachments: list[dict[str, Any]] | None = None,
+) -> list[str]:
+    attachments = attachments or []
+    ids: list[str] = []
+    if link.channel == "telegram":
+        if text.strip():
+            for piece in _split_text(text):
+                ids.append(_telegram_send(link.external_chat_id, piece))
+        for attachment in attachments:
+            ids.append(_telegram_send_document(link.external_chat_id, attachment))
+        return ids
+
+    if attachments and not _whatsapp_service_window_open(link, now):
+        raise ChannelDeliveryError(
+            "WhatsApp media replies require an active 24-hour customer-service window. Ask the user to message again.",
+            blocked=True,
+        )
+    caption = text.strip() if text.strip() and len(text.encode("utf-16-le")) // 2 <= 900 else None
+    if text.strip() and (not attachments or caption is None or _whatsapp_media_type(
+        _safe_media_content_type(attachments[0]["content_type"])
+    ) == "audio"):
+        for piece in _split_text(text):
+            ids.append(_whatsapp_send(link, piece, now))
+        caption = None
+    for index, attachment in enumerate(attachments):
+        ids.append(_whatsapp_send_media(
+            link, attachment, now, caption=caption if index == 0 else None,
+        ))
+    if not attachments and not text.strip():
+        raise ChannelDeliveryError("The support reply has no text or attachment.", blocked=True)
     return ids
 
 
@@ -604,6 +1164,34 @@ def process_outbox(db: Session, *, limit: int = 100) -> dict[str, int]:
         row.locked_until = now + timedelta(minutes=2)
         row.next_attempt_at = None
         text = message.body
+        ticket = db.get(SupportTicket, message.ticket_id)
+        if ticket is None or ticket.organization_id != message.organization_id:
+            row.status = "blocked"
+            row.last_error = "The support ticket owner could not be verified."
+            row.next_attempt_at = None
+            row.locked_until = None
+            db.commit()
+            blocked += 1
+            continue
+        attachment_descriptors = [{
+            "id": item.id,
+            "filename": item.filename,
+            "content_type": item.content_type,
+            "byte_size": item.byte_size,
+            "sha256": item.sha256,
+        } for item in list(message.attachments)]
+        if len(attachment_descriptors) > 5:
+            row.status = "blocked"
+            row.last_error = "A channel reply may include at most five attachments."
+            row.next_attempt_at = None
+            row.locked_until = None
+            db.commit()
+            blocked += 1
+            continue
+        attachment_owner = {
+            "organization_id": ticket.organization_id,
+            "user_id": ticket.user_id,
+        }
         outbox_id = row.id
         message_id = message.id
         link_id = link.id
@@ -615,7 +1203,34 @@ def process_outbox(db: Session, *, limit: int = 100) -> dict[str, int]:
         try:
             if link.revoked_at is not None:
                 raise ChannelDeliveryError("The user disconnected this channel.", blocked=True)
-            provider_ids = _deliver(link, text, datetime.now(timezone.utc))
+            attachments: list[dict[str, Any]] = []
+            if attachment_descriptors:
+                from app.services.support_attachment_storage import get_support_attachment_store
+
+                store = get_support_attachment_store()
+                for descriptor in attachment_descriptors:
+                    if not isinstance(descriptor["id"], UUID):
+                        raise ChannelDeliveryError("The support attachment identifier is invalid.", blocked=True)
+                    try:
+                        data = store.get(
+                            organization_id=attachment_owner["organization_id"],
+                            owner_user_id=attachment_owner["user_id"],
+                            attachment_id=descriptor["id"],
+                        )
+                    except (FileNotFoundError, PermissionError, OSError, ValueError):
+                        raise ChannelDeliveryError("A support attachment is unavailable.", blocked=True) from None
+                    if (
+                        len(data) != descriptor["byte_size"]
+                        or len(data) > MAX_SUPPORT_ATTACHMENT_BYTES
+                        or hashlib.sha256(data).hexdigest() != descriptor["sha256"]
+                    ):
+                        raise ChannelDeliveryError("A support attachment failed integrity verification.", blocked=True)
+                    attachments.append({
+                        "filename": _safe_media_filename(descriptor["filename"], "attachment"),
+                        "content_type": _safe_media_content_type(descriptor["content_type"]),
+                        "data": data,
+                    })
+            provider_ids = _deliver(link, text, datetime.now(timezone.utc), attachments)
         except ChannelDeliveryError as exc:
             error = exc
         except Exception as exc:  # noqa: BLE001

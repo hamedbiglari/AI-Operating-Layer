@@ -13860,8 +13860,8 @@ document.addEventListener('click', function (e) {
        detail.appendChild(card);
      });
      detail.appendChild(el('p','live-note',tr(
-       'Text messages are supported through these channels. Use the dashboard inbox for files and attachments.',
-       'در این کانال‌ها پیام متنی پشتیبانی می‌شود. برای فایل و پیوست از صندوق داشبورد استفاده کنید.'
+       'Messages and supported files up to 5 MiB are supported through these channels. Use the dashboard inbox for files that cannot be sent here.',
+       'در این کانال‌ها پیام و فایل‌های پشتیبانی‌شده تا حجم ۵ مگابایت پذیرفته می‌شوند. برای فایل‌هایی که از این مسیر قابل‌ارسال نیستند از صندوق پشتیبانی داشبورد استفاده کنید.'
      )));
    }).catch(function(e){status.textContent=tr('Channel status unavailable: ','وضعیت کانال در دسترس نیست: ')+e.message;status.dir='auto';});
  }

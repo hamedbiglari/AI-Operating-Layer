@@ -1,6 +1,7 @@
 """Public provider webhooks and authenticated support-channel account controls."""
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import re
@@ -120,16 +121,20 @@ async def telegram_webhook(
         return {"ok": True}
     chat_id, user_id, display_name = identity
     text = channels._extract_telegram_text(message)
-    if text is None:
-        _safe_notice(
-            "telegram", chat_id,
-            "For attachments, please use the AIOL dashboard. This chat currently accepts text messages only.\n"
-            "برای پیوست‌ها از داشبورد AIOL استفاده کنید. این چت در حال حاضر فقط پیام متنی می‌پذیرد.",
-        )
+    media_reference = channels.telegram_media_reference(message)
+    if text is None and media_reference is None:
+        if any(key in message for key in (
+            "sticker", "contact", "location", "venue", "poll", "animation", "video_note",
+        )):
+            _safe_notice(
+                "telegram", chat_id,
+                "This attachment type is not supported here. Please use the AIOL support dashboard.\n"
+                "این نوع پیوست در این مسیر پشتیبانی نمی‌شود. لطفاً از داشبورد پشتیبانی AIOL استفاده کنید.",
+            )
         return {"ok": True}
 
-    start = re.fullmatch(r"/start(?:@\w+)?(?:\s+([A-Za-z0-9_-]{1,64}))?", text)
-    if start:
+    start = re.fullmatch(r"/start(?:@\w+)?(?:\s+([A-Za-z0-9_-]{1,64}))?", text or "")
+    if start and media_reference is None:
         raw = start.group(1)
         if not raw:
             _safe_notice("telegram", chat_id, _bilingual_link_hint())
@@ -148,31 +153,78 @@ async def telegram_webhook(
             if created:
                 _safe_notice(
                     "telegram", chat_id,
-                    "Your AIOL support account is connected. Messages here will appear in the same support history as your dashboard.\n"
-                    "حساب پشتیبانی AIOL متصل شد. پیام‌های اینجا در همان تاریخچهٔ پشتیبانی داشبورد ثبت می‌شوند.",
+                    "Your AIOL support account is connected. Messages and supported files here will appear in the same support history as your dashboard.\n"
+                    "حساب پشتیبانی AIOL متصل شد. پیام‌ها و فایل‌های پشتیبانی‌شده در همان تاریخچهٔ داشبورد ثبت می‌شوند.",
                 )
         except IntegrityError:
             db.rollback()
             _safe_notice("telegram", chat_id, _bilingual_link_hint())
         return {"ok": True}
 
-    event_at = _provider_event_time(message.get("date"))
-    if not text.strip():
+    provider_message_id = str(message.get("message_id") or "")
+    if not provider_message_id:
         return {"ok": True}
+    external_message_id = f"{chat_id}:{provider_message_id}"
+    event_at = _provider_event_time(message.get("date"))
+    if channels.inbound_message_exists(
+        db, channel="telegram", external_message_id=external_message_id,
+    ):
+        return {"ok": True}
+    if media_reference and not channels.has_active_channel_link(
+        db, channel="telegram", external_chat_id=chat_id,
+    ):
+        _safe_notice("telegram", chat_id, _bilingual_link_hint())
+        return {"ok": True}
+
+    attachment = None
+    if media_reference:
+        try:
+            attachment = await asyncio.to_thread(channels.download_telegram_media, message)
+        except channels.ChannelDeliveryError as exc:
+            if exc.blocked:
+                channels.record_inbound_activity(
+                    db, channel="telegram", external_chat_id=chat_id, event_at=event_at,
+                )
+                db.commit()
+                _safe_notice(
+                    "telegram", chat_id,
+                    "I couldn't accept that file. Files must be 5 MiB or smaller; please use the AIOL dashboard for this upload.\n"
+                    "این فایل پذیرفته نشد. حجم هر فایل باید حداکثر ۵ مگابایت باشد؛ برای بارگذاری از داشبورد AIOL استفاده کنید.",
+                )
+                return {"ok": True}
+            db.rollback()
+            raise HTTPException(503, "Telegram media download is temporarily unavailable; retry the webhook.") from None
+
+    result: dict = {}
     try:
         result = channels.ingest_text_message(
             db, channel="telegram", external_chat_id=chat_id, external_user_id=user_id,
-            external_message_id=f"{chat_id}:{message.get('message_id','')}",
-            text=text, display_name=display_name, now=event_at,
+            external_message_id=external_message_id, text=text or "",
+            display_name=display_name, now=event_at, attachment=attachment,
         )
         db.commit()
     except IntegrityError:
+        channels.discard_inbound_attachment(result.get("attachment_cleanup"))
         db.rollback()
         result = {"state": "duplicate"}
+    except channels.ChannelDeliveryError:
+        channels.discard_inbound_attachment(result.get("attachment_cleanup"))
+        db.rollback()
+        raise HTTPException(503, "Private support attachment storage is temporarily unavailable; retry the webhook.") from None
+    except Exception:
+        channels.discard_inbound_attachment(result.get("attachment_cleanup"))
+        db.rollback()
+        raise
     if result["state"] == "unlinked":
         _safe_notice("telegram", chat_id, _bilingual_link_hint())
     elif result["state"] == "too_long":
         _safe_notice("telegram", chat_id, "Please keep each message under 8,000 characters.\nلطفاً هر پیام را کوتاه‌تر از ۸۰۰۰ نویسه ارسال کنید.")
+    elif result["state"] in ("attachment_too_large", "invalid_attachment"):
+        _safe_notice(
+            "telegram", chat_id,
+            "I couldn't accept that file. Files must be 5 MiB or smaller; please use the AIOL dashboard for this upload.\n"
+            "این فایل پذیرفته نشد. حجم هر فایل باید حداکثر ۵ مگابایت باشد؛ برای بارگذاری از داشبورد AIOL استفاده کنید.",
+        )
     return {"ok": True}
 
 
@@ -194,6 +246,8 @@ def _whatsapp_text(message: dict) -> str | None:
     kind = message.get("type")
     if kind == "text":
         return ((message.get("text") or {}).get("body") or "").strip()
+    if kind in ("image", "document", "video"):
+        return ((message.get(kind) or {}).get("caption") or "").strip()
     if kind == "interactive":
         interactive = message.get("interactive") or {}
         button = interactive.get("button_reply") or interactive.get("list_reply") or {}
@@ -246,7 +300,13 @@ async def whatsapp_webhook(
                     continue
                 event_at = _provider_event_time(message.get("timestamp"))
                 text = _whatsapp_text(message)
-                if text is None:
+                media_reference = channels.whatsapp_media_reference(message)
+                if channels.inbound_message_exists(
+                    db, channel="whatsapp", external_message_id=provider_message_id,
+                ):
+                    accepted += 1
+                    continue
+                if text is None and media_reference is None:
                     link = channels.record_inbound_activity(
                         db, channel="whatsapp", external_chat_id=sender, event_at=event_at,
                     )
@@ -254,14 +314,14 @@ async def whatsapp_webhook(
                     if link is not None:
                         _safe_notice(
                             "whatsapp", sender,
-                            "For attachments, please use the AIOL dashboard. This chat currently accepts text messages only.\n"
-                            "برای پیوست‌ها از داشبورد AIOL استفاده کنید. این چت در حال حاضر فقط پیام متنی می‌پذیرد.",
+                            "This message type isn't supported here. Please use the AIOL support dashboard for files.\n"
+                            "این نوع پیام در این مسیر پشتیبانی نمی‌شود. برای فایل‌ها از داشبورد پشتیبانی AIOL استفاده کنید.",
                             now=event_at,
                         )
                     accepted += 1
                     continue
-                connect = re.fullmatch(r"AIOL\s+CONNECT\s+([A-Za-z0-9_-]{1,64})", text, flags=re.IGNORECASE)
-                if connect:
+                connect = re.fullmatch(r"AIOL\s+CONNECT\s+([A-Za-z0-9_-]{1,64})", text or "", flags=re.IGNORECASE)
+                if connect and media_reference is None:
                     try:
                         paired = channels.consume_link_token(
                             db, channel="whatsapp", raw_token=connect.group(1),
@@ -277,8 +337,8 @@ async def whatsapp_webhook(
                             if created:
                                 _safe_notice(
                                     "whatsapp", sender,
-                                    "Your AIOL support account is connected. Messages here will appear in the same support history as your dashboard.\n"
-                                    "حساب پشتیبانی AIOL متصل شد. پیام‌های اینجا در همان تاریخچهٔ پشتیبانی داشبورد ثبت می‌شوند.",
+                                    "Your AIOL support account is connected. Messages and supported files here will appear in the same support history as your dashboard.\n"
+                                    "حساب پشتیبانی AIOL متصل شد. پیام‌ها و فایل‌های پشتیبانی‌شده در همان تاریخچهٔ داشبورد ثبت می‌شوند.",
                                     now=event_at,
                                 )
                     except IntegrityError:
@@ -286,16 +346,65 @@ async def whatsapp_webhook(
                         _safe_notice("whatsapp", sender, _bilingual_link_hint(), now=event_at)
                     accepted += 1
                     continue
-                result = channels.ingest_text_message(
-                    db, channel="whatsapp", external_chat_id=sender, external_user_id=sender,
-                    external_message_id=provider_message_id, text=text,
-                    display_name=contacts.get(sender), now=event_at,
-                )
-                db.commit()
+                if media_reference and not channels.has_active_channel_link(
+                    db, channel="whatsapp", external_chat_id=sender,
+                ):
+                    _safe_notice("whatsapp", sender, _bilingual_link_hint(), now=event_at)
+                    accepted += 1
+                    continue
+
+                attachment = None
+                if media_reference:
+                    try:
+                        attachment = await asyncio.to_thread(channels.download_whatsapp_media, message)
+                    except channels.ChannelDeliveryError as exc:
+                        if exc.blocked:
+                            channels.record_inbound_activity(
+                                db, channel="whatsapp", external_chat_id=sender, event_at=event_at,
+                            )
+                            db.commit()
+                            _safe_notice(
+                                "whatsapp", sender,
+                                "I couldn't accept that file. Files must be 5 MiB or smaller; please use the AIOL dashboard for this upload.\n"
+                                "این فایل پذیرفته نشد. حجم هر فایل باید حداکثر ۵ مگابایت باشد؛ برای بارگذاری از داشبورد AIOL استفاده کنید.",
+                                now=event_at,
+                            )
+                            accepted += 1
+                            continue
+                        db.rollback()
+                        raise HTTPException(503, "WhatsApp media download is temporarily unavailable; retry the webhook.") from None
+
+                result: dict = {}
+                try:
+                    result = channels.ingest_text_message(
+                        db, channel="whatsapp", external_chat_id=sender, external_user_id=sender,
+                        external_message_id=provider_message_id, text=text or "",
+                        display_name=contacts.get(sender), now=event_at, attachment=attachment,
+                    )
+                    db.commit()
+                except IntegrityError:
+                    channels.discard_inbound_attachment(result.get("attachment_cleanup"))
+                    db.rollback()
+                    result = {"state": "duplicate"}
+                except channels.ChannelDeliveryError:
+                    channels.discard_inbound_attachment(result.get("attachment_cleanup"))
+                    db.rollback()
+                    raise HTTPException(503, "Private support attachment storage is temporarily unavailable; retry the webhook.") from None
+                except Exception:
+                    channels.discard_inbound_attachment(result.get("attachment_cleanup"))
+                    db.rollback()
+                    raise
                 if result["state"] == "unlinked":
                     _safe_notice("whatsapp", sender, _bilingual_link_hint(), now=event_at)
                 elif result["state"] == "too_long":
                     _safe_notice("whatsapp", sender, "Please keep each message under 8,000 characters.\nلطفاً هر پیام را کوتاه‌تر از ۸۰۰۰ نویسه ارسال کنید.", now=event_at)
+                elif result["state"] in ("attachment_too_large", "invalid_attachment"):
+                    _safe_notice(
+                        "whatsapp", sender,
+                        "I couldn't accept that file. Files must be 5 MiB or smaller; please use the AIOL dashboard for this upload.\n"
+                        "این فایل پذیرفته نشد. حجم هر فایل باید حداکثر ۵ مگابایت باشد؛ برای بارگذاری از داشبورد AIOL استفاده کنید.",
+                        now=event_at,
+                    )
                 accepted += 1
     return {"accepted": accepted}
 

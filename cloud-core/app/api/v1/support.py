@@ -174,9 +174,9 @@ def _append(db: Session, ticket: SupportTicket, actor: User, kind: str, body: st
             raise HTTPException(422, "One or more attachments are expired or unavailable.")
     if attachment_ids:
         notice = (
-            "📎 فایل پیوست‌شده از داشبورد پشتیبانی قابل دریافت است."
+            "📎 فایل در داشبورد پشتیبانی در دسترس است و همراه پاسخ در پیام‌رسان متصل نیز ارسال می‌شود."
             if ticket.language == "fa"
-            else "📎 The attached file is available in your AIOL support dashboard."
+            else "📎 The file is available in the AIOL support dashboard and will be sent with this reply through the linked channel."
         )
         body = f"{body}\n\n{notice}".strip()
     if external_id and db.scalar(select(SupportTicketMessage.id).where(
@@ -202,6 +202,13 @@ def _append(db: Session, ticket: SupportTicket, actor: User, kind: str, body: st
 _MAX_SUPPORT_ATTACHMENT_BYTES = 5 * 1024 * 1024
 _MAX_SUPPORT_PENDING_ATTACHMENTS = 10
 _SUPPORT_ATTACHMENT_TTL = timedelta(minutes=15)
+
+
+def _safe_attachment_content_type(value: str | None) -> str:
+    candidate = (value or "").split(";", 1)[0].strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9!#$&^_.+-]{0,62}/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}", candidate):
+        return "application/octet-stream"
+    return candidate
 
 
 def _clean_attachment_name(value: str | None) -> str:
@@ -279,7 +286,7 @@ def _store_support_attachment(
         ticket_id=ticket.id,
         uploaded_by_user_id=actor.id,
         filename=filename,
-        content_type="application/octet-stream",
+        content_type=_safe_attachment_content_type(upload.content_type),
         byte_size=len(data),
         sha256=hashlib.sha256(data).hexdigest(),
         expires_at=expires_at,
