@@ -74,7 +74,8 @@ def url_idempotency_key(
 
 def create_url_ingestion_job(
     db: Session, *, organization_id: UUID, source_id: UUID, owner_user_id: UUID,
-    url: str, title: str | None, language: str, idempotency_key: str | None = None,
+    url: str, title: str | None, language: str, enable_ocr: bool = True,
+    ocr_languages: str = "eng", idempotency_key: str | None = None,
 ) -> tuple[SyncJob, bool]:
     """Creates the durable owner-scoped job. No network activity happens here."""
     normalized = normalize_url(url)
@@ -125,6 +126,8 @@ def create_url_ingestion_job(
             "normalized_url": normalized,
             "title": title,
             "language": language,
+            "enable_ocr": enable_ocr,
+            "ocr_languages": ocr_languages,
         },
     )
     db.add(job)
@@ -134,7 +137,8 @@ def create_url_ingestion_job(
 
 def fetch_and_ingest_url(
     db: Session, *, organization_id: UUID, source_id: UUID, url: str,
-    title: str | None = None, language: str = "en",
+    title: str | None = None, language: str = "en", enable_ocr: bool = True,
+    ocr_languages: str = "eng", sync_job_id: UUID | None = None,
 ) -> dict:
     """Worker-side: fetch through the SSRF guard, then ingest.
 
@@ -176,7 +180,8 @@ def fetch_and_ingest_url(
 
     result = ingestion_service.process_pending_conversion(
         db, organization_id=organization_id, document_id=document.id,
-        conversion_id=conversion.id, enable_ocr=True, ocr_languages="eng",
+        conversion_id=conversion.id, enable_ocr=enable_ocr, ocr_languages=ocr_languages,
+        sync_job_id=sync_job_id,
     )
     return {
         "document_id": str(document.id),

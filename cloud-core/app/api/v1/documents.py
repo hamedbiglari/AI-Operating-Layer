@@ -657,6 +657,12 @@ def ingest_url(
     DNS can change between validation and connection.
     """
     from app.ingestion.url_source import UrlRejected, validate_url
+    from app.ingestion.providers.ocr import safe_languages
+
+    try:
+        ocr_languages = safe_languages(payload.ocr_languages)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
 
     source = source_service.get_source_or_404(
         db, source_id=payload.source_id, organization_id=current_user.organization_id, user_id=current_user.id
@@ -681,6 +687,8 @@ def ingest_url(
                 url=payload.url,
                 title=payload.title,
                 language=payload.language,
+                enable_ocr=payload.enable_ocr,
+                ocr_languages=ocr_languages,
                 idempotency_key=payload.idempotency_key,
             )
         except IntegrityError:
@@ -693,6 +701,8 @@ def ingest_url(
                 url=payload.url,
                 title=payload.title,
                 language=payload.language,
+                enable_ocr=payload.enable_ocr,
+                ocr_languages=ocr_languages,
                 idempotency_key=payload.idempotency_key,
             )
     except ValueError as exc:

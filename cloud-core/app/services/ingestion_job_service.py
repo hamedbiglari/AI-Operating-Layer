@@ -334,6 +334,9 @@ def run_ingestion_job(
                     url=payload["url"],
                     title=payload.get("title"),
                     language=payload.get("language", "en"),
+                    enable_ocr=bool(payload.get("enable_ocr", True)),
+                    ocr_languages=str(payload.get("ocr_languages", "eng")),
+                    sync_job_id=job.id,
                 )
             except UrlRejected as exc:
                 # Permanent, not retryable: a blocked target is blocked

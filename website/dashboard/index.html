@@ -9698,15 +9698,25 @@ button.card { color: inherit; font: inherit; }
     loadSources(true); loadPolicies(); loadHistory();
   }
   function knowledgeHistoryWorkspace(box, koId, knowledgeVersion) {
+    var fa = document.documentElement.lang === 'fa' || document.documentElement.dir === 'rtl';
+    var tr = function (en, faText) { return fa ? faText : en; };
+    var number = function (value) {
+      return new Intl.NumberFormat(fa ? 'fa-IR' : undefined).format(Number(value) || 0);
+    };
+    var formatDate = function (value) {
+      var date = value ? new Date(value) : null;
+      return date && !isNaN(date.getTime()) ? date.toLocaleString(fa ? 'fa-IR' : undefined)
+        : String(value || tr('Saved point', 'نقطهٔ ذخیره‌شده'));
+    };
     var sec = el('details', 'kw-workspace'); sec.style.marginBlockStart = 'var(--space-4)';
-    var summary = el('summary'); summary.appendChild(el('strong', null, 'History and point-in-time restore')); sec.appendChild(summary);
-    sec.appendChild(el('p', 'aic-hint', 'Choose a saved date and time to restore both Knowledge metadata and its graph. Restoring creates a new history point and keeps earlier history.'));
+    var summary = el('summary'); summary.appendChild(el('strong', null, tr('History and point-in-time restore', 'تاریخچه و بازگردانی نقطه‌ای'))); sec.appendChild(summary);
+    sec.appendChild(el('p', 'aic-hint', tr('Choose a saved date and time to restore both Knowledge metadata and its graph. Restoring creates a new history point and keeps earlier history.', 'زمان ذخیره‌شده را برای بازگردانی اطلاعات دانش و گراف آن انتخاب کنید. بازگردانی یک نقطهٔ جدید می‌سازد و تاریخچهٔ قبلی را نگه می‌دارد.')));
     var historyStatus = el('p', 'aic-hint'); historyStatus.setAttribute('role', 'status'); sec.appendChild(historyStatus);
-    var label = el('label', 'field'); label.appendChild(el('span', 'field__label', 'Saved history point'));
-    var select = el('select'); select.appendChild(el('option', null, 'Choose a date and time')); select.options[0].value = ''; label.appendChild(select); sec.appendChild(label);
+    var label = el('label', 'field'); label.appendChild(el('span', 'field__label', tr('Saved history point', 'نقطهٔ ثبت‌شده در تاریخچه')));
+    var select = el('select'); select.appendChild(el('option', null, tr('Choose a date and time', 'تاریخ و زمان را انتخاب کنید'))); select.options[0].value = ''; label.appendChild(select); sec.appendChild(label);
     var preview = el('p', 'aic-hint'); preview.setAttribute('role', 'status'); sec.appendChild(preview);
-    var more = el('button', 'btn btn--quiet', 'Load older history points'); more.type = 'button'; more.hidden = true; sec.appendChild(more);
-    var restore = el('button', 'btn btn--primary', 'Restore selected point'); restore.type = 'button'; restore.disabled = true; sec.appendChild(restore);
+    var more = el('button', 'btn btn--quiet', tr('Load older history points', 'بارگذاری نقاط قدیمی‌تر')); more.type = 'button'; more.hidden = true; sec.appendChild(more);
+    var restore = el('button', 'btn btn--primary', tr('Restore selected point', 'بازگرداندن نقطهٔ انتخاب‌شده')); restore.type = 'button'; restore.disabled = true; sec.appendChild(restore);
     var restoreStatus = el('p', 'aic-hint'); restoreStatus.setAttribute('role', 'status'); sec.appendChild(restoreStatus);
     box.appendChild(sec);
     var points = [], offset = 0, total = 0, currentVersion = Number(knowledgeVersion) || 0, loading = false, head = null;
@@ -9717,12 +9727,13 @@ button.card { color: inherit; font: inherit; }
     }
     function renderPoints() {
       select.textContent = '';
-      var placeholder = el('option', null, points.length ? 'Choose a date and time' : 'No saved history points');
+      var placeholder = el('option', null, points.length ? tr('Choose a date and time', 'تاریخ و زمان را انتخاب کنید') : tr('No saved history points', 'نقطهٔ ذخیره‌شده‌ای وجود ندارد'));
       placeholder.value = ''; select.appendChild(placeholder);
       points.forEach(function (point, index) {
-        var date = point.created_at ? new Date(point.created_at) : null;
-        var when = date && !isNaN(date.getTime()) ? date.toLocaleString() : String(point.created_at || 'Saved point');
-        var option = el('option', null, when + ' — Knowledge v' + point.knowledge_version + ' / graph v' + point.graph_version + ' — ' + (point.change_summary || 'Saved state'));
+        var when = formatDate(point.created_at);
+        var option = el('option', null, when + ' — ' + tr('Knowledge v', 'دانش نسخهٔ ') + number(point.knowledge_version)
+          + ' / ' + tr('graph v', 'گراف نسخهٔ ') + number(point.graph_version) + ' — '
+          + (point.change_summary || tr('Saved state', 'وضعیت ذخیره‌شده')));
         option.value = String(index);
         option.disabled = Number(point.knowledge_version) < 1;
         select.appendChild(option);
@@ -9739,14 +9750,15 @@ button.card { color: inherit; font: inherit; }
         return;
       }
       var isCurrent = samePoint(point, head) && Number(point.knowledge_version) === currentVersion;
-      preview.textContent = 'Selected: Knowledge v' + point.knowledge_version + ', graph v' + point.graph_version
-        + (isCurrent ? ' (current state).' : '.');
+      preview.textContent = tr('Selected: Knowledge v', 'انتخاب‌شده: دانش نسخهٔ ') + number(point.knowledge_version)
+        + tr(', graph v', '، گراف نسخهٔ ') + number(point.graph_version)
+        + (isCurrent ? tr(' (current state).', ' (وضعیت فعلی).') : '.');
       restore.disabled = isCurrent || Number(point.knowledge_version) < 1;
     }
     function loadPoints(reset) {
       if (loading) return Promise.resolve();
       if (reset) { points = []; offset = 0; head = null; }
-      loading = true; more.disabled = true; historyStatus.textContent = 'Loading saved history points…';
+      loading = true; more.disabled = true; historyStatus.textContent = tr('Loading saved history points…', 'در حال بارگذاری نقاط تاریخچه…');
       return api('/knowledge/' + encodeURIComponent(koId) + '/history-points?limit=100&offset=' + offset).then(function (page) {
         var incoming = page.items || [];
         if (offset === 0) head = incoming[0] || null;
@@ -9754,10 +9766,11 @@ button.card { color: inherit; font: inherit; }
         if (head) currentVersion = Number(head.knowledge_version) || currentVersion;
         renderPoints();
         historyStatus.textContent = total
-          ? 'Showing ' + points.length + ' of ' + total + ' saved point(s), newest first.'
-          : 'No saved history points are available for this knowledge yet.';
+          ? tr('Showing ', 'نمایش ') + number(points.length) + tr(' of ', ' از ') + number(total)
+            + tr(' saved point(s), newest first.', ' نقطهٔ ذخیره‌شده، از جدید به قدیم.')
+          : tr('No saved history points are available for this knowledge yet.', 'هنوز نقطهٔ ذخیره‌شده‌ای برای این دانش وجود ندارد.');
       }).catch(function (error) {
-        historyStatus.textContent = 'Could not load history points: ' + error.message;
+        historyStatus.textContent = tr('Could not load history points: ', 'بارگذاری تاریخچه انجام نشد: ') + error.message;
       }).then(function () { loading = false; more.disabled = false; });
     }
 
@@ -9765,29 +9778,31 @@ button.card { color: inherit; font: inherit; }
     more.addEventListener('click', function () { loadPoints(false); });
     restore.addEventListener('click', function () {
       var index = select.value === '' ? -1 : Number(select.value), target = index >= 0 ? points[index] : null;
-      if (!target || !head) { restoreStatus.textContent = 'Choose a saved history point first.'; return; }
+      if (!target || !head) { restoreStatus.textContent = tr('Choose a saved history point first.', 'ابتدا یک نقطهٔ ذخیره‌شده را انتخاب کنید.'); return; }
       if (samePoint(target, head) && Number(target.knowledge_version) === currentVersion) {
-        restoreStatus.textContent = 'The selected point is already current.'; return;
+        restoreStatus.textContent = tr('The selected point is already current.', 'نقطهٔ انتخاب‌شده همین حالا وضعیت فعلی است.'); return;
       }
-      var date = target.created_at ? new Date(target.created_at) : null;
-      var when = date && !isNaN(date.getTime()) ? date.toLocaleString() : String(target.created_at || '');
-      if (!window.confirm('Restore the Knowledge and graph state saved at ' + when + '? The current state will remain in history.')) return;
-      restore.disabled = true; restoreStatus.textContent = 'Restoring saved point…';
+      var when = formatDate(target.created_at);
+      if (!window.confirm(tr('Restore the Knowledge and graph state saved at ', 'اطلاعات دانش و گراف ذخیره‌شده در زمان ')
+        + when + tr('? The current state will remain in history.', ' بازگردانده شود؟ وضعیت فعلی در تاریخچه باقی می‌ماند.'))) return;
+      restore.disabled = true; restoreStatus.textContent = tr('Restoring saved point…', 'در حال بازگردانی نقطهٔ ذخیره‌شده…');
       api('/knowledge/' + encodeURIComponent(koId) + '/restore', { method: 'POST', body: {
         target_knowledge_version: Number(target.knowledge_version),
         target_graph_version: Number(target.graph_version),
         expected_knowledge_version: currentVersion,
         expected_graph_version: Number(head.graph_version) || 0,
       }}).then(function (result) {
-        restoreStatus.textContent = 'Restored to Knowledge v' + result.restored_to.knowledge_version + ' / graph v'
-          + result.restored_to.graph_version + '. New head: Knowledge v' + result.head.knowledge_version
-          + ' / graph v' + result.head.graph_version + '. Earlier history is preserved.';
+        restoreStatus.textContent = tr('Restored to Knowledge v', 'بازگردانی به دانش نسخهٔ ') + number(result.restored_to.knowledge_version)
+          + tr(' / graph v', ' / گراف نسخهٔ ') + number(result.restored_to.graph_version)
+          + tr('. New head: Knowledge v', '. نسخهٔ فعلی: دانش نسخهٔ ') + number(result.head.knowledge_version)
+          + tr(' / graph v', ' / گراف نسخهٔ ') + number(result.head.graph_version)
+          + tr('. Earlier history is preserved.', '. تاریخچهٔ قبلی حفظ شده است.');
         currentVersion = Number(result.head.knowledge_version) || currentVersion;
         return loadPoints(true);
       }).catch(function (error) {
-        restoreStatus.textContent = 'Restore was not applied: ' + error.message + '.';
+        restoreStatus.textContent = tr('Restore was not applied: ', 'بازگردانی انجام نشد: ') + error.message + '.';
         if (error.message.indexOf('HTTP 409') >= 0) {
-          restoreStatus.textContent += ' Reloading the latest history because the saved head may have changed.';
+          restoreStatus.textContent += tr(' Reloading the latest history because the saved head may have changed.', ' تاریخچهٔ تازه بارگذاری می‌شود، چون ممکن است نسخهٔ فعلی تغییر کرده باشد.');
           return loadPoints(true);
         }
       }).then(function () { restore.disabled = false; updateSelection(); });

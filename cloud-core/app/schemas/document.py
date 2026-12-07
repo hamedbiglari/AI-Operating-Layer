@@ -271,6 +271,8 @@ class UrlIngestionRequest(BaseModel):
     url: str = Field(min_length=1, max_length=2048)
     title: str | None = Field(default=None, max_length=500)
     language: str = Field(default="en", max_length=10)
+    enable_ocr: bool = True
+    ocr_languages: str = Field(default="eng", max_length=100)
     idempotency_key: str | None = Field(default=None, max_length=200)
 
 
