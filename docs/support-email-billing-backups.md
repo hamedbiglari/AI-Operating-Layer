@@ -53,4 +53,6 @@ Wallet funding currently uses a manual external-payment confirmation workflow. T
 
 Users can export each owned Knowledge Object as Markdown, structured JSON, or JSON-LD. Platform admins can export the same formats for a selected user's Knowledge Object. The user and platform admin can also download a ZIP containing user-owned database records, generated knowledge files, and available original uploaded files.
 
-The ZIP manifest lists files that could not be retrieved. Passwords, active sessions, provider credentials, and storage paths are omitted. The current ZIP format is a portable export; it is not an importable database snapshot or a restore mechanism.
+The ZIP manifest lists files that could not be retrieved. Passwords, active sessions, provider credentials, and storage paths are omitted.
+
+The user settings panel and the platform-admin user detail panel can restore a ZIP created for the exact same existing user and organization. Restore merges the archive into that account: matching rows are restored to the archived values, missing account-owned rows and verified files are re-created, and records created after the backup remain. It does not replace account identity, login credentials, billing or wallet state, or external messaging links, and it does not replay email or support-channel outboxes or restart pending background jobs or restore external sharing grants. ZIP restore is not a full point-in-time rollback. The upload is limited to 512 MiB and its records, tenant ownership, paths, and file hashes are checked before database changes commit.

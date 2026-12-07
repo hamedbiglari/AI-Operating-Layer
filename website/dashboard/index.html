@@ -10580,6 +10580,35 @@ button.card { color: inherit; font: inherit; }
              .then(function () { backupButton.disabled = false; });
          };
          detailBox.appendChild(backupButton);
+         var restoreInput = el('input'); restoreInput.type = 'file'; restoreInput.accept = '.zip,application/zip'; restoreInput.hidden = true;
+         var restoreButton = el('button', 'btn btn--quiet', 'Restore account from ZIP'); restoreButton.type = 'button';
+         restoreButton.onclick = function () { restoreInput.click(); };
+         restoreInput.onchange = function () {
+           var file = restoreInput.files && restoreInput.files[0]; if (!file) return;
+           if (!window.confirm('Merge this backup into selected account ' + userId + '? Matching records may return to their archived state. Login credentials, billing, wallet balance, and external channel links are excluded.')) {
+             restoreInput.value = ''; return;
+           }
+           var live = window.AIOL_LIVE_STATE && window.AIOL_LIVE_STATE();
+           if (!live) { statusLine.textContent = 'Connect to Cloud Core first.'; restoreInput.value = ''; return; }
+           var form = new FormData(); form.append('file', file, file.name);
+           restoreButton.disabled = true; backupButton.disabled = true; statusLine.textContent = 'Restoring selected account…';
+           fetch(live.base.replace(/\/+$/, '') + '/api/v1/admin/support/users/' + encodeURIComponent(userId) + '/backup/restore', {
+             method: 'POST', headers: { Authorization: 'Bearer ' + live.token }, body: form
+           }).then(function (response) {
+             return response.json().catch(function () { return {}; }).then(function (result) {
+               if (!response.ok) throw new Error(result.detail || 'HTTP ' + response.status);
+               return result;
+             });
+           }).then(function (result) {
+             statusLine.textContent = 'Restore finished: ' + result.records_restored + ' records merged; ' + result.records_skipped + ' skipped.';
+           }).catch(function (error) {
+             statusLine.textContent = 'Account restore failed: ' + error.message;
+           }).then(function () {
+             restoreButton.disabled = false; backupButton.disabled = false; restoreInput.value = '';
+           });
+         };
+         detailBox.appendChild(restoreButton);
+         detailBox.appendChild(restoreInput);
         detailBox.appendChild(kv([['User ID', user.user_id], ['Name', profile.name], ['Email', profile.email],
           ['Role', profile.role], ['Status', profile.status], ['Organization', profile.organization_name],
           ['Created', user.created_at, 'date'], ['Deleted at', user.deleted_at, 'date'],
@@ -13994,21 +14023,54 @@ document.addEventListener('click', function (e) {
 </script>
 
 <script>
-/* Full user account backup download. */
+/* Account backup download and same-account merge restore. */
 (function(){
  var screen=document.getElementById('screen-settings');if(!screen)return;
  var header=screen.querySelector(':scope > .page-header');if(!header)return;
+ var fa=function(){return document.documentElement.lang==='fa'||document.documentElement.dir==='rtl';};
+ var tr=function(en,faText){return fa()?faText:en;};
  var panel=document.createElement('section');panel.className='card live-panel';panel.id='user-account-backup';
- var title=document.createElement('h2');title.className='card__title';title.textContent='Account backup';panel.appendChild(title);
- var note=document.createElement('p');note.className='live-note';note.textContent='Download your owned sources and files, knowledge and provenance, private chat history, support tickets, preferences, and account data as a ZIP archive.';panel.appendChild(note);
- var button=document.createElement('button');button.type='button';button.className='btn btn--primary';button.textContent='Download full account backup';panel.appendChild(button);
- var state=document.createElement('p');state.setAttribute('role','status');panel.appendChild(state);
- button.onclick=function(){var L=window.AIOL_LIVE_STATE&&window.AIOL_LIVE_STATE();if(!L){state.textContent='Connect to Cloud Core first.';return;}
-   button.disabled=true;state.textContent='Preparing account backup…';
+ var title=document.createElement('h2');title.className='card__title';title.textContent=tr('Account backup and restore','پشتیبان‌گیری و بازیابی حساب');panel.appendChild(title);
+ var note=document.createElement('p');note.className='live-note';
+ note.textContent=tr(
+   'Download your sources, files, knowledge, private chat history, support tickets, preferences, and account data. Restore merges this archive into the same account; newer records are kept, and login credentials, billing, wallet balance, and external channel links are not changed.',
+   'منابع، فایل‌ها، دانش، تاریخچه خصوصی گفتگو، تیکت‌ها، تنظیمات و داده‌های حساب را دانلود کنید. بازیابی، اطلاعات آرشیو را با همین حساب ادغام می‌کند؛ داده‌های جدیدتر حفظ می‌شوند و اطلاعات ورود، صورتحساب، موجودی کیف پول و اتصال پیام‌رسان‌ها تغییر نمی‌کنند.'
+ );panel.appendChild(note);
+ var download=document.createElement('button');download.type='button';download.className='btn btn--primary';
+ download.textContent=tr('Download full account backup','دانلود پشتیبان کامل حساب');panel.appendChild(download);
+ var restore=document.createElement('button');restore.type='button';restore.className='btn btn--quiet';
+ restore.textContent=tr('Restore from ZIP backup','بازیابی از پشتیبان ZIP');panel.appendChild(restore);
+ var file=document.createElement('input');file.type='file';file.accept='.zip,application/zip';file.hidden=true;panel.appendChild(file);
+ var state=document.createElement('p');state.setAttribute('role','status');state.setAttribute('aria-live','polite');panel.appendChild(state);
+ download.onclick=function(){
+   var L=window.AIOL_LIVE_STATE&&window.AIOL_LIVE_STATE();if(!L){state.textContent=tr('Connect to Cloud Core first.','ابتدا به Cloud Core متصل شوید.');return;}
+   download.disabled=true;state.textContent=tr('Preparing account backup…','در حال آماده‌سازی پشتیبان حساب…');
    fetch(L.base.replace(/\/+$/,'')+'/api/v1/users/me/backup.zip',{headers:{Authorization:'Bearer '+L.token}})
-    .then(function(r){if(!r.ok)throw Error('HTTP '+r.status);return r.blob();}).then(function(blob){var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='aiol-account-backup.zip';
-      document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},1000);state.textContent='Account backup downloaded.';})
-    .catch(function(e){state.textContent='Backup failed: '+e.message;}).finally(function(){button.disabled=false;});};
+    .then(function(r){if(!r.ok)throw Error('HTTP '+r.status);return r.blob();})
+    .then(function(blob){var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='aiol-account-backup.zip';
+      document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},1000);
+      state.textContent=tr('Account backup downloaded.','پشتیبان حساب دانلود شد.');})
+    .catch(function(e){state.textContent=tr('Backup failed: ','پشتیبان‌گیری ناموفق بود: ')+e.message;})
+    .finally(function(){download.disabled=false;});
+ };
+ restore.onclick=function(){file.click();};
+ file.onchange=function(){
+   var selected=file.files&&file.files[0];if(!selected)return;
+   if(!window.confirm(tr(
+     'Merge this backup into the current account? Matching records may be restored to the archive state. Login credentials, billing, wallet balance, and connected messaging accounts are excluded.',
+     'این پشتیبان با حساب فعلی ادغام شود؟ رکوردهای همسان ممکن است به وضعیت زمان آرشیو بازگردند. اطلاعات ورود، صورتحساب، موجودی کیف پول و اتصال پیام‌رسان‌ها بازیابی نمی‌شوند.'
+   ))){file.value='';return;}
+   var L=window.AIOL_LIVE_STATE&&window.AIOL_LIVE_STATE();if(!L){state.textContent=tr('Connect to Cloud Core first.','ابتدا به Cloud Core متصل شوید.');file.value='';return;}
+   var form=new FormData();form.append('file',selected,selected.name);
+   restore.disabled=true;download.disabled=true;state.textContent=tr('Restoring account data…','در حال بازیابی داده‌های حساب…');
+   fetch(L.base.replace(/\/+$/,'')+'/api/v1/users/me/backup/restore',{
+     method:'POST',headers:{Authorization:'Bearer '+L.token},body:form
+   }).then(function(r){return r.json().catch(function(){return{};}).then(function(x){if(!r.ok)throw Error(x.detail||'HTTP '+r.status);return x;});})
+     .then(function(x){state.textContent=tr('Restore finished: ','بازیابی انجام شد: ')+x.records_restored
+       +tr(' records merged; ',' رکورد ادغام شد؛ ')+x.records_skipped+tr(' skipped.',' رکورد نادیده گرفته شد.');})
+     .catch(function(e){state.textContent=tr('Restore failed: ','بازیابی ناموفق بود: ')+e.message;})
+     .finally(function(){restore.disabled=false;download.disabled=false;file.value='';});
+ };
  header.insertAdjacentElement('afterend',panel);
 })();
 </script>

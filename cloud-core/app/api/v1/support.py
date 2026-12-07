@@ -778,3 +778,60 @@ def download_user_backup(user_id: UUID, actor: User = Depends(require_platform_a
     return StreamingResponse(chunks(), media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="aiol-account-{target.id}.zip"',
                  "Cache-Control": "private, no-store"})
+
+
+def _restore_backup_upload(file: UploadFile, target: User, actor: User, db: Session, *, admin: bool) -> dict:
+    from app.services.account_backup_service import BackupRestoreError, restore_account_backup
+
+    max_bytes = 512 * 1024 * 1024
+    try:
+        payload = file.file.read(max_bytes + 1)
+    finally:
+        file.file.close()
+    if len(payload) > max_bytes:
+        raise HTTPException(413, "Account backup ZIP must be 512 MiB or smaller.")
+    try:
+        result = restore_account_backup(db, target, payload)
+        record_audit_log(
+            db,
+            organization_id=target.organization_id,
+            user_id=actor.id,
+            action="account.backup_restored_by_platform_admin" if admin else "account.backup_restored",
+            resource_type="account_backup",
+            resource_id=target.id,
+            new_value={key: result[key] for key in (
+                "strategy", "records_restored", "records_skipped", "tables_restored",
+                "original_files_restored", "support_attachments_restored",
+            )},
+        )
+        db.commit()
+        return result
+    except BackupRestoreError as exc:
+        db.rollback()
+        raise HTTPException(422, str(exc)) from None
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        logger.exception("Account backup restore failed.")
+        raise HTTPException(422, "The backup could not be restored; database changes were rolled back.") from None
+
+
+@router.post("/users/me/backup/restore")
+def restore_my_backup(
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return _restore_backup_upload(file, user, user, db, admin=False)
+
+
+@router.post("/admin/support/users/{user_id}/backup/restore")
+def restore_user_backup(
+    user_id: UUID,
+    file: UploadFile = File(...),
+    actor: User = Depends(require_platform_admin),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(404, "User not found.")
+    return _restore_backup_upload(file, target, actor, db, admin=True)
