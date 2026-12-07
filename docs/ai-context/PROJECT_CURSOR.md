@@ -535,3 +535,10 @@ Next: on the laptop, add and run the cross-member idempotency and concurrent ren
 - Static checks in this session: Python AST parsing passed for 11 changed Python files; JavaScript parsing passed for the dashboard support script. No project tests, migrations, browser checks, or real provider messages were run. Runtime status is UNKNOWN.
 - The remote branch head was checked before the commit. This scratch workspace did not contain the repository checkout, so no local Git working-tree status was available. Agent-auto-router could not run: PowerShell and its script were unavailable here, and no router/Graphify tool was connected.
 - Next exact action: set the provider secrets and PUBLIC_BASE_URL in the deployment secret store; register the provider webhooks using the URLs shown in the admin status panel; apply migration 0092 to a disposable database; then run the focused API, migration, dashboard and real test-account message checks on the laptop. Do not mark the integrations live until messages and replies are observed end to end.
+
+
+### CI runner allocation recheck — 2026-12-07 (Asia/Tehran)
+
+- Code commit d3a576dd1181231ee2c98273660e84bff2930bc3 triggered Backend CI run 467 and WordPress plugin CI run 316. Both concluded failure. Backend jobs test and Deployment stack (docker compose), and the WordPress plugin tests job, had no step summaries or log URLs. The steps API returned empty lists; log downloads returned 404 BlobNotFound.
+- The handoff-documentation commit d593dcc163e0e6019691480ab325eb5ddd7e1804 triggered Backend CI run 469 and WordPress plugin CI run 318 with the same empty-step / missing-log result. These runs did not execute project assertions; the cause remains unknown and cannot be attributed to this code.
+- No local project tests, database migrations, or browser tests were run. The next action is to inspect/rerun the latest hosted workflows when GitHub assigns a runner and provides job steps/logs; then run the focused integration checks on the laptop.

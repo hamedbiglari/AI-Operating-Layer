@@ -308,3 +308,10 @@ No test suite or browser run was executed for these changes; the user deferred l
 | SUPPORT-CHANNELS-LIVE-CONNECTION | CODE COMMITTED; LIVE CONNECTION UNVERIFIED | Commit d3a576dd adds Telegram and WhatsApp pairing, signed webhooks, support-ticket transcript mapping, outbound outbox/retry, and dashboard controls. The deployment still needs server-only provider credentials, HTTPS PUBLIC_BASE_URL, provider webhook registration using the URL shown in the admin status panel, migration 0092, and worker/beat. Run API/migration/browser checks and send/receive a test-account message for each provider before calling this live. |
 | SUPPORT-CHANNELS-MEDIA | OPEN — TEXT-ONLY ADAPTER | Telegram/WhatsApp text and supported quick replies enter the support transcript. Media and files are not downloaded or attached; direct users to the authenticated dashboard inbox for attachments. |
 | SUPPORT-CHANNELS-DELIVERY-SEMANTICS | DOCUMENTED — AT-LEAST-ONCE | The database outbox retries provider sends. A worker crash after provider acceptance but before recording the receipt can rarely duplicate a reply. Monitor the admin delivery panel and assess provider-specific deduplication if exact-once delivery is required. |
+
+
+## 2026-12-07 — CI runner allocation recheck
+
+| ID | Status | Open requirement |
+|---|---|---|
+| CI-RUNNER-ALLOCATION | OPEN — HOSTED JOBS HAVE NO STEPS/LOGS | Backend CI runs 467/469 and WordPress plugin CI runs 316/318 concluded failure with empty job step summaries and null log URLs; log downloads returned 404 BlobNotFound. These runs did not execute project tests. Recheck the latest branch workflows when GitHub assigns runners; do not treat this infrastructure result as a code assertion failure or as passing verification. |
