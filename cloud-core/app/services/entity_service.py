@@ -127,6 +127,7 @@ def create_entity(
     external_ids: dict[str, str] | None,
     language: str,
     actor_user_id: UUID,
+    commit: bool = True,
 ) -> Entity:
     # Raises 404 if the knowledge object doesn't exist or belongs to
     # another organization — this IS the tenant-isolation check for
@@ -173,7 +174,10 @@ def create_entity(
         db, organization_id=organization_id, knowledge_object_ids={knowledge_object_id},
         actor_user_id=actor_user_id, change_summary="Entity created", changes=graph_changes,
     )
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     db.refresh(entity)
     return entity
 

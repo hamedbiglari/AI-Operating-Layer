@@ -26,6 +26,7 @@ from app.schemas.entity_resolution import (
     ApplyEntityResolutionsIn,
     EntityResolutionDecisionCreate,
     EntityResolutionDecisionRead,
+    EntityResolutionNewEntityCreate,
     EntityResolutionReviewEventRead,
 )
 from app.security.dependencies import get_current_user, is_platform_admin, require_roles
@@ -160,6 +161,54 @@ def list_entity_resolution_decisions(
     )
     return Page(items=[EntityResolutionDecisionRead.model_validate(item) for item in items], total=total,
                 limit=pagination.limit, offset=pagination.offset)
+
+
+@router.get("/packages/{package_id}/entity-resolution-candidates")
+def list_unmatched_entity_candidates(
+    package_id: UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    _require_package_access(db, package_id=package_id, user=user)
+    return {
+        "items": entity_resolution_service.list_unmatched_entity_candidates(
+            db, package_id=package_id, organization_id=user.organization_id,
+        )
+    }
+
+
+@router.post(
+    "/packages/{package_id}/entity-resolution-new-entities",
+    status_code=201,
+)
+def create_entity_from_unmatched_candidate(
+    package_id: UUID,
+    payload: EntityResolutionNewEntityCreate,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    from fastapi.encoders import jsonable_encoder
+
+    _require_editor_access(user)
+    _require_package_access(db, package_id=package_id, user=user)
+    entity, decision, event, record = entity_resolution_service.create_entity_from_unmatched_candidate(
+        db,
+        package_id=package_id,
+        organization_id=user.organization_id,
+        actor_user_id=user.id,
+        payload=payload,
+    )
+    return jsonable_encoder({
+        "entity": {
+            "id": entity.id,
+            "canonical_name": entity.canonical_name,
+            "entity_type": entity.entity_type,
+            "language": entity.language,
+        },
+        "decision": EntityResolutionDecisionRead.model_validate(decision).model_dump(mode="json"),
+        "review_event": EntityResolutionReviewEventRead.model_validate(event).model_dump(mode="json"),
+        "package": PackageOut.model_validate(record).model_dump(mode="json"),
+    })
 
 
 @router.get("/packages/{package_id}/entity-resolution-reviews", response_model=Page[EntityResolutionReviewEventRead])

@@ -9873,7 +9873,7 @@ button.card { color: inherit; font: inherit; }
       }).catch(function (error) { historyStatus.textContent = 'Could not load source update history: ' + error.message; });
     }
 
-    function renderPackage(pkg, decisions) {
+    function renderPackage(pkg, decisions, createCandidates) {
       var card = el('details', 'card'); card.style.marginBlockStart = 'var(--space-3)';
       var summary = el('summary');
       summary.appendChild(el('strong', null, tr('Package: ', 'بسته: ') + String(pkg.status || 'unknown')));
@@ -9966,6 +9966,58 @@ button.card { color: inherit; font: inherit; }
             + unmatched.join(', ')
           : tr('No unresolved entity-name matches in this package.', 'در این بسته تطبیق حل‌نشده‌ای برای نام موجودیت نیست.')));
       }
+      (createCandidates || []).forEach(function (candidate) {
+        var group = el('section', 'kw-workspace');
+        group.appendChild(el('h4', null, tr('Create a new entity', 'ایجاد موجودیت تازه')));
+        group.appendChild(el('p', 'aic-hint',
+          String(candidate.unknown_name || '') + ' · '
+          + (candidate.role === 'subject' ? tr('subject', 'فاعل') : tr('object', 'مفعول'))
+          + ' · ' + tr('claim ', 'ادعا ') + String(candidate.local_id || '')));
+        var typeLabel = el('label', 'field');
+        typeLabel.appendChild(el('span', 'field__label', tr('Entity type', 'نوع موجودیت')));
+        var entityType = el('input'); entityType.type = 'text'; entityType.maxLength = 100;
+        entityType.value = 'unclassified'; entityType.dir = 'auto';
+        typeLabel.appendChild(entityType); group.appendChild(typeLabel);
+        var noteLabel = el('label', 'field');
+        noteLabel.appendChild(el('span', 'field__label', tr('Reason for creating this entity (required)', 'دلیل ایجاد موجودیت (الزامی)')));
+        var note = el('textarea'); note.rows = 3; note.maxLength = 2000; note.dir = 'auto';
+        noteLabel.appendChild(note); group.appendChild(noteLabel);
+        var createStatus = el('p', 'aic-hint'); createStatus.setAttribute('role', 'status');
+        var createButton = el('button', candidate.can_create ? 'btn btn--primary' : 'btn btn--quiet',
+          candidate.can_create ? tr('Create entity and reprocess package', 'ایجاد موجودیت و پردازش دوبارهٔ بسته')
+            : tr('Creation unavailable', 'ایجاد فعلاً ممکن نیست'));
+        createButton.type = 'button'; createButton.disabled = !candidate.can_create;
+        if (!candidate.can_create) {
+          var blockedReason = candidate.reason === 'exact_entity_exists'
+            ? tr('An exact entity now exists. Reload the package and review the current graph.', 'اکنون موجودیتی با همین نام وجود دارد؛ بسته را تازه‌سازی و گراف فعلی را بازبینی کنید.')
+            : candidate.reason === 'similar_entity_exists'
+              ? tr('A similar entity is now available. Reload the package and review its suggestions.', 'اکنون موجودیت مشابهی وجود دارد؛ بسته را تازه‌سازی و پیشنهادها را بازبینی کنید.')
+              : tr('This claim identifier is ambiguous. Correct the KTP package before resolving it.', 'شناسهٔ این ادعا مبهم است؛ پیش از تعیین‌تکلیف، بستهٔ KTP را اصلاح کنید.');
+          createStatus.textContent = blockedReason;
+        }
+        createButton.addEventListener('click', function () {
+          if (!candidate.can_create) return;
+          if (!entityType.value.trim()) { createStatus.textContent = tr('Enter an entity type.', 'نوع موجودیت را وارد کنید.'); entityType.focus(); return; }
+          if (!note.value.trim()) { createStatus.textContent = tr('Write a review reason first.', 'ابتدا دلیل بازبینی را بنویسید.'); note.focus(); return; }
+          createButton.disabled = true;
+          createStatus.textContent = tr('Creating the entity and reprocessing the package…', 'در حال ایجاد موجودیت و پردازش دوبارهٔ بسته…');
+          api('/knowledge-transfer/packages/' + encodeURIComponent(pkg.id) + '/entity-resolution-new-entities', {
+            method: 'POST',
+            body: {local_id: candidate.local_id, role: candidate.role,
+              entity_type: entityType.value.trim(), notes: note.value.trim()}
+          }).then(function (result) {
+            createStatus.textContent = tr('Created ', 'ایجاد شد: ') + String(result.entity.canonical_name || '')
+              + tr('; new package: ', '؛ بستهٔ تازه: ') + String(result.package.id || '')
+              + ' (' + String(result.package.status || 'unknown') + ')';
+            return loadPackages(true);
+          }).catch(function (error) {
+            createStatus.textContent = tr('Could not create and resolve the entity: ', 'ایجاد و تعیین‌تکلیف موجودیت ناموفق بود: ')
+              + error.message;
+            createButton.disabled = false;
+          });
+        });
+        group.appendChild(createButton); group.appendChild(createStatus); card.appendChild(group);
+      });
       if (confirmed.length) {
         var apply = el('button', 'btn btn--primary', tr('Apply confirmed matches and reprocess', 'اعمال تطبیق‌های تأییدشده و پردازش دوباره'));
         apply.type = 'button'; apply.disabled = multipleConfirmed;
@@ -10008,12 +10060,20 @@ button.card { color: inherit; font: inherit; }
         packageStatus.textContent = tr('Showing ', 'نمایش ') + packageOffset + tr(' of ', ' از ')
           + packageTotal + tr(' extraction packages, newest first.', ' بستهٔ استخراج، از جدید به قدیم.');
         return Promise.all(incoming.map(function (pkg) {
-          return api('/knowledge-transfer/packages/' + encodeURIComponent(pkg.id) + '/entity-resolution-decisions?limit=100&offset=0')
-            .then(function (decisionPage) { renderPackage(pkg, decisionPage.items || []); })
-            .catch(function (error) {
-              renderPackage(pkg, []);
-              packageStatus.textContent = tr('Some review decisions could not be loaded: ', 'بارگذاری بخشی از بازبینی‌ها انجام نشد: ') + error.message;
-            });
+          return Promise.all([
+            api('/knowledge-transfer/packages/' + encodeURIComponent(pkg.id) + '/entity-resolution-decisions?limit=100&offset=0'),
+            api('/knowledge-transfer/packages/' + encodeURIComponent(pkg.id) + '/entity-resolution-candidates')
+              .catch(function (error) { return {items: [], loadError: error}; })
+          ]).then(function (results) {
+            renderPackage(pkg, results[0].items || [], results[1].items || []);
+            if (results[1].loadError) {
+              packageStatus.textContent = tr('New-entity review options could not be loaded: ', 'گزینه‌های بررسی موجودیت تازه بارگذاری نشد: ')
+                + results[1].loadError.message;
+            }
+          }).catch(function (error) {
+            renderPackage(pkg, [], []);
+            packageStatus.textContent = tr('Some review decisions could not be loaded: ', 'بارگذاری بخشی از بازبینی‌ها انجام نشد: ') + error.message;
+          });
         }));
       }).catch(function (error) {
         packageStatus.textContent = tr('Could not load extraction packages: ', 'بارگذاری بسته‌های استخراج انجام نشد: ') + error.message;

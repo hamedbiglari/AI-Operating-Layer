@@ -23,6 +23,23 @@ class EntityResolutionDecisionCreate(BaseModel):
         return value
 
 
+class EntityResolutionNewEntityCreate(BaseModel):
+    local_id: str = Field(min_length=1, max_length=120)
+    role: Literal["subject", "object_entity"]
+    entity_type: str = Field(default="unclassified", min_length=1, max_length=100)
+    notes: str = Field(min_length=1, max_length=2000)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("local_id", "entity_type", "notes")
+    @classmethod
+    def strip_required_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("A non-blank value is required")
+        return value
+
+
 class ApplyEntityResolutionsIn(BaseModel):
     decision_ids: list[UUID] = Field(min_length=1, max_length=100)
 
