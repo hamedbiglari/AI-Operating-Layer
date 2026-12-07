@@ -46,7 +46,7 @@ class SupportTicketMessage(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (
         ForeignKeyConstraint(["ticket_id", "organization_id"], ["support_tickets.id", "support_tickets.organization_id"],
                              ondelete="CASCADE", name="fk_support_ticket_messages_ticket_org"),
-        CheckConstraint("author_kind IN ('user','platform_admin')", name="ck_support_ticket_messages_author_kind"),
+        CheckConstraint("author_kind IN ('user','platform_admin','assistant')", name="ck_support_ticket_messages_author_kind"),
         CheckConstraint(
             "source IN ('dashboard','email','telegram','whatsapp')",
             name="ck_support_ticket_messages_source",

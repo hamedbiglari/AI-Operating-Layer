@@ -14485,6 +14485,20 @@ document.addEventListener('click', function (e) {
  function build(){host.textContent='';var top=el('div','page-actions');top.style.marginBlockEnd='var(--space-3)';
    var add=el('button','btn btn--primary',tr('New support chat','گفت‌وگوی جدید با پشتیبانی'));add.type='button';
    var channels=el('button','btn btn--quiet',tr('Messaging apps','پیام‌رسان‌ها'));channels.type='button';
+   if(admin){var vacation=el('button','btn',tr('Vacation assistant','دستیار مرخصی'));vacation.type='button';
+     vacation.onclick=function(){api('/admin/support/vacation').then(function(cfg){
+       detail.textContent='';var form=el('form','card'),label=el('label','field',tr('Reply automatically while away','پاسخ خودکار در مرخصی'));
+       var enabled=el('input');enabled.type='checkbox';enabled.checked=cfg.enabled;label.appendChild(enabled);form.appendChild(label);
+       var rows=el('div');form.appendChild(rows);
+       function entry(a){var group=el('fieldset'),lang=el('select'),q=el('input'),answer=el('textarea');
+         ['fa','en'].forEach(function(v){var o=el('option',null,v==='fa'?'فارسی':'English');o.value=v;lang.appendChild(o);});
+         lang.value=a.language;q.placeholder=tr('Question','پرسش');q.value=a.question;answer.placeholder=tr('Approved answer','پاسخ تأییدشده');answer.value=a.answer;
+         var del=el('button','btn',tr('Remove','برداشتن'));del.type='button';del.onclick=function(){group.remove();};group.append(lang,q,answer,del);rows.appendChild(group);}
+       cfg.answers.forEach(entry);var addRow=el('button','btn',tr('Add answer','افزودن پاسخ'));addRow.type='button';addRow.onclick=function(){entry({language:fa()?'fa':'en',question:'',answer:''});};
+       var save=el('button','btn btn--primary',tr('Save','ذخیره'));save.type='submit';form.append(addRow,save);detail.appendChild(form);
+       form.onsubmit=function(e){e.preventDefault();var answers=Array.from(rows.children,function(g){return {language:g.children[0].value,question:g.children[1].value.trim(),answer:g.children[2].value.trim()};});
+         api('/admin/support/vacation','PUT',{enabled:enabled.checked,answers:answers}).then(function(){say(tr('Saved','ذخیره شد'));}).catch(function(e){say(e.message,true);});};
+     }).catch(function(e){say(e.message,true);});};top.appendChild(vacation);}
    channels.onclick=function(){showChannels(detail);};
    var refresh=el('button','btn',tr('Refresh','بازخوانی'));refresh.type='button';refresh.onclick=load;top.append(add,channels,refresh);
    var shell=el('div','inbox-shell');shell.style.minHeight='28rem';var left=el('div','inbox-list-pane'),bar=el('div','inbox-list-pane__toolbar'),search=el('input');
@@ -14646,7 +14660,7 @@ document.addEventListener('click', function (e) {
      }).then(function(){say(tr('Reply saved.','پاسخ ذخیره شد.'));open(active);})
       .catch(function(e){say(supportError(e),true);}).finally(function(){send.disabled=false;});};log.scrollTop=log.scrollHeight;}
  function message(log,m,prepend){var a=el('article','inbox-thread__message');a.dataset.messageId=m.id;a.dir='auto';a.lang=active.language||'en';
-   a.appendChild(el('strong',null,m.author_kind==='platform_admin'?tr('Support team','تیم پشتیبانی'):tr('You','شما')));
+   a.appendChild(el('strong',null,m.author_kind==='assistant'?tr('Support assistant','دستیار پشتیبانی'):m.author_kind==='platform_admin'?tr('Support team','تیم پشتیبانی'):tr('You','شما')));
    if(m.body){var p=el('p');p.textContent=m.body;p.style.whiteSpace='pre-wrap';p.dir='auto';p.lang=active.language||'en';a.appendChild(p);}
    if(m.attachments&&m.attachments.length){var files=el('ul','support-attachments');m.attachments.forEach(function(item){
      var li=el('li','support-attachment'),button=el('button','btn btn--quiet',item.filename+' · '+item.byte_size+' B');button.type='button';

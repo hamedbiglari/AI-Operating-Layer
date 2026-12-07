@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Resp
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from tempfile import SpooledTemporaryFile
 from pydantic import BaseModel, EmailStr, Field, field_validator
-from sqlalchemy import String, func, or_, select
+from sqlalchemy import text, String, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
@@ -454,6 +454,55 @@ def admin_remove_pending_attachment(
     return Response(status_code=204)
 
 
+class SupportAnswer(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+    answer: str = Field(min_length=1, max_length=4000)
+    language: str = Field(pattern="^(fa|en)$")
+
+
+class VacationSettings(BaseModel):
+    enabled: bool
+    answers: list[SupportAnswer] = Field(max_length=200)
+
+
+@router.get("/admin/support/vacation")
+def vacation_settings(actor: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+    return dict(db.execute(text("SELECT enabled, answers FROM support_vacation WHERE id=1")).mappings().one())
+
+
+@router.put("/admin/support/vacation")
+def save_vacation(payload: VacationSettings, actor: User = Depends(require_platform_admin),
+                  db: Session = Depends(get_db)):
+    db.execute(text("UPDATE support_vacation SET enabled=:enabled, answers=CAST(:answers AS json) WHERE id=1"),
+               {"enabled": payload.enabled, "answers": json.dumps([a.model_dump() for a in payload.answers])})
+    record_audit_log(db, organization_id=actor.organization_id, user_id=actor.id,
+                     action="support.vacation_updated", resource_type="support_vacation",
+                     new_value={"enabled": payload.enabled, "answer_count": len(payload.answers)})
+    db.commit()
+    return payload
+
+
+def _vacation_reply(db: Session, ticket: SupportTicket, question: str):
+    config = db.execute(text("SELECT enabled, answers FROM support_vacation WHERE id=1 FOR SHARE")).mappings().one()
+    if not config["enabled"]:
+        return
+    def normalize(value):
+        return " ".join(re.findall(r"\w+", unicodedata.normalize("NFKC", value).casefold().replace("ي","ی").replace("ك","ک")))
+    query = normalize(question)
+    matches = {a["answer"] for a in config["answers"]
+               if a["language"] == ticket.language and query and normalize(a["question"]) == query}
+    answered = len(matches) == 1
+    fallback = ("مدیر در مرخصی است. برای این پرسش پاسخ تأییدشده‌ای ندارم. پیام شما برای پیگیری ثبت شد."
+                if ticket.language == "fa" else
+                "The administrator is away. I have no approved answer for this question. Your message is queued for follow-up.")
+    reply = SupportTicketMessage(organization_id=ticket.organization_id, ticket_id=ticket.id,
+                                 author_kind="assistant", source="dashboard",
+                                 body=next(iter(matches)) if answered else fallback)
+    db.add(reply)
+    ticket.last_message_at = datetime.now(timezone.utc)
+    ticket.status = "waiting_on_user" if answered else "waiting_on_admin"
+
+
 @router.get("/support/tickets", response_model=Page[dict])
 def my_tickets(p: PaginationParams = Depends(), user: User = Depends(get_current_user),
                db: Session = Depends(get_db)):
@@ -477,6 +526,7 @@ def create_ticket(payload: TicketCreate, user: User = Depends(get_current_user),
     db.add(row)
     db.flush()
     email_campaign_service.enqueue_support_message(db, ticket=ticket, message=row)
+    _vacation_reply(db, ticket, row.body)
     db.commit()
     _kick_email_outbox()
     db.refresh(ticket)
@@ -510,6 +560,7 @@ def user_reply(ticket_id: UUID, payload: MessageCreate, user: User = Depends(get
     ticket = _owned(db, user, ticket_id, True)
     row = _append(db, ticket, user, "user", payload.body, attachment_ids=payload.attachment_ids)
     email_campaign_service.enqueue_support_message(db, ticket=ticket, message=row)
+    _vacation_reply(db, ticket, row.body)
     db.commit()
     _kick_email_outbox()
     db.refresh(row)
