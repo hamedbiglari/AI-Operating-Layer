@@ -294,13 +294,13 @@ def enqueue_support_message(db: Session, *, ticket: SupportTicket, message: Supp
     return entry
 
 
-def scrub_support_ticket_notifications(db: Session, ticket: SupportTicket) -> int:
+def scrub_support_ticket_notifications(db: Session, ticket: SupportTicket, *, message_id: UUID | None = None) -> int:
     """Remove message content and recipient PII from the app-side email outbox on ticket deletion.
 
     Sent-state metadata remains for audit. Pending, sending, and failed notifications are
     suppressed so queued support content is not delivered after the thread is deleted.
     """
-    message_ids = db.scalars(select(SupportTicketMessage.id).where(
+    message_ids = [message_id] if message_id is not None else db.scalars(select(SupportTicketMessage.id).where(
         SupportTicketMessage.ticket_id == ticket.id,
         SupportTicketMessage.organization_id == ticket.organization_id,
     )).all()

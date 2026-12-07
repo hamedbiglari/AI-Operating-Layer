@@ -14641,6 +14641,9 @@ document.addEventListener('click', function (e) {
      button.onclick=function(){downloadAttachment(item.download_url,item.filename);};li.appendChild(button);files.appendChild(li);
    });a.appendChild(files);}
    a.appendChild(el('p','inbox-thread__timestamp',date(m.created_at)+(m.source==='email'?' · email':(m.provider?' · '+m.provider:''))));
+   if(admin){var remove=el('button','btn btn--quiet',tr('Delete message','حذف پیام'));remove.type='button';
+     var thread=active;remove.onclick=function(){if(!confirm(tr('Delete this message?','این پیام حذف شود؟')))return;
+       api('/admin/support/tickets/'+thread.id+'/messages/'+m.id,'DELETE').then(function(){if(active&&active.id===thread.id)open(thread);}).catch(function(e){say(e.message,true);});};a.appendChild(remove);}
    if(prepend)log.insertBefore(a,log.firstChild);else log.appendChild(a);}
  function refreshActive(){if(!active||refreshing)return;var current=active,id=current.id;refreshing=true;
    api((admin?'/admin/support/tickets/':'/support/tickets/')+id+'?limit=100&offset=0').then(function(p){

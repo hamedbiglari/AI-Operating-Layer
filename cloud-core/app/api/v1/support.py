@@ -603,6 +603,26 @@ def admin_update(ticket_id: UUID, payload: TicketPatch,
     return _out(ticket, True)
 
 
+@router.delete("/admin/support/tickets/{ticket_id}/messages/{message_id}", status_code=204)
+def admin_delete_message(ticket_id: UUID, message_id: UUID, actor: User = Depends(require_platform_admin),
+                         db: Session = Depends(get_db)):
+    ticket = _admin(db, ticket_id, True)
+    message = db.scalar(select(SupportTicketMessage).where(
+        SupportTicketMessage.id == message_id, SupportTicketMessage.ticket_id == ticket.id,
+        SupportTicketMessage.organization_id == ticket.organization_id).with_for_update())
+    if message is None:
+        raise HTTPException(404, "Message not found.")
+    attachment_ids = [item.id for item in message.attachments]
+    org_id, owner_id = ticket.organization_id, ticket.user_id
+    email_campaign_service.scrub_support_ticket_notifications(db, ticket, message_id=message.id)
+    record_audit_log(db, organization_id=org_id, user_id=actor.id, action="support_message.deleted",
+                     resource_type="support_ticket_message", resource_id=message.id)
+    db.delete(message)
+    db.commit()
+    _remove_attachment_files(org_id, owner_id, attachment_ids)
+    return Response(status_code=204)
+
+
 @router.delete("/admin/support/tickets/{ticket_id}", status_code=204)
 def admin_delete(ticket_id: UUID, actor: User = Depends(require_platform_admin),
                  db: Session = Depends(get_db)):
