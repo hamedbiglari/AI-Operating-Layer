@@ -17,6 +17,10 @@ class SupportTicket(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint("priority IN ('low','normal','high','urgent')", name="ck_support_tickets_priority"),
         CheckConstraint("category IN ('account','billing','knowledge','technical','other')", name="ck_support_tickets_category"),
         CheckConstraint("language IN ('en','fa')", name="ck_support_tickets_language"),
+        CheckConstraint(
+            "channel_provider IS NULL OR channel_provider IN ('telegram','whatsapp')",
+            name="ck_support_tickets_channel_provider",
+        ),
         Index("ix_support_tickets_queue", "status", "priority", "last_message_at"),
         Index("ix_support_tickets_owner", "organization_id", "user_id", "last_message_at"),
     )
@@ -29,6 +33,11 @@ class SupportTicket(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     language: Mapped[str] = mapped_column(String(2), nullable=False, default="en", server_default="en")
     last_message_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False, index=True)
     closed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    channel_provider: Mapped[str | None] = mapped_column(String(24))
+    channel_link_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("support_channel_links.id", ondelete="SET NULL", name="fk_support_tickets_channel_link"),
+        nullable=True, index=True,
+    )
 
 
 class SupportTicketMessage(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -37,7 +46,10 @@ class SupportTicketMessage(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKeyConstraint(["ticket_id", "organization_id"], ["support_tickets.id", "support_tickets.organization_id"],
                              ondelete="CASCADE", name="fk_support_ticket_messages_ticket_org"),
         CheckConstraint("author_kind IN ('user','platform_admin')", name="ck_support_ticket_messages_author_kind"),
-        CheckConstraint("source IN ('dashboard','email')", name="ck_support_ticket_messages_source"),
+        CheckConstraint(
+            "source IN ('dashboard','email','telegram','whatsapp')",
+            name="ck_support_ticket_messages_source",
+        ),
         UniqueConstraint("provider", "external_message_id", name="uq_support_ticket_messages_external"),
         Index("ix_support_ticket_messages_thread", "organization_id", "ticket_id", "created_at"),
     )

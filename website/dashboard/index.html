@@ -13745,7 +13745,9 @@ document.addEventListener('click', function (e) {
     .finally(function(){busy=false;});}
  function build(){host.textContent='';var top=el('div','page-actions');top.style.marginBlockEnd='var(--space-3)';
    var add=el('button','btn btn--primary',tr('New support ticket','درخواست پشتیبانی جدید'));add.type='button';
-   var refresh=el('button','btn',tr('Refresh','بازخوانی'));refresh.type='button';refresh.onclick=load;top.append(add,refresh);
+   var channels=el('button','btn btn--quiet',tr('Messaging apps','پیام‌رسان‌ها'));channels.type='button';
+   channels.onclick=function(){showChannels(detail);};
+   var refresh=el('button','btn',tr('Refresh','بازخوانی'));refresh.type='button';refresh.onclick=load;top.append(add,channels,refresh);
    var shell=el('div','inbox-shell');shell.style.minHeight='28rem';var left=el('div','inbox-list-pane'),bar=el('div','inbox-list-pane__toolbar'),search=el('input');
    search.type='search';search.placeholder=tr('Search conversations…','جست‌وجوی گفت‌وگوها…');search.setAttribute('aria-label',search.placeholder);bar.appendChild(search);left.appendChild(bar);
    var list=el('ul','inbox-list');list.id='support-ticket-list';left.appendChild(list);
@@ -13754,11 +13756,87 @@ document.addEventListener('click', function (e) {
    shell.append(left,detail);var status=el('p');status.dataset.supportStatus='';status.setAttribute('role','status');host.append(top,shell,status);
    add.onclick=function(){if(admin){say(tr('Select a customer ticket from the queue.','یک تیکت را از فهرست انتخاب کنید.'));return;}newTicket(detail);};
    search.oninput=function(){var q=search.value.toLocaleLowerCase();list.querySelectorAll('[data-ticket-id]').forEach(function(n){n.hidden=n.dataset.search.indexOf(q)<0;});};}
+ function showChannels(detail){
+   detail.textContent='';
+   var title=el('h2','inbox-thread__subject',tr('Messaging apps','پیام‌رسان‌ها'));
+   var intro=el('p','inbox-thread__from',tr(
+     'Connect Telegram or WhatsApp to keep messages in this support inbox. Channel credentials are managed securely by the platform.',
+     'تلگرام یا واتساپ را وصل کنید تا پیام‌ها در همین صندوق پشتیبانی ثبت شوند. اطلاعات اتصال کانال فقط در سرور و توسط مدیر پیکربندی می‌شود.'
+   ));
+   intro.dir='auto';detail.append(title,intro);
+   var status=el('p','live-note',tr('Loading channel status…','در حال دریافت وضعیت کانال‌ها…'));status.setAttribute('role','status');detail.appendChild(status);
+   var refresh=el('button','btn btn--quiet',tr('Refresh channel status','بازخوانی وضعیت کانال‌ها'));refresh.type='button';refresh.onclick=function(){showChannels(detail);};
+   detail.appendChild(refresh);
+   if(!live()){status.textContent=tr('Connect to Cloud Core first.','ابتدا به Cloud Core متصل شوید.');return;}
+   var path=admin?'/admin/support/channels/status':'/support/channels';
+   api(path).then(function(data){
+     status.remove();
+     if(admin){
+       var providers=data.providers||[];
+       providers.forEach(function(p){
+         var card=el('section','card');card.style.marginBlock='var(--space-3)';
+         var head=el('h3','card__title',p.channel==='telegram'?'Telegram':'WhatsApp');
+         var state=el('p','live-note',p.configured?tr('Server configuration is complete.','تنظیمات سرور کامل است.'):tr('Not configured on the server.','در سرور پیکربندی نشده است.'));
+         card.append(head,state);
+         if(p.webhook_url){var u=el('p','live-note',tr('Webhook URL: ','نشانی وبهوک: ')+p.webhook_url);u.dir='auto';card.appendChild(u);}
+         if(p.missing_configuration&&p.missing_configuration.length){var m=el('p','live-note',tr('Missing server settings: ','تنظیمات سرورِ لازم: ')+p.missing_configuration.join(', '));m.dir='auto';card.appendChild(m);}
+         detail.appendChild(card);
+       });
+       var counts=data.outbox_counts||{},summary=el('section','card');
+       summary.appendChild(el('h3','card__title',tr('Message delivery queue','صف ارسال پیام')));
+       summary.appendChild(el('p','live-note',tr('Pending: ','در انتظار: ')+(counts.pending||0)+' · '+tr('Sending: ','در حال ارسال: ')+(counts.sending||0)+' · '+tr('Sent: ','ارسال‌شده: ')+(counts.sent||0)+' · '+tr('Blocked: ','متوقف: ')+(counts.blocked||0)+' · '+tr('Failed: ','ناموفق: ')+(counts.failed||0)));
+       detail.appendChild(summary);
+       (data.recent_delivery_issues||[]).forEach(function(issue){
+         var row=el('section','card');row.style.marginBlock='var(--space-2)';
+         row.append(el('strong',null,issue.provider+' · '+issue.status),el('p','live-note',issue.last_error||''));
+         var retry=el('button','btn btn--quiet',tr('Retry delivery','تلاش دوباره برای ارسال'));retry.type='button';
+         retry.onclick=function(){retry.disabled=true;api('/admin/support/channels/outbox/'+encodeURIComponent(issue.id)+'/retry','POST',{}).then(function(){showChannels(detail);}).catch(function(e){retry.disabled=false;row.appendChild(el('p','live-note',e.message));});};
+         row.appendChild(retry);detail.appendChild(row);
+       });
+       return;
+     }
+     var items=data.items||[];
+     items.forEach(function(ch){
+       var card=el('section','card');card.style.marginBlock='var(--space-3)';
+       var head=el('h3','card__title',ch.channel==='telegram'?'Telegram':'WhatsApp');
+       var info=el('p','live-note',ch.linked
+         ?tr('Connected','متصل')+(ch.account_hint?' · '+ch.account_hint:'')+(ch.display_name?' · '+ch.display_name:'')
+         :ch.configured?tr('Not connected yet.','هنوز متصل نشده است.'):tr('This channel has not been configured by the platform yet.','این کانال هنوز توسط پلتفرم پیکربندی نشده است.'));
+       info.dir='auto';card.append(head,info);
+       if(ch.linked){
+         if(ch.last_inbound_at){var latest=el('p','live-note',tr('Last message: ','آخرین پیام: ')+new Date(ch.last_inbound_at).toLocaleString(fa()?'fa-IR':'en-US'));latest.dir='auto';card.appendChild(latest);}
+         var unlink=el('button','btn btn--quiet',tr('Disconnect','قطع اتصال'));unlink.type='button';
+         unlink.onclick=function(){if(!confirm(tr('Disconnect this channel? Existing support history will remain in your dashboard.','اتصال این کانال قطع شود؟ تاریخچهٔ قبلی در داشبورد باقی می‌ماند.')))return;unlink.disabled=true;api('/support/channels/'+encodeURIComponent(ch.channel),'DELETE').then(function(){showChannels(detail);}).catch(function(e){unlink.disabled=false;info.textContent=e.message;});};
+         card.appendChild(unlink);
+       }else if(ch.configured){
+         var connect=el('button','btn btn--primary',tr('Connect','اتصال'));connect.type='button';
+         connect.onclick=function(){
+           connect.disabled=true;connect.textContent=tr('Creating secure link…','در حال ساخت پیوند امن…');
+           api('/support/channels/'+encodeURIComponent(ch.channel)+'/link','POST',{}).then(function(link){
+             info.textContent=link.instruction+(link.expires_at?' · '+tr('Expires: ','انقضا: ')+new Date(link.expires_at).toLocaleTimeString(fa()?'fa-IR':'en-US'):'');
+             info.dir='auto';
+             var a=el('a','btn btn--primary',ch.channel==='telegram'?tr('Open Telegram','باز کردن تلگرام'):tr('Open WhatsApp','باز کردن واتساپ'));
+             a.href=link.link_url;a.target='_blank';a.rel='noopener noreferrer';
+             var row=el('div','page-actions');row.style.marginBlockStart='var(--space-2)';row.appendChild(a);card.appendChild(row);
+             card.appendChild(el('p','live-note',tr('After linking, refresh this panel. Support history stays available here.','پس از اتصال، وضعیت را بازخوانی کنید. تاریخچهٔ پشتیبانی در همین‌جا می‌ماند.')));
+           }).catch(function(e){info.textContent=e.message;info.dir='auto';})
+             .finally(function(){connect.disabled=false;connect.textContent=tr('Connect','اتصال');});
+         };
+         card.appendChild(connect);
+       }
+       detail.appendChild(card);
+     });
+     detail.appendChild(el('p','live-note',tr(
+       'Text messages are supported through these channels. Use the dashboard inbox for files and attachments.',
+       'در این کانال‌ها پیام متنی پشتیبانی می‌شود. برای فایل و پیوست از صندوق داشبورد استفاده کنید.'
+     )));
+   }).catch(function(e){status.textContent=tr('Channel status unavailable: ','وضعیت کانال در دسترس نیست: ')+e.message;status.dir='auto';});
+ }
  function rows(items,append){var list=document.getElementById('support-ticket-list'),more=host.querySelector('.inbox-list-pane > button');if(!append)list.textContent='';
    items.forEach(function(x){var li=el('li','inbox-item');li.tabIndex=0;li.setAttribute('role','button');li.dataset.ticketId=x.id;
      var who=admin?((x.user&&(x.user.name||x.user.email))||x.user_id):'';
      var body=el('span','inbox-item__body'),line=el('span','inbox-item__row1');line.append(el('span','inbox-item__name',x.subject),el('span','inbox-badge inbox-badge--user',x.status.replace(/_/g,' ')));
-     body.append(line,el('span','inbox-item__subject',tr('Priority: ','اولویت: ')+x.priority+(who?' · '+who:'')),el('span','inbox-item__snippet',x.category+' · '+date(x.last_message_at)));
+     body.append(line,el('span','inbox-item__subject',tr('Priority: ','اولویت: ')+x.priority+(who?' · '+who:'')),el('span','inbox-item__snippet',x.category+(x.channel_provider?' · '+x.channel_provider:'')+' · '+date(x.last_message_at)));
      li.appendChild(body);li.dataset.search=(x.subject+' '+who+' '+x.id).toLocaleLowerCase();li.onclick=function(){open(x);};li.onkeydown=function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();open(x);}};list.appendChild(li);});
    offset+=items.length;more.hidden=offset>=total;if(!items.length&&!append)list.appendChild(el('li','live-note',tr('No conversations yet.','هنوز گفت‌وگویی وجود ندارد.')));}
  function moreTickets(){api((admin?'/admin/support/tickets':'/support/tickets')+'?limit=100&offset='+offset).then(function(p){total=p.total||total;rows(p.items||[],true);}).catch(function(e){say(e.message,true);});}
@@ -13777,7 +13855,7 @@ document.addEventListener('click', function (e) {
  function open(x){active=x;api((admin?'/admin/support/tickets/':'/support/tickets/')+encodeURIComponent(x.id)+'?limit=100&offset=0')
    .then(function(d){active=Object.assign({},x,d);active.offset=d.messages.length;render(d.messages||[],d.message_total||0);}).catch(function(e){say(e.message,true);});}
  function render(messages,count){active.total=count;var d=document.getElementById('support-ticket-detail');d.textContent='';var h=el('div','inbox-thread__header');
-   h.appendChild(el('h2','inbox-thread__subject',active.subject));var meta=active.category+' · '+active.priority+' · '+active.status.replace(/_/g,' ');
+   h.appendChild(el('h2','inbox-thread__subject',active.subject));var meta=active.category+' · '+active.priority+' · '+active.status.replace(/_/g,' ')+(active.channel_provider?' · '+active.channel_provider:'');
    if(admin&&active.user)meta+=' · '+active.user.name+' <'+active.user.email+'>';h.appendChild(el('p','inbox-thread__from',meta));d.appendChild(h);
    if(messages.length<count){var older=el('button','btn btn--quiet',tr('Load earlier messages','پیام‌های قدیمی‌تر'));older.type='button';older.onclick=function(){loadOlder(older,count);};d.appendChild(older);}
    var log=el('div','support-transcript');log.id='support-transcript';messages.forEach(function(m){message(log,m,false);});d.appendChild(log);
@@ -13796,7 +13874,7 @@ document.addEventListener('click', function (e) {
     .then(function(){say(tr('Reply saved.','پاسخ ذخیره شد.'));open(active);}).catch(function(e){say(e.message,true);}).finally(function(){send.disabled=false;});};log.scrollTop=log.scrollHeight;}
  function message(log,m,prepend){var a=el('article','inbox-thread__message');a.dataset.messageId=m.id;a.dir='auto';a.lang=active.language||'en';
    a.appendChild(el('strong',null,m.author_kind==='platform_admin'?tr('Support team','تیم پشتیبانی'):tr('You','شما')));
-   var p=el('p');p.textContent=m.body;p.style.whiteSpace='pre-wrap';p.dir='auto';p.lang=active.language||'en';a.append(p,el('p','inbox-thread__timestamp',date(m.created_at)+(m.source==='email'?' · email':'')));
+   var p=el('p');p.textContent=m.body;p.style.whiteSpace='pre-wrap';p.dir='auto';p.lang=active.language||'en';a.append(p,el('p','inbox-thread__timestamp',date(m.created_at)+(m.source==='email'?' · email':(m.provider?' · '+m.provider:''))));
    if(prepend)log.insertBefore(a,log.firstChild);else log.appendChild(a);}
  function refreshActive(){if(!active||refreshing)return;var current=active,id=current.id;refreshing=true;
    api((admin?'/admin/support/tickets/':'/support/tickets/')+id+'?limit=100&offset=0').then(function(p){

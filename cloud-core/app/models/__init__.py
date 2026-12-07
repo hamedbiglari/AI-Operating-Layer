@@ -56,6 +56,7 @@ from app.models.knowledge_version import KnowledgeVersion
 from app.models.knowledge_object_share import KnowledgeObjectShare
 from app.models.support_access_grant import SupportAccessGrant
 from app.models.support_ticket import SupportTicket, SupportTicketMessage
+from app.models.support_channel import SupportChannelLink, SupportChannelLinkToken, SupportChannelOutbox
 from app.models.offer import Offer
 from app.models.organization import Organization
 from app.models.product import Product
@@ -125,6 +126,9 @@ __all__ = [
     "CouponRedemption",
     "SupportTicket",
     "SupportTicketMessage",
+    "SupportChannelLink",
+    "SupportChannelLinkToken",
+    "SupportChannelOutbox",
     "Site",
     "AuditLog",
     "AuthSession",

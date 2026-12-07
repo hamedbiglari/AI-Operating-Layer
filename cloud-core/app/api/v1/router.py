@@ -124,3 +124,6 @@ from app.api.v1.promotions import router as promotion_router  # noqa: E402
 from app.api.v1.email_campaigns import router as email_router  # noqa: E402
 api_router.include_router(promotion_router)
 api_router.include_router(email_router)
+
+from app.api.v1.support_channels import router as support_channels_router  # noqa: E402
+api_router.include_router(support_channels_router)

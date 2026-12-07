@@ -68,6 +68,14 @@ celery_app.conf.update(
             "task": "email.process_lifecycle_campaigns",
             "schedule": 900.0,
         },
+        "support-channel-outbox": {
+            "task": "support.dispatch_channel_outbox",
+            "schedule": 30.0,
+        },
+        "support-channel-link-token-retention": {
+            "task": "support.purge_expired_channel_link_tokens",
+            "schedule": 3600.0,
+        },
     },
 )
 

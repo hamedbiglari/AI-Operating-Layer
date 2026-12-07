@@ -149,6 +149,18 @@ class Settings(BaseSettings):
     SMTP_FROM: str = "no-reply@localhost"
     SUPPORT_EMAIL: str | None = None
     INBOUND_EMAIL_WEBHOOK_SECRET: SecretStr | None = None
+    # External support channels. Tokens and app secrets stay server-side; never expose them via APIs.
+    TELEGRAM_BOT_TOKEN: SecretStr | None = None
+    TELEGRAM_WEBHOOK_SECRET: SecretStr | None = None
+    TELEGRAM_BOT_USERNAME: str | None = None
+    WHATSAPP_ACCESS_TOKEN: SecretStr | None = None
+    WHATSAPP_APP_SECRET: SecretStr | None = None
+    WHATSAPP_VERIFY_TOKEN: SecretStr | None = None
+    WHATSAPP_PHONE_NUMBER_ID: str | None = None
+    WHATSAPP_BUSINESS_PHONE: str | None = None
+    WHATSAPP_GRAPH_API_VERSION: str = "v27.0"
+    WHATSAPP_SUPPORT_TEMPLATE_NAME: str | None = None
+    WHATSAPP_SUPPORT_TEMPLATE_LANGUAGE: str = "en_US"
     PUBLIC_BASE_URL: str | None = None
     DASHBOARD_URL: str | None = None
 
@@ -320,6 +332,32 @@ class Settings(BaseSettings):
         public_base = (self.PUBLIC_BASE_URL or "").strip()
         if public_base and not public_base.lower().startswith("https://"):
             problems.append("PUBLIC_BASE_URL must be an https:// URL in production")
+        telegram_values = (
+            bool(self.TELEGRAM_BOT_TOKEN and self.TELEGRAM_BOT_TOKEN.get_secret_value().strip()),
+            bool(self.TELEGRAM_WEBHOOK_SECRET and self.TELEGRAM_WEBHOOK_SECRET.get_secret_value().strip()),
+            bool((self.TELEGRAM_BOT_USERNAME or "").strip()),
+        )
+        if any(telegram_values):
+            if not all(telegram_values):
+                problems.append("Telegram support requires TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET and TELEGRAM_BOT_USERNAME together")
+            if self.TELEGRAM_WEBHOOK_SECRET and self.TELEGRAM_WEBHOOK_SECRET.get_secret_value().strip() and len(self.TELEGRAM_WEBHOOK_SECRET.get_secret_value().strip()) < 32:
+                problems.append("TELEGRAM_WEBHOOK_SECRET must be at least 32 characters")
+            if not public_base:
+                problems.append("PUBLIC_BASE_URL is required when Telegram support is configured")
+        whatsapp_values = (
+            bool(self.WHATSAPP_ACCESS_TOKEN and self.WHATSAPP_ACCESS_TOKEN.get_secret_value().strip()),
+            bool(self.WHATSAPP_APP_SECRET and self.WHATSAPP_APP_SECRET.get_secret_value().strip()),
+            bool(self.WHATSAPP_VERIFY_TOKEN and self.WHATSAPP_VERIFY_TOKEN.get_secret_value().strip()),
+            bool((self.WHATSAPP_PHONE_NUMBER_ID or "").strip()),
+            bool((self.WHATSAPP_BUSINESS_PHONE or "").strip()),
+        )
+        if any(whatsapp_values):
+            if not all(whatsapp_values):
+                problems.append("WhatsApp support requires access token, app secret, verify token, phone number ID and business phone together")
+            if self.WHATSAPP_VERIFY_TOKEN and self.WHATSAPP_VERIFY_TOKEN.get_secret_value().strip() and len(self.WHATSAPP_VERIFY_TOKEN.get_secret_value().strip()) < 32:
+                problems.append("WHATSAPP_VERIFY_TOKEN must be at least 32 characters")
+            if not public_base:
+                problems.append("PUBLIC_BASE_URL is required when WhatsApp support is configured")
         dashboard_url = (self.DASHBOARD_URL or "").strip()
         if dashboard_url and not dashboard_url.lower().startswith("https://"):
             problems.append("DASHBOARD_URL must be an https:// URL in production")

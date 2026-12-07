@@ -35,6 +35,15 @@ def _kick_email_outbox() -> None:
         pass
 
 
+def _kick_channel_outbox() -> None:
+    try:
+        from app.workers.tasks import dispatch_support_channel_outbox
+        dispatch_support_channel_outbox.delay()
+    except Exception:  # noqa: BLE001
+        # The durable channel outbox is picked up by the periodic worker.
+        pass
+
+
 class TicketCreate(BaseModel):
     subject: str = Field(min_length=3, max_length=200)
     category: str = Field(default="other", pattern="^(account|billing|knowledge|technical|other)$")
@@ -77,6 +86,7 @@ def _out(ticket: SupportTicket, admin: bool = False) -> dict:
             "priority": ticket.priority, "status": ticket.status, "language": ticket.language,
             "last_message_at": ticket.last_message_at.isoformat(),
             "closed_at": ticket.closed_at.isoformat() if ticket.closed_at else None,
+            "channel_provider": ticket.channel_provider,
             "created_at": ticket.created_at.isoformat()}
     if admin:
         item.update(user_id=str(ticket.user_id), organization_id=str(ticket.organization_id))
@@ -85,7 +95,8 @@ def _out(ticket: SupportTicket, admin: bool = False) -> dict:
 
 def _msg(row: SupportTicketMessage) -> dict:
     return {"id": str(row.id), "ticket_id": str(row.ticket_id), "author_kind": row.author_kind,
-            "source": row.source, "body": row.body, "created_at": row.created_at.isoformat()}
+            "source": row.source, "provider": row.provider, "body": row.body,
+            "created_at": row.created_at.isoformat()}
 
 
 def _owned(db: Session, user: User, ticket_id: UUID, lock: bool = False) -> SupportTicket:
@@ -113,7 +124,7 @@ def _append(db: Session, ticket: SupportTicket, actor: User, kind: str, body: st
     if external_id and db.scalar(select(SupportTicketMessage.id).where(
             SupportTicketMessage.provider == provider,
             SupportTicketMessage.external_message_id == external_id)):
-        raise HTTPException(409, "This email was already imported.")
+        raise HTTPException(409, "This provider message was already imported.")
     row = SupportTicketMessage(organization_id=ticket.organization_id, ticket_id=ticket.id,
         author_user_id=actor.id, author_kind=kind, source=source, body=body,
         provider=provider, external_message_id=external_id)
@@ -255,12 +266,16 @@ def admin_reply(ticket_id: UUID, payload: MessageCreate,
     ticket = _admin(db, ticket_id, True)
     row = _append(db, ticket, actor, "platform_admin", payload.body)
     email_campaign_service.enqueue_support_message(db, ticket=ticket, message=row)
+    from app.services import support_channel_service
+    channel_queued = support_channel_service.enqueue_admin_reply(db, ticket, row)
     record_audit_log(db, organization_id=ticket.organization_id, user_id=actor.id,
         action="support_ticket.admin_replied", resource_type="support_ticket", resource_id=ticket.id)
     db.commit()
     _kick_email_outbox()
+    if channel_queued:
+        _kick_channel_outbox()
     db.refresh(row)
-    return _msg(row)
+    return {**_msg(row), "channel_delivery": "queued" if channel_queued else None}
 
 
 @router.patch("/admin/support/tickets/{ticket_id}")

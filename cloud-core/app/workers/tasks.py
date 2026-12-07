@@ -400,3 +400,21 @@ def process_lifecycle_email_campaigns(limit: int = 250) -> dict[str, int]:
         scheduled = email_campaign_service.schedule_due_lifecycle_emails(db, limit=limit)
         delivered = email_campaign_service.process_email_outbox(db, limit=limit)
         return {"scheduled_" + key: value for key, value in scheduled.items()} | delivered
+
+
+@celery_app.task(name="support.dispatch_channel_outbox")
+def dispatch_support_channel_outbox(limit: int = 100) -> dict[str, int]:
+    """Drain durable Telegram/WhatsApp support replies with bounded retries."""
+    from app.services import support_channel_service
+
+    with SessionLocal() as db:
+        return support_channel_service.process_outbox(db, limit=limit)
+
+
+@celery_app.task(name="support.purge_expired_channel_link_tokens")
+def purge_expired_support_channel_link_tokens() -> int:
+    """Remove expired one-time pairing-token hashes on a bounded schedule."""
+    from app.services import support_channel_service
+
+    with SessionLocal() as db:
+        return support_channel_service.purge_expired_link_tokens(db)
