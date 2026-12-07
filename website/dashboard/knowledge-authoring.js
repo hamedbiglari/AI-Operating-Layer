@@ -117,15 +117,39 @@ function mount(){
  function renderRelations(){
   relationList.textContent='';
   if(!data.relations.length)relationList.appendChild(el('p','aic-empty',tr('No graph relations found.','رابطه‌ای پیدا نشد.')));
-  data.relations.forEach(function(x){var c=el('article','card');c.appendChild(el('h3','card__title',x.predicate+' · '+x.subject_type+':'+x.subject_id+' → '+x.object_type+':'+x.object_id));
+  data.relations.forEach(function(x){
+   var c=el('article','card');
+   c.appendChild(el('h3','card__title',x.predicate+' · '+x.subject_type+':'+x.subject_id+' → '+x.object_type+':'+x.object_id));
    c.appendChild(el('p','live-note',tr('Validation: ','اعتبارسنجی: ')+x.validation_status+' · '+tr('State: ','وضعیت: ')+x.status));
-   if(x.validation_status!=='validated'&&x.validation_status!=='rejected'&&x.validation_status!=='superseded')[['validated',tr('Validate','اعتبارسنجی')],['rejected',tr('Reject','رد')]].forEach(function(a){var b=btn(a[1]);b.addEventListener('click',function(){
-    var notes=window.prompt(tr('Review note (optional):','یادداشت بازبینی (اختیاری):'),'');if(notes===null)return;
-    api('/relationships/'+encodeURIComponent(x.id)+'/reviews','POST',{to_status:a[0],notes:notes||null}).then(fetchRelations).catch(function(e){say(relationListMsg,tr('Review failed: ','بازبینی ناموفق بود: ')+e.message,true);});
-   });c.appendChild(b);});relationList.appendChild(c);
+   if(x.validation_status!=='validated'&&x.validation_status!=='rejected'&&x.validation_status!=='superseded'){
+    [['validated',tr('Validate','اعتبارسنجی')],['rejected',tr('Reject','رد')]].forEach(function(action){
+     var b=btn(action[1]);b.addEventListener('click',function(){
+      var notes=window.prompt(tr('Review note (optional):','یادداشت بازبینی (اختیاری):'),'');if(notes===null)return;
+      api('/relationships/'+encodeURIComponent(x.id)+'/reviews','POST',{to_status:action[0],notes:notes||null})
+       .then(fetchRelations).catch(function(e){say(relationListMsg,tr('Review failed: ','بازبینی ناموفق بود: ')+e.message,true);});
+     });c.appendChild(b);
+    });
+   }
+   var row=el('div','live-toolbar');
+   var evidencePick=select(tr('Evidence to attach','شاهد برای اتصال'),[],tr('Choose evidence','شاهد را انتخاب کنید'));
+   fill(evidencePick.input,data.evidence,function(e){return e.id;},function(e){return(e.summary||e.id).slice(0,90)+' · '+e.id;},tr('Choose evidence','شاهد را انتخاب کنید'));
+   var evidenceRelation=select(tr('Evidence relation','رابطهٔ شاهد'),[
+    ['supports',tr('Supports','پشتیبانی می‌کند')],['contradicts',tr('Contradicts','تناقض دارد')],
+    ['mixed',tr('Mixed','ترکیبی')],['neutral',tr('Neutral','خنثی')]
+   ]);
+   var attach=btn(tr('Attach evidence','اتصال شاهد'));
+   attach.addEventListener('click',function(){
+    if(!evidencePick.input.value){say(relationListMsg,tr('Choose evidence first.','ابتدا شاهد را انتخاب کنید.'),true);return;}
+    attach.disabled=true;
+    api('/relationships/'+encodeURIComponent(x.id)+'/evidence','POST',{evidence_id:evidencePick.input.value,relation:evidenceRelation.input.value})
+     .then(function(){say(relationListMsg,tr('Evidence attached to graph relation.','شاهد به رابطهٔ گراف متصل شد.'));})
+     .catch(function(e){say(relationListMsg,tr('Could not attach evidence: ','اتصال شاهد ناموفق بود: ')+e.message,true);})
+     .then(function(){attach.disabled=false;});
+   });
+   row.appendChild(evidencePick.wrap);row.appendChild(evidenceRelation.wrap);row.appendChild(attach);
+   c.appendChild(row);relationList.appendChild(c);
   });
- }
- function fetchKnowledgeRecords(){
+ } function fetchKnowledgeRecords(){
   if(!selectedKnowledge){data.entities=[];data.claims=[];render();return Promise.resolve();}
   var id=encodeURIComponent(selectedKnowledge);
   return Promise.all([
