@@ -14444,7 +14444,7 @@ document.addEventListener('click', function (e) {
 /* Live user/admin support inbox; message bodies are plain text and use Unicode bidirectional auto-detection. */
 (function(){
  var host=document.getElementById('support-inbox-live');if(!host)return;
- var active=null,admin=false,offset=0,total=0,busy=false,refreshing=false;
+ var active=null,admin=false,offset=0,total=0,busy=false,refreshing=false,closeButton=null,closeHint=null;
  function live(){return window.AIOL_LIVE_STATE&&window.AIOL_LIVE_STATE();}
  function fa(){return(document.documentElement.lang||'en').slice(0,2)==='fa';}
  function tr(a,b){return fa()?b:a;}
@@ -14620,7 +14620,7 @@ document.addEventListener('click', function (e) {
      .then(function(){say(tr('Support conversation created.','گفت‌وگو ثبت شد.'));load();}).catch(function(x){say(x.message,true);}).finally(function(){send.disabled=false;});};}
  function open(x){active=x;api((admin?'/admin/support/tickets/':'/support/tickets/')+encodeURIComponent(x.id)+'?limit=100&offset=0')
    .then(function(d){active=Object.assign({},x,d);active.offset=d.messages.length;render(d.messages||[],d.message_total||0);}).catch(function(e){say(e.message,true);});}
- function render(messages,count){active.total=count;var d=document.getElementById('support-ticket-detail');d.textContent='';var h=el('div','inbox-thread__header');
+ function render(messages,count){active.total=count;closeButton=null;closeHint=null;var d=document.getElementById('support-ticket-detail');d.textContent='';var h=el('div','inbox-thread__header');
    h.appendChild(el('h2','inbox-thread__subject',active.subject));var meta=label(active.category)+' · '+label(active.priority)+' · '+label(active.status)+(active.channel_provider?' · '+active.channel_provider:'');
    if(admin&&active.user)meta+=' · '+active.user.name+' <'+active.user.email+'>';h.appendChild(el('p','inbox-thread__from',meta));d.appendChild(h);
    if(messages.length<count){var older=el('button','btn btn--quiet',tr('Load earlier messages','پیام‌های قدیمی‌تر'));older.type='button';older.onclick=function(){loadOlder(older,count);};d.appendChild(older);}
@@ -14629,7 +14629,8 @@ document.addEventListener('click', function (e) {
    if(admin){var st=el('select');[['open','Open'],['waiting_on_user','Waiting on user'],['waiting_on_admin','Waiting on support'],['closed','Closed']].forEach(function(x){var o=el('option',null,label(x[0]));o.value=x[0];st.appendChild(o);});st.value=active.status;
      var pr=el('select');[['low','Low'],['normal','Normal'],['high','High'],['urgent','Urgent']].forEach(function(x){var o=el('option',null,label(x[0]));o.value=x[0];pr.appendChild(o);});pr.value=active.priority;
      var save=el('button','btn',tr('Save status','ذخیره وضعیت'));save.type='button';save.onclick=function(){api('/admin/support/tickets/'+active.id,'PATCH',{status:st.value,priority:pr.value}).then(load).catch(function(e){say(e.message,true);});};actions.append(st,pr,save);
-   }else if(active.status!=='closed'){var close=el('button','btn',tr('Close conversation','بستن گفت‌وگو'));close.type='button';close.onclick=function(){api('/support/tickets/'+active.id+'/close','POST').then(load).catch(function(e){say(e.message,true);});};actions.appendChild(close);}
+   }else if(active.status!=='closed'){closeButton=el('button','btn',tr('Close conversation','بستن گفت‌وگو'));closeButton.type='button';closeButton.disabled=active.status!=='waiting_on_user';closeButton.onclick=function(){api('/support/tickets/'+active.id+'/close','POST').then(load).catch(function(e){say(e.message,true);});};actions.appendChild(closeButton);
+     closeHint=el('p','live-note',closeButton.disabled?tr('You can close this conversation after support replies.','پس از دریافت پاسخ پشتیبانی می‌توانید این گفت‌وگو را ببندید.'):tr('Support has replied. You can close this conversation.','پشتیبانی پاسخ داده است و می‌توانید گفت‌وگو را ببندید.'));actions.appendChild(closeHint);}
    if(admin){var del=el('button','btn',tr('Delete history','حذف تاریخچه'));del.type='button';del.style.color='var(--danger)';del.onclick=function(){
      if(!confirm(tr('Permanently delete this ticket and every message?','این تیکت و همهٔ پیام‌هایش برای همیشه حذف شود؟')))return;
      api((admin?'/admin/support/tickets/':'/support/tickets/')+active.id,'DELETE').then(function(){active=null;say(tr('History deleted.','تاریخچه حذف شد.'));load();}).catch(function(e){say(e.message,true);});};
@@ -14680,6 +14681,9 @@ document.addEventListener('click', function (e) {
      (p.messages||[]).forEach(function(m){if(!known[m.id]){message(log,m,false);added++;}});
      if(added){active.offset+=added;active.total=p.message_total||active.total;if(atBottom)log.scrollTop=log.scrollHeight;}
      active.status=p.status||active.status;
+     if(closeButton){closeButton.disabled=active.status!=='waiting_on_user';if(closeHint)closeHint.textContent=closeButton.disabled
+       ?tr('You can close this conversation after support replies.','پس از دریافت پاسخ پشتیبانی می‌توانید این گفت‌وگو را ببندید.')
+       :tr('Support has replied. You can close this conversation.','پشتیبانی پاسخ داده است و می‌توانید گفت‌وگو را ببندید.');}
    }).catch(function(e){say(e.message,true);}).finally(function(){refreshing=false;});}
  function loadOlder(btn,count){api((admin?'/admin/support/tickets/':'/support/tickets/')+active.id+'?limit=100&offset='+active.offset).then(function(p){
    var log=document.getElementById('support-transcript');(p.messages||[]).slice().reverse().forEach(function(m){message(log,m,true);});active.offset+=p.messages.length;if(active.offset>=count)btn.remove();}).catch(function(e){say(e.message,true);});}

@@ -598,8 +598,21 @@ def user_reply(ticket_id: UUID, payload: MessageCreate, user: User = Depends(get
 @router.post("/support/tickets/{ticket_id}/close")
 def user_close(ticket_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     ticket = _owned(db, user, ticket_id, True)
+    if ticket.status == "closed":
+        return _out(ticket)
+    if ticket.status != "waiting_on_user":
+        raise HTTPException(
+            status_code=409,
+            detail="A support reply is required before you can close this conversation.",
+        )
+    previous_status = ticket.status
     ticket.status = "closed"
     ticket.closed_at = datetime.now(timezone.utc)
+    record_audit_log(
+        db, organization_id=ticket.organization_id, user_id=user.id,
+        action="support_ticket.closed_by_owner", resource_type="support_ticket", resource_id=ticket.id,
+        old_value={"status": previous_status}, new_value={"status": "closed"},
+    )
     db.commit()
     db.refresh(ticket)
     return _out(ticket)
