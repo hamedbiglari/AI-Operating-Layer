@@ -38,7 +38,7 @@ class ImageOcrProvider(DocumentExtractionProvider):
     def extract(self, path: Path, *, options: dict | None = None) -> CanonicalDocument:
         if not tess.tesseract_available():
             raise ProviderUnavailable("tesseract is not installed")
-        languages = (options or {}).get("ocr_languages", self.ocr_languages)
+        languages = (options or {}).get("ocr_languages") or self.ocr_languages
         try:
             from PIL import Image
 
