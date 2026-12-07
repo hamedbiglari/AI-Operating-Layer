@@ -461,20 +461,26 @@ class SupportAnswer(BaseModel):
 
 
 class VacationSettings(BaseModel):
+    policy_id: UUID | None = None
     enabled: bool
     answers: list[SupportAnswer] = Field(max_length=200)
 
 
 @router.get("/admin/support/vacation")
 def vacation_settings(actor: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
-    return dict(db.execute(text("SELECT enabled, answers FROM support_vacation WHERE id=1")).mappings().one())
+    return dict(db.execute(text("SELECT enabled, answers, policy_id, generation FROM support_vacation WHERE id=1")).mappings().one())
 
 
 @router.put("/admin/support/vacation")
 def save_vacation(payload: VacationSettings, actor: User = Depends(require_platform_admin),
                   db: Session = Depends(get_db)):
-    db.execute(text("UPDATE support_vacation SET enabled=:enabled, answers=CAST(:answers AS json) WHERE id=1"),
-               {"enabled": payload.enabled, "answers": json.dumps([a.model_dump() for a in payload.answers])})
+    from app.models.ai_center import AIRoutingPolicy
+    if payload.policy_id is not None:
+        policy = db.get(AIRoutingPolicy, payload.policy_id)
+        if policy is None or policy.organization_id != actor.organization_id:
+            raise HTTPException(422, "Choose a routing policy from your administrator organization.")
+    db.execute(text("UPDATE support_vacation SET generation=generation+1, policy_id=:policy_id, enabled=:enabled, answers=CAST(:answers AS json) WHERE id=1"),
+               {"policy_id": payload.policy_id, "enabled": payload.enabled, "answers": json.dumps([a.model_dump() for a in payload.answers])})
     record_audit_log(db, organization_id=actor.organization_id, user_id=actor.id,
                      action="support.vacation_updated", resource_type="support_vacation",
                      new_value={"enabled": payload.enabled, "answer_count": len(payload.answers)})
@@ -482,8 +488,9 @@ def save_vacation(payload: VacationSettings, actor: User = Depends(require_platf
     return payload
 
 
-def _vacation_reply(db: Session, ticket: SupportTicket, question: str):
-    config = db.execute(text("SELECT enabled, answers FROM support_vacation WHERE id=1 FOR SHARE")).mappings().one()
+def _vacation_reply(db: Session, ticket: SupportTicket, message: SupportTicketMessage):
+    question = message.body
+    config = db.execute(text("SELECT enabled, answers, policy_id, generation FROM support_vacation WHERE id=1 FOR SHARE")).mappings().one()
     if not config["enabled"]:
         return
     def normalize(value):
@@ -495,9 +502,30 @@ def _vacation_reply(db: Session, ticket: SupportTicket, question: str):
     fallback = ("مدیر در مرخصی است. برای این پرسش پاسخ تأییدشده‌ای ندارم. پیام شما برای پیگیری ثبت شد."
                 if ticket.language == "fa" else
                 "The administrator is away. I have no approved answer for this question. Your message is queued for follow-up.")
+    answer = next(iter(matches)) if answered else fallback
+    if not answered and config["policy_id"]:
+        from app.services.support_dialogue import generate_reply
+        generation, ticket_id, message_id = config["generation"], ticket.id, message.id
+        # Persist the customer turn and release its locks before external I/O.
+        db.commit()
+        try:
+            generated = generate_reply(db, ticket, message_id, config["policy_id"], config["answers"])
+            if generated:
+                answer, answered = generated, True
+        except Exception:
+            db.rollback()
+            logger.warning("Support dialogue deferred for ticket %s", ticket_id)
+        ticket = db.scalar(select(SupportTicket).where(SupportTicket.id == ticket_id).with_for_update().execution_options(populate_existing=True))
+        current = db.scalar(text("SELECT generation FROM support_vacation WHERE enabled AND id=1 FOR SHARE"))
+        if ticket is None or ticket.status != "waiting_on_admin" or current != generation:
+            return
+        latest = db.scalar(select(SupportTicketMessage.id).where(SupportTicketMessage.ticket_id == ticket.id)
+                           .order_by(SupportTicketMessage.created_at.desc(), SupportTicketMessage.id.desc()).limit(1))
+        if latest != message_id:
+            return
     reply = SupportTicketMessage(organization_id=ticket.organization_id, ticket_id=ticket.id,
                                  author_kind="assistant", source="dashboard",
-                                 body=next(iter(matches)) if answered else fallback)
+                                 body=answer)
     db.add(reply)
     ticket.last_message_at = datetime.now(timezone.utc)
     ticket.status = "waiting_on_user" if answered else "waiting_on_admin"
@@ -526,7 +554,7 @@ def create_ticket(payload: TicketCreate, user: User = Depends(get_current_user),
     db.add(row)
     db.flush()
     email_campaign_service.enqueue_support_message(db, ticket=ticket, message=row)
-    _vacation_reply(db, ticket, row.body)
+    _vacation_reply(db, ticket, row)
     db.commit()
     _kick_email_outbox()
     db.refresh(ticket)
@@ -560,7 +588,7 @@ def user_reply(ticket_id: UUID, payload: MessageCreate, user: User = Depends(get
     ticket = _owned(db, user, ticket_id, True)
     row = _append(db, ticket, user, "user", payload.body, attachment_ids=payload.attachment_ids)
     email_campaign_service.enqueue_support_message(db, ticket=ticket, message=row)
-    _vacation_reply(db, ticket, row.body)
+    _vacation_reply(db, ticket, row)
     db.commit()
     _kick_email_outbox()
     db.refresh(row)

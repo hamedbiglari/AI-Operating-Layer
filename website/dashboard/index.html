@@ -14489,6 +14489,7 @@ document.addEventListener('click', function (e) {
      vacation.onclick=function(){api('/admin/support/vacation').then(function(cfg){
        detail.textContent='';var form=el('form','card'),label=el('label','field',tr('Reply automatically while away','پاسخ خودکار در مرخصی'));
        var enabled=el('input');enabled.type='checkbox';enabled.checked=cfg.enabled;label.appendChild(enabled);form.appendChild(label);
+       var route=el('input');route.value=cfg.policy_id||'';var routeLabel=el('label','field',tr('AI routing policy ID · usage billed to the administrator organization','شناسهٔ سیاست مسیریابی هوش مصنوعی · هزینه از سازمان مدیر کسر می‌شود'));routeLabel.appendChild(route);form.appendChild(routeLabel);
        var rows=el('div');form.appendChild(rows);
        function entry(a){var group=el('fieldset'),lang=el('select'),q=el('input'),answer=el('textarea');
          ['fa','en'].forEach(function(v){var o=el('option',null,v==='fa'?'فارسی':'English');o.value=v;lang.appendChild(o);});
@@ -14497,7 +14498,7 @@ document.addEventListener('click', function (e) {
        cfg.answers.forEach(entry);var addRow=el('button','btn',tr('Add answer','افزودن پاسخ'));addRow.type='button';addRow.onclick=function(){entry({language:fa()?'fa':'en',question:'',answer:''});};
        var save=el('button','btn btn--primary',tr('Save','ذخیره'));save.type='submit';form.append(addRow,save);detail.appendChild(form);
        form.onsubmit=function(e){e.preventDefault();var answers=Array.from(rows.children,function(g){return {language:g.children[0].value,question:g.children[1].value.trim(),answer:g.children[2].value.trim()};});
-         api('/admin/support/vacation','PUT',{enabled:enabled.checked,answers:answers}).then(function(){say(tr('Saved','ذخیره شد'));}).catch(function(e){say(e.message,true);});};
+         api('/admin/support/vacation','PUT',{enabled:enabled.checked,answers:answers,policy_id:route.value.trim()||null}).then(function(){say(tr('Saved','ذخیره شد'));}).catch(function(e){say(e.message,true);});};
      }).catch(function(e){say(e.message,true);});};top.appendChild(vacation);}
    channels.onclick=function(){showChannels(detail);};
    var refresh=el('button','btn',tr('Refresh','بازخوانی'));refresh.type='button';refresh.onclick=load;top.append(add,channels,refresh);
