@@ -9,6 +9,7 @@ through `_snapshot_and_bump_version`, so there is no code path that
 mutates a KnowledgeObject without leaving a version behind.
 """
 
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -48,18 +49,22 @@ def _serialize_snapshot(obj: KnowledgeObject) -> dict:
 
 
 def _snapshot_and_bump_version(
-    db: Session, *, obj: KnowledgeObject, change_summary: str | None, actor_user_id: UUID
+    db: Session, *, obj: KnowledgeObject, change_summary: str | None, actor_user_id: UUID,
+    created_at: datetime | None = None,
 ) -> None:
     obj.version += 1
     db.flush()
-    version_row = KnowledgeVersion(
-        organization_id=obj.organization_id,
-        knowledge_object_id=obj.id,
-        version=obj.version,
-        snapshot=_serialize_snapshot(obj),
-        change_summary=change_summary,
-        created_by=actor_user_id,
-    )
+    version_values = {
+        "organization_id": obj.organization_id,
+        "knowledge_object_id": obj.id,
+        "version": obj.version,
+        "snapshot": _serialize_snapshot(obj),
+        "change_summary": change_summary,
+        "created_by": actor_user_id,
+    }
+    if created_at is not None:
+        version_values["created_at"] = created_at
+    version_row = KnowledgeVersion(**version_values)
     db.add(version_row)
 
 

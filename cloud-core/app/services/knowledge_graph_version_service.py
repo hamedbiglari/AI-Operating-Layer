@@ -211,6 +211,7 @@ def record_graph_revision(
     actor_user_id: UUID | None,
     change_summary: str,
     changes: list[dict],
+    created_at: datetime | None = None,
 ) -> list[KnowledgeGraphVersion]:
     clean_changes = [_value(item) for item in changes if item]
     if not clean_changes:
@@ -228,14 +229,17 @@ def record_graph_revision(
         )) or 0
         pending = [row.version for row in db.new if isinstance(row, KnowledgeGraphVersion)
                    and row.organization_id == organization_id and row.knowledge_object_id == object_id]
-        revision = KnowledgeGraphVersion(
-            organization_id=organization_id,
-            knowledge_object_id=object_id,
-            version=max([latest, *pending]) + 1,
-            change_summary=change_summary.strip()[:500] or "Graph changed",
-            changes=clean_changes,
-            created_by=actor_user_id,
-        )
+        revision_values = {
+            "organization_id": organization_id,
+            "knowledge_object_id": object_id,
+            "version": max([latest, *pending]) + 1,
+            "change_summary": change_summary.strip()[:500] or "Graph changed",
+            "changes": clean_changes,
+            "created_by": actor_user_id,
+        }
+        if created_at is not None:
+            revision_values["created_at"] = created_at
+        revision = KnowledgeGraphVersion(**revision_values)
         db.add(revision)
         db.flush()
         revisions.append(revision)

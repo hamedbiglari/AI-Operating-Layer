@@ -393,7 +393,7 @@ def _apply_row(
 
 def _restore_graph(
     db: Session, *, revisions: list[KnowledgeGraphVersion], target_version: int,
-    organization_id: UUID, knowledge_object_id: UUID, user_id: UUID,
+    organization_id: UUID, knowledge_object_id: UUID, user_id: UUID, created_at: datetime,
 ) -> tuple[list[dict], int]:
     targets = _target_graph_state(revisions, target_version)
     pending: dict[tuple[str, str], tuple[Any | None, dict | None, dict | None]] = {}
@@ -466,7 +466,7 @@ def _restore_graph(
     created = graph_history.record_graph_revision(
         db, organization_id=organization_id, knowledge_object_ids={knowledge_object_id},
         actor_user_id=user_id, change_summary=f"Restored graph to version {target_version}",
-        changes=changes,
+        changes=changes, created_at=created_at,
     )
     latest = created[0].version if created else target_version
     return changes, latest
@@ -523,9 +523,11 @@ def _restore_knowledge_point_impl(
             raise HTTPException(status_code=409, detail="The selected version's category is no longer available.")
 
     old_snapshot = knowledge_service._serialize_snapshot(obj)
+    restore_timestamp = datetime.now(timezone.utc)
     graph_changes, _ = _restore_graph(
         db, revisions=revisions, target_version=target_graph_version,
         organization_id=organization_id, knowledge_object_id=knowledge_object_id, user_id=user_id,
+        created_at=restore_timestamp,
     )
     target_values = {key: target_snapshot.get(key) for key in (
         "canonical_name", "slug", "object_type", "category_id", "description", "status",
@@ -541,7 +543,7 @@ def _restore_knowledge_point_impl(
         knowledge_service._snapshot_and_bump_version(
             db, obj=obj,
             change_summary=f"Restored to knowledge version {target_knowledge_version} / graph version {target_graph_version}",
-            actor_user_id=user_id,
+            actor_user_id=user_id, created_at=restore_timestamp,
         )
 
     record_audit_log(
@@ -551,7 +553,7 @@ def _restore_knowledge_point_impl(
         new_value={
             "target_knowledge_version": target_knowledge_version, "target_graph_version": target_graph_version,
             "knowledge_metadata_changed": metadata_changed, "graph_records_changed": len(graph_changes),
-            "restored_at": datetime.now(timezone.utc).isoformat(),
+            "restored_at": restore_timestamp.isoformat(),
         },
     )
     try:
