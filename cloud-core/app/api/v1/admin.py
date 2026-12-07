@@ -1288,3 +1288,145 @@ def revoke_support_sessions(
     )
     db.commit()
     return {"revoked_sessions": len(sessions), "access_tokens_invalidated": True}
+
+
+class PlatformFinanceReviewIn(BaseModel):
+    action: Literal["complete", "reject"]
+    external_reference: str | None = Field(default=None, max_length=200)
+    note: str | None = Field(default=None, max_length=1000)
+
+    model_config = {"extra": "forbid"}
+
+
+@router.get("/billing/finance-requests")
+def list_platform_finance_requests(
+    p: PaginationParams = Depends(),
+    q: str | None = Query(default=None, max_length=200),
+    status_filter: Literal["pending", "completed", "rejected", "cancelled"] | None = Query(default=None, alias="status"),
+    request_type: Literal["top_up", "withdrawal", "renewal"] | None = Query(default=None),
+    actor: User = PlatformAdmin,
+    db: Session = Depends(get_db),
+) -> dict:
+    """List finance requests across organizations without changing wallet balances."""
+    from app.models.wallet_finance import WalletFinanceRequest
+
+    stmt = (
+        select(WalletFinanceRequest, Organization.name, Organization.slug, User.email)
+        .join(Organization, Organization.id == WalletFinanceRequest.organization_id)
+        .outerjoin(User, User.id == WalletFinanceRequest.requested_by_user_id)
+    )
+    if status_filter:
+        stmt = stmt.where(WalletFinanceRequest.status == status_filter)
+    if request_type:
+        stmt = stmt.where(WalletFinanceRequest.request_type == request_type)
+    query = (q or "").strip()
+    if query:
+        like = "%" + query + "%"
+        stmt = stmt.where(or_(
+            Organization.name.ilike(like),
+            Organization.slug.ilike(like),
+            cast(Organization.id, String).ilike(like),
+            cast(WalletFinanceRequest.id, String).ilike(like),
+            WalletFinanceRequest.public_reference.ilike(like),
+            User.email.ilike(like),
+        ))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.execute(
+        stmt.order_by(WalletFinanceRequest.created_at.desc(), WalletFinanceRequest.id)
+        .limit(p.limit).offset(p.offset)
+    ).all()
+    items = []
+    fields = (
+        "id", "organization_id", "wallet_id", "requested_by_user_id", "request_type", "status",
+        "amount_cents", "payment_amount_cents", "discount_cents", "currency", "public_reference",
+        "billing_period", "due_at", "external_reference", "customer_note", "processed_by_user_id",
+        "processed_at", "processing_note", "created_at", "closed_at",
+    )
+    for row, organization_name, organization_slug, requester_email in rows:
+        item = {key: getattr(row, key) for key in fields}
+        item.update({
+            "organization_name": organization_name,
+            "organization_slug": organization_slug,
+            "requester_email": requester_email,
+        })
+        items.append(item)
+    record_audit_log(
+        db, organization_id=actor.organization_id, user_id=actor.id,
+        action="platform_billing.finance_requests_read", resource_type="platform_billing",
+        resource_id=None,
+        new_value={"total": total, "returned": len(items), "status": status_filter,
+                   "request_type": request_type, "filtered": bool(query)},
+    )
+    db.commit()
+    return {"items": items, "total": total, "limit": p.limit, "offset": p.offset}
+
+
+@router.post("/billing/finance-requests/{request_id}/review")
+def review_platform_finance_request(
+    request_id: UUID,
+    body: PlatformFinanceReviewIn,
+    actor: User = PlatformAdmin,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Reconcile a cross-organization request through the same locked ledger service as tenant reviews."""
+    from app.models.wallet_finance import WalletFinanceRequest
+    from app.services import wallet_finance_service
+
+    organization_id = db.scalar(select(WalletFinanceRequest.organization_id).where(
+        WalletFinanceRequest.id == request_id,
+    ))
+    if organization_id is None:
+        raise HTTPException(status_code=404, detail="Wallet request not found.")
+    return wallet_finance_service.review_finance_request(
+        db, organization_id=organization_id, actor_user_id=actor.id, request_id=request_id,
+        action=body.action, external_reference=body.external_reference, note=body.note,
+    )
+
+
+@router.get("/billing/organizations/{organization_id}/ledger")
+def list_platform_wallet_ledger(
+    organization_id: UUID,
+    p: PaginationParams = Depends(),
+    entry_type: str | None = Query(default=None, min_length=1, max_length=30),
+    q: str | None = Query(default=None, max_length=200),
+    actor: User = PlatformAdmin,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Read an organization's append-only wallet ledger; ledger rows cannot be edited or deleted."""
+    organization_name = db.scalar(select(Organization.name).where(Organization.id == organization_id))
+    if organization_name is None:
+        raise HTTPException(status_code=404, detail="Organization not found.")
+    stmt = select(WalletLedgerEntry).where(WalletLedgerEntry.organization_id == organization_id)
+    if entry_type:
+        stmt = stmt.where(WalletLedgerEntry.entry_type == entry_type)
+    query = (q or "").strip()
+    if query:
+        like = "%" + query + "%"
+        stmt = stmt.where(or_(
+            WalletLedgerEntry.entry_type.ilike(like),
+            WalletLedgerEntry.reference.ilike(like),
+            WalletLedgerEntry.note.ilike(like),
+            cast(WalletLedgerEntry.id, String).ilike(like),
+        ))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(
+        stmt.order_by(WalletLedgerEntry.created_at.desc(), WalletLedgerEntry.id)
+        .limit(p.limit).offset(p.offset)
+    ).all()
+    items = [{
+        "id": str(row.id), "organization_id": str(row.organization_id),
+        "wallet_id": str(row.wallet_id), "entry_type": row.entry_type,
+        "amount_cents": row.amount_cents, "reservation_id": str(row.reservation_id) if row.reservation_id else None,
+        "payment_id": str(row.payment_id) if row.payment_id else None,
+        "reference": row.reference, "note": row.note, "created_at": row.created_at,
+    } for row in rows]
+    record_audit_log(
+        db, organization_id=actor.organization_id, user_id=actor.id,
+        action="platform_billing.wallet_ledger_read", resource_type="platform_billing",
+        resource_id=None,
+        new_value={"target_organization_id": str(organization_id), "organization_name": organization_name,
+                   "total": total, "returned": len(items), "entry_type": entry_type, "filtered": bool(query)},
+    )
+    db.commit()
+    return {"items": items, "total": total, "limit": p.limit, "offset": p.offset,
+            "organization_id": str(organization_id), "organization_name": organization_name}
