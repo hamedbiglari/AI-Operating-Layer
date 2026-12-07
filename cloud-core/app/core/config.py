@@ -14,6 +14,7 @@ if APP_ENV=production and any secret still holds its insecure default.
 """
 
 from functools import lru_cache
+import re
 
 from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -340,8 +341,9 @@ class Settings(BaseSettings):
         if any(telegram_values):
             if not all(telegram_values):
                 problems.append("Telegram support requires TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET and TELEGRAM_BOT_USERNAME together")
-            if self.TELEGRAM_WEBHOOK_SECRET and self.TELEGRAM_WEBHOOK_SECRET.get_secret_value().strip() and len(self.TELEGRAM_WEBHOOK_SECRET.get_secret_value().strip()) < 32:
-                problems.append("TELEGRAM_WEBHOOK_SECRET must be at least 32 characters")
+            telegram_webhook_secret = self.TELEGRAM_WEBHOOK_SECRET.get_secret_value().strip() if self.TELEGRAM_WEBHOOK_SECRET else ""
+            if telegram_webhook_secret and not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", telegram_webhook_secret):
+                problems.append("TELEGRAM_WEBHOOK_SECRET must be 32-256 characters using letters, numbers, underscores, or hyphens")
             if not public_base:
                 problems.append("PUBLIC_BASE_URL is required when Telegram support is configured")
         whatsapp_values = (
