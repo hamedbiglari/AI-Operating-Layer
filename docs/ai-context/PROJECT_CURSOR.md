@@ -12,6 +12,15 @@ For December 1–10 mobile work, start with [the mobile handoff](MOBILE_HANDOFF_
 3. Read only the relevant diff, source, test, and `docs/ai-context/AIOL_MEMORY.md` sections. For graph work, follow `AGENTS.md` Graphify guidance and the owner’s graph requirements.
 4. Before ending a session, update this cursor with verified facts, files touched, checks run, blockers, and the next exact action. Never record a user-pasted result as if this session ran it; identify it as owner-reported evidence.
 
+## Vacation support assistant — current handoff (2026-12-07)
+
+- Backend commit `d795a5cb69180ff645c5f6b4154f3efb4b7c5742` is published on `ChatGPT`. It moves freeform vacation replies to Celery, uses the metered invocation boundary, records a pending transcript message, and falls back to human support on stale turns or failures.
+- Files changed: `cloud-core/app/api/v1/support.py`, `cloud-core/app/services/support_dialogue.py`, and `cloud-core/app/workers/tasks.py`. No schema/migration change. User/admin message, ticket, and chat delete/close authorization code was not changed.
+- Static checks in this session: Python AST parse for the three changed modules passed; `node --check` for the prepared support-inbox script passed. No project tests, database migrations, or browser checks were run, per the owner’s laptop-test plan.
+- GitHub Actions for the backend commit failed on attempts 1 and 2: Backend CI #523 and WordPress plugin CI #372. All jobs reported zero steps, zero billable milliseconds, and their logs returned BlobNotFound. Parent-commit runs #521 and #370 showed the same failure pattern. The exact Actions failure cause is unavailable; do not treat these runs as evidence that code tests passed or failed.
+- The bilingual dashboard notice and pending-message refresh diff is prepared in the current scratch workspace but is not on the branch. Per the CI-first gate, submit it only after Actions executes and backend CI passes.
+- Next action: diagnose why GitHub Actions jobs do not start and obtain an actual run with step output; then fix any reported code failures and publish the dashboard change as a separate commit. Laptop runtime and browser tests remain for the owner’s later verification.
+
 ## Repository checkpoint
 
 - **Repository:** `C:\Users\Hamed\Downloads\AI-Operating-Layer-RESTORED`
