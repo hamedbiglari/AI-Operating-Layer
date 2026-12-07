@@ -8,17 +8,18 @@ from __future__ import annotations
 from collections import defaultdict
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from app.models.ai_center import AIJob, AIJobItem, AIWorkingMemory
 from app.models.ai_execution import AIExecution
 from app.models.document import Document
+from app.models.document_artifact import DocumentConversion
 from app.models.knowledge_object import KnowledgeObject
 from app.models.knowledge_transfer import KnowledgeTransferRecord
 from app.models.knowledge_version import KnowledgeVersion
 from app.models.source import Source
-from app.services import knowledge_service
+from app.services import knowledge_service, knowledge_update_tracking
 from app.services.audit import record_audit_log
 
 
@@ -29,37 +30,62 @@ def list_update_sources(
     knowledge_service.get_knowledge_object_or_404(
         db, object_id=knowledge_object_id, organization_id=organization_id, user_id=user_id,
     )
-    base = select(
+    rows = db.execute(select(
         Document.id.label("document_id"),
         Document.title.label("document_title"),
         Document.extraction_status.label("extraction_status"),
         Document.updated_at.label("updated_at"),
+        Document.content_hash.label("content_hash"),
+        Document.language.label("language"),
+        Document.source_id.label("document_source_id"),
         Source.id.label("source_id"),
         Source.title.label("source_title"),
-    ).join(Source, Source.id == Document.source_id).where(
+        DocumentConversion.id.label("conversion_id"),
+        DocumentConversion.output_hash.label("conversion_output_hash"),
+    ).join(Source, Source.id == Document.source_id).outerjoin(
+        DocumentConversion, and_(
+            DocumentConversion.organization_id == Document.organization_id,
+            DocumentConversion.document_id == Document.id,
+            DocumentConversion.is_current.is_(True),
+        ),
+    ).where(
         Document.organization_id == organization_id,
         Source.organization_id == organization_id,
         Source.owner_user_id == user_id,
         Document.content.is_not(None),
         func.trim(Document.content) != "",
+    ).order_by(Document.created_at.desc(), Document.id)).all()
+    missing_hash_ids = [row.document_id for row in rows if not row.content_hash]
+    content_by_id = {}
+    if missing_hash_ids:
+        content_by_id = dict(db.execute(select(Document.id, Document.content).where(
+            Document.organization_id == organization_id, Document.id.in_(missing_hash_ids),
+        )).all())
+    processed = knowledge_update_tracking.completed_document_fingerprints(
+        db, organization_id=organization_id, knowledge_object_id=knowledge_object_id,
     )
-    total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
-    rows = db.execute(base.order_by(Document.created_at.desc(), Document.id)
-                      .limit(limit).offset(offset)).all()
-    return {
-        "items": [{
+    available = []
+    for row in rows:
+        fingerprint = knowledge_update_tracking.source_document_fingerprint(
+            source_id=row.source_id, source_title=row.source_title,
+            document_id=row.document_id, document_title=row.document_title,
+            language=row.language, content_hash=row.content_hash,
+            content=content_by_id.get(row.document_id),
+            conversion_id=row.conversion_id, conversion_output_hash=row.conversion_output_hash,
+            prompt_version=knowledge_update_tracking.EXTRACTION_PROMPT_VERSION,
+        )
+        if fingerprint in processed.get(row.document_id, set()):
+            continue
+        available.append({
             "document_id": row.document_id,
             "document_title": row.document_title,
             "source_id": row.source_id,
             "source_title": row.source_title,
             "extraction_status": getattr(row.extraction_status, "value", row.extraction_status),
             "updated_at": row.updated_at,
-        } for row in rows],
-        "total": total,
-        "limit": limit,
-        "offset": offset,
-    }
-
+        })
+    total = len(available)
+    return {"items": available[offset:offset + limit], "total": total, "limit": limit, "offset": offset}
 
 def _sum_known(values: list[int | None]) -> int | None:
     known = [value for value in values if value is not None]
@@ -355,12 +381,30 @@ def finalize_source_update(db: Session, *, job: AIJob) -> KnowledgeVersion | Non
     if already_recorded is not None:
         return None
 
-    job_items = db.execute(select(AIJobItem.source_id, AIJobItem.document_id).where(
+    job_items = db.execute(select(
+        AIJobItem.source_id, AIJobItem.document_id, AIJobItem.input_fingerprint, AIJobItem.status,
+    ).where(
         AIJobItem.organization_id == job.organization_id,
         AIJobItem.job_id == job.id,
     )).all()
-    source_ids = sorted({str(item.source_id) for item in job_items if item.source_id is not None})
-    document_ids = sorted({str(item.document_id) for item in job_items if item.document_id is not None})
+    items_by_document: dict[UUID, list] = defaultdict(list)
+    for item in job_items:
+        if item.document_id is not None:
+            items_by_document[item.document_id].append(item)
+    completed_items = [
+        item for items in items_by_document.values()
+        if all(item.status == "completed" for item in items)
+        for item in items
+    ]
+    source_ids = sorted({str(item.source_id) for item in completed_items if item.source_id is not None})
+    document_ids = sorted({str(item.document_id) for item in completed_items if item.document_id is not None})
+    source_fingerprints = {}
+    for document_id, items in items_by_document.items():
+        if not all(item.status == "completed" for item in items):
+            continue
+        fingerprints = {item.input_fingerprint for item in items}
+        if len(fingerprints) == 1 and None not in fingerprints:
+            source_fingerprints[str(document_id)] = next(iter(fingerprints))
     claim_ids = sorted({outcome.get("claim_id") for outcome in changed_outcomes if outcome.get("claim_id")})
     new_claim_ids = {
         outcome.get("claim_id") for outcome in changed_outcomes
@@ -382,6 +426,7 @@ def finalize_source_update(db: Session, *, job: AIJob) -> KnowledgeVersion | Non
         "job_key": job.job_key,
         "source_ids": source_ids,
         "document_ids": document_ids,
+        "source_fingerprints": source_fingerprints,
         "package_ids": [str(package.id) for package in packages],
         "claim_ids": claim_ids,
         "accepted_claims": accepted_claims,
@@ -409,7 +454,8 @@ def finalize_source_update(db: Session, *, job: AIJob) -> KnowledgeVersion | Non
         resource_id=topic.id,
         new_value={
             "version": topic.version, "job_id": str(job.id), "source_ids": source_ids,
-            "document_ids": document_ids, "claim_ids": claim_ids,
+            "document_ids": document_ids, "source_fingerprints": source_fingerprints,
+            "claim_ids": claim_ids,
             "evidence_created": evidence_created, "evidence_links_created": evidence_links_created,
         },
     )

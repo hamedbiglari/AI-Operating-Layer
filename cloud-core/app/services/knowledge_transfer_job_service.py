@@ -23,10 +23,10 @@ from app.models.document_artifact import DocumentConversion
 from app.models.document_element import DocumentElement
 from app.models.entity import Entity
 from app.models.source import Source
-from app.services import ai_job_service
+from app.services import ai_job_service, knowledge_update_tracking
 from app.services.knowledge_service import get_knowledge_object_or_404
 
-_PROMPT_VERSION = "document-claim-extraction-v1"
+_PROMPT_VERSION = knowledge_update_tracking.EXTRACTION_PROMPT_VERSION
 _MAX_FRAGMENT_TOKENS = 650
 _MAX_ITEM_PROMPT_TOKENS = 2400
 _MAX_ITEMS = 1000
@@ -191,13 +191,28 @@ def create_document_extraction_job(db: Session, *, organization_id: UUID, user_i
 
     segments, conversion_id, conversion_output_hash = _segments(
         db, document=document, organization_id=organization_id)
+    input_fingerprint = knowledge_update_tracking.source_document_fingerprint(
+        source_id=source.id, source_title=source.title,
+        document_id=document.id, document_title=document.title,
+        language=document.language, content_hash=document.content_hash, content=document.content,
+        conversion_id=conversion_id, conversion_output_hash=conversion_output_hash,
+        prompt_version=_PROMPT_VERSION,
+    )
     fingerprint_material = (
-        f"{_PROMPT_VERSION}|{organization_id}|{knowledge_object_id}|{source.id}|{document.id}|"
-        f"{document.content_hash or hashlib.sha256((document.content or '').encode()).hexdigest()}|"
-        f"{conversion_id or ''}|{conversion_output_hash or ''}|{policy_id}|{max_output_tokens}"
+        f"{_PROMPT_VERSION}|{organization_id}|{knowledge_object_id}|{input_fingerprint}|"
+        f"{policy_id}|{max_output_tokens}"
     )
     fingerprint = hashlib.sha256(fingerprint_material.encode("utf-8")).hexdigest()
     job_key = f"document-claims-v1-{fingerprint}"
+    processed = knowledge_update_tracking.completed_document_fingerprints(
+        db, organization_id=organization_id, knowledge_object_id=knowledge_object_id,
+    )
+    if input_fingerprint in processed.get(document.id, set()):
+        raise HTTPException(
+            status_code=409,
+            detail="This unchanged document has already been processed for this knowledge.",
+        )
+
     topic_entities = db.execute(select(Entity).where(
         Entity.organization_id == organization_id,
         Entity.knowledge_object_id == knowledge_object_id,
@@ -243,7 +258,8 @@ def create_document_extraction_job(db: Session, *, organization_id: UUID, user_i
             segments=batch, entities=candidates,
         )
         items.append({"key": f"source-{index + 1:04d}", "prompt": prompt,
-                      "source_id": source.id, "document_id": document.id})
+                      "source_id": source.id, "document_id": document.id,
+                      "input_fingerprint": input_fingerprint})
 
     job, created = ai_job_service.create_job(
         db,
@@ -307,12 +323,15 @@ def create_knowledge_update_job(
         segments, conversion_id, conversion_output_hash = _segments(
             db, document=document, organization_id=organization_id,
         )
-        prepared_documents.append((document, source, segments))
-        fingerprints.append(
-            f"{source.id}|{document.id}|"
-            f"{document.content_hash or hashlib.sha256((document.content or '').encode()).hexdigest()}|"
-            f"{conversion_id or ''}|{conversion_output_hash or ''}"
+        input_fingerprint = knowledge_update_tracking.source_document_fingerprint(
+            source_id=source.id, source_title=source.title,
+            document_id=document.id, document_title=document.title,
+            language=document.language, content_hash=document.content_hash, content=document.content,
+            conversion_id=conversion_id, conversion_output_hash=conversion_output_hash,
+            prompt_version=_PROMPT_VERSION,
         )
+        prepared_documents.append((document, source, segments, input_fingerprint))
+        fingerprints.append(input_fingerprint)
 
     fingerprint_material = (
         f"{_PROMPT_VERSION}|knowledge-update|{organization_id}|{knowledge_object_id}|"
@@ -320,13 +339,23 @@ def create_knowledge_update_job(
     )
     fingerprint = hashlib.sha256(fingerprint_material.encode("utf-8")).hexdigest()
     job_key = f"knowledge-update-v1-{fingerprint}"
+    processed = knowledge_update_tracking.completed_document_fingerprints(
+        db, organization_id=organization_id, knowledge_object_id=knowledge_object_id,
+    )
+    if any(input_fingerprint in processed.get(document.id, set())
+           for document, _, _, input_fingerprint in prepared_documents):
+        raise HTTPException(
+            status_code=409,
+            detail="One or more selected documents are unchanged and already processed for this knowledge.",
+        )
+
     topic_entities = db.execute(select(Entity).where(
         Entity.organization_id == organization_id,
         Entity.knowledge_object_id == knowledge_object_id,
     ).order_by(Entity.canonical_name, Entity.id)).scalars().all()
 
     items: list[dict] = []
-    for document, source, segments in prepared_documents:
+    for document, source, segments, input_fingerprint in prepared_documents:
         batches: list[list[dict]] = []
         current: list[dict] = []
         for segment in segments:
@@ -368,6 +397,7 @@ def create_knowledge_update_job(
                 "prompt": prompt,
                 "source_id": source.id,
                 "document_id": document.id,
+                "input_fingerprint": input_fingerprint,
             })
             if len(items) > _MAX_ITEMS:
                 raise HTTPException(status_code=422, detail=f"Update requires more than {_MAX_ITEMS} extraction items")
