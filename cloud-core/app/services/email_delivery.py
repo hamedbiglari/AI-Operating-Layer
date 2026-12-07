@@ -1,5 +1,4 @@
-"""SMTP delivery. No fake sending: if SMTP is not configured, delivery is
-refused and the caller must say so."""
+"""SMTP delivery for transactional, support, and localized marketing messages."""
 import smtplib
 from email.message import EmailMessage
 
@@ -14,16 +13,26 @@ class DeliveryFailed(RuntimeError):
     pass
 
 
+_ALLOWED_HEADERS = {"Reply-To", "List-Unsubscribe", "List-Unsubscribe-Post"}
+
+
 def is_configured() -> bool:
     return bool(settings.SMTP_HOST)
 
 
-def send(*, to: str, subject: str, body: str) -> None:
+def send(*, to: str, subject: str, body: str, html_body: str | None = None,
+         headers: dict[str, str] | None = None) -> None:
     if not is_configured():
         raise DeliveryNotConfigured("SMTP is not configured")
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = settings.SMTP_FROM, to, subject
+    for name, value in (headers or {}).items():
+        if name not in _ALLOWED_HEADERS or "\r" in value or "\n" in value:
+            raise DeliveryFailed("Invalid email header")
+        msg[name] = value
     msg.set_content(body)
+    if html_body:
+        msg.add_alternative(html_body, subtype="html")
     try:
         with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as smtp:
             if settings.SMTP_STARTTLS:

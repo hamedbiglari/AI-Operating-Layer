@@ -49,6 +49,12 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     auth_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     # When the user agreed to occasional product updates at sign-up; null = no consent (V5-signup-marketing-optin).
     marketing_optin_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    marketing_optout_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    last_login_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True, index=True)
+    profile_job_title: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    profile_country: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    profile_website: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    profile_completed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     # Soft delete for the admin trash (migration 0058, V5-admin-trash): a deleted user cannot sign in and leaves the
     # lists until a platform admin restores or purges them. deleted_by_id = the platform admin who deleted them.
     deleted_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True, index=True)

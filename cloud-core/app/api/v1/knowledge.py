@@ -16,10 +16,11 @@ GET  /knowledge/{id}/versions
 GET  /knowledge/{id}/gaps
 """
 
+import json
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
@@ -600,6 +601,8 @@ def knowledge_markdown(
 ) -> PlainTextResponse:
     """Canonical Markdown. Every claim carries its status and evidence
     strength, so a draft claim cannot be mistaken for an established one."""
+    knowledge_service.get_knowledge_object_or_404(db, object_id=knowledge_object_id,
+        organization_id=current_user.organization_id, user_id=current_user.id)
     markdown = knowledge_representation.to_markdown(
         db, knowledge_object_id=knowledge_object_id,
         organization_id=current_user.organization_id,
@@ -617,6 +620,8 @@ def knowledge_json_representation(
     db: Session = Depends(get_db),
 ) -> dict:
     """Structured JSON with an explicit `coverage` block."""
+    knowledge_service.get_knowledge_object_or_404(db, object_id=knowledge_object_id,
+        organization_id=current_user.organization_id, user_id=current_user.id)
     data = knowledge_representation.to_json(
         db, knowledge_object_id=knowledge_object_id,
         organization_id=current_user.organization_id,
@@ -637,6 +642,8 @@ def knowledge_json_ld(
 
     ONLY approved, evidence-backed claims appear. A draft claim published as
     structured data is a public assertion the merchant cannot support."""
+    knowledge_service.get_knowledge_object_or_404(db, object_id=knowledge_object_id,
+        organization_id=current_user.organization_id, user_id=current_user.id)
     document = knowledge_representation.to_json_ld(
         db, knowledge_object_id=knowledge_object_id,
         organization_id=current_user.organization_id,
@@ -644,4 +651,4 @@ def knowledge_json_ld(
     if document is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail="Knowledge object not found")
-    return document
+    return Response(content=json.dumps(document, ensure_ascii=False), media_type="application/ld+json")

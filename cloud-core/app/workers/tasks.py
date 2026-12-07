@@ -380,3 +380,23 @@ def process_wallet_renewals_and_notifications(limit: int = 100) -> dict[str, int
         }
     finally:
         db.close()
+
+
+@celery_app.task(name="email.dispatch_outbox")
+def dispatch_email_outbox(limit: int = 100) -> dict[str, int]:
+    """Drain durable localized/support email messages using retryable SMTP delivery."""
+    from app.services import email_campaign_service
+
+    with SessionLocal() as db:
+        return email_campaign_service.process_email_outbox(db, limit=limit)
+
+
+@celery_app.task(name="email.process_lifecycle_campaigns")
+def process_lifecycle_email_campaigns(limit: int = 250) -> dict[str, int]:
+    """Schedule due onboarding/reactivation emails, then drain the durable outbox."""
+    from app.services import email_campaign_service
+
+    with SessionLocal() as db:
+        scheduled = email_campaign_service.schedule_due_lifecycle_emails(db, limit=limit)
+        delivered = email_campaign_service.process_email_outbox(db, limit=limit)
+        return {"scheduled_" + key: value for key, value in scheduled.items()} | delivered

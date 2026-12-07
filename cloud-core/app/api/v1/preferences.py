@@ -1,9 +1,10 @@
 """GET/PUT /users/me/preferences — the signed-in user's own interface preferences (REQ-SET-001).
 A user can only ever read or write their own row; there is no id in the path to tamper with."""
 from typing import Literal
+import re
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -26,6 +27,28 @@ class PreferencesIn(BaseModel):
     notifications: dict[str, bool] | None = None
     usage_alert_threshold: int | None = Field(default=None, ge=50, le=100)
     online_search_enabled: bool | None = None
+
+
+
+
+class ProfileUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    job_title: str | None = Field(default=None, max_length=120)
+    country: str | None = Field(default=None, max_length=100)
+    website: str | None = Field(default=None, max_length=255)
+
+    @classmethod
+    def _normalize(cls, value: str | None) -> str | None:
+        return (value.strip() or None) if value is not None else None
+
+    @classmethod
+    def _website(cls, value: str | None) -> str | None:
+        value = cls._normalize(value)
+        if value and not re.fullmatch(r"https?://[^\s/:@?#]+\.[^\s/:@?#]+(?::\d{1,5})?(?:[/?#]\S*)?", value, re.I):
+            raise ValueError("Enter a website starting with https:// or http://.")
+        return value
+
+    model_config = {"extra": "forbid"}
 
 
 class SupportAccessIn(BaseModel):
@@ -149,3 +172,46 @@ def put_support_access(body: SupportAccessIn, user: User = Depends(get_current_u
     if row is not None:
         db.refresh(row)
     return _support_access_out(row)
+
+
+@router.get("/profile")
+def get_profile(user: User = Depends(get_current_user)) -> dict:
+    complete = bool(user.profile_job_title and user.profile_country)
+    return {
+        "name": user.name, "job_title": user.profile_job_title,
+        "country": user.profile_country, "website": user.profile_website,
+        "complete": complete, "completed_at": user.profile_completed_at,
+    }
+
+
+@router.put("/profile")
+def update_profile(payload: ProfileUpdate, user: User = Depends(get_current_user),
+                   db: Session = Depends(get_db)) -> dict:
+    from datetime import datetime, timezone
+
+    if not payload.model_fields_set:
+        raise HTTPException(422, "At least one profile field is required.")
+    data = payload.model_dump(exclude_unset=True)
+    for name in ("name", "job_title", "country", "website"):
+        if name in data and data[name] is not None:
+            data[name] = data[name].strip() or None
+    if "name" in data and not data["name"]:
+        raise HTTPException(422, "Name cannot be blank.")
+    if "name" in data:
+        user.name = data["name"]
+    if "job_title" in data:
+        user.profile_job_title = data["job_title"]
+    if "country" in data:
+        user.profile_country = data["country"]
+    if "website" in data:
+        website = data["website"]
+        if website and not re.fullmatch(r"https?://[^\s/:@?#]+\.[^\s/:@?#]+(?::\d{1,5})?(?:[/?#]\S*)?", website, re.I):
+            raise HTTPException(422, "Enter a website starting with https:// or http://.")
+        user.profile_website = website
+    user.profile_completed_at = datetime.now(timezone.utc) if user.profile_job_title and user.profile_country else None
+    record_audit_log(db, organization_id=user.organization_id, user_id=user.id,
+        action="user.profile_updated", resource_type="user_profile", resource_id=user.id,
+        new_value={"complete": user.profile_completed_at is not None})
+    db.commit()
+    db.refresh(user)
+    return get_profile(user)

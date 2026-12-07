@@ -19,6 +19,8 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.billing_wallet import Payment, WalletLedgerEntry, WalletReservation
 from app.models.wallet_finance import WalletFinanceRequest, WalletNotification, WalletRenewalPlan
+from app.models.coupon import CouponRedemption
+from app.services import coupon_service
 from app.models.user import User
 from app.services import billing_service as billing
 from app.services.audit import record_audit_log
@@ -31,7 +33,7 @@ def _now() -> datetime:
 def _request_data(row: WalletFinanceRequest) -> dict[str, Any]:
     return {key: getattr(row, key) for key in (
         "id", "organization_id", "wallet_id", "requested_by_user_id", "request_type", "status",
-        "amount_cents", "currency", "public_reference", "billing_period", "due_at",
+        "amount_cents", "payment_amount_cents", "discount_cents", "coupon_id", "coupon_code", "currency", "public_reference", "billing_period", "due_at",
         "external_reference", "customer_note", "processed_by_user_id", "processed_at",
         "processing_note", "created_at", "closed_at",
     )}
@@ -59,11 +61,14 @@ def _notify(
 def create_finance_request(
     db: Session, *, organization_id: UUID, user_id: UUID, request_type: str,
     amount_cents: int, idempotency_key: str, customer_note: str | None = None,
-    billing_period: str | None = None, due_at: datetime | None = None,
+    billing_period: str | None = None, due_at: datetime | None = None, coupon_code: str | None = None,
 ) -> dict:
     if request_type not in {"top_up", "withdrawal", "renewal"}:
         raise HTTPException(422, "Unsupported wallet request type.")
     amount = billing._amount(amount_cents)
+    coupon_code = coupon_service.normalize_code(coupon_code) or None
+    if coupon_code and request_type != "top_up":
+        raise HTTPException(422, "Discount codes can only be used on wallet top-ups.")
     if len(idempotency_key) < 8 or len(idempotency_key) > 200:
         raise HTTPException(422, "Invalid idempotency key.")
 
@@ -74,7 +79,7 @@ def create_finance_request(
     if existing is not None:
         if existing.requested_by_user_id != user_id:
             raise HTTPException(404, "Wallet request not found.")
-        if existing.request_type != request_type or existing.amount_cents != amount:
+        if existing.request_type != request_type or existing.amount_cents != amount or (existing.coupon_code or None) != coupon_code:
             raise HTTPException(409, "This request key was already used with different finance details.")
         return _request_data(existing)
 
@@ -88,12 +93,17 @@ def create_finance_request(
         if existing.requested_by_user_id != user_id:
             db.rollback()
             raise HTTPException(404, "Wallet request not found.")
-        if existing.request_type != request_type or existing.amount_cents != amount:
+        if existing.request_type != request_type or existing.amount_cents != amount or (existing.coupon_code or None) != coupon_code:
             db.rollback()
             raise HTTPException(409, "This request key was already used with different finance details.")
         db.rollback()
         return _request_data(existing)
 
+    coupon_quote = None
+    if coupon_code:
+        coupon_quote = coupon_service.quote_coupon(
+            db, code=coupon_code, amount_cents=amount, user_id=user_id, lock=True, check_limits=True,
+        )
     request_id = uuid.uuid4()
     public_reference = "AF-" + uuid.uuid4().hex[:12].upper()
     reservation_id = None
@@ -119,11 +129,22 @@ def create_finance_request(
     row = WalletFinanceRequest(
         id=request_id, organization_id=organization_id, wallet_id=w.id,
         requested_by_user_id=user_id, request_type=request_type, status="pending",
-        amount_cents=amount, currency=w.currency, public_reference=public_reference,
+        amount_cents=amount,
+        payment_amount_cents=(coupon_quote["payment_amount_cents"] if coupon_quote else amount),
+        discount_cents=(coupon_quote["discount_cents"] if coupon_quote else 0),
+        coupon_id=(coupon_quote["coupon_id"] if coupon_quote else None),
+        coupon_code=(coupon_quote["coupon_code"] if coupon_quote else None),
+        currency=w.currency, public_reference=public_reference,
         idempotency_key=idempotency_key, reservation_id=reservation_id,
         billing_period=billing_period, due_at=due_at, customer_note=(customer_note or "").strip()[:1000] or None,
     )
     db.add(row)
+    if coupon_quote:
+        db.add(CouponRedemption(
+            organization_id=organization_id, coupon_id=coupon_quote["coupon_id"],
+            user_id=user_id, finance_request_id=row.id, coupon_code=coupon_quote["coupon_code"],
+            amount_cents=amount, discount_cents=coupon_quote["discount_cents"], status="reserved",
+        ))
     _notify(
         db, organization_id=organization_id, user_id=user_id, request_id=row.id,
         notification_type="wallet_renewal_due" if request_type == "renewal" else "wallet_request_received",
@@ -141,7 +162,8 @@ def create_finance_request(
         db, organization_id=organization_id, user_id=user_id, action="wallet.finance_request.created",
         resource_type="wallet_finance_request", resource_id=row.id,
         new_value={"request_type": request_type, "amount_cents": amount, "currency": w.currency,
-                   "public_reference": public_reference},
+                   "public_reference": public_reference, "payment_amount_cents": row.payment_amount_cents,
+                   "discount_cents": row.discount_cents, "coupon_code": row.coupon_code},
     )
     try:
         db.commit()
@@ -341,6 +363,15 @@ def _advance_renewal_period(
     )
 
 
+def _settle_coupon_redemption(db: Session, row: WalletFinanceRequest, *, completed: bool) -> None:
+    redemption = db.scalar(select(CouponRedemption).where(
+        CouponRedemption.finance_request_id == row.id
+    ).with_for_update())
+    if redemption is not None and redemption.status == "reserved":
+        redemption.status = "redeemed" if completed else "released"
+        redemption.redeemed_at = _now() if completed else None
+
+
 def cancel_finance_request(
     db: Session, *, organization_id: UUID, user_id: UUID, request_id: UUID, can_manage_all: bool,
 ) -> dict:
@@ -361,6 +392,7 @@ def cancel_finance_request(
                            f"withdrawal-release:{row.id}", reservation_id=reservation.id,
                            reference=row.public_reference, note="withdrawal request cancelled")
             reservation.status, reservation.closed_at = "released", _now()
+    _settle_coupon_redemption(db, row, completed=False)
     _advance_renewal_period(db, row=row, actor_user_id=user_id, outcome="cancelled")
     row.status, row.closed_at, row.processed_at = "cancelled", _now(), _now()
     _notify(db, organization_id=organization_id, user_id=row.requested_by_user_id or user_id,
@@ -406,7 +438,7 @@ def review_finance_request(
         payment = Payment(
             organization_id=organization_id, wallet_id=w.id, provider="manual",
             provider_payment_id=f"manual:{organization_id}:{external_reference}",
-            amount_cents=row.amount_cents, currency=row.currency, status="succeeded",
+            amount_cents=row.payment_amount_cents, currency=row.currency, status="succeeded",
             idempotency_key=payment_key,
         )
         db.add(payment)
@@ -416,10 +448,16 @@ def review_finance_request(
             db.rollback()
             raise HTTPException(409, "That external payment reference has already been reconciled.") from exc
         billing._entry(
-            db, w, "payment_captured", row.amount_cents, f"finance-credit:{row.id}",
+            db, w, "payment_captured", row.payment_amount_cents, f"finance-payment:{row.id}",
             payment_id=payment.id, reference=external_reference,
-            note=f"manually verified funding for {row.public_reference}",
+            note=f"manually verified external payment for {row.public_reference}",
         )
+        if row.discount_cents:
+            billing._entry(
+                db, w, "credit_granted", row.discount_cents, f"finance-coupon:{row.id}",
+                payment_id=payment.id, reference=row.coupon_code,
+                note=f"coupon discount {row.coupon_code} for {row.public_reference}",
+            )
         row.payment_id = payment.id
         _advance_renewal_period(db, row=row, actor_user_id=actor_user_id, outcome="completed")
     elif row.request_type == "withdrawal":
@@ -451,6 +489,8 @@ def review_finance_request(
     if row.request_type == "renewal" and action == "reject":
         _advance_renewal_period(db, row=row, actor_user_id=actor_user_id, outcome="rejected")
     row.status = "completed" if action == "complete" else "rejected"
+    if row.request_type == "top_up":
+        _settle_coupon_redemption(db, row, completed=action == "complete")
     row.external_reference = external_reference or None
     row.processing_note = (note or "").strip()[:1000] or None
     row.processed_by_user_id, row.processed_at, row.closed_at = actor_user_id, _now(), _now()
@@ -467,7 +507,9 @@ def review_finance_request(
         db, organization_id=organization_id, user_id=actor_user_id,
         action="wallet.finance_request.completed" if action == "complete" else "wallet.finance_request.rejected",
         resource_type="wallet_finance_request", resource_id=row.id,
-        old_value={"status": "pending", "request_type": row.request_type, "amount_cents": row.amount_cents},
+        old_value={"status": "pending", "request_type": row.request_type, "amount_cents": row.amount_cents,
+                   "payment_amount_cents": row.payment_amount_cents, "discount_cents": row.discount_cents,
+                   "coupon_code": row.coupon_code},
         new_value={"status": row.status, "external_reference": external_reference or None,
                    "processing_note": row.processing_note},
     )

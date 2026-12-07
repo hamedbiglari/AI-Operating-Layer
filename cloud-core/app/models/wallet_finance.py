@@ -22,6 +22,8 @@ class WalletFinanceRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint(f"request_type IN ({', '.join(repr(x) for x in FINANCE_REQUEST_TYPES)})", name="request_type"),
         CheckConstraint(f"status IN ({', '.join(repr(x) for x in FINANCE_REQUEST_STATES)})", name="status"),
         CheckConstraint("amount_cents > 0", name="positive_amount"),
+        CheckConstraint("payment_amount_cents > 0", name="payment_amount_positive"),
+        CheckConstraint("discount_cents >= 0 AND amount_cents = payment_amount_cents + discount_cents", name="coupon_amount_breakdown"),
         UniqueConstraint("organization_id", "idempotency_key", name="uq_wallet_finance_request_idempotency"),
         UniqueConstraint("organization_id", "public_reference", name="uq_wallet_finance_request_reference"),
         Index("ix_wallet_finance_request_queue", "organization_id", "status", "created_at"),
@@ -33,6 +35,10 @@ class WalletFinanceRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     request_type: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", server_default="pending", index=True)
     amount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    payment_amount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    discount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    coupon_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("coupons.id", ondelete="SET NULL", name="fk_wallet_finance_requests_coupon"), nullable=True)
+    coupon_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     public_reference: Mapped[str] = mapped_column(String(40), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)

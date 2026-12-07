@@ -115,5 +115,12 @@ from app.api.v1.devices import router as devices_router  # noqa: E402
 api_router.include_router(clients_router)
 api_router.include_router(devices_router)
 from app.api.v1.admin import router as admin_router  # noqa: E402
+from app.api.v1.support import router as support_router  # noqa: E402
 
 api_router.include_router(admin_router)
+api_router.include_router(support_router)
+
+from app.api.v1.promotions import router as promotion_router  # noqa: E402
+from app.api.v1.email_campaigns import router as email_router  # noqa: E402
+api_router.include_router(promotion_router)
+api_router.include_router(email_router)

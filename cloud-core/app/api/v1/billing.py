@@ -44,6 +44,7 @@ class FinanceRequestIn(BaseModel):
     amount_cents: int = Field(gt=0)
     idempotency_key: str = Field(min_length=8, max_length=200)
     customer_note: str | None = Field(default=None, max_length=1000)
+    coupon_code: str | None = Field(default=None, min_length=3, max_length=40)
 
     model_config = {"extra": "forbid"}
 
@@ -225,7 +226,7 @@ def create_top_up_request(body: FinanceRequestIn, user: User = Reader, db: Sessi
     return finance_svc.create_finance_request(
         db, organization_id=user.organization_id, user_id=user.id, request_type="top_up",
         amount_cents=body.amount_cents, idempotency_key=body.idempotency_key,
-        customer_note=body.customer_note,
+        customer_note=body.customer_note, coupon_code=body.coupon_code,
     )
 
 
@@ -235,7 +236,7 @@ def create_withdrawal_request(body: FinanceRequestIn, user: User = Admin, db: Se
     return finance_svc.create_finance_request(
         db, organization_id=user.organization_id, user_id=user.id, request_type="withdrawal",
         amount_cents=body.amount_cents, idempotency_key=body.idempotency_key,
-        customer_note=body.customer_note,
+        customer_note=body.customer_note, coupon_code=body.coupon_code,
     )
 
 

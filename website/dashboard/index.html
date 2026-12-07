@@ -6049,59 +6049,10 @@ button.card { color: inherit; font: inherit; }
 
 
 <section class="screen" id="screen-inbox" aria-labelledby="h-inbox">
-  <h1 id="h-inbox"><svg class="icon icon--heading" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4H6.5A2.5 2.5 0 0 1 4 13.5v-8z"/></svg> Inbox</h1>
-  <div class="callout page-intro" role="note"><span class="callout__icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8.2h.01"/></svg></span><div><p>Every reply to an account-status email, plus general contact messages from people who are not customers yet — in one place, clearly labelled so you never mistake one for the other.</p></div></div>
-
-  <div class="inbox-shell">
-    <div class="inbox-list-pane">
-      <div class="inbox-list-pane__toolbar">
-        <label class="visually-hidden" for="inbox-search">Search inbox</label>
-        <input type="search" id="inbox-search" placeholder="Search by name, email or subject…">
-      </div>
-      <ul class="inbox-list" id="inbox-list">
-        <li class="inbox-item is-unread" data-thread="t1" tabindex="0" role="button" aria-label="Open message from Hamed Biglari"><span class="inbox-item__avatar" aria-hidden="true">HB</span><span class="inbox-item__body"><span class="inbox-item__row1"><span class="inbox-item__name">Hamed Biglari</span><span class="inbox-badge inbox-badge--user">Existing user</span></span><span class="inbox-item__subject">Re: Your account has been inactive</span><span class="inbox-item__snippet">Sorry, I've been busy with a product launch — still using this, please don't close it.</span></span><span class="inbox-item__meta">2026-09-18 <span class='inbox-item__dot' aria-hidden='true'></span></span></li>
-        <li class="inbox-item is-unread" data-thread="t2" tabindex="0" role="button" aria-label="Open message from Sahar Ahmadi"><span class="inbox-item__avatar" aria-hidden="true">SA</span><span class="inbox-item__body"><span class="inbox-item__row1"><span class="inbox-item__name">Sahar Ahmadi</span><span class="inbox-badge inbox-badge--user">Existing user</span></span><span class="inbox-item__subject">Payment failed — card expired</span><span class="inbox-item__snippet">My card on file expired last month, can you send a new payment link?</span></span><span class="inbox-item__meta">2026-09-17 <span class='inbox-item__dot' aria-hidden='true'></span></span></li>
-        <li class="inbox-item is-unread" data-thread="t3" tabindex="0" role="button" aria-label="Open message from Leila Moradi"><span class="inbox-item__avatar" aria-hidden="true">LM</span><span class="inbox-item__body"><span class="inbox-item__row1"><span class="inbox-item__name">Leila Moradi</span><span class="inbox-badge inbox-badge--new">New contact</span></span><span class="inbox-item__subject">Question before signing up</span><span class="inbox-item__snippet">Do you support Persian-language sources for the visibility reports?</span></span><span class="inbox-item__meta">2026-09-17 <span class='inbox-item__dot' aria-hidden='true'></span></span></li>
-        <li class="inbox-item" data-thread="t4" tabindex="0" role="button" aria-label="Open message from Unknown applicant"><span class="inbox-item__avatar" aria-hidden="true">UA</span><span class="inbox-item__body"><span class="inbox-item__row1"><span class="inbox-item__name">Unknown applicant</span><span class="inbox-badge inbox-badge--user">Existing user</span></span><span class="inbox-item__subject">Re: Your account has been blocked</span><span class="inbox-item__snippet">(No response after 3 automated warnings.)</span></span><span class="inbox-item__meta">2026-09-08</span></li>
-        <li class="inbox-item" data-thread="t5" tabindex="0" role="button" aria-label="Open message from Reza Kiani"><span class="inbox-item__avatar" aria-hidden="true">RK</span><span class="inbox-item__body"><span class="inbox-item__row1"><span class="inbox-item__name">Reza Kiani</span><span class="inbox-badge inbox-badge--user">Existing user</span></span><span class="inbox-item__subject">Thank you + a small suggestion</span><span class="inbox-item__snippet">Loving the product so far. One suggestion: bulk export for claims.</span></span><span class="inbox-item__meta">2026-09-05</span></li>
-        <li class="inbox-item" data-thread="t6" tabindex="0" role="button" aria-label="Open message from Amir Rostami"><span class="inbox-item__avatar" aria-hidden="true">AR</span><span class="inbox-item__body"><span class="inbox-item__row1"><span class="inbox-item__name">Amir Rostami</span><span class="inbox-badge inbox-badge--new">New contact</span></span><span class="inbox-item__subject">Partnership inquiry</span><span class="inbox-item__snippet">I run a logistics consultancy and wanted to explore a referral partnership.</span></span><span class="inbox-item__meta">2026-09-02</span></li>
-      </ul>
-    </div>
-    <div class="inbox-detail-pane" id="inbox-detail-pane">
-      <div class="inbox-thread" data-thread-pane="t1"><div class="inbox-thread__header"><div><h2 class="inbox-thread__subject">Re: Your account has been inactive</h2><p class="inbox-thread__from"><strong>Hamed Biglari</strong> &lt;<span class="identifier">hamed.biglari@gmail.com</span>&gt; <span class="inbox-badge inbox-badge--user">Existing user</span></p></div><a class="btn btn--icon" href="#screen-admin-user-u1" data-nav-target="screen-admin-user-u1" aria-label="Open Hamed Biglari's account" title="Open account"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a></div><div class="inbox-thread__message"><p style="white-space:pre-line">Hi,
-
-Sorry, I've been busy with a product launch and haven't logged in for a couple of weeks. I'm still actively using Toranjebin for our supplier documentation — please don't close the account.
-
-Is there anything I need to do to keep it active?
-
-Thanks,
-Hamed</p><p class="inbox-thread__timestamp">2026-09-18 09:14</p></div><div class="inbox-thread__reply"><label class="visually-hidden" for="reply-t1">Reply to Hamed Biglari</label><textarea id="reply-t1" rows="3" placeholder="Write a reply…"></textarea><div class="btn-group" style="justify-content:flex-end"><button type="button" class="btn" data-mark-unread="t1">Mark as unread</button><button type="button" class="btn btn--primary" data-send-reply="t1">Send reply</button></div></div></div>
-      <div class="inbox-thread" data-thread-pane="t2" hidden><div class="inbox-thread__header"><div><h2 class="inbox-thread__subject">Payment failed — card expired</h2><p class="inbox-thread__from"><strong>Sahar Ahmadi</strong> &lt;<span class="identifier">sahar.a@example.com</span>&gt; <span class="inbox-badge inbox-badge--user">Existing user</span></p></div><a class="btn btn--icon" href="#screen-admin-user-u4" data-nav-target="screen-admin-user-u4" aria-label="Open Sahar Ahmadi's account" title="Open account"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a></div><div class="inbox-thread__message"><p style="white-space:pre-line">Hello,
-
-I think the payment that failed was because my card on file expired last month. Could you send me a new payment link so I can update it and clear the past-due balance?
-
-Best,
-Sahar</p><p class="inbox-thread__timestamp">2026-09-17 16:40</p></div><div class="inbox-thread__reply"><label class="visually-hidden" for="reply-t2">Reply to Sahar Ahmadi</label><textarea id="reply-t2" rows="3" placeholder="Write a reply…"></textarea><div class="btn-group" style="justify-content:flex-end"><button type="button" class="btn" data-mark-unread="t2">Mark as unread</button><button type="button" class="btn btn--primary" data-send-reply="t2">Send reply</button></div></div></div>
-      <div class="inbox-thread" data-thread-pane="t3" hidden><div class="inbox-thread__header"><div><h2 class="inbox-thread__subject">Question before signing up</h2><p class="inbox-thread__from"><strong>Leila Moradi</strong> &lt;<span class="identifier">leila.moradi@outlook.com</span>&gt; <span class="inbox-badge inbox-badge--new">New contact — not a customer yet</span></p></div></div><div class="inbox-thread__message"><p style="white-space:pre-line">Hi there,
-
-I run a small saffron export business and I'm considering Toranjebin, but before signing up I wanted to ask: do you support Persian-language sources for the AI visibility reports, or is everything English-only?
-
-Thanks,
-Leila</p><p class="inbox-thread__timestamp">2026-09-17 11:02</p></div><div class="inbox-thread__reply"><label class="visually-hidden" for="reply-t3">Reply to Leila Moradi</label><textarea id="reply-t3" rows="3" placeholder="Write a reply…"></textarea><div class="btn-group" style="justify-content:flex-end"><button type="button" class="btn" data-mark-unread="t3">Mark as unread</button><button type="button" class="btn btn--primary" data-send-reply="t3">Send reply</button></div></div></div>
-      <div class="inbox-thread" data-thread-pane="t4" hidden><div class="inbox-thread__header"><div><h2 class="inbox-thread__subject">Re: Your account has been blocked</h2><p class="inbox-thread__from"><strong>Unknown applicant</strong> &lt;<span class="identifier">test-abuse-7@mailinator.com</span>&gt; <span class="inbox-badge inbox-badge--user">Existing user</span></p></div><a class="btn btn--icon" href="#screen-admin-user-u5" data-nav-target="screen-admin-user-u5" aria-label="Open Unknown applicant's account" title="Open account"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a></div><div class="inbox-thread__message"><p style="white-space:pre-line">(No reply has been received. This account was sent three scheduled warning emails before being blocked — see the Contact user history on their profile.)</p><p class="inbox-thread__timestamp">2026-09-08 02:55</p></div><div class="inbox-thread__reply"><label class="visually-hidden" for="reply-t4">Reply to Unknown applicant</label><textarea id="reply-t4" rows="3" placeholder="Write a reply…"></textarea><div class="btn-group" style="justify-content:flex-end"><button type="button" class="btn" data-mark-unread="t4">Mark as unread</button><button type="button" class="btn btn--primary" data-send-reply="t4">Send reply</button></div></div></div>
-      <div class="inbox-thread" data-thread-pane="t5" hidden><div class="inbox-thread__header"><div><h2 class="inbox-thread__subject">Thank you + a small suggestion</h2><p class="inbox-thread__from"><strong>Reza Kiani</strong> &lt;<span class="identifier">reza.kiani@example.com</span>&gt; <span class="inbox-badge inbox-badge--user">Existing user</span></p></div><a class="btn btn--icon" href="#screen-admin-user-u3" data-nav-target="screen-admin-user-u3" aria-label="Open Reza Kiani's account" title="Open account"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a></div><div class="inbox-thread__message"><p style="white-space:pre-line">Hi team,
-
-Just wanted to say the product has been genuinely useful for us this quarter. One small suggestion — a bulk CSV export for claims under review would save our team some manual work.
-
-Keep it up,
-Reza</p><p class="inbox-thread__timestamp">2026-09-05 14:20</p></div><div class="inbox-thread__reply"><label class="visually-hidden" for="reply-t5">Reply to Reza Kiani</label><textarea id="reply-t5" rows="3" placeholder="Write a reply…"></textarea><div class="btn-group" style="justify-content:flex-end"><button type="button" class="btn" data-mark-unread="t5">Mark as unread</button><button type="button" class="btn btn--primary" data-send-reply="t5">Send reply</button></div></div></div>
-      <div class="inbox-thread" data-thread-pane="t6" hidden><div class="inbox-thread__header"><div><h2 class="inbox-thread__subject">Partnership inquiry</h2><p class="inbox-thread__from"><strong>Amir Rostami</strong> &lt;<span class="identifier">amir.rostami@gmail.com</span>&gt; <span class="inbox-badge inbox-badge--new">New contact — not a customer yet</span></p></div></div><div class="inbox-thread__message"><p style="white-space:pre-line">Hello,
-
-I run a logistics consultancy working with several export businesses in Khorasan and wanted to explore whether a referral partnership might make sense. Happy to set up a call.
-
-Regards,
-Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class="inbox-thread__reply"><label class="visually-hidden" for="reply-t6">Reply to Amir Rostami</label><textarea id="reply-t6" rows="3" placeholder="Write a reply…"></textarea><div class="btn-group" style="justify-content:flex-end"><button type="button" class="btn" data-mark-unread="t6">Mark as unread</button><button type="button" class="btn btn--primary" data-send-reply="t6">Send reply</button></div></div></div>
-    </div>
+  <div class="page-header"><div><h1 id="h-inbox">Inbox &amp; support tickets</h1>
+    <p class="page-intro">Private support conversations with the platform team. Replies are saved in your account; email notification delivery requires configured mail.</p></div></div>
+  <div class="live-panel card" id="support-inbox-live" aria-live="polite">
+    <p class="live-state callout" role="status">Connect to Cloud Core to load your private support conversations.</p>
   </div>
 </section>
 
@@ -6594,7 +6545,12 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         <form id="wallet-topup" class="card live-connect" novalidate>
           <h3>Add credit</h3>
           <p class="aic-hint">Submit a funding request. Credit is added after an authorized operator verifies the external payment reference.</p>
-          <label class="field"><span class="field__label">Amount</span><input id="wallet-amount" type="number" min="0.01" step="0.01" inputmode="decimal" value="50" required></label>
+          <label class="field"><span class="field__label">Wallet credit amount</span><input id="wallet-amount" type="number" min="0.01" step="0.01" inputmode="decimal" value="50" required></label>
+          <div class="page-actions">
+            <label class="field" style="flex:1"><span class="field__label">Discount code</span><input id="wallet-coupon-code" type="text" maxlength="40" autocomplete="off"></label>
+            <button type="button" class="btn" id="wallet-coupon-check">Check code</button>
+          </div>
+          <p id="wallet-coupon-quote" class="aic-hint" role="status" aria-live="polite"></p>
           <label class="field"><span class="field__label">Payment reference or note (optional)</span><input id="wallet-topup-note" type="text" maxlength="1000"></label>
           <button type="submit" class="btn btn--primary" id="wallet-topup-btn">Request wallet credit</button>
         </form>
@@ -10101,6 +10057,19 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         function apiPath(userId, suffix) {
       return '/admin/support/users/' + encodeURIComponent(userId) + suffix;
     }
+    function downloadKnowledge(userId, knowledgeId, format) {
+      var L = window.AIOL_LIVE_STATE && window.AIOL_LIVE_STATE();
+      if (!L) { liveState.textContent = 'Connect to Cloud Core first.'; return; }
+      var path = apiPath(userId, '/knowledge/' + encodeURIComponent(knowledgeId) + '/export/' + format);
+      fetch(L.base.replace(/\/+$/, '') + '/api/v1' + path, { headers: { Authorization: 'Bearer ' + L.token } })
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
+        .then(function (blob) {
+          var a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+          a.download = String(knowledgeId) + '.' + (format === 'markdown' ? 'md' : format + '.json');
+          document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+          liveState.textContent = 'Knowledge export downloaded (' + format + ').';
+        }).catch(function (e) { liveState.textContent = 'Knowledge export failed: ' + e.message; });
+    }
     function saveUploadOptions() {
       if (documentLanguageInput) uploadOptions.language = documentLanguageInput.value.trim() || 'fa';
       if (ocrLanguagesInput) uploadOptions.ocrLanguages = ocrLanguagesInput.value.trim() || 'eng';
@@ -10417,7 +10386,12 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
               .catch(function (error) { host.appendChild(el('p', 'callout callout--danger', 'Knowledge object was not archived: ' + error.message)); });
           });
           action.appendChild(detail); action.appendChild(edit); action.appendChild(archive);
-          row.appendChild(action); tbody.appendChild(row);
+           [['Markdown','markdown'],['JSON','json'],['JSON-LD','jsonld']].forEach(function (x) {
+             var exportButton = el('button', 'btn btn--quiet', 'Export ' + x[0]); exportButton.type = 'button';
+             exportButton.addEventListener('click', function () { downloadKnowledge(userId, item.id, x[1]); });
+             action.appendChild(exportButton);
+           });
+           row.appendChild(action); tbody.appendChild(row);
         });
         tableEl.appendChild(tbody); wrap.appendChild(tableEl); host.appendChild(wrap);
         appendPager(host, page, function (newOffset) { loadKnowledge(userId, host, newOffset); }, 'knowledge objects');
@@ -10583,6 +10557,15 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         detailBox.textContent = '';
         detailBox.appendChild(el('h3', null, 'Account workspace'));
         detailBox.appendChild(el('p', 'live-note', 'Selected user ID: ' + userId + '. Account, source, document, session, and audit reads are attributed to the acting platform administrator.'));
+         var backupButton = el('button', 'btn btn--primary', 'Download full account backup'); backupButton.type = 'button';
+         backupButton.onclick = function () {
+           backupButton.disabled = true; statusLine.textContent = 'Preparing complete user backup…';
+           supportFetch('/admin/support/users/' + encodeURIComponent(userId) + '/backup.zip', 'blob', 'aiol-account-' + userId + '.zip')
+             .then(function () { statusLine.textContent = 'Account backup downloaded.'; })
+             .catch(function (error) { statusLine.textContent = 'Account backup failed: ' + error.message; })
+             .then(function () { backupButton.disabled = false; });
+         };
+         detailBox.appendChild(backupButton);
         detailBox.appendChild(kv([['User ID', user.user_id], ['Name', profile.name], ['Email', profile.email],
           ['Role', profile.role], ['Status', profile.status], ['Organization', profile.organization_name],
           ['Created', user.created_at, 'date'], ['Deleted at', user.deleted_at, 'date'],
@@ -11497,7 +11480,6 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     'screen-product-saffron-negin-5g': 'A design sample of one product. Real products and offers: Products screen (live).',
     'screen-product-garlic-oil-30ml': 'A design sample of one product. Real products and offers: Products screen (live).',
     'screen-states': 'A reference of empty, loading, error and dialog states — not data.',
-    'screen-inbox': 'No backend: support messaging is not an established requirement (FINAL_EXISTING_OWNER_AUDIT).',
     'screen-transactions': 'Sample transactions. Real ledger entries: Payment screen (live wallet).'
   };
   ['u1', 'u2', 'u3', 'u4', 'u5'].forEach(function (u) { FIXTURE['screen-admin-user-' + u] = 'A design sample of one user. Real users of this organization: Users screen (live).'; });
@@ -12016,7 +11998,9 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     rows.forEach(function (request) {
       var li = el('li');
       var label = { top_up: 'Wallet credit', withdrawal: 'Withdrawal', renewal: 'Monthly renewal' }[request.request_type] || request.request_type;
-      li.appendChild(el('bdi', null, label + ' · ' + money(request.amount_cents, request.currency)
+      li.appendChild(el('bdi', null, label + ' · credit ' + money(request.amount_cents, request.currency)
+        + (request.discount_cents ? ' · discount ' + money(request.discount_cents, request.currency) + ' (' + request.coupon_code + ')' : '')
+        + ' · pay ' + money(request.payment_amount_cents || request.amount_cents, request.currency)
         + ' · ' + String(request.status || 'unknown') + ' · ' + String(request.public_reference || request.id)
         + (request.customer_note ? ' · ' + request.customer_note : '')));
       li.appendChild(el('small', 'aic-hint', ' · ' + liveDate(request.created_at)
@@ -12129,7 +12113,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       $('wallet-msg').textContent = 'Could not load wallet data: ' + error.message;
     });
   }
-  function submitFinanceRequest(form, requestType, amountInput, noteInput, button, endpoint) {
+  function submitFinanceRequest(form, requestType, amountInput, noteInput, button, endpoint, couponInput) {
     if (!form) return;
     bindRequestKey(form);
     form.addEventListener('submit', function (event) {
@@ -12137,13 +12121,18 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       var amountCents = centsFromInput(amountInput), message = $('wallet-msg');
       if (amountCents === null) { message.textContent = 'Enter a positive amount with no more than two decimal places.'; return; }
       button.disabled = true; message.textContent = 'Submitting ' + requestType.replace('_', ' ') + ' request…';
-      var key = keyFor(form);
-      api(endpoint, 'POST', {
+      var key = keyFor(form), payload = {
         amount_cents: amountCents,
         idempotency_key: key,
         customer_note: noteInput.value.trim() || null
-      }).then(function (request) {
-        message.textContent = 'Request ' + request.public_reference + ' was recorded as ' + request.status + '.';
+      };
+      if (couponInput && couponInput.value.trim()) payload.coupon_code = couponInput.value.trim();
+      api(endpoint, 'POST', payload).then(function (request) {
+        message.textContent = requestType === 'top_up'
+          ? 'Request ' + request.public_reference + ' was recorded. Wallet credit: ' + money(request.amount_cents, request.currency)
+            + '; payment due: ' + money(request.payment_amount_cents, request.currency)
+            + (request.discount_cents ? '; discount: ' + money(request.discount_cents, request.currency) + ' (' + request.coupon_code + ')' : '') + '.'
+          : 'Request ' + request.public_reference + ' was recorded as ' + request.status + '.';
         form.dataset.requestKey = '';
         return loadWallet();
       }).catch(function (error) {
@@ -12155,7 +12144,25 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     });
   }
   submitFinanceRequest($('wallet-topup'), 'top_up', $('wallet-amount'), $('wallet-topup-note'),
-    $('wallet-topup-btn'), '/billing/wallet/top-up-requests');
+    $('wallet-topup-btn'), '/billing/wallet/top-up-requests', $('wallet-coupon-code'));
+  if ($('wallet-coupon-check')) {
+    var couponStatus = $('wallet-coupon-quote'), couponButton = $('wallet-coupon-check');
+    couponButton.addEventListener('click', function () {
+      var amountCents = centsFromInput($('wallet-amount')), code = $('wallet-coupon-code').value.trim();
+      if (!code || amountCents === null) { couponStatus.textContent = 'Enter a wallet amount and discount code first.'; return; }
+      couponButton.disabled = true; couponStatus.textContent = 'Checking code…';
+      api('/billing/wallet/coupons/quote', 'POST', { code: code, amount_cents: amountCents })
+        .then(function (q) {
+          couponStatus.textContent = q.code + ' applied: save ' + money(q.discount_cents, q.currency)
+            + '; pay ' + money(q.payment_amount_cents, q.currency) + ' for ' + money(q.amount_cents, q.currency) + ' wallet credit.';
+          couponStatus.dataset.valid = 'true';
+        })
+        .catch(function (e) { couponStatus.textContent = 'Code not applied: ' + e.message; couponStatus.dataset.valid = 'false'; })
+        .then(function () { couponButton.disabled = false; });
+    });
+    $('wallet-amount').addEventListener('change', function () { couponStatus.textContent = ''; couponStatus.dataset.valid = ''; });
+    $('wallet-coupon-code').addEventListener('input', function () { couponStatus.textContent = ''; couponStatus.dataset.valid = ''; });
+  }
   submitFinanceRequest($('wallet-withdrawal'), 'withdrawal', $('wallet-withdrawal-amount'), $('wallet-withdrawal-note'),
     $('wallet-withdrawal-btn'), '/billing/wallet/withdrawal-requests');
   if ($('wallet-renewal')) {
@@ -12250,7 +12257,10 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     items.forEach(function (request) {
       var card = el('article', 'card'); card.style.marginBlockStart = 'var(--space-3)';
       var label = { top_up: 'Wallet credit', withdrawal: 'Withdrawal', renewal: 'Monthly renewal' }[request.request_type] || request.request_type;
-      card.appendChild(el('h3', null, label + ' · ' + money(request.amount_cents, request.currency) + ' · ' + String(request.status || 'unknown')));
+      card.appendChild(el('h3', null, label + ' · credit ' + money(request.amount_cents, request.currency)
+        + (request.discount_cents ? ' · discount ' + money(request.discount_cents, request.currency) + ' (' + request.coupon_code + ')' : '')
+        + ' · verify payment ' + money(request.payment_amount_cents || request.amount_cents, request.currency)
+        + ' · ' + String(request.status || 'unknown')));
       card.appendChild(el('p', 'aic-hint', String(request.public_reference || request.id) + ' · ' + liveDate(request.created_at)
         + (request.requested_by_name ? ' · ' + request.requested_by_name : '')
         + (request.requested_by_email ? ' · ' + request.requested_by_email : '')));
@@ -13711,5 +13721,334 @@ document.addEventListener('click', function (e) {
 }, true);
 
 </script>
-<button type="button" class="appearance-switch" aria-label="Light mode" aria-pressed="false"><span aria-hidden="true">☀</span></button></body>
+<button type="button" class="appearance-switch" aria-label="Light mode" aria-pressed="false"><span aria-hidden="true">☀</span></button><script>
+/* Live user/admin support inbox; message bodies are plain text and use Unicode bidirectional auto-detection. */
+(function(){
+ var host=document.getElementById('support-inbox-live');if(!host)return;
+ var active=null,admin=false,offset=0,total=0,busy=false,refreshing=false;
+ function live(){return window.AIOL_LIVE_STATE&&window.AIOL_LIVE_STATE();}
+ function fa(){return(document.documentElement.lang||'en').slice(0,2)==='fa';}
+ function tr(a,b){return fa()?b:a;}
+ function el(tag,cls,txt){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;}
+ function api(path,method,body){var L=live();if(!L)return Promise.reject(Error('Connect to Cloud Core first.'));
+   var h={Authorization:'Bearer '+L.token};if(body)h['Content-Type']='application/json';
+   return fetch(L.base.replace(/\/+$/,'')+'/api/v1'+path,{method:method||'GET',headers:h,body:body?JSON.stringify(body):undefined})
+   .then(function(r){return r.json().catch(function(){return{};}).then(function(d){if(!r.ok){var e=Error((d.error&&d.error.message)||d.detail||('HTTP '+r.status));e.status=r.status;throw e;}return d;});});}
+ function say(txt,bad){var n=host.querySelector('[data-support-status]');if(n){n.textContent=txt||'';n.className='callout'+(bad?' callout--danger':'');n.lang=fa()?'fa':'en';n.dir=fa()?'rtl':'ltr';}}
+ function empty(txt){host.textContent='';var p=el('p','live-state callout',txt);p.setAttribute('role','status');host.appendChild(p);}
+ function date(x){try{return x?new Date(x).toLocaleString(fa()?'fa-IR':'en-US'):'';}catch(_){return'';}}
+ function load(){if(busy)return;if(!live()){empty(tr('Connect to Cloud Core to load support messages.','برای مشاهدهٔ پیام‌های پشتیبانی به Cloud Core متصل شوید.'));return;}busy=true;
+   api('/admin/support/tickets?limit=100').then(function(p){admin=true;offset=0;total=p.total||0;build();rows(p.items||[],false);})
+    .catch(function(e){if(e.status!==403){empty(tr('Inbox unavailable: ','صندوق پشتیبانی در دسترس نیست: ')+e.message);return;}
+      admin=false;offset=0;api('/support/tickets?limit=100').then(function(p){total=p.total||0;build();rows(p.items||[],false);})
+      .catch(function(x){empty(tr('History unavailable: ','تاریخچه در دسترس نیست: ')+x.message);});})
+    .finally(function(){busy=false;});}
+ function build(){host.textContent='';var top=el('div','page-actions');top.style.marginBlockEnd='var(--space-3)';
+   var add=el('button','btn btn--primary',tr('New support ticket','درخواست پشتیبانی جدید'));add.type='button';
+   var refresh=el('button','btn',tr('Refresh','بازخوانی'));refresh.type='button';refresh.onclick=load;top.append(add,refresh);
+   var shell=el('div','inbox-shell');shell.style.minHeight='28rem';var left=el('div','inbox-list-pane'),bar=el('div','inbox-list-pane__toolbar'),search=el('input');
+   search.type='search';search.placeholder=tr('Search conversations…','جست‌وجوی گفت‌وگوها…');search.setAttribute('aria-label',search.placeholder);bar.appendChild(search);left.appendChild(bar);
+   var list=el('ul','inbox-list');list.id='support-ticket-list';left.appendChild(list);
+   var more=el('button','btn btn--quiet',tr('Load more','موارد بیشتر'));more.type='button';more.hidden=true;more.onclick=moreTickets;left.appendChild(more);
+   var detail=el('div','inbox-detail-pane');detail.id='support-ticket-detail';detail.appendChild(el('p','live-note',tr('Select a conversation to view its history.','برای دیدن تاریخچه، یک گفت‌وگو را انتخاب کنید.')));
+   shell.append(left,detail);var status=el('p');status.dataset.supportStatus='';status.setAttribute('role','status');host.append(top,shell,status);
+   add.onclick=function(){if(admin){say(tr('Select a customer ticket from the queue.','یک تیکت را از فهرست انتخاب کنید.'));return;}newTicket(detail);};
+   search.oninput=function(){var q=search.value.toLocaleLowerCase();list.querySelectorAll('[data-ticket-id]').forEach(function(n){n.hidden=n.dataset.search.indexOf(q)<0;});};}
+ function rows(items,append){var list=document.getElementById('support-ticket-list'),more=host.querySelector('.inbox-list-pane > button');if(!append)list.textContent='';
+   items.forEach(function(x){var li=el('li','inbox-item');li.tabIndex=0;li.setAttribute('role','button');li.dataset.ticketId=x.id;
+     var who=admin?((x.user&&(x.user.name||x.user.email))||x.user_id):'';
+     var body=el('span','inbox-item__body'),line=el('span','inbox-item__row1');line.append(el('span','inbox-item__name',x.subject),el('span','inbox-badge inbox-badge--user',x.status.replace(/_/g,' ')));
+     body.append(line,el('span','inbox-item__subject',tr('Priority: ','اولویت: ')+x.priority+(who?' · '+who:'')),el('span','inbox-item__snippet',x.category+' · '+date(x.last_message_at)));
+     li.appendChild(body);li.dataset.search=(x.subject+' '+who+' '+x.id).toLocaleLowerCase();li.onclick=function(){open(x);};li.onkeydown=function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();open(x);}};list.appendChild(li);});
+   offset+=items.length;more.hidden=offset>=total;if(!items.length&&!append)list.appendChild(el('li','live-note',tr('No conversations yet.','هنوز گفت‌وگویی وجود ندارد.')));}
+ function moreTickets(){api((admin?'/admin/support/tickets':'/support/tickets')+'?limit=100&offset='+offset).then(function(p){total=p.total||total;rows(p.items||[],true);}).catch(function(e){say(e.message,true);});}
+ function newTicket(d){d.textContent='';d.appendChild(el('h2','inbox-thread__subject',tr('Start a support conversation','شروع گفت‌وگوی پشتیبانی')));
+   var f=el('form','card');f.noValidate=true;var sub=el('input');sub.required=true;sub.maxLength=200;var sl=el('label','field');sl.append(el('span','field__label',tr('Subject','موضوع')),sub);
+   var cat=el('select');[['account','Account'],['billing','Billing'],['knowledge','Knowledge'],['technical','Technical'],['other','Other']].forEach(function(x){var o=el('option',null,x[1]);o.value=x[0];cat.appendChild(o);});
+   var lang=el('select');[['en','English'],['fa','فارسی']].forEach(function(x){var o=el('option',null,x[1]);o.value=x[0];lang.appendChild(o);});lang.value=fa()?'fa':'en';
+   var msg=el('textarea');msg.rows=6;msg.maxLength=8000;msg.required=true;msg.lang=lang.value;msg.dir=lang.value==='fa'?'rtl':'ltr';lang.onchange=function(){msg.lang=lang.value;msg.dir=lang.value==='fa'?'rtl':'ltr';};
+   var cl=el('label','field');cl.append(el('span','field__label',tr('Category','دسته‌بندی')),cat);
+   var ll=el('label','field');ll.append(el('span','field__label',tr('Message language','زبان پیام')),lang);
+   var ml=el('label','field');ml.append(el('span','field__label',tr('Message','پیام')),msg);
+   var send=el('button','btn btn--primary',tr('Send to support','ارسال برای پشتیبانی'));send.type='submit';f.append(sl,cl,ll,ml,send);d.appendChild(f);
+   f.onsubmit=function(e){e.preventDefault();if(!sub.value.trim()||!msg.value.trim())return;send.disabled=true;
+     api('/support/tickets','POST',{subject:sub.value.trim(),category:cat.value,priority:'normal',language:lang.value,message:msg.value.trim()})
+     .then(function(){say(tr('Support conversation created.','گفت‌وگو ثبت شد.'));load();}).catch(function(x){say(x.message,true);}).finally(function(){send.disabled=false;});};}
+ function open(x){active=x;api((admin?'/admin/support/tickets/':'/support/tickets/')+encodeURIComponent(x.id)+'?limit=100&offset=0')
+   .then(function(d){active=Object.assign({},x,d);active.offset=d.messages.length;render(d.messages||[],d.message_total||0);}).catch(function(e){say(e.message,true);});}
+ function render(messages,count){active.total=count;var d=document.getElementById('support-ticket-detail');d.textContent='';var h=el('div','inbox-thread__header');
+   h.appendChild(el('h2','inbox-thread__subject',active.subject));var meta=active.category+' · '+active.priority+' · '+active.status.replace(/_/g,' ');
+   if(admin&&active.user)meta+=' · '+active.user.name+' <'+active.user.email+'>';h.appendChild(el('p','inbox-thread__from',meta));d.appendChild(h);
+   if(messages.length<count){var older=el('button','btn btn--quiet',tr('Load earlier messages','پیام‌های قدیمی‌تر'));older.type='button';older.onclick=function(){loadOlder(older,count);};d.appendChild(older);}
+   var log=el('div','support-transcript');log.id='support-transcript';messages.forEach(function(m){message(log,m,false);});d.appendChild(log);
+   var actions=el('div','page-actions');actions.style.marginBlock='var(--space-3)';
+   if(admin){var st=el('select');[['open','Open'],['waiting_on_user','Waiting on user'],['waiting_on_admin','Waiting on support'],['closed','Closed']].forEach(function(x){var o=el('option',null,x[1]);o.value=x[0];st.appendChild(o);});st.value=active.status;
+     var pr=el('select');[['low','Low'],['normal','Normal'],['high','High'],['urgent','Urgent']].forEach(function(x){var o=el('option',null,x[1]);o.value=x[0];pr.appendChild(o);});pr.value=active.priority;
+     var save=el('button','btn',tr('Save status','ذخیره وضعیت'));save.type='button';save.onclick=function(){api('/admin/support/tickets/'+active.id,'PATCH',{status:st.value,priority:pr.value}).then(load).catch(function(e){say(e.message,true);});};actions.append(st,pr,save);
+   }else{var close=el('button','btn',tr('Close conversation','بستن گفت‌وگو'));close.type='button';close.onclick=function(){api('/support/tickets/'+active.id+'/close','POST').then(load).catch(function(e){say(e.message,true);});};actions.appendChild(close);}
+   var del=el('button','btn',tr('Delete history','حذف تاریخچه'));del.type='button';del.style.color='var(--danger)';del.onclick=function(){
+     if(!confirm(tr('Permanently delete this ticket and every message?','این تیکت و همهٔ پیام‌هایش برای همیشه حذف شود؟')))return;
+     api((admin?'/admin/support/tickets/':'/support/tickets/')+active.id,'DELETE').then(function(){active=null;say(tr('History deleted.','تاریخچه حذف شد.'));load();}).catch(function(e){say(e.message,true);});};
+   actions.appendChild(del);d.appendChild(actions);
+   var f=el('form','inbox-thread__reply'),text=el('textarea');text.rows=4;text.maxLength=8000;text.placeholder=tr('Write a reply…','پاسخ خود را بنویسید…');
+   text.lang=active.language||'en';text.dir=text.lang==='fa'?'rtl':'ltr';var send=el('button','btn btn--primary',tr('Send reply','ارسال پاسخ'));send.type='submit';f.append(text,send);d.appendChild(f);
+   f.onsubmit=function(e){e.preventDefault();if(!text.value.trim())return;send.disabled=true;api((admin?'/admin/support/tickets/':'/support/tickets/')+active.id+'/messages','POST',{body:text.value.trim()})
+    .then(function(){say(tr('Reply saved.','پاسخ ذخیره شد.'));open(active);}).catch(function(e){say(e.message,true);}).finally(function(){send.disabled=false;});};log.scrollTop=log.scrollHeight;}
+ function message(log,m,prepend){var a=el('article','inbox-thread__message');a.dataset.messageId=m.id;a.dir='auto';a.lang=active.language||'en';
+   a.appendChild(el('strong',null,m.author_kind==='platform_admin'?tr('Support team','تیم پشتیبانی'):tr('You','شما')));
+   var p=el('p');p.textContent=m.body;p.style.whiteSpace='pre-wrap';p.dir='auto';p.lang=active.language||'en';a.append(p,el('p','inbox-thread__timestamp',date(m.created_at)+(m.source==='email'?' · email':'')));
+   if(prepend)log.insertBefore(a,log.firstChild);else log.appendChild(a);}
+ function refreshActive(){if(!active||refreshing)return;var current=active,id=current.id;refreshing=true;
+   api((admin?'/admin/support/tickets/':'/support/tickets/')+id+'?limit=100&offset=0').then(function(p){
+     if(!active||active.id!==id)return;var log=document.getElementById('support-transcript');if(!log)return;
+     var known=Object.create(null);log.querySelectorAll('[data-message-id]').forEach(function(n){known[n.dataset.messageId]=1;});
+     var added=0,atBottom=log.scrollTop+log.clientHeight>=log.scrollHeight-32;
+     (p.messages||[]).forEach(function(m){if(!known[m.id]){message(log,m,false);added++;}});
+     if(added){active.offset+=added;active.total=p.message_total||active.total;if(atBottom)log.scrollTop=log.scrollHeight;}
+     active.status=p.status||active.status;
+   }).catch(function(e){say(e.message,true);}).finally(function(){refreshing=false;});}
+ function loadOlder(btn,count){api((admin?'/admin/support/tickets/':'/support/tickets/')+active.id+'?limit=100&offset='+active.offset).then(function(p){
+   var log=document.getElementById('support-transcript');p.messages.forEach(function(m){message(log,m,true);});active.offset+=p.messages.length;if(active.offset>=count)btn.remove();}).catch(function(e){say(e.message,true);});}
+ document.addEventListener('aiol:live',load);document.querySelectorAll('[data-nav-target="screen-inbox"]').forEach(function(a){a.addEventListener('click',function(){if(live())load();});});
+ if(live())load();setInterval(function(){var sc=document.getElementById('screen-inbox');if(live()&&sc&&sc.classList.contains('is-active'))refreshActive();},5000);
+ setInterval(function(){var sc=document.getElementById('screen-inbox');if(live()&&sc&&sc.classList.contains('is-active'))load();},30000);
+})();
+</script>
+
+<script>
+/* User-controlled canonical Knowledge downloads. */
+(function(){
+ var screen=document.getElementById('screen-knowledge'),header; if(!screen)return;
+ header=screen.querySelector(':scope > .page-header');if(!header)return;
+ var card=document.createElement('section');card.className='card live-panel';card.id='user-knowledge-export';
+ var title=document.createElement('h2');title.className='card__title';title.textContent='Export generated knowledge';card.appendChild(title);
+ var note=document.createElement('p');note.className='live-note';note.textContent='Download your selected Knowledge Object as Markdown, structured JSON, or evidence-gated JSON-LD.';card.appendChild(note);
+ var row=document.createElement('div');row.className='page-actions';
+ var sel=document.createElement('select');sel.setAttribute('aria-label','Knowledge Object');row.appendChild(sel);
+ var status=document.createElement('p');status.setAttribute('role','status');
+ var more=document.createElement('button');more.type='button';more.className='btn btn--quiet';more.textContent='Load more';row.appendChild(more);
+ var offset=0,total=0;
+ function load(){
+   var L=window.AIOL_LIVE_STATE&&window.AIOL_LIVE_STATE();if(!L){status.textContent='Connect to Cloud Core to load Knowledge Objects.';return;}
+   fetch(L.base.replace(/\/+$/,'')+'/api/v1/knowledge?limit=100&offset='+offset,{headers:{Authorization:'Bearer '+L.token}})
+    .then(function(r){if(!r.ok)throw Error('HTTP '+r.status);return r.json();}).then(function(p){
+      total=p.total||0;(p.items||[]).forEach(function(k){var o=document.createElement('option');o.value=k.id;o.textContent=k.canonical_name+' · v'+k.version;sel.appendChild(o);});
+      offset+=(p.items||[]).length;more.hidden=offset>=total;status.textContent=total?'Loaded '+offset+' of '+total+' knowledge objects.':'No Knowledge Objects yet.';
+    }).catch(function(e){status.textContent='Could not load Knowledge Objects: '+e.message;});
+ }
+ more.onclick=load;
+ [['markdown','Markdown','md'],['json','JSON','json'],['jsonld','JSON-LD','jsonld']].forEach(function(x){
+   var b=document.createElement('button');b.type='button';b.className='btn';b.textContent='Download '+x[1];
+   b.onclick=function(){var L=window.AIOL_LIVE_STATE&&window.AIOL_LIVE_STATE();if(!L){status.textContent='Connect to Cloud Core first.';return;}
+     if(!sel.value){status.textContent='Choose a Knowledge Object first.';return;}
+     var suffix=x[0]==='markdown'?'markdown':x[0]==='json'?'representation':'jsonld';
+     fetch(L.base.replace(/\/+$/,'')+'/api/v1/knowledge/'+encodeURIComponent(sel.value)+'/'+suffix,{headers:{Authorization:'Bearer '+L.token}})
+       .then(function(r){if(!r.ok)throw Error('HTTP '+r.status);return r.blob();}).then(function(blob){
+         var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(sel.options[sel.selectedIndex].text.split(' · v')[0]||'knowledge')+'.'+x[2];
+         document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},1000);status.textContent='Knowledge export downloaded ('+x[1]+').';
+       }).catch(function(e){status.textContent='Export failed: '+e.message;});
+   };row.appendChild(b);
+ });
+ card.appendChild(row);card.appendChild(status);header.insertAdjacentElement('afterend',card);
+ document.addEventListener('aiol:live',function(){offset=0;sel.textContent='';load();});
+ if(window.AIOL_LIVE_STATE&&window.AIOL_LIVE_STATE())load();
+})();
+</script>
+
+<script>
+/* Full user account backup download. */
+(function(){
+ var screen=document.getElementById('screen-settings');if(!screen)return;
+ var header=screen.querySelector(':scope > .page-header');if(!header)return;
+ var panel=document.createElement('section');panel.className='card live-panel';panel.id='user-account-backup';
+ var title=document.createElement('h2');title.className='card__title';title.textContent='Account backup';panel.appendChild(title);
+ var note=document.createElement('p');note.className='live-note';note.textContent='Download your owned sources and files, knowledge and provenance, private chat history, support tickets, preferences, and account data as a ZIP archive.';panel.appendChild(note);
+ var button=document.createElement('button');button.type='button';button.className='btn btn--primary';button.textContent='Download full account backup';panel.appendChild(button);
+ var state=document.createElement('p');state.setAttribute('role','status');panel.appendChild(state);
+ button.onclick=function(){var L=window.AIOL_LIVE_STATE&&window.AIOL_LIVE_STATE();if(!L){state.textContent='Connect to Cloud Core first.';return;}
+   button.disabled=true;state.textContent='Preparing account backup…';
+   fetch(L.base.replace(/\/+$/,'')+'/api/v1/users/me/backup.zip',{headers:{Authorization:'Bearer '+L.token}})
+    .then(function(r){if(!r.ok)throw Error('HTTP '+r.status);return r.blob();}).then(function(blob){var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='aiol-account-backup.zip';
+      document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},1000);state.textContent='Account backup downloaded.';})
+    .catch(function(e){state.textContent='Backup failed: '+e.message;}).finally(function(){button.disabled=false;});};
+ header.insertAdjacentElement('afterend',panel);
+})();
+</script>
+
+<script>
+/* User profile completion and explicit product-email consent. */
+(function(){
+ var screen=document.getElementById('screen-settings');if(!screen)return;
+ var header=screen.querySelector(':scope > .page-header');if(!header)return;
+ var fa=function(){return document.documentElement.lang==='fa'||document.documentElement.dir==='rtl';};
+ var tr=function(en,faText){return fa()?faText:en;}, el=function(tag,cls,txt){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;};
+ var panel=el('section','card live-panel');panel.id='user-profile-completion';
+ panel.appendChild(el('h2','card__title',tr('Profile and email preferences','پروفایل و تنظیمات ایمیل')));
+ panel.appendChild(el('p','live-note',tr('Add your role and country to complete your profile. Product updates are optional and can be turned off at any time.','برای تکمیل پروفایل، عنوان شغلی و کشور را وارد کنید. دریافت خبرهای محصول اختیاری است و هر زمان می‌توانید آن را خاموش کنید.')));
+ var form=el('form','form-grid');form.noValidate=true;
+ var fields={};
+ [['name',tr('Name','نام')],['job_title',tr('Job title','عنوان شغلی')],['country',tr('Country','کشور')],['website',tr('Website (optional)','وب‌سایت (اختیاری)')]].forEach(function(pair){
+   var input=el('input');input.type=pair[0]==='website'?'url':'text';input.maxLength=pair[0]==='name'?200:pair[0]==='job_title'?120:255;input.dir='auto';input.autocomplete='off';
+   var label=el('label','field');label.append(el('span','field__label',pair[1]),input);form.appendChild(label);fields[pair[0]]=input;
+ });
+ var save=el('button','btn btn--primary',tr('Save profile','ذخیره پروفایل'));save.type='submit';form.appendChild(save);panel.appendChild(form);
+ var consentLabel=el('label','field');var consent=el('input');consent.type='checkbox';consent.id='product-email-consent';
+ consentLabel.append(consent,el('span','field__label',tr('Send me occasional product updates and eligible return offers by email','خبرهای گاه‌به‌گاه محصول و پیشنهادهای بازگشت واجدشرایط را با ایمیل دریافت کنم')));
+ panel.appendChild(consentLabel);
+ var state=el('p','live-note');state.setAttribute('role','status');state.setAttribute('aria-live','polite');panel.appendChild(state);
+ function api(path,method,payload){var L=window.AIOL_LIVE_STATE&&window.AIOL_LIVE_STATE();if(!L)return Promise.reject(Error(tr('Connect to Cloud Core first.','ابتدا به Cloud Core متصل شوید.')));
+   var headers={Authorization:'Bearer '+L.token};if(payload)headers['Content-Type']='application/json';
+   return fetch(L.base.replace(/\/+$/,'')+'/api/v1'+path,{method:method||'GET',headers:headers,body:payload?JSON.stringify(payload):undefined})
+    .then(function(r){return r.json().catch(function(){return{};}).then(function(x){if(!r.ok)throw Error(x.detail||'HTTP '+r.status);return x;});});}
+ function load(){api('/users/me/profile').then(function(p){fields.name.value=p.name||'';fields.job_title.value=p.job_title||'';fields.country.value=p.country||'';fields.website.value=p.website||'';
+      state.textContent=p.complete?tr('Profile complete.','پروفایل تکمیل شده است.'):tr('Profile incomplete.','پروفایل هنوز تکمیل نشده است.');})
+    .then(function(){return api('/users/me/marketing-preferences');}).then(function(x){consent.checked=!!x.receive_product_updates;})
+    .catch(function(e){state.textContent=e.message;});}
+ form.onsubmit=function(e){e.preventDefault();save.disabled=true;state.textContent=tr('Saving profile…','در حال ذخیره پروفایل…');
+   api('/users/me/profile','PUT',{name:fields.name.value.trim(),job_title:fields.job_title.value.trim()||null,
+     country:fields.country.value.trim()||null,website:fields.website.value.trim()||null})
+   .then(function(p){state.textContent=p.complete?tr('Profile saved and complete.','پروفایل ذخیره و تکمیل شد.'):tr('Profile saved. Add job title and country to complete it.','پروفایل ذخیره شد؛ برای تکمیل، عنوان شغلی و کشور را هم وارد کنید.');})
+   .catch(function(e){state.textContent=tr('Could not save profile: ','ذخیره پروفایل انجام نشد: ')+e.message;})
+   .then(function(){save.disabled=false;});};
+ consent.onchange=function(){consent.disabled=true;
+   api('/users/me/marketing-preferences','PUT',{receive_product_updates:consent.checked})
+    .then(function(x){state.textContent=x.receive_product_updates?tr('Product email consent saved.','موافقت دریافت ایمیل ثبت شد.'):tr('Product emails turned off.','ایمیل‌های محصول خاموش شدند.');})
+    .catch(function(e){consent.checked=!consent.checked;state.textContent=e.message;})
+    .then(function(){consent.disabled=false;});};
+ header.insertAdjacentElement('afterend',panel);
+ document.addEventListener('aiol:live',load);
+ if(window.AIOL_LIVE_STATE&&window.AIOL_LIVE_STATE())load();
+})();
+</script>
+<script>
+/* Platform-admin bilingual email campaigns and scheduled discount codes. */
+(function(){
+ var screen=document.getElementById('screen-admin-users');if(!screen)return;
+ var header=screen.querySelector(':scope > .page-header');if(!header)return;
+ var fa=function(){return document.documentElement.lang==='fa'||document.documentElement.dir==='rtl';};
+ var tr=function(en,faText){return fa()?faText:en;};
+ var el=function(tag,cls,txt){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;};
+ function api(path,method,payload){var L=window.AIOL_LIVE_STATE&&window.AIOL_LIVE_STATE();if(!L)return Promise.reject(Error(tr('Connect to Cloud Core first.','ابتدا به Cloud Core متصل شوید.')));
+   var headers={Authorization:'Bearer '+L.token};if(payload)headers['Content-Type']='application/json';
+   return fetch(L.base.replace(/\/+$/,'')+'/api/v1'+path,{method:method||'GET',headers:headers,body:payload?JSON.stringify(payload):undefined})
+    .then(function(r){return r.json().catch(function(){return{};}).then(function(x){if(!r.ok)throw Error(x.detail||'HTTP '+r.status);return x;});});}
+ function inputRow(parent,label,type,value){var input=el('input');input.type=type;input.value=value||'';var wrap=el('label','field');wrap.append(el('span','field__label',label),input);parent.appendChild(wrap);return input;}
+ function selectRow(parent,label,options){var sel=el('select');options.forEach(function(x){var o=el('option',null,x.label);o.value=x.value;sel.appendChild(o);});
+   var wrap=el('label','field');wrap.append(el('span','field__label',label),sel);parent.appendChild(wrap);return sel;}
+ function statusNode(parent){var n=el('p','live-note');n.setAttribute('role','status');n.setAttribute('aria-live','polite');parent.appendChild(n);return n;}
+
+ var panel=el('section','card live-panel');panel.id='admin-email-campaign-control';
+ panel.appendChild(el('h2','card__title',tr('Email campaigns and messaging','کمپین‌ها و پیام‌های ایمیلی')));
+ panel.appendChild(el('p','live-note',tr('Edit English and Persian templates, configure onboarding timing, schedule opted-in reactivation offers, and review delivery status.','متن انگلیسی و فارسی را ویرایش کنید، زمان پیام‌های شروع کار را تنظیم کنید، پیشنهاد بازگشت را فقط برای افراد دارای رضایت زمان‌بندی کنید و وضعیت ارسال را ببینید.')));
+ var campaign=selectRow(panel,tr('Campaign','کمپین'),[
+   {value:'welcome',label:tr('Welcome','خوش‌آمدگویی')},
+   {value:'profile_completion',label:tr('Profile completion','تکمیل پروفایل')},
+   {value:'inactive_90d',label:tr('Inactive account offer','پیشنهاد بازگشت پس از عدم فعالیت')}
+ ]);
+ var enabledWrap=el('label','field');var enabled=el('input');enabled.type='checkbox';enabledWrap.append(enabled,el('span','field__label',tr('Enabled','فعال')));panel.appendChild(enabledWrap);
+ var delay=inputRow(panel,tr('Delay after signup/login (minutes)','تأخیر پس از ثبت‌نام/ورود (دقیقه)'), 'number','0');delay.min='0';
+ var inactivity=inputRow(panel,tr('Inactive period (days)','مدت عدم فعالیت (روز)'), 'number','90');inactivity.min='0';
+ var code=inputRow(panel,tr('Coupon code for return offer','کد تخفیف پیشنهاد بازگشت'),'text','');code.maxLength=40;
+ var subjectEn=inputRow(panel,tr('English subject','موضوع انگلیسی'),'text','');
+ var bodyEn=el('textarea');bodyEn.rows=5;bodyEn.maxLength=5000;bodyEn.lang='en';bodyEn.dir='ltr';var enWrap=el('label','field');enWrap.append(el('span','field__label',tr('English message. Placeholders: $name, $code, $discount, $dashboard_url','متن انگلیسی. جایگزین‌ها: $name, $code, $discount, $dashboard_url')),bodyEn);panel.appendChild(enWrap);
+ var subjectFa=inputRow(panel,tr('Persian subject','موضوع فارسی'),'text','');subjectFa.lang='fa';subjectFa.dir='rtl';
+ var bodyFa=el('textarea');bodyFa.rows=5;bodyFa.maxLength=5000;bodyFa.lang='fa';bodyFa.dir='rtl';var faWrap=el('label','field');faWrap.append(el('span','field__label',tr('Persian message. Placeholders: $name, $code, $discount, $dashboard_url','متن فارسی. جایگزین‌ها: $name, $code, $discount, $dashboard_url')),bodyFa);panel.appendChild(faWrap);
+ var save=el('button','btn btn--primary',tr('Save campaign','ذخیره کمپین'));save.type='button';panel.appendChild(save);
+ var sendGroup=el('div','form-grid');sendGroup.style.marginBlockStart='var(--space-4)';
+ var userId=inputRow(sendGroup,tr('Send to user ID','ارسال برای شناسه کاربر'),'text','');
+ var language=selectRow(sendGroup,tr('Message language','زبان پیام'),[
+   {value:'auto',label:tr('Use user preference','استفاده از زبان کاربر')},
+   {value:'en',label:'English'},{value:'fa',label:'فارسی'}
+ ]);
+ var send=el('button','btn',tr('Queue email for this user','قرار دادن ایمیل در صف ارسال'));send.type='button';sendGroup.appendChild(send);panel.appendChild(sendGroup);
+ var state=statusNode(panel);
+ var outbox=el('div','card');outbox.style.marginBlockStart='var(--space-4)';
+ var outboxHead=el('div','page-actions');outboxHead.append(el('h3',null,tr('Recent delivery status','وضعیت ارسال‌های اخیر')));
+ var refresh=el('button','btn btn--quiet',tr('Refresh status','بازخوانی وضعیت'));refresh.type='button';outboxHead.appendChild(refresh);outbox.appendChild(outboxHead);
+ var outboxList=el('ul','kw-list');outbox.appendChild(outboxList);panel.appendChild(outbox);
+
+ var campaigns={};
+ function loadCampaigns(){return api('/admin/email/campaigns').then(function(result){
+   campaigns={};(result.items||[]).forEach(function(x){campaigns[x.campaign_key]=x;});
+   var x=campaigns[campaign.value];if(!x)return;
+   enabled.checked=!!x.enabled;delay.value=x.delay_minutes||0;inactivity.value=x.inactivity_days||0;code.value=x.coupon_code||'';
+   subjectEn.value=x.subject_en||'';bodyEn.value=x.body_en||'';subjectFa.value=x.subject_fa||'';bodyFa.value=x.body_fa||'';
+   state.textContent=tr('SMTP: ','SMTP: ')+(result.smtp_configured?tr('configured','تنظیم شده'):tr('not configured','تنظیم نشده'))
+     +' · '+tr('Public HTTPS URL: ','نشانی عمومی HTTPS: ')+(result.public_base_url_configured?tr('configured','تنظیم شده'):tr('not configured; marketing is suppressed','تنظیم نشده؛ پیام بازاریابی ارسال نمی‌شود'));
+ }).catch(function(e){state.textContent=tr('Campaign manager unavailable: ','مدیریت کمپین در دسترس نیست: ')+e.message;});}
+ function loadOutbox(){return api('/admin/email/outbox?limit=30').then(function(result){outboxList.textContent='';
+   (result.items||[]).forEach(function(x){var li=el('li');li.append(el('bdi',null,x.campaign_key+' · '+x.language+' · '+x.status+' · '+x.recipient),el('small','aic-hint',' · '+(x.sent_at||x.scheduled_at||'')+(x.last_error?' · '+x.last_error:'')));
+     if(x.status==='failed'){var retry=el('button','btn btn--quiet',tr('Retry failed email','ارسال دوباره ایمیل ناموفق'));retry.type='button';
+       retry.onclick=function(){retry.disabled=true;api('/admin/email/outbox/'+encodeURIComponent(x.id)+'/retry','POST',{}).then(loadOutbox)
+         .catch(function(e){state.textContent=tr('Retry failed: ','ارسال دوباره ناموفق بود: ')+e.message;}).then(function(){retry.disabled=false;});};
+       li.appendChild(retry);}
+     outboxList.appendChild(li);});
+   if(!result.items||!result.items.length)outboxList.appendChild(el('li','aic-empty',tr('No queued messages yet.','هنوز پیامی در صف نیست.')));
+ }).catch(function(e){state.textContent=tr('Delivery status unavailable: ','وضعیت ارسال در دسترس نیست: ')+e.message;});}
+ campaign.onchange=function(){loadCampaigns();};
+ save.onclick=function(){save.disabled=true;state.textContent=tr('Saving campaign…','در حال ذخیره کمپین…');
+   api('/admin/email/campaigns/'+encodeURIComponent(campaign.value),'PUT',{
+     enabled:enabled.checked,delay_minutes:Number(delay.value||0),inactivity_days:Number(inactivity.value||0),
+     coupon_code:code.value.trim()||null,subject_en:subjectEn.value.trim(),body_en:bodyEn.value.trim(),
+     subject_fa:subjectFa.value.trim(),body_fa:bodyFa.value.trim()
+   }).then(function(){state.textContent=tr('Campaign saved.','کمپین ذخیره شد.');return loadCampaigns();})
+     .catch(function(e){state.textContent=tr('Campaign was not saved: ','ذخیره کمپین انجام نشد: ')+e.message;})
+     .then(function(){save.disabled=false;});
+ };
+ send.onclick=function(){if(!userId.value.trim()){state.textContent=tr('Enter a user ID.','شناسه کاربر را وارد کنید.');return;}
+   send.disabled=true;api('/admin/email/campaigns/'+encodeURIComponent(campaign.value)+'/users/'+encodeURIComponent(userId.value.trim())+'/send','POST',{language:language.value})
+    .then(function(x){state.textContent=tr('Email queued as ','ایمیل در صف قرار گرفت: ')+x.status+' · '+x.language;return loadOutbox();})
+    .catch(function(e){state.textContent=tr('Email was not queued: ','ایمیل در صف قرار نگرفت: ')+e.message;})
+    .then(function(){send.disabled=false;});
+ };
+ refresh.onclick=function(){loadOutbox();};
+ header.insertAdjacentElement('afterend',panel);
+ document.addEventListener('aiol:live',function(){loadCampaigns();loadOutbox();});
+ if(window.AIOL_LIVE_STATE&&window.AIOL_LIVE_STATE()){loadCampaigns();loadOutbox();}
+
+ var couponPanel=el('section','card live-panel');couponPanel.id='admin-coupon-control';couponPanel.style.marginBlockStart='var(--space-4)';
+ couponPanel.appendChild(el('h2','card__title',tr('Scheduled discount codes','کدهای تخفیف زمان‌بندی‌شده')));
+ couponPanel.appendChild(el('p','live-note',tr('Discounts apply to wallet top-ups. The amount users pay is reduced; their requested wallet credit stays unchanged.','تخفیف روی شارژ کیف پول اعمال می‌شود؛ مبلغ پرداختی کمتر می‌شود و اعتبار درخواستی کاربر کامل باقی می‌ماند.')));
+ var couponForm=el('div','form-grid');
+ var cCode=inputRow(couponForm,tr('Code','کد'),'text','');cCode.maxLength=40;
+ var cName=inputRow(couponForm,tr('Internal name','نام داخلی'),'text','');
+ var cType=selectRow(couponForm,tr('Discount type','نوع تخفیف'),[{value:'percent',label:tr('Percent','درصد')},{value:'fixed',label:tr('Fixed cents','مبلغ ثابت بر حسب سنت')}]);
+ var cValue=inputRow(couponForm,tr('Discount value (percent 1–95 or fixed cents)','مقدار تخفیف (درصد ۱ تا ۹۵ یا سنت)'),'number','10');cValue.min='1';
+ var cMin=inputRow(couponForm,tr('Minimum wallet credit (cents)','حداقل اعتبار کیف پول (سنت)'),'number','0');cMin.min='0';
+ var cStart=inputRow(couponForm,tr('Starts at (local time)','زمان شروع (وقت محلی)'),'datetime-local','');cStart.required=true;
+ var cEnd=inputRow(couponForm,tr('Ends at (optional)','زمان پایان (اختیاری)'),'datetime-local','');
+ var cMax=inputRow(couponForm,tr('Maximum redemptions (optional)','حداکثر دفعات استفاده (اختیاری)'),'number','');cMax.min='1';
+ var cUser=inputRow(couponForm,tr('Uses per user','استفاده برای هر کاربر'),'number','1');cUser.min='1';cUser.max='100';
+ var cActiveWrap=el('label','field');var cActive=el('input');cActive.type='checkbox';cActive.checked=true;cActiveWrap.append(cActive,el('span','field__label',tr('Active','فعال')));couponForm.appendChild(cActiveWrap);
+ couponPanel.appendChild(couponForm);
+ var create=el('button','btn btn--primary',tr('Create discount code','ساخت کد تخفیف'));create.type='button';couponPanel.appendChild(create);
+ var couponState=statusNode(couponPanel),couponList=el('div','kw-list');couponPanel.appendChild(couponList);
+ function iso(input){return input.value?new Date(input.value).toISOString():null;}
+ function loadCoupons(){return api('/admin/billing/coupons').then(function(result){couponList.textContent='';
+   (result.items||[]).forEach(function(x){var row=el('div','page-actions');
+     var value=x.discount_type==='percent'?x.discount_value+'%':money(x.discount_value, x.currency||'USD');
+     row.appendChild(el('bdi',null,x.code+' · '+value+' · '+(x.active?'active':'inactive')+' · '+(x.redemptions_reserved_or_completed||0)+' / '+(x.max_redemptions||'∞')));
+     var toggle=el('button','btn btn--quiet',x.active?tr('Disable','غیرفعال‌کردن'):tr('Enable','فعال‌کردن'));toggle.type='button';
+     toggle.onclick=function(){toggle.disabled=true;api('/admin/billing/coupons/'+encodeURIComponent(x.id),'PATCH',{active:!x.active})
+       .then(loadCoupons).catch(function(e){couponState.textContent=e.message;}).then(function(){toggle.disabled=false;});};
+     row.appendChild(toggle);couponList.appendChild(row);
+   });
+   if(!result.items||!result.items.length)couponList.appendChild(el('p','aic-empty',tr('No discount codes yet.','هنوز کد تخفیفی تعریف نشده است.')));
+ }).catch(function(e){couponState.textContent=tr('Coupon manager unavailable: ','مدیریت تخفیف در دسترس نیست: ')+e.message;});}
+ create.onclick=function(){if(!cCode.value.trim()||!cName.value.trim()||!cStart.value){couponState.textContent=tr('Enter code, name, and start time.','کد، نام و زمان شروع را وارد کنید.');return;}
+   create.disabled=true;couponState.textContent=tr('Creating code…','در حال ساخت کد…');
+   var payload={code:cCode.value.trim(),name:cName.value.trim(),discount_type:cType.value,discount_value:Number(cValue.value),
+     min_amount_cents:Number(cMin.value||0),starts_at:iso(cStart),ends_at:iso(cEnd),active:cActive.checked,
+     max_redemptions:cMax.value?Number(cMax.value):null,per_user_limit:Number(cUser.value||1)};
+   api('/admin/billing/coupons','POST',payload).then(function(x){couponState.textContent=tr('Code created: ','کد ساخته شد: ')+x.code;cCode.value='';cName.value='';return loadCoupons();})
+     .catch(function(e){couponState.textContent=tr('Code was not created: ','کد ساخته نشد: ')+e.message;})
+     .then(function(){create.disabled=false;});
+ };
+ document.addEventListener('aiol:live',loadCoupons);
+ if(window.AIOL_LIVE_STATE&&window.AIOL_LIVE_STATE())loadCoupons();
+ header.insertAdjacentElement('afterend',couponPanel);
+})();
+</script>
+
+</body>
 </html>

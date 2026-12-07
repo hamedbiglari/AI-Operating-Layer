@@ -63,6 +63,11 @@ celery_app.conf.update(
             "task": "billing.process_wallet_renewals_and_notifications",
             "schedule": 3600.0,
         },
+        # Onboarding reminders, opted-in reactivation offers, support mail, and retries.
+        "email-lifecycle-campaigns": {
+            "task": "email.process_lifecycle_campaigns",
+            "schedule": 900.0,
+        },
     },
 )
 

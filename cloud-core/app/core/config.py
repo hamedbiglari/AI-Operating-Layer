@@ -147,6 +147,10 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: SecretStr | None = None
     SMTP_STARTTLS: bool = True
     SMTP_FROM: str = "no-reply@localhost"
+    SUPPORT_EMAIL: str | None = None
+    INBOUND_EMAIL_WEBHOOK_SECRET: SecretStr | None = None
+    PUBLIC_BASE_URL: str | None = None
+    DASHBOARD_URL: str | None = None
 
     # --- Demand Intelligence connectors (REQ-DI). Unset = BLOCKED_EXTERNAL_DEPENDENCY. ---
     GSC_OAUTH_CLIENT_ID: str | None = None
@@ -313,6 +317,12 @@ class Settings(BaseSettings):
         if (self.PAYMENT_PROVIDER or "").strip().lower() == "sandbox":
             # The sandbox provider lets an admin self-sign a "payment succeeded" event (SEC-06).
             problems.append("PAYMENT_PROVIDER=sandbox credits wallets without real payment")
+        public_base = (self.PUBLIC_BASE_URL or "").strip()
+        if public_base and not public_base.lower().startswith("https://"):
+            problems.append("PUBLIC_BASE_URL must be an https:// URL in production")
+        dashboard_url = (self.DASHBOARD_URL or "").strip()
+        if dashboard_url and not dashboard_url.lower().startswith("https://"):
+            problems.append("DASHBOARD_URL must be an https:// URL in production")
         for name in CLIENT_LINK_SETTINGS:
             value = (getattr(self, name) or "").strip()
             if value and not value.lower().startswith("https://"):

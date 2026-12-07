@@ -55,6 +55,7 @@ from app.models.knowledge_object import KnowledgeObject
 from app.models.knowledge_version import KnowledgeVersion
 from app.models.knowledge_object_share import KnowledgeObjectShare
 from app.models.support_access_grant import SupportAccessGrant
+from app.models.support_ticket import SupportTicket, SupportTicketMessage
 from app.models.offer import Offer
 from app.models.organization import Organization
 from app.models.product import Product
@@ -79,6 +80,8 @@ from app.models.sync_job import SyncJob
 from app.models.sync_job_stage import SyncJobStage
 from app.models.trust_record import TrustRecord
 from app.models.user import User
+from app.models.lifecycle_email import EmailCampaign, EmailOutbox
+from app.models.coupon import Coupon, CouponRedemption
 from app.models.content_view_daily import ContentViewDaily
 from app.models.page_view import PageView
 from app.models.search_demand_event import SearchDemandEvent
@@ -116,6 +119,12 @@ __all__ = [
     "PlatformAdmin",
     "Organization",
     "User",
+    "EmailCampaign",
+    "EmailOutbox",
+    "Coupon",
+    "CouponRedemption",
+    "SupportTicket",
+    "SupportTicketMessage",
     "Site",
     "AuditLog",
     "AuthSession",

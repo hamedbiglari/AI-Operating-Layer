@@ -44,6 +44,20 @@ from app.services import auth_service, auth_session_service, signup_code_service
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+def _record_successful_login(db: Session, user: User) -> None:
+    from app.services.email_campaign_service import record_successful_login
+
+    record_successful_login(db, user)
+    db.commit()
+    db.refresh(user)
+    # Welcome mail is durable in the outbox; this kick only reduces latency.
+    try:
+        from app.workers.tasks import dispatch_email_outbox
+        dispatch_email_outbox.delay()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _issue_token(user: User) -> TokenResponse:
     token = create_access_token(
         user_id=str(user.id),
@@ -81,6 +95,7 @@ def register_organization(
             status_code=status.HTTP_409_CONFLICT, detail="Email is already registered"
         ) from None
 
+    _record_successful_login(db, owner)
     return RegisterOrganizationResponse(
         organization=organization, user=owner, token=_issue_token(owner)
     )
@@ -140,6 +155,7 @@ def signup_verify(payload: SignupVerifyRequest, db: Session = Depends(get_db)) -
     """Finish the passwordless sign-up: creates the organization and its owner, once."""
     out = signup_code_service.verify_signup(db, email=payload.owner_email, code=payload.code)
     if out.kind == "ok":
+        _record_successful_login(db, out.user)
         return RegisterOrganizationResponse(organization=out.organization, user=out.user, token=_issue_token(out.user))
     if out.kind == "expired":
         raise HTTPException(status.HTTP_410_GONE, "That code has expired. Request a new one.")
@@ -179,6 +195,7 @@ def login(
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    _record_successful_login(db, user)
     return _issue_token(user)
 
 
@@ -242,6 +259,7 @@ def verify_login_code(payload: LoginCodeVerify, request: Request, db: Session = 
     _ip_limit(request)
     outcome = login_code_service.verify_code(db, email=payload.email, challenge=payload.challenge, code=payload.code)
     if outcome.kind == "ok":
+        _record_successful_login(db, outcome.user)
         return _issue_token(outcome.user)
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired code.")
 
@@ -310,6 +328,7 @@ def open_session(payload: LoginCodeVerify, request: Request, response: Response,
     outcome = login_code_service.verify_code(db, email=payload.email, challenge=payload.challenge, code=payload.code)
     if outcome.kind != "ok":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired code.")
+    _record_successful_login(db, outcome.user)
     started = auth_session_service.start(
         db, user=outcome.user, user_agent=request.headers.get("user-agent"), ip=client_ip(request),
         session_kind="browser",
@@ -332,6 +351,7 @@ def signup_session_verify(payload: SignupVerifyRequest, request: Request, respon
         raise HTTPException(status.HTTP_409_CONFLICT, "That email address is already registered.")
     if out.kind != "ok":
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "That code is not valid.")
+    _record_successful_login(db, out.user)
     started = auth_session_service.start(
         db, user=out.user, user_agent=request.headers.get("user-agent"), ip=client_ip(request),
         session_kind="browser",
@@ -526,6 +546,7 @@ def open_native_session(payload: NativeSessionOpen, request: Request,
         user = auth_service.authenticate(db, email=str(payload.email), password=payload.password)
         if user is None:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password")
+    _record_successful_login(db, user)
     _record_terms(db, user, payload)          # committed by session start, in the same transaction
     started = auth_session_service.start(db, user=user, user_agent=request.headers.get("user-agent"),
                                          ip=client_ip(request), session_kind="native")
