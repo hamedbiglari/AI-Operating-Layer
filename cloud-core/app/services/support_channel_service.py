@@ -60,8 +60,11 @@ def channel_config(channel: str) -> dict[str, Any]:
         missing = []
         if not _secret("TELEGRAM_BOT_TOKEN"):
             missing.append("TELEGRAM_BOT_TOKEN")
-        if not _secret("TELEGRAM_WEBHOOK_SECRET"):
+        webhook_secret = _secret("TELEGRAM_WEBHOOK_SECRET")
+        if not webhook_secret:
             missing.append("TELEGRAM_WEBHOOK_SECRET")
+        elif not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", webhook_secret):
+            missing.append("TELEGRAM_WEBHOOK_SECRET (invalid)")
         username = (getattr(settings, "TELEGRAM_BOT_USERNAME", None) or "").strip().lstrip("@")
         if not (getattr(settings, "PUBLIC_BASE_URL", None) or "").strip():
             missing.append("PUBLIC_BASE_URL")
