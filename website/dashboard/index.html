@@ -10529,20 +10529,170 @@ button.card { color: inherit; font: inherit; }
       var prior = host.querySelector('.support-knowledge-detail');
       if (prior) prior.remove();
       var region = el('div', 'support-knowledge-detail'); host.appendChild(region);
-      var loading = el('p', 'live-state callout', 'Loading full knowledge and evidence provenance…'); region.appendChild(loading);
-      return api(apiPath(userId, '/knowledge/' + encodeURIComponent(item.id)
-        + '?limit=' + pageSize + '&offset=' + (offset || 0))).then(function (payload) {
+      var isFa = (document.documentElement.lang || 'en').slice(0, 2) === 'fa';
+      var tr = function (en, faText) { return isFa ? faText : en; };
+      var loading = el('p', 'live-state callout', tr('Loading claims and source provenance…', 'در حال بارگذاری ادعاها و منشأ منابع…'));
+      region.appendChild(loading);
+      var path = apiPath(userId, '/knowledge/' + encodeURIComponent(item.id)
+        + '?limit=' + pageSize + '&offset=' + (offset || 0));
+      return api(path).then(function (payload) {
         loading.remove();
-        var block = el('details', 'live-detail'), summary = el('summary', null, 'Full detail · ' + item.canonical_name);
-        var objectInfo = el('p', 'live-note', 'Claims shown: ' + (payload.provenance.claims || []).length
-          + ' of ' + payload.provenance.total_claims + '; linked evidence in this page: ' + payload.provenance.total_evidence + '.');
-        var pre = el('pre', 'live-code'); pre.textContent = JSON.stringify(payload, null, 2);
-        block.appendChild(summary); block.appendChild(objectInfo); block.appendChild(pre); region.appendChild(block);
-        appendPager(region, { items: payload.provenance.claims || [], total: payload.provenance.total_claims || 0,
+        var provenance = payload.provenance || {};
+        var claims = provenance.claims || [];
+        var block = el('details', 'live-detail');
+        block.open = true;
+        var objectName = provenance.knowledge_object && provenance.knowledge_object.canonical_name
+          || item.canonical_name;
+        var summary = el('summary', null, tr('Claims and evidence · ', 'ادعاها و شواهد · ') + objectName);
+        block.appendChild(summary);
+        block.appendChild(el('p', 'live-note', tr(
+          'Showing ' + claims.length + ' of ' + (provenance.total_claims || 0)
+            + ' claims; ' + (provenance.total_evidence || 0) + ' linked evidence records on this page.',
+          'نمایش ' + claims.length + ' از ' + (provenance.total_claims || 0)
+            + ' ادعا؛ ' + (provenance.total_evidence || 0) + ' رکورد شاهدِ پیوندخورده در این صفحه.'
+        )));
+
+        function safeHttpUrl(raw) {
+          if (typeof raw !== 'string' || !/^https?:\/\//i.test(raw.trim())) return null;
+          try {
+            var parsed = new URL(raw.trim());
+            if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
+                || parsed.username || parsed.password) return null;
+            parsed.hash = '';
+            return parsed.href;
+          } catch (_) { return null; }
+        }
+        function addUrl(parent, raw, label) {
+          var safe = safeHttpUrl(raw);
+          if (!safe) return;
+          var anchor = el('a', 'btn btn--quiet', label);
+          anchor.href = safe; anchor.target = '_blank'; anchor.rel = 'noopener noreferrer';
+          parent.appendChild(anchor);
+        }
+        function addFact(parent, label, value) {
+          if (value === null || value === undefined || value === '') return;
+          parent.appendChild(el('p', 'live-note', label + ': ' + String(value)));
+        }
+        function sourceFor(evidence) {
+          var sourceMap = provenance.sources || {};
+          return evidence && sourceMap[String(evidence.source_id)] || {};
+        }
+        function evidenceFor(link) {
+          var evidenceMap = provenance.evidence || {};
+          return evidenceMap[String(link.evidence_id)] || null;
+        }
+        function renderEvidence(parent, link) {
+          var evidence = evidenceFor(link);
+          if (!evidence) {
+            parent.appendChild(el('p', 'callout callout--warning',
+              tr('The linked evidence record is unavailable.', 'رکورد شاهدِ پیوندخورده در دسترس نیست.')));
+            return;
+          }
+          var source = sourceFor(evidence);
+          var documentMap = provenance.documents || {};
+          var doc = evidence.document_id && documentMap[String(evidence.document_id)] || {};
+          var card = el('section', 'card live-detail');
+          card.appendChild(el('h4', null, tr('Evidence record', 'رکورد شاهد')));
+          addFact(card, tr('Relation to claim', 'رابطه با ادعا'), link.relation);
+          addFact(card, tr('Evidence status', 'وضعیت شاهد'), evidence.status);
+          addFact(card, tr('Directness', 'مستقیم‌بودن'), evidence.directness);
+          addFact(card, tr('Evidence strength', 'قدرت شاهد'), evidence.evidence_strength);
+          addFact(card, tr('Study type', 'نوع مطالعه'), evidence.study_type);
+          addFact(card, tr('Human reviewed', 'بازبینی انسانی'), evidence.human_reviewed
+            ? tr('Yes', 'بله') : tr('No', 'خیر'));
+          if (evidence.extraction_confidence !== null && evidence.extraction_confidence !== undefined) {
+            addFact(card, tr('Extraction confidence', 'اطمینان استخراج'),
+              Math.round(Number(evidence.extraction_confidence) * 100) + '%');
+          }
+          addFact(card, tr('Source', 'منبع'), source.title);
+          addFact(card, tr('Document', 'سند'), doc.title);
+          var location = evidence.location || {};
+          var requestedUrl = evidence.url_provenance && evidence.url_provenance.requested_url;
+          var finalUrl = evidence.url_provenance && evidence.url_provenance.final_url;
+          var sourceUrl = finalUrl || location.source_url || source.url || requestedUrl;
+          addUrl(card, sourceUrl, tr('Open source', 'بازکردن منبع'));
+          var urlProof = evidence.url_provenance || {};
+          addFact(card, tr('HTTP status', 'وضعیت HTTP'), urlProof.status_code);
+          addFact(card, tr('Retrieved content type', 'نوع محتوای دریافت‌شده'), urlProof.content_type);
+          addFact(card, tr('Retrieved bytes', 'حجم دریافت‌شده (بایت)'), urlProof.retrieved_bytes);
+          if (Array.isArray(urlProof.redirect_chain) && urlProof.redirect_chain.length) {
+            addFact(card, tr('Redirect chain', 'مسیر تغییر نشانی'), urlProof.redirect_chain.join(' → '));
+          }
+          if (requestedUrl && finalUrl && requestedUrl !== finalUrl) {
+            addUrl(card, requestedUrl, tr('Requested URL', 'نشانی درخواستی'));
+            addUrl(card, finalUrl, tr('Resolved URL', 'نشانی نهایی'));
+          }
+          var page = location.page || location.provided_page || evidence.page_number;
+          addFact(card, tr('Page', 'صفحه'), page);
+          if (Array.isArray(location.section_path) && location.section_path.length) {
+            addFact(card, tr('Section', 'بخش'), location.section_path.map(function (part) {
+              return part && part.title ? part.title : '';
+            }).filter(Boolean).join(' › '));
+          }
+          var cell = location.element_text_span && location.element_text_span.cell;
+          if (cell) {
+            var cellText = tr('row', 'ردیف') + ' ' + cell.row + ', '
+              + tr('column', 'ستون') + ' ' + cell.column;
+            addFact(card, tr('Table cell (zero-based)', 'خانهٔ جدول (شمارش از صفر)'), cellText);
+          } else if (location.table) {
+            addFact(card, tr('Table location', 'محل جدول'), JSON.stringify(location.table));
+          }
+          if (location.bbox) addFact(card, tr('Page coordinates', 'مختصات روی صفحه'), JSON.stringify(location.bbox));
+          var span = location.text_span || location.element_text_span;
+          if (span && span.start_char !== undefined) {
+            addFact(card, tr('Verified text offsets', 'محدودهٔ متنِ راستی‌آزمایی‌شده'),
+              span.start_char + '–' + span.end_char + (span.match_mode ? ' (' + span.match_mode + ')' : ''));
+          }
+          addFact(card, tr('Basis', 'مبنای استخراج'), evidence.basis);
+          addFact(card, tr('Subject tested', 'موضوع آزموده‌شده'), evidence.subject_tested);
+          if (evidence.summary) {
+            var quote = el('blockquote', 'callout', evidence.summary);
+            card.appendChild(quote);
+          }
+          var raw = el('details', 'live-note');
+          raw.appendChild(el('summary', null, tr('Exact location data', 'دادهٔ دقیق محل استناد')));
+          var pre = el('pre', 'live-code');
+          pre.textContent = JSON.stringify({
+            document_id: evidence.document_id,
+            document_element_id: evidence.document_element_id,
+            page_number: evidence.page_number,
+            location: location,
+            url_provenance: evidence.url_provenance || null
+          }, null, 2);
+          raw.appendChild(pre); card.appendChild(raw);
+          parent.appendChild(card);
+        }
+
+        if (!claims.length) {
+          block.appendChild(el('p', 'live-note', tr('No claims are available on this page.', 'در این صفحه ادعایی وجود ندارد.')));
+        }
+        claims.forEach(function (claim) {
+          var claimCard = el('section', 'card live-detail');
+          claimCard.appendChild(el('h3', null, claim.text || [claim.predicate, claim.object_value].filter(Boolean).join(' ')));
+          addFact(claimCard, tr('Claim status', 'وضعیت ادعا'), claim.status);
+          addFact(claimCard, tr('Claim evidence strength', 'قدرت شواهد ادعا'), claim.evidence_strength);
+          var links = claim.links || [];
+          claimCard.appendChild(el('h4', null, tr('Supporting evidence', 'شواهد پیوندخورده') + ' (' + links.length + ')'));
+          if (!links.length) {
+            claimCard.appendChild(el('p', 'live-note', tr('No evidence is linked to this claim.', 'برای این ادعا شاهدی پیوند نخورده است.')));
+          } else {
+            links.forEach(function (link) { renderEvidence(claimCard, link); });
+          }
+          block.appendChild(claimCard);
+        });
+        var rawPayload = el('details', 'live-detail');
+        rawPayload.appendChild(el('summary', null, tr('Full response and version history', 'پاسخ کامل و تاریخچهٔ نسخه‌ها')));
+        var rawPayloadText = el('pre', 'live-code');
+        rawPayloadText.textContent = JSON.stringify(payload, null, 2);
+        rawPayload.appendChild(rawPayloadText);
+        block.appendChild(rawPayload);
+        region.appendChild(block);
+        appendPager(region, { items: claims, total: provenance.total_claims || 0,
           limit: pageSize, offset: offset || 0 },
           function (newOffset) { loadKnowledgeDetail(userId, item, host, newOffset); }, 'claims');
       }).catch(function (error) {
-        loading.classList.add('callout--danger'); loading.textContent = 'Could not load knowledge details: ' + error.message;
+        loading.classList.add('callout--danger');
+        loading.textContent = tr('Could not load knowledge provenance: ', 'بارگذاری منشأ دانش ناموفق بود: ') + error.message;
       });
     }
     function loadKnowledge(userId, host, offset) {
