@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import enum
+import hashlib
 import json
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -147,16 +148,32 @@ def build_account_backup(db: Session, user: User, target_file) -> dict:
                 if add(table, raw):
                     changed = True
 
+    # Composite ticket FKs cannot be safely walked by the generic single-column
+    # pointer pass above. Include only sent attachments linked to this account's
+    # already-scoped tickets; short-lived, unattached uploads are intentionally omitted.
+    ticket_ids = [key[0] for key in seen.get("support_tickets", set())]
+    attachment_table = tables.get("support_ticket_attachments")
+    if ticket_ids and attachment_table is not None:
+        stmt = select(attachment_table).where(
+            attachment_table.c.organization_id == organization_id,
+            attachment_table.c.ticket_id.in_(ticket_ids),
+            attachment_table.c.message_id.is_not(None),
+        )
+        for raw in db.execute(stmt).mappings():
+            add(attachment_table, raw)
+
     counts = {name: len(rows) for name, rows in sorted(records.items())}
     original_files: list[dict] = []
     missing_originals: list[dict] = []
+    support_attachment_files: list[dict] = []
+    unavailable_support_attachments: list[dict] = []
     document_ids = [key[0] for key in seen.get("documents", set())]
     with zipfile.ZipFile(target_file, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         archive.writestr(
             "README.txt",
             "AI Operating Layer account backup / پشتیبان حساب AI Operating Layer\n"
             "This archive contains account-owned records, original uploaded files when available, "
-            "knowledge exports, and chat/support history.\n"
+            "knowledge exports, chat/support history, and sent ticket attachments.\n"
             "Credential secrets and active sessions are excluded. Protect this archive as private data.\n"
             "بایگانی خصوصی حساب شماست؛ آن را محرمانه نگه دارید.\n"
             "Account ID: " + str(user.id) + "\n",
@@ -181,6 +198,45 @@ def build_account_backup(db: Session, user: User, target_file) -> dict:
                 archive.writestr("knowledge/" + key + ".json", json.dumps(data, ensure_ascii=False, indent=2))
             if ld is not None:
                 archive.writestr("knowledge/" + key + ".jsonld", json.dumps(ld, ensure_ascii=False, indent=2))
+
+        attachment_rows = records.get("support_ticket_attachments", [])
+        if attachment_rows:
+            from app.models.support_ticket import SupportTicketAttachment
+            from app.services.support_attachment_storage import get_support_attachment_store
+
+            attachment_ids = [UUID(row["id"]) for row in attachment_rows]
+            attachments = db.scalars(select(SupportTicketAttachment).where(
+                SupportTicketAttachment.id.in_(attachment_ids),
+                SupportTicketAttachment.organization_id == organization_id,
+                SupportTicketAttachment.message_id.is_not(None),
+            ).order_by(SupportTicketAttachment.id)).all()
+            attachment_store = get_support_attachment_store()
+            for attachment in attachments:
+                archive_path = f"support_attachments/{attachment.id}.bin"
+                try:
+                    payload = attachment_store.get(
+                        organization_id=organization_id,
+                        owner_user_id=user.id,
+                        attachment_id=attachment.id,
+                    )
+                    if len(payload) != attachment.byte_size or hashlib.sha256(payload).hexdigest() != attachment.sha256:
+                        raise ValueError("Attachment integrity check failed.")
+                except (FileNotFoundError, PermissionError, ValueError, OSError):
+                    unavailable_support_attachments.append({
+                        "attachment_id": str(attachment.id),
+                        "ticket_id": str(attachment.ticket_id),
+                    })
+                    continue
+                archive.writestr(archive_path, payload)
+                support_attachment_files.append({
+                    "attachment_id": str(attachment.id),
+                    "ticket_id": str(attachment.ticket_id),
+                    "message_id": str(attachment.message_id),
+                    "original_filename": attachment.filename,
+                    "archive_path": archive_path,
+                    "sha256": attachment.sha256,
+                    "size_bytes": attachment.byte_size,
+                })
 
         if document_ids:
             from app.ingestion.storage import get_store
@@ -228,6 +284,8 @@ def build_account_backup(db: Session, user: User, target_file) -> dict:
             "tables": counts,
             "original_files": original_files,
             "original_files_unavailable": missing_originals,
+            "support_attachment_files": support_attachment_files,
+            "support_attachments_unavailable": unavailable_support_attachments,
             "sensitive_fields_omitted": sorted(_EXCLUDED_EXACT_FIELDS),
             "restore": "Portable export only; it is not an importable database snapshot.",
         }

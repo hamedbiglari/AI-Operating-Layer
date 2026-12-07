@@ -2323,6 +2323,20 @@ tr.is-paged-out { display: none; }
   padding: var(--space-4); border-block-start: 1px solid var(--border);
   display: flex; flex-direction: column; gap: var(--space-3);
 }
+.support-attachments {
+  list-style: none; margin: var(--space-2) 0; padding: 0;
+  display: grid; gap: var(--space-2);
+}
+.support-attachment {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--space-3); flex-wrap: wrap;
+  padding: var(--space-2) var(--space-3); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface-raised);
+}
+.inbox-thread__reply input[type="file"] {
+  width: 100%; padding: var(--space-2); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface); color: var(--text);
+}
 .inbox-thread__reply textarea {
   width: 100%; font: inherit; padding: var(--space-3);
   border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
@@ -13734,6 +13748,25 @@ document.addEventListener('click', function (e) {
    var h={Authorization:'Bearer '+L.token};if(body)h['Content-Type']='application/json';
    return fetch(L.base.replace(/\/+$/,'')+'/api/v1'+path,{method:method||'GET',headers:h,body:body?JSON.stringify(body):undefined})
    .then(function(r){return r.json().catch(function(){return{};}).then(function(d){if(!r.ok){var e=Error((d.error&&d.error.message)||d.detail||('HTTP '+r.status));e.status=r.status;throw e;}return d;});});}
+ function supportError(error){var message=error&&error.message||'Request failed.';
+   if(!fa())return message;
+   if(error&&error.status===413)return 'حجم هر فایل باید حداکثر ۵ مگابایت باشد.';
+   if(error&&error.status===429)return 'تعداد فایل‌های در انتظار زیاد است؛ فایل‌های فعلی را ارسال یا حذف کنید.';
+   if(error&&error.status===404)return 'پیوست پیدا نشد یا دیگر در دسترس نیست.';
+   if(error&&error.status===422)return 'پیام یا پیوست نامعتبر، منقضی یا غیرقابل‌دسترسی است.';
+    if(error&&error.status===410)return 'فایل پیوست حذف شده یا بررسی صحت آن ناموفق بوده است.';
+    if(error&&error.status===503)return 'ذخیره‌سازی امن فایل‌ها فعلاً در دسترس نیست.';
+   return message;}
+ function upload(path,file){var L=live();if(!L)return Promise.reject(Error('Connect to Cloud Core first.'));
+   var form=new FormData();form.append('file',file,file.name);
+   return fetch(L.base.replace(/\/+$/,'')+'/api/v1'+path,{method:'POST',headers:{Authorization:'Bearer '+L.token},body:form})
+    .then(function(r){return r.json().catch(function(){return{};}).then(function(d){if(!r.ok){var e=Error((d.error&&d.error.message)||d.detail||('HTTP '+r.status));e.status=r.status;throw e;}return d;});});}
+ function downloadAttachment(path,name){var L=live();if(!L){say('Connect to Cloud Core first.',true);return;}
+   fetch(L.base.replace(/\/+$/,'')+'/api/v1'+path,{headers:{Authorization:'Bearer '+L.token}})
+    .then(function(r){if(!r.ok){var e=Error('HTTP '+r.status);e.status=r.status;throw e;}return r.blob();}).then(function(blob){
+      var url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name||'attachment';a.style.display='none';
+      document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url);},30000);
+    }).catch(function(e){say(tr('Download failed: ','دریافت فایل انجام نشد: ')+supportError(e),true);});}
  function say(txt,bad){var n=host.querySelector('[data-support-status]');if(n){n.textContent=txt||'';n.className='callout'+(bad?' callout--danger':'');n.lang=fa()?'fa':'en';n.dir=fa()?'rtl':'ltr';}}
  function empty(txt){host.textContent='';var p=el('p','live-state callout',txt);p.setAttribute('role','status');host.appendChild(p);}
  function date(x){try{return x?new Date(x).toLocaleString(fa()?'fa-IR':'en-US'):'';}catch(_){return'';}}
@@ -13869,12 +13902,39 @@ document.addEventListener('click', function (e) {
      api((admin?'/admin/support/tickets/':'/support/tickets/')+active.id,'DELETE').then(function(){active=null;say(tr('History deleted.','تاریخچه حذف شد.'));load();}).catch(function(e){say(e.message,true);});};
    actions.appendChild(del);d.appendChild(actions);
    var f=el('form','inbox-thread__reply'),text=el('textarea');text.rows=4;text.maxLength=8000;text.placeholder=tr('Write a reply…','پاسخ خود را بنویسید…');
-   text.lang=active.language||'en';text.dir=text.lang==='fa'?'rtl':'ltr';var send=el('button','btn btn--primary',tr('Send reply','ارسال پاسخ'));send.type='submit';f.append(text,send);d.appendChild(f);
-   f.onsubmit=function(e){e.preventDefault();if(!text.value.trim())return;send.disabled=true;api((admin?'/admin/support/tickets/':'/support/tickets/')+active.id+'/messages','POST',{body:text.value.trim()})
-    .then(function(){say(tr('Reply saved.','پاسخ ذخیره شد.'));open(active);}).catch(function(e){say(e.message,true);}).finally(function(){send.disabled=false;});};log.scrollTop=log.scrollHeight;}
+   text.lang=active.language||'en';text.dir=text.lang==='fa'?'rtl':'ltr';
+   var file=el('input');file.type='file';file.multiple=true;file.setAttribute('aria-label',tr('Attach files','پیوست فایل'));
+   var fileLabel=el('label','field');fileLabel.append(el('span','field__label',tr('Attach files (up to 5 files, 5 MiB each)','پیوست فایل (حداکثر ۵ فایل، هرکدام ۵ مگابایت)')),file);
+   var pending=el('ul','support-attachments');var pendingAttachments=[];
+   function paintPending(){pending.textContent='';pendingAttachments.forEach(function(item){
+     var li=el('li','support-attachment');var label=el('span',null,item.filename+' · '+item.byte_size+' B');
+     var remove=el('button','btn btn--quiet',tr('Remove','حذف'));remove.type='button';
+     remove.onclick=function(){api((admin?'/admin/support/tickets/':'/support/tickets/')+active.id+'/attachments/'+item.id,'DELETE')
+       .then(function(){pendingAttachments=pendingAttachments.filter(function(x){return x.id!==item.id;});paintPending();})
+       .catch(function(e){say(supportError(e),true);});};li.append(label,remove);pending.appendChild(li);
+   });}
+   var send=el('button','btn btn--primary',tr('Send reply','ارسال پاسخ'));send.type='submit';f.append(text,fileLabel,pending,send);d.appendChild(f);
+   f.onsubmit=function(e){e.preventDefault();var selected=Array.prototype.slice.call(file.files||[]);
+     if(!text.value.trim()&&!selected.length&&!pendingAttachments.length)return;
+     if(selected.length+pendingAttachments.length>5){say(tr('A reply can include up to five files.','هر پاسخ حداکثر می‌تواند پنج فایل داشته باشد.'),true);return;}
+     if(selected.some(function(x){return x.size>5242880;})){say(tr('Each file must be 5 MiB or smaller.','حجم هر فایل باید حداکثر ۵ مگابایت باشد.'),true);return;}
+     send.disabled=true;var prefix=(admin?'/admin/support/tickets/':'/support/tickets/')+active.id;
+     selected.reduce(function(chain,item){return chain.then(function(){
+       var key=item.name+'|'+item.size+'|'+item.lastModified;
+       if(pendingAttachments.some(function(x){return x.client_key===key;}))return;
+       return upload(prefix+'/attachments',item).then(function(uploaded){uploaded.client_key=key;pendingAttachments.push(uploaded);paintPending();});
+     });},Promise.resolve()).then(function(){
+       file.value='';return api(prefix+'/messages','POST',{body:text.value.trim(),attachment_ids:pendingAttachments.map(function(x){return x.id;})});
+     }).then(function(){say(tr('Reply saved.','پاسخ ذخیره شد.'));open(active);})
+      .catch(function(e){say(supportError(e),true);}).finally(function(){send.disabled=false;});};log.scrollTop=log.scrollHeight;}
  function message(log,m,prepend){var a=el('article','inbox-thread__message');a.dataset.messageId=m.id;a.dir='auto';a.lang=active.language||'en';
    a.appendChild(el('strong',null,m.author_kind==='platform_admin'?tr('Support team','تیم پشتیبانی'):tr('You','شما')));
-   var p=el('p');p.textContent=m.body;p.style.whiteSpace='pre-wrap';p.dir='auto';p.lang=active.language||'en';a.append(p,el('p','inbox-thread__timestamp',date(m.created_at)+(m.source==='email'?' · email':(m.provider?' · '+m.provider:''))));
+   if(m.body){var p=el('p');p.textContent=m.body;p.style.whiteSpace='pre-wrap';p.dir='auto';p.lang=active.language||'en';a.appendChild(p);}
+   if(m.attachments&&m.attachments.length){var files=el('ul','support-attachments');m.attachments.forEach(function(item){
+     var li=el('li','support-attachment'),button=el('button','btn btn--quiet',item.filename+' · '+item.byte_size+' B');button.type='button';
+     button.onclick=function(){downloadAttachment(item.download_url,item.filename);};li.appendChild(button);files.appendChild(li);
+   });a.appendChild(files);}
+   a.appendChild(el('p','inbox-thread__timestamp',date(m.created_at)+(m.source==='email'?' · email':(m.provider?' · '+m.provider:''))));
    if(prepend)log.insertBefore(a,log.firstChild);else log.appendChild(a);}
  function refreshActive(){if(!active||refreshing)return;var current=active,id=current.id;refreshing=true;
    api((admin?'/admin/support/tickets/':'/support/tickets/')+id+'?limit=100&offset=0').then(function(p){
@@ -13886,7 +13946,7 @@ document.addEventListener('click', function (e) {
      active.status=p.status||active.status;
    }).catch(function(e){say(e.message,true);}).finally(function(){refreshing=false;});}
  function loadOlder(btn,count){api((admin?'/admin/support/tickets/':'/support/tickets/')+active.id+'?limit=100&offset='+active.offset).then(function(p){
-   var log=document.getElementById('support-transcript');p.messages.forEach(function(m){message(log,m,true);});active.offset+=p.messages.length;if(active.offset>=count)btn.remove();}).catch(function(e){say(e.message,true);});}
+   var log=document.getElementById('support-transcript');(p.messages||[]).slice().reverse().forEach(function(m){message(log,m,true);});active.offset+=p.messages.length;if(active.offset>=count)btn.remove();}).catch(function(e){say(e.message,true);});}
  document.addEventListener('aiol:live',load);document.querySelectorAll('[data-nav-target="screen-inbox"]').forEach(function(a){a.addEventListener('click',function(){if(live())load();});});
  if(live())load();setInterval(function(){var sc=document.getElementById('screen-inbox');if(live()&&sc&&sc.classList.contains('is-active'))refreshActive();},5000);
  setInterval(function(){var sc=document.getElementById('screen-inbox');if(live()&&sc&&sc.classList.contains('is-active'))load();},30000);

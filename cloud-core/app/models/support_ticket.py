@@ -1,7 +1,8 @@
 """Durable direct support tickets and message history."""
 import uuid
 from datetime import datetime
-from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, String, Text, TIMESTAMP, UniqueConstraint
+from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, TIMESTAMP, UniqueConstraint, text
+from sqlalchemy.orm import relationship
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -51,6 +52,7 @@ class SupportTicketMessage(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="ck_support_ticket_messages_source",
         ),
         UniqueConstraint("provider", "external_message_id", name="uq_support_ticket_messages_external"),
+        UniqueConstraint("id", "ticket_id", "organization_id", name="uq_support_ticket_messages_id_ticket_org"),
         Index("ix_support_ticket_messages_thread", "organization_id", "ticket_id", "created_at"),
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -61,3 +63,58 @@ class SupportTicketMessage(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     body: Mapped[str] = mapped_column(Text, nullable=False)
     provider: Mapped[str | None] = mapped_column(String(32))
     external_message_id: Mapped[str | None] = mapped_column(String(255))
+    attachments: Mapped[list["SupportTicketAttachment"]] = relationship(
+        back_populates="message",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="SupportTicketAttachment.created_at",
+        foreign_keys=lambda: [SupportTicketAttachment.message_id, SupportTicketAttachment.ticket_id,
+                              SupportTicketAttachment.organization_id],
+    )
+
+
+class SupportTicketAttachment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Private, ticket-scoped file bytes attached to one support message."""
+
+    __tablename__ = "support_ticket_attachments"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["ticket_id", "organization_id"],
+            ["support_tickets.id", "support_tickets.organization_id"],
+            ondelete="CASCADE",
+            name="fk_support_ticket_attachments_ticket_org",
+        ),
+        ForeignKeyConstraint(
+            ["message_id", "ticket_id", "organization_id"],
+            ["support_ticket_messages.id", "support_ticket_messages.ticket_id", "support_ticket_messages.organization_id"],
+            ondelete="CASCADE",
+            name="fk_support_ticket_attachments_message_ticket_org",
+        ),
+        CheckConstraint(
+            "byte_size BETWEEN 1 AND 5242880",
+            name="ck_support_ticket_attachments_size",
+        ),
+        CheckConstraint(
+            "(message_id IS NULL AND expires_at IS NOT NULL) OR (message_id IS NOT NULL AND expires_at IS NULL)",
+            name="ck_support_ticket_attachments_pending_state",
+        ),
+        Index("ix_support_ticket_attachments_ticket", "organization_id", "ticket_id", "created_at"),
+        Index("ix_support_ticket_attachments_message", "message_id", "created_at"),
+        Index("ix_support_ticket_attachments_expiry", "expires_at", postgresql_where=text("message_id IS NULL")),
+    )
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    ticket_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    message_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    uploaded_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL", name="fk_support_ticket_attachments_uploader")
+    )
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(255), nullable=False, default="application/octet-stream")
+    byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    message: Mapped[SupportTicketMessage | None] = relationship(
+        back_populates="attachments",
+        foreign_keys=[message_id, ticket_id, organization_id],
+    )

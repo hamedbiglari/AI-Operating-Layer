@@ -76,6 +76,10 @@ celery_app.conf.update(
             "task": "support.purge_expired_channel_link_tokens",
             "schedule": 3600.0,
         },
+        "support-ticket-attachment-retention": {
+            "task": "support.purge_expired_ticket_attachments",
+            "schedule": 900.0,
+        },
     },
 )
 

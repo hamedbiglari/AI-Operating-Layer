@@ -418,3 +418,53 @@ def purge_expired_support_channel_link_tokens() -> int:
 
     with SessionLocal() as db:
         return support_channel_service.purge_expired_link_tokens(db)
+
+
+
+@celery_app.task(name="support.purge_expired_ticket_attachments")
+def purge_expired_support_ticket_attachments(limit: int = 500) -> int:
+    """Remove expired, unclaimed attachment metadata and private files with retry on storage errors."""
+    from sqlalchemy import delete, func, select
+    from app.models.support_ticket import SupportTicket, SupportTicketAttachment
+    from app.services.support_attachment_storage import get_support_attachment_store
+
+    with SessionLocal() as db:
+        due = db.execute(
+            select(
+                SupportTicketAttachment.id,
+                SupportTicketAttachment.organization_id,
+                SupportTicket.user_id,
+            )
+            .join(
+                SupportTicket,
+                (SupportTicket.id == SupportTicketAttachment.ticket_id)
+                & (SupportTicket.organization_id == SupportTicketAttachment.organization_id),
+            )
+            .where(
+                SupportTicketAttachment.message_id.is_(None),
+                SupportTicketAttachment.expires_at <= func.now(),
+            )
+            .order_by(SupportTicketAttachment.expires_at, SupportTicketAttachment.id)
+            .limit(max(1, min(int(limit), 1000)))
+            .with_for_update(skip_locked=True, of=SupportTicketAttachment)
+        ).all()
+        store = get_support_attachment_store()
+        removable_ids = []
+        for attachment_id, organization_id, owner_user_id in due:
+            try:
+                store.delete(
+                    organization_id=organization_id,
+                    owner_user_id=owner_user_id,
+                    attachment_id=attachment_id,
+                )
+            except OSError:
+                # Leave the metadata row so the next scheduled run retries cleanup.
+                continue
+            removable_ids.append(attachment_id)
+        if not removable_ids:
+            return 0
+        result = db.execute(delete(SupportTicketAttachment).where(
+            SupportTicketAttachment.id.in_(removable_ids),
+        ))
+        db.commit()
+        return int(result.rowcount or 0)

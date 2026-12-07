@@ -5,7 +5,7 @@ Telegram and WhatsApp are adapters to the existing support-ticket inbox. A user'
 ## Deploy
 
 1. Set the provider values in the server's secret environment, using **cloud-core/.env.example** as the key list. Do not put credentials in the dashboard, browser storage, source code, or a ticket.
-2. Set **PUBLIC_BASE_URL** to the public HTTPS API origin.
+2. Set **PUBLIC_BASE_URL** to the public HTTPS API origin. Set **AIOL_SUPPORT_ATTACHMENT_STORE** to a persistent private volume outside the web root; the service creates organization/user directories and restricts them to the service account.
 3. Apply the schema migration from **cloud-core**: **uv run alembic upgrade head**.
 4. Deploy the API, Celery worker, and Celery beat. The worker drains the channel outbox; beat retries it every 30 seconds.
 
@@ -35,6 +35,6 @@ The dashboard creates a 10-minute wa.me link with a prefilled AIOL CONNECT code.
 - Pairing tokens are random, hashed before storage, expire after 10 minutes, and can link only the signed-in account that created them.
 - Telegram webhook secrets and WhatsApp HMAC signatures are checked before processing. Provider message IDs are deduplicated.
 - Outgoing admin replies use a durable database outbox with bounded exponential retries. Admins can inspect and retry blocked/failed records. If a provider accepted a send and the worker stopped before recording the result, a retry can rarely produce a duplicate; provider APIs do not provide a shared exactly-once transaction with this database.
-- Text is supported in both channels. Files and media are not downloaded or retained by this adapter; the user is directed to the authenticated dashboard inbox for attachments.
+- Telegram and WhatsApp adapters currently support text only. File attachments are available in the authenticated dashboard inbox: each message may include up to five files, each at most 5 MiB. Files are stored in the account owner's private attachment directory, can be removed while pending, and are attached only when the message is sent. Unsent uploads expire after 15 minutes. Downloads require ticket-owner or platform-admin access and are served as `application/octet-stream` attachments with `nosniff`; platform-admin downloads are audit logged.
 - English and Persian text is retained as entered. Transcript bubbles use automatic bidirectional text direction, so mixed RTL/LTR messages remain readable.
 - Additional channels can be added as provider-specific adapters while continuing to use the same ticket, transcript, ownership, and outbox contracts.

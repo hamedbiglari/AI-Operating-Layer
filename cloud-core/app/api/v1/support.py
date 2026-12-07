@@ -1,21 +1,26 @@
 """Customer support inbox: persistent user/admin conversations with ticket workflow."""
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
-from datetime import datetime, timezone
-from uuid import UUID
+import logging
+import re
+import unicodedata
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from tempfile import SpooledTemporaryFile
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import String, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
 from app.db.session import get_db
-from app.models.support_ticket import SupportTicket, SupportTicketMessage
+from app.models.support_ticket import SupportTicket, SupportTicketAttachment, SupportTicketMessage
 from app.models.user import User
 from app.schemas.common import Page, PaginationParams
 from app.security.dependencies import get_current_user, require_platform_admin
@@ -23,6 +28,7 @@ from app.services.audit import record_audit_log
 from app.services import email_campaign_service
 
 router = APIRouter(tags=["support"])
+logger = logging.getLogger(__name__)
 _STATUSES = {"open", "waiting_on_user", "waiting_on_admin", "closed"}
 
 
@@ -63,7 +69,21 @@ class TicketCreate(BaseModel):
 
 
 class MessageCreate(BaseModel):
-    body: str = Field(min_length=1, max_length=8000)
+    body: str = Field(default="", max_length=8000)
+    attachment_ids: list[UUID] = Field(default_factory=list, max_length=5)
+
+    @field_validator("body")
+    @classmethod
+    def normalize_body(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("attachment_ids")
+    @classmethod
+    def unique_attachments(cls, value: list[UUID]) -> list[UUID]:
+        if len(set(value)) != len(value):
+            raise ValueError("An attachment may only be included once.")
+        return value
+
     model_config = {"extra": "forbid"}
 
 
@@ -93,10 +113,21 @@ def _out(ticket: SupportTicket, admin: bool = False) -> dict:
     return item
 
 
-def _msg(row: SupportTicketMessage) -> dict:
+def _msg(row: SupportTicketMessage, admin: bool = False) -> dict:
+    prefix = "/admin/support/tickets" if admin else "/support/tickets"
+    attachments = []
+    for item in row.attachments:
+        attachments.append({
+            "id": str(item.id),
+            "filename": item.filename,
+            "content_type": item.content_type,
+            "byte_size": item.byte_size,
+            "created_at": item.created_at.isoformat(),
+            "download_url": f"{prefix}/{row.ticket_id}/attachments/{item.id}",
+        })
     return {"id": str(row.id), "ticket_id": str(row.ticket_id), "author_kind": row.author_kind,
             "source": row.source, "provider": row.provider, "body": row.body,
-            "created_at": row.created_at.isoformat()}
+            "attachments": attachments, "created_at": row.created_at.isoformat()}
 
 
 def _owned(db: Session, user: User, ticket_id: UUID, lock: bool = False) -> SupportTicket:
@@ -117,10 +148,37 @@ def _admin(db: Session, ticket_id: UUID, lock: bool = False) -> SupportTicket:
 
 
 def _append(db: Session, ticket: SupportTicket, actor: User, kind: str, body: str,
-            source: str = "dashboard", provider: str | None = None, external_id: str | None = None):
+            source: str = "dashboard", provider: str | None = None, external_id: str | None = None,
+            attachment_ids: list[UUID] | None = None):
     body = body.strip()
-    if not body:
-        raise HTTPException(422, "Message cannot be blank.")
+    attachment_ids = attachment_ids or []
+    if not body and not attachment_ids:
+        raise HTTPException(422, "Message text or at least one attachment is required.")
+    pending_attachments: list[SupportTicketAttachment] = []
+    if attachment_ids:
+        if len(attachment_ids) > 5 or len(set(attachment_ids)) != len(attachment_ids):
+            raise HTTPException(422, "A message may include up to five unique attachments.")
+        pending_attachments = db.scalars(
+            select(SupportTicketAttachment)
+            .where(
+                SupportTicketAttachment.id.in_(attachment_ids),
+                SupportTicketAttachment.organization_id == ticket.organization_id,
+                SupportTicketAttachment.ticket_id == ticket.id,
+                SupportTicketAttachment.uploaded_by_user_id == actor.id,
+                SupportTicketAttachment.message_id.is_(None),
+                SupportTicketAttachment.expires_at > datetime.now(timezone.utc),
+            )
+            .with_for_update()
+        ).all()
+        if len(pending_attachments) != len(attachment_ids):
+            raise HTTPException(422, "One or more attachments are expired or unavailable.")
+    if attachment_ids:
+        notice = (
+            "📎 فایل پیوست‌شده از داشبورد پشتیبانی قابل دریافت است."
+            if ticket.language == "fa"
+            else "📎 The attached file is available in your AIOL support dashboard."
+        )
+        body = f"{body}\n\n{notice}".strip()
     if external_id and db.scalar(select(SupportTicketMessage.id).where(
             SupportTicketMessage.provider == provider,
             SupportTicketMessage.external_message_id == external_id)):
@@ -133,7 +191,252 @@ def _append(db: Session, ticket: SupportTicket, actor: User, kind: str, body: st
     ticket.status = "waiting_on_admin" if kind == "user" else "waiting_on_user"
     db.add(row)
     db.flush()
+    for attachment in pending_attachments:
+        attachment.message_id = row.id
+        attachment.expires_at = None
+    if pending_attachments:
+        row.attachments = pending_attachments
     return row
+
+
+_MAX_SUPPORT_ATTACHMENT_BYTES = 5 * 1024 * 1024
+_MAX_SUPPORT_PENDING_ATTACHMENTS = 10
+_SUPPORT_ATTACHMENT_TTL = timedelta(minutes=15)
+
+
+def _clean_attachment_name(value: str | None) -> str:
+    name = (value or "attachment").replace("\\", "/").rsplit("/", 1)[-1]
+    name = "".join(ch for ch in name if ch.isprintable() and unicodedata.category(ch) != "Cf").strip()
+    return name[:255] or "attachment"
+
+
+def _attachment_response(item: SupportTicketAttachment, ticket: SupportTicket) -> Response:
+    from app.services.support_attachment_storage import get_support_attachment_store
+
+    try:
+        payload = get_support_attachment_store().get(
+            organization_id=ticket.organization_id,
+            owner_user_id=ticket.user_id,
+            attachment_id=item.id,
+        )
+    except (FileNotFoundError, PermissionError, OSError, ValueError):
+        raise HTTPException(410, "Support attachment file is unavailable.")
+    if len(payload) != item.byte_size or hashlib.sha256(payload).hexdigest() != item.sha256:
+        raise HTTPException(410, "Support attachment file failed integrity verification.")
+    fallback = re.sub(r"[^A-Za-z0-9._-]+", "_", item.filename).strip("._")[:100] or "attachment"
+    disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(item.filename, safe='')}"
+    return Response(
+        content=payload,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": disposition,
+            "Content-Length": str(item.byte_size),
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+            "ETag": f"\"{item.sha256}\"",
+        },
+    )
+
+
+def _store_support_attachment(
+    db: Session, ticket: SupportTicket, actor: User, upload: UploadFile
+) -> dict:
+    now = datetime.now(timezone.utc)
+    pending_count = db.scalar(
+        select(func.count()).select_from(SupportTicketAttachment).where(
+            SupportTicketAttachment.organization_id == ticket.organization_id,
+            SupportTicketAttachment.ticket_id == ticket.id,
+            SupportTicketAttachment.uploaded_by_user_id == actor.id,
+            SupportTicketAttachment.message_id.is_(None),
+            SupportTicketAttachment.expires_at > now,
+        )
+    ) or 0
+    if pending_count >= _MAX_SUPPORT_PENDING_ATTACHMENTS:
+        raise HTTPException(429, "Too many pending uploads. Attach or remove existing files first.")
+    data = upload.file.read(_MAX_SUPPORT_ATTACHMENT_BYTES + 1)
+    if not data:
+        raise HTTPException(422, "The attachment is empty.")
+    if len(data) > _MAX_SUPPORT_ATTACHMENT_BYTES:
+        raise HTTPException(413, "Each support attachment must be 5 MiB or smaller.")
+    from app.services.support_attachment_storage import get_support_attachment_store
+
+    attachment_id = uuid4()
+    filename = _clean_attachment_name(upload.filename)
+    store = get_support_attachment_store()
+    try:
+        store.put(
+            organization_id=ticket.organization_id,
+            owner_user_id=ticket.user_id,
+            attachment_id=attachment_id,
+            data=data,
+        )
+    except OSError:
+        raise HTTPException(503, "Private support attachment storage is unavailable.")
+    expires_at = now + _SUPPORT_ATTACHMENT_TTL
+    item = SupportTicketAttachment(
+        id=attachment_id,
+        organization_id=ticket.organization_id,
+        ticket_id=ticket.id,
+        uploaded_by_user_id=actor.id,
+        filename=filename,
+        content_type="application/octet-stream",
+        byte_size=len(data),
+        sha256=hashlib.sha256(data).hexdigest(),
+        expires_at=expires_at,
+    )
+    result = {
+        "id": str(attachment_id), "ticket_id": str(ticket.id), "filename": filename,
+        "byte_size": len(data), "expires_at": expires_at.isoformat(),
+    }
+    try:
+        db.add(item)
+        record_audit_log(
+            db, organization_id=ticket.organization_id, user_id=actor.id,
+            action="support_ticket.attachment_uploaded", resource_type="support_ticket",
+            resource_id=ticket.id,
+            new_value={"filename": filename, "byte_size": len(data)},
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        try:
+            store.delete(
+                organization_id=ticket.organization_id,
+                owner_user_id=ticket.user_id,
+                attachment_id=attachment_id,
+            )
+        except OSError:
+            logger.exception("Could not remove support upload after its database transaction failed.")
+        raise
+    return result
+
+
+def _remove_attachment_files(organization_id: UUID, owner_user_id: UUID, attachment_ids: list[UUID]) -> None:
+    from app.services.support_attachment_storage import get_support_attachment_store
+
+    store = get_support_attachment_store()
+    for attachment_id in attachment_ids:
+        try:
+            store.delete(
+                organization_id=organization_id,
+                owner_user_id=owner_user_id,
+                attachment_id=attachment_id,
+            )
+        except OSError:
+            logger.exception("Could not remove a private support attachment file.")
+
+
+def _find_attached_file(
+    db: Session, ticket: SupportTicket, attachment_id: UUID
+) -> SupportTicketAttachment:
+    item = db.scalar(select(SupportTicketAttachment).where(
+        SupportTicketAttachment.id == attachment_id,
+        SupportTicketAttachment.organization_id == ticket.organization_id,
+        SupportTicketAttachment.ticket_id == ticket.id,
+        SupportTicketAttachment.message_id.is_not(None),
+        SupportTicketAttachment.expires_at.is_(None),
+    ))
+    if item is None:
+        raise HTTPException(404, "Support attachment not found.")
+    return item
+
+
+@router.post("/support/tickets/{ticket_id}/attachments", status_code=201)
+def user_upload_attachment(
+    ticket_id: UUID,
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    ticket = _owned(db, user, ticket_id, True)
+    try:
+        return _store_support_attachment(db, ticket, user, file)
+    finally:
+        file.file.close()
+
+
+@router.post("/admin/support/tickets/{ticket_id}/attachments", status_code=201)
+def admin_upload_attachment(
+    ticket_id: UUID,
+    file: UploadFile = File(...),
+    actor: User = Depends(require_platform_admin),
+    db: Session = Depends(get_db),
+):
+    ticket = _admin(db, ticket_id, True)
+    try:
+        return _store_support_attachment(db, ticket, actor, file)
+    finally:
+        file.file.close()
+
+
+@router.get("/support/tickets/{ticket_id}/attachments/{attachment_id}")
+def user_download_attachment(
+    ticket_id: UUID, attachment_id: UUID,
+    user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    ticket = _owned(db, user, ticket_id)
+    return _attachment_response(_find_attached_file(db, ticket, attachment_id), ticket)
+
+
+@router.get("/admin/support/tickets/{ticket_id}/attachments/{attachment_id}")
+def admin_download_attachment(
+    ticket_id: UUID, attachment_id: UUID,
+    actor: User = Depends(require_platform_admin), db: Session = Depends(get_db),
+):
+    ticket = _admin(db, ticket_id)
+    item = _find_attached_file(db, ticket, attachment_id)
+    response = _attachment_response(item, ticket)
+    record_audit_log(
+        db, organization_id=ticket.organization_id, user_id=actor.id,
+        action="support_ticket.attachment_downloaded_by_platform_admin",
+        resource_type="support_ticket_attachment", resource_id=item.id,
+        new_value={"ticket_id": str(ticket.id), "filename": item.filename},
+    )
+    db.commit()
+    return response
+
+
+def _delete_pending_attachment(
+    db: Session, ticket: SupportTicket, actor: User, attachment_id: UUID
+) -> None:
+    item = db.scalar(select(SupportTicketAttachment).where(
+        SupportTicketAttachment.id == attachment_id,
+        SupportTicketAttachment.organization_id == ticket.organization_id,
+        SupportTicketAttachment.ticket_id == ticket.id,
+        SupportTicketAttachment.uploaded_by_user_id == actor.id,
+        SupportTicketAttachment.message_id.is_(None),
+    ).with_for_update())
+    if item is None:
+        raise HTTPException(404, "Pending attachment not found.")
+    record_audit_log(
+        db, organization_id=ticket.organization_id, user_id=actor.id,
+        action="support_ticket.pending_attachment_removed", resource_type="support_ticket_attachment",
+        resource_id=item.id,
+    )
+    attachment_id = item.id
+    db.delete(item)
+    db.commit()
+    _remove_attachment_files(ticket.organization_id, ticket.user_id, [attachment_id])
+
+
+@router.delete("/support/tickets/{ticket_id}/attachments/{attachment_id}", status_code=204)
+def user_remove_pending_attachment(
+    ticket_id: UUID, attachment_id: UUID,
+    user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    ticket = _owned(db, user, ticket_id, True)
+    _delete_pending_attachment(db, ticket, user, attachment_id)
+    return Response(status_code=204)
+
+
+@router.delete("/admin/support/tickets/{ticket_id}/attachments/{attachment_id}", status_code=204)
+def admin_remove_pending_attachment(
+    ticket_id: UUID, attachment_id: UUID,
+    actor: User = Depends(require_platform_admin), db: Session = Depends(get_db),
+):
+    ticket = _admin(db, ticket_id, True)
+    _delete_pending_attachment(db, ticket, actor, attachment_id)
+    return Response(status_code=204)
 
 
 @router.get("/support/tickets", response_model=Page[dict])
@@ -165,17 +468,18 @@ def create_ticket(payload: TicketCreate, user: User = Depends(get_current_user),
     return {**_out(ticket), "messages": [_msg(row)]}
 
 
-def _transcript(db: Session, ticket: SupportTicket, p: PaginationParams):
+def _transcript(db: Session, ticket: SupportTicket, p: PaginationParams, admin: bool = False):
     total = db.scalar(select(func.count()).select_from(SupportTicketMessage).where(
         SupportTicketMessage.ticket_id == ticket.id,
         SupportTicketMessage.organization_id == ticket.organization_id)) or 0
     rows = db.scalars(select(SupportTicketMessage).where(
         SupportTicketMessage.ticket_id == ticket.id,
         SupportTicketMessage.organization_id == ticket.organization_id)
+        .options(selectinload(SupportTicketMessage.attachments))
         .order_by(SupportTicketMessage.created_at.desc(), SupportTicketMessage.id.desc())
         .limit(p.limit).offset(p.offset)).all()
     rows.reverse()
-    return {"messages": [_msg(x) for x in rows], "message_total": total, "limit": p.limit, "offset": p.offset}
+    return {"messages": [_msg(x, admin=admin) for x in rows], "message_total": total, "limit": p.limit, "offset": p.offset}
 
 
 @router.get("/support/tickets/{ticket_id}")
@@ -189,7 +493,7 @@ def get_ticket(ticket_id: UUID, p: PaginationParams = Depends(), user: User = De
 def user_reply(ticket_id: UUID, payload: MessageCreate, user: User = Depends(get_current_user),
                db: Session = Depends(get_db)):
     ticket = _owned(db, user, ticket_id, True)
-    row = _append(db, ticket, user, "user", payload.body)
+    row = _append(db, ticket, user, "user", payload.body, attachment_ids=payload.attachment_ids)
     email_campaign_service.enqueue_support_message(db, ticket=ticket, message=row)
     db.commit()
     _kick_email_outbox()
@@ -212,8 +516,14 @@ def user_delete(ticket_id: UUID, user: User = Depends(get_current_user), db: Ses
     ticket = _owned(db, user, ticket_id, True)
     record_audit_log(db, organization_id=ticket.organization_id, user_id=user.id,
         action="support_ticket.deleted_by_owner", resource_type="support_ticket", resource_id=ticket.id)
+    attachment_ids = list(db.scalars(select(SupportTicketAttachment.id).where(
+        SupportTicketAttachment.organization_id == ticket.organization_id,
+        SupportTicketAttachment.ticket_id == ticket.id,
+    )).all())
+    organization_id, owner_id = ticket.organization_id, ticket.user_id
     db.delete(ticket)
     db.commit()
+    _remove_attachment_files(organization_id, owner_id, attachment_ids)
     return Response(status_code=204)
 
 
@@ -257,14 +567,14 @@ def admin_get(ticket_id: UUID, p: PaginationParams = Depends(),
         action="support_ticket.admin_transcript_read", resource_type="support_ticket", resource_id=ticket.id)
     db.commit()
     return {**_out(ticket, True), "user": {"name": owner.name, "email": owner.email} if owner else None,
-            **_transcript(db, ticket, p)}
+            **_transcript(db, ticket, p, admin=True)}
 
 
 @router.post("/admin/support/tickets/{ticket_id}/messages", status_code=201)
 def admin_reply(ticket_id: UUID, payload: MessageCreate,
                 actor: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
     ticket = _admin(db, ticket_id, True)
-    row = _append(db, ticket, actor, "platform_admin", payload.body)
+    row = _append(db, ticket, actor, "platform_admin", payload.body, attachment_ids=payload.attachment_ids)
     email_campaign_service.enqueue_support_message(db, ticket=ticket, message=row)
     from app.services import support_channel_service
     channel_queued = support_channel_service.enqueue_admin_reply(db, ticket, row)
@@ -275,7 +585,7 @@ def admin_reply(ticket_id: UUID, payload: MessageCreate,
     if channel_queued:
         _kick_channel_outbox()
     db.refresh(row)
-    return {**_msg(row), "channel_delivery": "queued" if channel_queued else None}
+    return {**_msg(row, admin=True), "channel_delivery": "queued" if channel_queued else None}
 
 
 @router.patch("/admin/support/tickets/{ticket_id}")
@@ -300,8 +610,14 @@ def admin_delete(ticket_id: UUID, actor: User = Depends(require_platform_admin),
     ticket = _admin(db, ticket_id, True)
     record_audit_log(db, organization_id=ticket.organization_id, user_id=actor.id,
         action="support_ticket.deleted_by_platform_admin", resource_type="support_ticket", resource_id=ticket.id)
+    attachment_ids = list(db.scalars(select(SupportTicketAttachment.id).where(
+        SupportTicketAttachment.organization_id == ticket.organization_id,
+        SupportTicketAttachment.ticket_id == ticket.id,
+    )).all())
+    organization_id, owner_id = ticket.organization_id, ticket.user_id
     db.delete(ticket)
     db.commit()
+    _remove_attachment_files(organization_id, owner_id, attachment_ids)
     return Response(status_code=204)
 
 

@@ -437,6 +437,11 @@ def purge_user(user_id: UUID, actor: User = PlatformAdmin, db: Session = Depends
     record_audit_log(db, organization_id=org, user_id=actor.id, action="user.purged", resource_type="user",
                      resource_id=user_id)
     db.commit()
+    from app.services.support_attachment_storage import get_support_attachment_store
+    try:
+        get_support_attachment_store().delete_owner(org, user_id)
+    except OSError:
+        logger.exception("Could not remove private support files after permanent user purge.")
     return Response(status_code=204)
 
 

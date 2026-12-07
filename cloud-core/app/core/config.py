@@ -77,6 +77,8 @@ class Settings(BaseSettings):
     DOCUMENT_MAX_PAGES: int = 2000
     # Largest request body accepted at all: the 50 MiB upload limit plus multipart overhead (SEC-16).
     MAX_REQUEST_BODY_BYTES: int = 51 * 1024 * 1024
+    # Private persistent filesystem directory for support-ticket attachments.
+    AIOL_SUPPORT_ATTACHMENT_STORE: str = "/var/lib/aiol/support-attachments"
     # below this overall extraction confidence the next provider is tried and, if none does better,
     # the extraction is flagged for human review
     DOCUMENT_MIN_CONFIDENCE: float = 0.5
