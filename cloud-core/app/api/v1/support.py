@@ -526,23 +526,6 @@ def user_close(ticket_id: UUID, user: User = Depends(get_current_user), db: Sess
     return _out(ticket)
 
 
-@router.delete("/support/tickets/{ticket_id}", status_code=204)
-def user_delete(ticket_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    ticket = _owned(db, user, ticket_id, True)
-    record_audit_log(db, organization_id=ticket.organization_id, user_id=user.id,
-        action="support_ticket.deleted_by_owner", resource_type="support_ticket", resource_id=ticket.id)
-    attachment_ids = list(db.scalars(select(SupportTicketAttachment.id).where(
-        SupportTicketAttachment.organization_id == ticket.organization_id,
-        SupportTicketAttachment.ticket_id == ticket.id,
-    )).all())
-    organization_id, owner_id = ticket.organization_id, ticket.user_id
-    email_campaign_service.scrub_support_ticket_notifications(db, ticket)
-    db.delete(ticket)
-    db.commit()
-    _remove_attachment_files(organization_id, owner_id, attachment_ids)
-    return Response(status_code=204)
-
-
 @router.get("/admin/support/tickets", response_model=Page[dict])
 def admin_queue(p: PaginationParams = Depends(), status_filter: str | None = Query(None, alias="status"),
                 search: str | None = Query(None, max_length=320), user_id: UUID | None = None,
@@ -559,7 +542,7 @@ def admin_queue(p: PaginationParams = Depends(), status_filter: str | None = Que
         where.append(or_(SupportTicket.subject.ilike(like), SupportTicket.id.cast(String).ilike(like)))
     total = db.scalar(select(func.count()).select_from(SupportTicket).where(*where)) or 0
     rows = db.scalars(select(SupportTicket).where(*where).order_by(
-        SupportTicket.last_message_at.asc(), SupportTicket.id.asc()).limit(p.limit).offset(p.offset)).all()
+        SupportTicket.last_message_at.desc(), SupportTicket.id.desc()).limit(p.limit).offset(p.offset)).all()
     items = []
     for ticket in rows:
         owner = db.get(User, ticket.user_id)
