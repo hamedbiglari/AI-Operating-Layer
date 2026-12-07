@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     # is skipped with its reason recorded, never silently. Mathpix sends the document OFF this
     # deployment, so it is opt-in: it is only tried when both credentials are set.
     DOCUMENT_PROVIDER_ORDER: str = "local_pdf,mathpix,markitdown,image_ocr"
+    # Installed Tesseract language packs; request-level options may override this for a document.
+    DOCUMENT_OCR_LANGUAGES: str = "eng+fas"
     DOCUMENT_MAX_PAGES: int = 2000
     # Largest request body accepted at all: the 50 MiB upload limit plus multipart overhead (SEC-16).
     MAX_REQUEST_BODY_BYTES: int = 51 * 1024 * 1024

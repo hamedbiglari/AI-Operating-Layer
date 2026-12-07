@@ -98,7 +98,7 @@ def run(path: Path, *, providers: dict[str, DocumentExtractionProvider] | None =
         options: dict | None = None, exhaustive: bool = False) -> ExtractionOutcome:
     from app.core.config import settings
 
-    providers = providers or registry(ocr_languages=(options or {}).get("ocr_languages", "eng"))
+    providers = providers or registry(ocr_languages=(options or {}).get("ocr_languages", settings.DOCUMENT_OCR_LANGUAGES))
     order = order or configured_order()
     floor = settings.DOCUMENT_MIN_CONFIDENCE if min_confidence is None else min_confidence
     out = ExtractionOutcome()
