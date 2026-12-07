@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.enums import KNOWLEDGE_EDITOR_ROLES
+from app.models.knowledge_object import KnowledgeObject
 from app.models.knowledge_transfer import KnowledgeTransferRecord
 from app.models.user import User
 from app.schemas.common import Page, PaginationParams, SortDirection, SortParams, apply_sort
@@ -27,11 +28,36 @@ from app.schemas.entity_resolution import (
     EntityResolutionDecisionRead,
     EntityResolutionReviewEventRead,
 )
-from app.security.dependencies import get_current_user, require_roles
+from app.security.dependencies import get_current_user, is_platform_admin, require_roles
 from app.services import entity_resolution_service, knowledge_reconciliation_service as svc
 from app.services import ai_job_service, knowledge_transfer_job_service
 
 router = APIRouter(prefix="/knowledge-transfer", tags=["knowledge-transfer"])
+
+
+def _visible_packages_query(db: Session, user: User):
+    query = select(KnowledgeTransferRecord).join(
+        KnowledgeObject,
+        (KnowledgeObject.id == KnowledgeTransferRecord.knowledge_object_id)
+        & (KnowledgeObject.organization_id == KnowledgeTransferRecord.organization_id),
+    ).where(KnowledgeTransferRecord.organization_id == user.organization_id)
+    if not is_platform_admin(db, user.id):
+        query = query.where(KnowledgeObject.owner_user_id == user.id)
+    return query
+
+
+def _require_package_access(db: Session, *, package_id: UUID, user: User) -> KnowledgeTransferRecord:
+    package = db.execute(
+        _visible_packages_query(db, user).where(KnowledgeTransferRecord.id == package_id)
+    ).scalar_one_or_none()
+    if package is None:
+        raise HTTPException(status_code=404, detail="Package not found")
+    return package
+
+
+def _require_editor_access(db: Session, user: User) -> None:
+    if user.role not in KNOWLEDGE_EDITOR_ROLES and not is_platform_admin(db, user.id):
+        raise HTTPException(status_code=403, detail="Knowledge editor role or platform administrator access is required")
 
 
 class PackageIn(BaseModel):
@@ -99,7 +125,7 @@ def extract_document_claims(document_id: UUID, body: DocumentClaimExtractionIn, 
 def list_packages(knowledge_object_id: UUID | None = None, status: str | None = None,
                   p: PaginationParams = Depends(), sort: SortParams = Depends(),
                   user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    q = select(KnowledgeTransferRecord).where(KnowledgeTransferRecord.organization_id == user.organization_id)
+    q = _visible_packages_query(db, user)
     if knowledge_object_id:
         q = q.where(KnowledgeTransferRecord.knowledge_object_id == knowledge_object_id)
     if status:
@@ -113,11 +139,7 @@ def list_packages(knowledge_object_id: UUID | None = None, status: str | None = 
 
 @router.get("/packages/{package_id}", response_model=PackageDetail)
 def get_package(package_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    rec = db.execute(select(KnowledgeTransferRecord).where(
-        KnowledgeTransferRecord.id == package_id,
-        KnowledgeTransferRecord.organization_id == user.organization_id)).scalar_one_or_none()
-    if rec is None:
-        raise HTTPException(status_code=404, detail="Package not found")
+    rec = _require_package_access(db, package_id=package_id, user=user)
     return PackageDetail.model_validate(rec)
 
 
@@ -128,6 +150,7 @@ def list_entity_resolution_decisions(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_package_access(db, package_id=package_id, user=user)
     items, total = entity_resolution_service.list_entity_resolution_decisions(
         db,
         package_id=package_id,
@@ -146,6 +169,7 @@ def list_entity_resolution_review_events(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_package_access(db, package_id=package_id, user=user)
     items, total = entity_resolution_service.list_entity_resolution_review_events(
         db,
         package_id=package_id,
@@ -165,9 +189,11 @@ def list_entity_resolution_review_events(
 def review_entity_resolution_suggestion(
     package_id: UUID,
     payload: EntityResolutionDecisionCreate,
-    user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_editor_access(db, user)
+    _require_package_access(db, package_id=package_id, user=user)
     event = entity_resolution_service.review_entity_resolution_suggestion(
         db,
         package_id=package_id,
@@ -186,9 +212,11 @@ def review_entity_resolution_suggestion(
 def apply_confirmed_entity_resolutions(
     package_id: UUID,
     payload: ApplyEntityResolutionsIn,
-    user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    _require_editor_access(db, user)
+    _require_package_access(db, package_id=package_id, user=user)
     record = entity_resolution_service.apply_confirmed_entity_resolutions(
         db,
         package_id=package_id,
