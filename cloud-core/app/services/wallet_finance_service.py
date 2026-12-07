@@ -433,6 +433,18 @@ def review_finance_request(
     if w is None:
         raise HTTPException(409, "The request wallet is no longer available.")
 
+    if row.request_type == "withdrawal" and action == "complete":
+        # Reviewers hold the same wallet lock even when processing different requests.
+        recorded = db.scalar(select(WalletFinanceRequest.id).where(
+            WalletFinanceRequest.organization_id == organization_id,
+            WalletFinanceRequest.wallet_id == w.id,
+            WalletFinanceRequest.request_type == "withdrawal",
+            WalletFinanceRequest.status == "completed",
+            WalletFinanceRequest.external_reference == external_reference,
+        ).limit(1))
+        if recorded is not None:
+            raise HTTPException(409, "This payout reference was already recorded for this wallet.")
+
     if row.request_type in {"top_up", "renewal"} and action == "complete":
         payment_key = f"manual-finance:{row.id}"
         payment = Payment(

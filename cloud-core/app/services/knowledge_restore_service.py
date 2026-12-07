@@ -512,6 +512,17 @@ def _restore_knowledge_point_impl(
     ).order_by(KnowledgeGraphVersion.version)).all()
     if target_graph_version and not any(item.version == target_graph_version for item in revisions):
         raise HTTPException(status_code=404, detail="Graph version not found")
+    # A history point is the state after all events sharing a saved timestamp.
+    graph_at = next((r.created_at for r in revisions if r.version == target_graph_version), None)
+    point_at = max(_utc(metadata.created_at), _utc(graph_at)) if graph_at else _utc(metadata.created_at)
+    visible_metadata = db.scalar(select(func.max(KnowledgeVersion.version)).where(
+        KnowledgeVersion.organization_id == organization_id,
+        KnowledgeVersion.knowledge_object_id == knowledge_object_id,
+        KnowledgeVersion.created_at <= point_at,
+    ))
+    visible_graph = max((r.version for r in revisions if _utc(r.created_at) <= point_at), default=0)
+    if (visible_metadata, visible_graph) != (target_knowledge_version, target_graph_version):
+        raise HTTPException(status_code=409, detail="These versions never formed one saved history point.")
     target_snapshot = metadata.snapshot
     if target_snapshot.get("category_id") is not None:
         from app.models.knowledge_schema import Category
