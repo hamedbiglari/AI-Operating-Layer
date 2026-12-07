@@ -1096,7 +1096,10 @@ def _deliver(
     link: SupportChannelLink, text: str, now: datetime,
     attachments: list[dict[str, Any]] | None = None,
 ) -> list[str]:
+    text = text if isinstance(text, str) else ""
     attachments = attachments or []
+    if not text.strip() and not attachments:
+        raise ChannelDeliveryError("The support reply has no text or attachment.", blocked=True)
     ids: list[str] = []
     if link.channel == "telegram":
         if text.strip():
@@ -1122,8 +1125,6 @@ def _deliver(
         ids.append(_whatsapp_send_media(
             link, attachment, now, caption=caption if index == 0 else None,
         ))
-    if not attachments and not text.strip():
-        raise ChannelDeliveryError("The support reply has no text or attachment.", blocked=True)
     return ids
 
 

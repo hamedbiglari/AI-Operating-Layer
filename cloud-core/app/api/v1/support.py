@@ -174,9 +174,9 @@ def _append(db: Session, ticket: SupportTicket, actor: User, kind: str, body: st
             raise HTTPException(422, "One or more attachments are expired or unavailable.")
     if attachment_ids:
         notice = (
-            "📎 فایل در داشبورد پشتیبانی در دسترس است و همراه پاسخ در پیام‌رسان متصل نیز ارسال می‌شود."
+            "📎 فایل پیوست‌شده در داشبورد خصوصی پشتیبانی AIOL در دسترس است."
             if ticket.language == "fa"
-            else "📎 The file is available in the AIOL support dashboard and will be sent with this reply through the linked channel."
+            else "📎 The attachment is available in the private AIOL support dashboard."
         )
         body = f"{body}\n\n{notice}".strip()
     if external_id and db.scalar(select(SupportTicketMessage.id).where(

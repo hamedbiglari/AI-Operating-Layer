@@ -248,19 +248,28 @@ def enqueue_support_message(db: Session, *, ticket: SupportTicket, message: Supp
     owner = db.get(User, ticket.user_id)
     if owner is None:
         return None
+    message_body = (message.body or "").strip()
+    if not message_body:
+        if not message.attachments:
+            return None
+        message_body = (
+            "📎 فایل پیوست‌شده در داشبورد خصوصی پشتیبانی AIOL در دسترس است."
+            if ticket.language == "fa"
+            else "📎 The attachment is available in the private AIOL support dashboard."
+        )
     if message.author_kind == "user":
         if message.source == "email":
             return None  # The inbound message already reached the support mailbox.
         recipient = settings.SUPPORT_EMAIL
         if not recipient:
             return None
-        body_en = f"A customer replied to support ticket {ticket.id} ({ticket.subject}).\n\n{message.body}"
-        body_fa = f"کاربر به تیکت پشتیبانی {ticket.id} با موضوع «{ticket.subject}» پاسخ داد.\n\n{message.body}"
+        body_en = f"A customer replied to support ticket {ticket.id} ({ticket.subject}).\n\n{message_body}"
+        body_fa = f"کاربر به تیکت پشتیبانی {ticket.id} با موضوع «{ticket.subject}» پاسخ داد.\n\n{message_body}"
         body = body_fa if ticket.language == "fa" else body_en
     else:
         recipient = owner.email
-        body_en = f"Support replied to your ticket {ticket.id} ({ticket.subject}).\n\n{message.body}"
-        body_fa = f"تیم پشتیبانی به تیکت {ticket.id} با موضوع «{ticket.subject}» پاسخ داد.\n\n{message.body}"
+        body_en = f"Support replied to your ticket {ticket.id} ({ticket.subject}).\n\n{message_body}"
+        body_fa = f"تیم پشتیبانی به تیکت {ticket.id} با موضوع «{ticket.subject}» پاسخ داد.\n\n{message_body}"
         body = body_fa if ticket.language == "fa" else body_en
     domain = settings.SUPPORT_EMAIL.rsplit("@", 1)[-1] if settings.SUPPORT_EMAIL else None
     reply_to = f"support+{ticket.id}@{domain}" if domain else None
