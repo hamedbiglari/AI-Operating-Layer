@@ -498,4 +498,11 @@ Next: on the laptop, add and run the cross-member idempotency and concurrent ren
 - The empty state now correctly says no new or changed documents with extracted text are available, covering both a knowledge object with no eligible sources and one whose current sources were already processed.
 - This UI change is code-reviewed only; no browser test was run.
 - GitHub Actions for the preceding code and cursor commits (Backend CI runs 453/455 and WordPress plugin CI runs 302/304) failed before assigning a runner: every job had runner ID 0, no steps, and no downloadable logs. A rerun of the latest Backend and WordPress jobs produced the same empty-step failure. This does not identify a code failure. The CI runner availability remains unresolved, so no passing CI evidence is available.
-- Next exact action: restore/confirm GitHub-hosted runner availability, rerun Backend and WordPress CI, then apply migration 0089 and verify source-update behavior in the disposable database and authenticated dashboard.
+- Next exact action: restore/confirm GitHub-hosted runner availability and rerun Backend and WordPress CI; then apply migration 0089 and verify the source-update and point-restore controls in a disposable database and authenticated dashboard.
+
+
+### Knowledge history restore control — 2026-12-07 (Asia/Tehran)
+
+- The live dashboard Knowledge detail now includes a collapsed history panel backed by `GET /knowledge/{id}/history-points` and `POST /knowledge/{id}/restore`.
+- The selector displays saved local date/time, Knowledge version, graph version, and change summary. Restore sends the selected pair plus expected current heads, confirms the action, reports the newly appended head, and reloads history. Version-zero points without a restorable Knowledge snapshot are disabled.
+- The backend preserves earlier history and can reject legacy snapshots or concurrent changes without applying a partial restore. The UI shows those API errors. No browser or database test was run.

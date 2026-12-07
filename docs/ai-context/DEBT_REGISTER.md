@@ -273,3 +273,10 @@ No test suite or browser run was executed for these changes; the user deferred l
 |---|---|---|
 | `KNOWLEDGE-UPDATE-UI` | IMPLEMENTATION COMMITTED; BROWSER VERIFICATION PENDING | The live Knowledge detail now lists only new/changed extracted documents, submits selected sources with a routing policy, and displays recent update status. Verify the empty state, selection, authorization errors, and update history in a browser. |
 | `CI-RUNNER-ALLOCATION` | BLOCKED — NO RUNNER / LOGS | Backend CI runs 453 and 455 and WordPress plugin CI runs 302 and 304 completed with failure before any step; GitHub returned runner ID 0, empty step lists, and no job logs. Rerunning the latest jobs repeated the same condition. Check runner availability/settings and rerun before attributing these failures to code. |
+
+
+## 2026-12-07 — Knowledge point restore UI
+
+| ID | Status | Open requirement |
+|---|---|---|
+| `KNOWLEDGE-RESTORE-UI` | IMPLEMENTATION COMMITTED; BROWSER VERIFICATION PENDING | The live dashboard selector uses saved timestamps and the paired Knowledge/graph restore API with expected current heads. Verify successful restore, current-point disablement, stale-head 409, permission denial, and legacy-snapshot 409 in a browser and disposable database. |
