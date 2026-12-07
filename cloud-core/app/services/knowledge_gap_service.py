@@ -121,6 +121,7 @@ def update_knowledge_gap(
     status: GapStatus | None,
     recommended_action: GapRecommendedAction | None,
     actor_user_id: UUID,
+    commit: bool = True,
 ) -> KnowledgeGap:
     if gap.source_evidence_conflict_id is not None and (
         (status is not None and status != gap.status)
@@ -161,6 +162,9 @@ def update_knowledge_gap(
         actor_user_id=actor_user_id, change_summary="Knowledge gap updated",
         changes=[graph_versions.change("knowledge_gap", gap.id, before, graph_versions.snapshot_gap(gap))],
     )
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     db.refresh(gap)
     return gap

@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
 from app.models.claim import Claim
@@ -20,11 +20,45 @@ from app.models.evidence import Evidence
 from app.models.evidence_conflict import COMPARISON_FIELDS, CONFLICT_STATES, EvidenceConflict
 from app.models.enums import EvidenceStatus, GapPriority, GapRecommendedAction, GapStatus, GapType
 from app.models.knowledge_gap import KnowledgeGap
+from app.models.knowledge_object import KnowledgeObject
 from app.models.source import Source
 from app.services.audit import record_audit_log
 from app.services import knowledge_graph_version_service
 
 OPEN_STATES = ("unreviewed", "under_review", "partially_resolved")
+
+
+def _evidence_owned_by_user(evidence_id, *, organization_id: UUID, user_id: UUID):
+    return exists(
+        select(1).select_from(Evidence).join(Source, Source.id == Evidence.source_id).where(
+            Evidence.id == evidence_id,
+            Evidence.organization_id == organization_id,
+            Source.organization_id == organization_id,
+            Source.owner_user_id == user_id,
+        )
+    )
+
+
+def _scope_conflict_query(stmt, *, organization_id: UUID, user_id: UUID | None):
+    """Public conflict reads are private to the owning Knowledge Object and its sources."""
+    if user_id is None:
+        return stmt
+    return (
+        stmt.join(Claim, Claim.id == EvidenceConflict.claim_id)
+        .join(KnowledgeObject, KnowledgeObject.id == EvidenceConflict.knowledge_object_id)
+        .where(
+            Claim.organization_id == organization_id,
+            Claim.knowledge_object_id == EvidenceConflict.knowledge_object_id,
+            KnowledgeObject.organization_id == organization_id,
+            KnowledgeObject.owner_user_id == user_id,
+            _evidence_owned_by_user(
+                EvidenceConflict.supporting_evidence_id, organization_id=organization_id, user_id=user_id
+            ),
+            _evidence_owned_by_user(
+                EvidenceConflict.contradicting_evidence_id, organization_id=organization_id, user_id=user_id
+            ),
+        )
+    )
 
 
 def _now() -> datetime:
@@ -63,9 +97,17 @@ def _gap_state(status: str) -> tuple[GapStatus, GapRecommendedAction]:
 def _sync_conflict_gap(
     db: Session, *, conflict: EvidenceConflict, actor_user_id: UUID | None,
 ) -> tuple[KnowledgeGap | None, dict | None, dict | None]:
-    """Keep one shared, actionable gap synchronized with this conflict."""
+    """Keep one owner-scoped, actionable gap synchronized with this conflict."""
     if conflict.knowledge_object_id is None:
         return None, None, None
+    knowledge_object = db.scalar(select(KnowledgeObject).where(
+        KnowledgeObject.id == conflict.knowledge_object_id,
+        KnowledgeObject.organization_id == conflict.organization_id,
+    ))
+    if knowledge_object is None:
+        return None, None, None
+    owner_user_id = knowledge_object.owner_user_id
+    privacy_state = "private" if owner_user_id is not None else "shared"
     gap = db.scalar(select(KnowledgeGap).where(
         KnowledgeGap.source_evidence_conflict_id == conflict.id,
         KnowledgeGap.organization_id == conflict.organization_id,
@@ -75,8 +117,8 @@ def _sync_conflict_gap(
     if gap is None:
         gap = KnowledgeGap(
             organization_id=conflict.organization_id,
-            privacy_state="shared",
-            owner_user_id=None,
+            privacy_state=privacy_state,
+            owner_user_id=owner_user_id,
             knowledge_object_id=conflict.knowledge_object_id,
             source_evidence_conflict_id=conflict.id,
             gap_type=GapType.CONFLICT_GAP,
@@ -90,45 +132,68 @@ def _sync_conflict_gap(
         record_audit_log(
             db, organization_id=conflict.organization_id, user_id=actor_user_id,
             action="knowledge_gap.conflict_linked", resource_type="knowledge_gap", resource_id=gap.id,
-            new_value={"source_evidence_conflict_id": str(conflict.id), "status": state.value},
+            new_value={"source_evidence_conflict_id": str(conflict.id), "status": state.value,
+                       "privacy_state": privacy_state, "owner_user_id": str(owner_user_id) if owner_user_id else None},
         )
     else:
-        changed = gap.status != state or gap.recommended_action != action
+        changed = (
+            gap.status != state or gap.recommended_action != action
+            or gap.privacy_state != privacy_state or gap.owner_user_id != owner_user_id
+        )
         if changed:
-            old_value = {"status": gap.status.value, "recommended_action": gap.recommended_action.value if gap.recommended_action else None}
+            old_value = {
+                "status": gap.status.value,
+                "recommended_action": gap.recommended_action.value if gap.recommended_action else None,
+                "privacy_state": gap.privacy_state,
+                "owner_user_id": str(gap.owner_user_id) if gap.owner_user_id else None,
+            }
             gap.status = state
             gap.recommended_action = action
+            gap.privacy_state = privacy_state
+            gap.owner_user_id = owner_user_id
             db.flush()
             record_audit_log(
                 db, organization_id=conflict.organization_id, user_id=actor_user_id,
                 action="knowledge_gap.conflict_state_synced", resource_type="knowledge_gap", resource_id=gap.id,
                 old_value=old_value,
-                new_value={"status": state.value, "recommended_action": action.value},
+                new_value={"status": state.value, "recommended_action": action.value,
+                           "privacy_state": privacy_state, "owner_user_id": str(owner_user_id) if owner_user_id else None},
             )
     return gap, before, knowledge_graph_version_service.snapshot_gap(gap)
 
 
 def detect(
     db: Session, *, organization_id: UUID, claim_id: UUID,
-    actor_user_id: UUID | None = None, commit: bool = True,
+    actor_user_id: UUID | None = None, user_id: UUID | None = None, commit: bool = True,
 ) -> list[EvidenceConflict]:
     """Create conflicts only from verified, human-reviewed support/contradiction pairs."""
-    claim = db.execute(
-        select(Claim).where(Claim.id == claim_id, Claim.organization_id == organization_id).with_for_update()
-    ).scalar_one_or_none()
+    claim_query = select(Claim).where(Claim.id == claim_id, Claim.organization_id == organization_id)
+    if user_id is not None:
+        claim_query = claim_query.join(
+            KnowledgeObject, KnowledgeObject.id == Claim.knowledge_object_id
+        ).where(
+            KnowledgeObject.organization_id == organization_id,
+            KnowledgeObject.owner_user_id == user_id,
+        )
+    claim = db.execute(claim_query.with_for_update()).scalar_one_or_none()
     if claim is None:
         raise HTTPException(404, "Claim not found.")
-    links = db.execute(
+    links_query = (
         select(ClaimEvidence)
         .join(Evidence, Evidence.id == ClaimEvidence.evidence_id)
+        .join(Source, Source.id == Evidence.source_id)
         .where(
             ClaimEvidence.claim_id == claim_id,
             ClaimEvidence.organization_id == organization_id,
             Evidence.organization_id == organization_id,
+            Source.organization_id == organization_id,
             Evidence.status == EvidenceStatus.VERIFIED,
             Evidence.human_reviewed.is_(True),
         )
-    ).scalars().all()
+    )
+    if user_id is not None:
+        links_query = links_query.where(Source.owner_user_id == user_id)
+    links = db.execute(links_query).scalars().all()
     rel = lambda l: str(getattr(l.relation, "value", l.relation))  # noqa: E731
     supports = [l.evidence_id for l in links if rel(l) == "supports"]
     against = [l.evidence_id for l in links if rel(l) == "contradicts"]
@@ -180,22 +245,34 @@ def out(c: EvidenceConflict) -> dict:
             "note": "Both findings stay on the record. The system does not choose between them."}
 
 
-def get_conflict(db: Session, *, organization_id: UUID, conflict_id: UUID) -> EvidenceConflict:
-    conflict = db.scalar(select(EvidenceConflict).where(
-        EvidenceConflict.id == conflict_id,
-        EvidenceConflict.organization_id == organization_id,
-    ))
+def get_conflict(
+    db: Session, *, organization_id: UUID, conflict_id: UUID, user_id: UUID | None = None,
+) -> EvidenceConflict:
+    stmt = _scope_conflict_query(
+        select(EvidenceConflict).where(
+            EvidenceConflict.id == conflict_id,
+            EvidenceConflict.organization_id == organization_id,
+        ),
+        organization_id=organization_id, user_id=user_id,
+    )
+    conflict = db.scalar(stmt)
     if conflict is None:
         raise HTTPException(404, "Conflict not found.")
     return conflict
 
 
 def review(db: Session, *, organization_id: UUID, conflict_id: UUID, status: str, note: str | None,
-           actor_user_id: UUID) -> dict:
+           actor_user_id: UUID, user_id: UUID | None = None, commit: bool = True) -> dict:
     if status not in CONFLICT_STATES:
         raise HTTPException(422, f"status must be one of: {', '.join(CONFLICT_STATES)}")
-    c = db.execute(select(EvidenceConflict).where(EvidenceConflict.id == conflict_id,
-                                                  EvidenceConflict.organization_id == organization_id)).scalar_one_or_none()
+    stmt = _scope_conflict_query(
+        select(EvidenceConflict).where(
+            EvidenceConflict.id == conflict_id,
+            EvidenceConflict.organization_id == organization_id,
+        ),
+        organization_id=organization_id, user_id=user_id,
+    )
+    c = db.execute(stmt.with_for_update()).scalar_one_or_none()
     if c is None:
         raise HTTPException(404, "Conflict not found.")
     if status in ("resolved", "unresolvable", "partially_resolved") and not (note or "").strip():
@@ -217,18 +294,25 @@ def review(db: Session, *, organization_id: UUID, conflict_id: UUID, status: str
         db, organization_id=organization_id, knowledge_object_ids={c.knowledge_object_id} if c.knowledge_object_id else set(),
         actor_user_id=actor_user_id, change_summary="Evidence conflict review updated", changes=changes,
     )
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     db.refresh(c)
     return out(c)
 
 
 def list_conflicts(db: Session, *, organization_id: UUID, status: str | None, claim_id: UUID | None,
-                   knowledge_object_id: UUID | None, limit: int, offset: int, sort=None) -> tuple[int, list[EvidenceConflict]]:
+                   knowledge_object_id: UUID | None, limit: int, offset: int, sort=None,
+                   user_id: UUID | None = None) -> tuple[int, list[EvidenceConflict]]:
     from sqlalchemy import func
 
     from app.schemas.common import SortDirection, apply_sort
 
-    stmt = select(EvidenceConflict).where(EvidenceConflict.organization_id == organization_id)
+    stmt = _scope_conflict_query(
+        select(EvidenceConflict).where(EvidenceConflict.organization_id == organization_id),
+        organization_id=organization_id, user_id=user_id,
+    )
     if status:
         stmt = stmt.where(EvidenceConflict.status == status)
     if claim_id:

@@ -7,13 +7,14 @@ without copying customer content into the audit log.
 """
 import logging
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.responses import PlainTextResponse
 from app.core.config import settings
-from pydantic import BaseModel, EmailStr, model_validator
+from pydantic import BaseModel, EmailStr, Field, model_validator
 from sqlalchemy import String, cast, case, func, or_, select, update
 from sqlalchemy.orm import Session
 
@@ -39,10 +40,18 @@ from app.schemas.user import UserRead
 from app.security.dependencies import is_platform_admin, require_platform_admin
 from app.ingestion.storage import get_store
 from app.schemas.source import SourceArchive, SourceCreate, SourceRead, SourceUpdate
+from app.schemas.knowledge_gap import KnowledgeGapUpdate
 from app.schemas.knowledge_object import KnowledgeObjectCreate, KnowledgeObjectRead, KnowledgeObjectUpdate
 from app.services import ingestion_job_service, ingestion_service, source_service
 from app.services.audit import record_audit_log
 from app.workers.tasks import ingest_document_job
+
+class SupportConflictReviewIn(BaseModel):
+    status: Literal["unreviewed", "under_review", "partially_resolved", "resolved", "unresolvable"]
+    note: str | None = Field(default=None, max_length=4000)
+
+    model_config = {"extra": "forbid"}
+
 
 router = APIRouter(prefix="/admin", tags=["platform-admin"])
 PlatformAdmin = Depends(require_platform_admin)
@@ -915,11 +924,12 @@ def get_support_knowledge_detail(
     user_id: UUID, knowledge_id: UUID, p: PaginationParams = Depends(),
     actor: User = PlatformAdmin, db: Session = Depends(get_db),
 ) -> dict:
-    """Read one user's Knowledge object with paged claims, evidence, sources and document provenance."""
+    """Read one user's Knowledge object, provenance, gaps, conflicts and version history."""
     from fastapi.encoders import jsonable_encoder
 
+    from app.schemas.knowledge_gap import KnowledgeGapRead
     from app.schemas.knowledge_object import KnowledgeObjectRead
-    from app.services import knowledge_service, provenance_service
+    from app.services import conflict_service, knowledge_gap_service, knowledge_service, provenance_service
 
     target = _support_target_user(db, user_id)
     item = knowledge_service.get_knowledge_object_or_404(
@@ -932,15 +942,100 @@ def get_support_knowledge_detail(
     versions = knowledge_service.list_knowledge_versions(
         db, knowledge_object_id=item.id, organization_id=target.organization_id, user_id=target.id,
     )
+    gaps, gap_total = knowledge_gap_service.list_knowledge_gaps(
+        db, organization_id=target.organization_id, user_id=target.id,
+        knowledge_object_id=item.id, status=None, limit=p.limit, offset=0,
+    )
+    conflict_total, conflicts = conflict_service.list_conflicts(
+        db, organization_id=target.organization_id, user_id=target.id,
+        status=None, claim_id=None, knowledge_object_id=item.id,
+        limit=p.limit, offset=0,
+    )
     knowledge_data = KnowledgeObjectRead.model_validate(item).model_dump(mode="json")
     version_data = [version.model_dump(mode="json") for version in versions]
+    gap_data = [KnowledgeGapRead.model_validate(gap).model_dump(mode="json") for gap in gaps]
+    conflict_data = [conflict_service.out(conflict) for conflict in conflicts]
     _support_access_audit(
         db, actor=actor, target=target, scope="knowledge_detail_read",
         target_resource_type="knowledge_object", target_resource_id=item.id,
-        details={"claim_offset": p.offset, "claim_limit": p.limit},
+        details={
+            "claim_offset": p.offset, "claim_limit": p.limit, "gap_offset": 0, "conflict_offset": 0,
+            "gap_count": len(gap_data), "conflict_count": len(conflict_data),
+        },
     )
     db.commit()
-    return jsonable_encoder({"knowledge_object": knowledge_data, "provenance": provenance, "versions": version_data})
+    return jsonable_encoder({
+        "knowledge_object": knowledge_data,
+        "provenance": provenance,
+        "versions": version_data,
+        "gaps": {"items": gap_data, "total": gap_total, "limit": p.limit, "offset": p.offset},
+        "conflicts": {"items": conflict_data, "total": conflict_total, "limit": p.limit, "offset": p.offset},
+    })
+
+
+@router.post("/support/users/{user_id}/knowledge/{knowledge_id}/conflicts/{conflict_id}/review")
+def review_support_knowledge_conflict(
+    user_id: UUID, knowledge_id: UUID, conflict_id: UUID, payload: SupportConflictReviewIn,
+    actor: User = PlatformAdmin, db: Session = Depends(get_db),
+) -> dict:
+    """Review a selected user's evidence conflict as the platform administrator."""
+    from app.services import conflict_service, knowledge_service
+
+    target = _support_target_user(db, user_id)
+    item = knowledge_service.get_knowledge_object_or_404(
+        db, object_id=knowledge_id, organization_id=target.organization_id, user_id=target.id,
+    )
+    conflict = conflict_service.get_conflict(
+        db, organization_id=target.organization_id, conflict_id=conflict_id, user_id=target.id,
+    )
+    if conflict.knowledge_object_id != item.id:
+        raise HTTPException(status_code=404, detail="Conflict not found.")
+    result = conflict_service.review(
+        db, organization_id=target.organization_id, conflict_id=conflict.id,
+        status=payload.status, note=payload.note, actor_user_id=actor.id, user_id=target.id, commit=False,
+    )
+    _support_access_audit(
+        db, actor=actor, target=target, scope="knowledge_conflict_review",
+        target_resource_type="evidence_conflict", target_resource_id=conflict.id,
+        details={"status": payload.status},
+    )
+    db.commit()
+    return result
+
+
+@router.patch("/support/users/{user_id}/knowledge/{knowledge_id}/gaps/{gap_id}")
+def update_support_knowledge_gap(
+    user_id: UUID, knowledge_id: UUID, gap_id: UUID, payload: KnowledgeGapUpdate,
+    actor: User = PlatformAdmin, db: Session = Depends(get_db),
+) -> dict:
+    """Update an ordinary gap for the selected user; conflict-linked gaps use conflict review."""
+    from app.schemas.knowledge_gap import KnowledgeGapRead
+    from app.security.chat_ownership import require_chat_gap_owner
+    from app.services import knowledge_gap_service, knowledge_service
+
+    target = _support_target_user(db, user_id)
+    item = knowledge_service.get_knowledge_object_or_404(
+        db, object_id=knowledge_id, organization_id=target.organization_id, user_id=target.id,
+    )
+    gap = knowledge_gap_service.get_knowledge_gap_or_404(
+        db, gap_id=gap_id, organization_id=target.organization_id, user_id=target.id,
+    )
+    require_chat_gap_owner(
+        db, organization_id=target.organization_id, gap_id=gap.id, user_id=target.id,
+    )
+    if gap.knowledge_object_id != item.id:
+        raise HTTPException(status_code=404, detail="Knowledge gap not found.")
+    result = knowledge_gap_service.update_knowledge_gap(
+        db, gap=gap, description=payload.description, priority=payload.priority,
+        status=payload.status, recommended_action=payload.recommended_action, actor_user_id=actor.id, commit=False,
+    )
+    _support_access_audit(
+        db, actor=actor, target=target, scope="knowledge_gap_update",
+        target_resource_type="knowledge_gap", target_resource_id=gap.id,
+        details={"status": result.status.value, "priority": result.priority.value},
+    )
+    db.commit()
+    return KnowledgeGapRead.model_validate(result).model_dump(mode="json")
 
 
 @router.get("/support/users/{user_id}/conversations")

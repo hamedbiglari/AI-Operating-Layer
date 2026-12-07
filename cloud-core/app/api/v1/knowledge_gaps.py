@@ -55,6 +55,7 @@ def create_knowledge_gap(
         priority=payload.priority,
         recommended_action=payload.recommended_action,
         actor_user_id=current_user.id,
+        owner_user_id=current_user.id,
     )
 
 

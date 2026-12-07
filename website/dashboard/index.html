@@ -9579,7 +9579,9 @@ button.card { color: inherit; font: inherit; }
       return;
     }
     var calls = kind === 'knowledge'
-      ? [api('/knowledge/' + it.id), api('/knowledge/' + it.id + '/claims?limit=50'), api('/knowledge/' + it.id + '/gaps?limit=50')]
+      ? [api('/knowledge/' + it.id), api('/knowledge/' + it.id + '/claims?limit=50'),
+          api('/knowledge/' + it.id + '/gaps?limit=50'),
+          api('/evidence-conflicts?knowledge_object_id=' + encodeURIComponent(it.id) + '&limit=50')]
       : [api('/products/' + it.id), api('/products/' + it.id + '/offers?limit=20')];
     Promise.all(calls).then(function (r) {
       var x = r[0];
@@ -9590,7 +9592,8 @@ button.card { color: inherit; font: inherit; }
         var ul = el('ul'); r[1].items.forEach(function (c) { var li = el('li'); var b = el('bdi');
           b.textContent = [c.predicate, c.object_value].filter(Boolean).join(' ') + ' — ' + c.status; li.appendChild(b); ul.appendChild(li); });
         box.appendChild(ul);
-        box.appendChild(el('p', null, 'Knowledge gaps: ' + r[2].total));
+        knowledgeGapsWorkspace(box, it.id, r[2]);
+        knowledgeConflictWorkspace(box, it.id, r[3]);
         sourceUpdateWorkspace(box, it.id);
         knowledgeHistoryWorkspace(box, it.id, x.version);
         keywordWorkspace(box, it.id);
@@ -9604,6 +9607,190 @@ button.card { color: inherit; font: inherit; }
       }
     }).catch(function (e) { box.appendChild(el('p', null, 'Could not load detail: ' + e.message)); });
   }
+  function knowledgeGapsWorkspace(box, koId, initialPage) {
+    var fa = document.documentElement.lang === 'fa' || document.documentElement.dir === 'rtl';
+    var tr = function (en, faText) { return fa ? faText : en; };
+    var sec = el('section', 'kw-workspace'); sec.style.marginBlockStart = 'var(--space-4)';
+    sec.appendChild(el('h4', null, tr('Knowledge gaps', 'شکاف‌های دانش')));
+    sec.appendChild(el('p', 'aic-hint', tr(
+      'New gaps belong to this Knowledge Object owner. Conflict-linked gaps follow conflict review.',
+      'شکاف‌های تازه برای مالک همین دانش ثبت می‌شوند؛ شکاف‌های پیوندخورده با تعارض از بازبینی تعارض پیروی می‌کنند.'
+    )));
+    var message = el('p', 'aic-hint'); message.setAttribute('role', 'status'); sec.appendChild(message);
+    var list = el('div'); sec.appendChild(list);
+    var more = el('button', 'btn btn--quiet', tr('Load more gaps', 'بارگذاری شکاف‌های بیشتر'));
+    more.type = 'button'; sec.appendChild(more);
+    var form = el('form', 'live-connect'); form.noValidate = true;
+    function selectField(labelText, rows, selected) {
+      var label = el('label', 'field'); label.appendChild(el('span', 'field__label', labelText));
+      var select = el('select');
+      rows.forEach(function (row) { var option = el('option', null, row[1]); option.value = row[0]; select.appendChild(option); });
+      if (selected) select.value = selected;
+      label.appendChild(select); form.appendChild(label); return select;
+    }
+    var gapType = selectField(tr('Gap type', 'نوع شکاف'), [
+      ['content_gap', tr('Content', 'محتوا')], ['entity_gap', tr('Entity', 'موجودیت')],
+      ['claim_gap', tr('Claim', 'ادعا')], ['evidence_gap', tr('Evidence', 'شاهد')],
+      ['source_gap', tr('Source', 'منبع')], ['access_gap', tr('Access', 'دسترسی')],
+      ['relation_gap', tr('Relationship', 'رابطه')], ['freshness_gap', tr('Freshness', 'به‌روز بودن')],
+      ['research_gap', tr('Research', 'پژوهش')], ['structure_gap', tr('Structure', 'ساختار')],
+      ['retrieval_gap', tr('Retrieval', 'بازیابی')], ['ux_gap', tr('User experience', 'تجربهٔ کاربری')],
+      ['commerce_gap', tr('Commerce', 'تجارت')]
+    ]);
+    var descLabel = el('label', 'field'); descLabel.appendChild(el('span', 'field__label', tr('Description', 'شرح شکاف')));
+    var description = el('textarea'); description.required = true; description.maxLength = 10000; description.rows = 3;
+    descLabel.appendChild(description); form.appendChild(descLabel);
+    var priority = selectField(tr('Priority', 'اولویت'), [
+      ['low', tr('Low', 'کم')], ['medium', tr('Medium', 'متوسط')],
+      ['high', tr('High', 'زیاد')], ['critical', tr('Critical', 'بحرانی')]
+    ], 'medium');
+    var action = selectField(tr('Recommended action', 'اقدام پیشنهادی'), [
+      ['', tr('Choose an action', 'انتخاب اقدام')], ['search_more', tr('Search more', 'جست‌وجوی بیشتر')],
+      ['expand_search', tr('Expand search', 'گسترش جست‌وجو')],
+      ['search_related_entity', tr('Search related entity', 'جست‌وجوی موجودیت مرتبط')],
+      ['search_compound', tr('Search compound', 'جست‌وجوی ترکیب')],
+      ['search_mechanism', tr('Search mechanism', 'جست‌وجوی سازوکار')],
+      ['search_related_plant', tr('Search related plant', 'جست‌وجوی گیاه مرتبط')],
+      ['search_clinical_database', tr('Search clinical database', 'جست‌وجوی پایگاه بالینی')],
+      ['search_primary_studies', tr('Search primary studies', 'جست‌وجوی مطالعات اولیه')],
+      ['search_secondary_studies', tr('Search secondary studies', 'جست‌وجوی مطالعات ثانویه')],
+      ['request_full_text', tr('Request full text', 'درخواست متن کامل')],
+      ['request_user_source', tr('Request user source', 'درخواست منبع از کاربر')],
+      ['request_pdf', tr('Request PDF', 'درخواست PDF')],
+      ['request_dataset', tr('Request dataset', 'درخواست داده')],
+      ['request_expert_review', tr('Request expert review', 'درخواست بازبینی متخصص')],
+      ['run_analysis', tr('Run analysis', 'اجرای تحلیل')],
+      ['compare_evidence', tr('Compare evidence', 'مقایسهٔ شواهد')],
+      ['resolve_conflict', tr('Resolve conflict', 'تعیین‌تکلیف تعارض')],
+      ['wait_for_new_evidence', tr('Wait for new evidence', 'انتظار برای شاهد تازه')],
+      ['keep_gap_open', tr('Keep gap open', 'باز نگه‌داشتن شکاف')]
+    ]);
+    var submit = el('button', 'btn btn--primary', tr('Save gap', 'ذخیرهٔ شکاف'));
+    submit.type = 'submit'; form.appendChild(submit); sec.appendChild(form); box.appendChild(sec);
+    var items = (initialPage && initialPage.items) || [];
+    var total = Number(initialPage && initialPage.total) || 0;
+    var offset = items.length;
+    function render() {
+      list.textContent = '';
+      if (!items.length) list.appendChild(el('p', 'profile-missing', tr('No gaps recorded yet.', 'هنوز شکافی ثبت نشده است.')));
+      items.forEach(function (gap) {
+        var card = el('article', 'card live-detail'); card.appendChild(el('h5', null, gap.description));
+        card.appendChild(el('p', 'aic-hint', tr('Status: ', 'وضعیت: ') + gap.status
+          + tr(' · Priority: ', ' · اولویت: ') + gap.priority
+          + tr(' · Action: ', ' · اقدام: ') + (gap.recommended_action || '—')));
+        if (gap.source_evidence_conflict_id) {
+          card.appendChild(el('p', 'aic-hint', tr('Update this state through the conflict review below.', 'وضعیت را از بازبینی تعارض در بخش زیر تغییر دهید.')));
+        } else {
+          var actions = el('div', 'page-actions'), select = el('select');
+          [['open', tr('Open', 'باز')], ['in_progress', tr('In progress', 'در حال بررسی')],
+            ['resolved', tr('Resolved', 'حل‌شده')], ['dismissed', tr('Dismissed', 'ردشده')]].forEach(function (row) {
+            var option = el('option', null, row[1]); option.value = row[0]; select.appendChild(option);
+          });
+          select.value = gap.status;
+          var save = el('button', 'btn btn--quiet', tr('Update status', 'به‌روزرسانی وضعیت')); save.type = 'button';
+          save.onclick = function () {
+            save.disabled = true;
+            api('/knowledge-gaps/' + encodeURIComponent(gap.id), { method: 'PATCH', body: { status: select.value } })
+              .then(function () { message.textContent = tr('Gap status saved.', 'وضعیت شکاف ذخیره شد.'); return reload(0); })
+              .catch(function (e) { message.textContent = tr('Gap update failed: ', 'به‌روزرسانی شکاف ناموفق بود: ') + e.message; save.disabled = false; });
+          };
+          actions.appendChild(select); actions.appendChild(save); card.appendChild(actions);
+        }
+        list.appendChild(card);
+      });
+      more.hidden = items.length >= total;
+      if (total) message.textContent = tr('Showing ', 'نمایش ') + items.length + tr(' of ', ' از ') + total + tr(' gaps.', ' شکاف.');
+    }
+    function reload(next) {
+      next = next || 0;
+      return api('/knowledge/' + encodeURIComponent(koId) + '/gaps?limit=50&offset=' + next).then(function (page) {
+        if (!next) { items = page.items || []; offset = items.length; }
+        else { items = items.concat(page.items || []); offset += (page.items || []).length; }
+        total = Number(page.total) || 0; render();
+      }).catch(function (e) { message.textContent = tr('Could not load gaps: ', 'بارگذاری شکاف‌ها ناموفق بود: ') + e.message; });
+    }
+    more.onclick = function () { if (!more.hidden) reload(offset); };
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      if (!description.value.trim()) { message.textContent = tr('Describe the gap first.', 'ابتدا شکاف را شرح دهید.'); description.focus(); return; }
+      submit.disabled = true; message.textContent = tr('Saving gap…', 'در حال ذخیرهٔ شکاف…');
+      api('/knowledge-gaps', { method: 'POST', body: {
+        knowledge_object_id: koId, gap_type: gapType.value, description: description.value.trim(),
+        priority: priority.value, recommended_action: action.value || null
+      }}).then(function () { description.value = ''; return reload(0); })
+        .catch(function (e) { message.textContent = tr('Gap save failed: ', 'ذخیرهٔ شکاف ناموفق بود: ') + e.message; })
+        .then(function () { submit.disabled = false; });
+    });
+    render();
+  }
+
+  function knowledgeConflictWorkspace(box, koId, initialPage) {
+    var fa = document.documentElement.lang === 'fa' || document.documentElement.dir === 'rtl';
+    var tr = function (en, faText) { return fa ? faText : en; };
+    var sec = el('section', 'kw-workspace'); sec.style.marginBlockStart = 'var(--space-4)';
+    sec.appendChild(el('h4', null, tr('Evidence conflicts', 'تعارض شواهد')));
+    sec.appendChild(el('p', 'aic-hint', tr(
+      'Both sides remain recorded. A written reason is required before a conflict is resolved.',
+      'هر دو سوی تعارض حفظ می‌شوند و برای حل آن ثبت دلیل نوشتاری الزامی است.'
+    )));
+    var message = el('p', 'aic-hint'); message.setAttribute('role', 'status'); sec.appendChild(message);
+    var list = el('div'); sec.appendChild(list);
+    var more = el('button', 'btn btn--quiet', tr('Load more conflicts', 'بارگذاری تعارض‌های بیشتر'));
+    more.type = 'button'; sec.appendChild(more); box.appendChild(sec);
+    var items = (initialPage && initialPage.items) || [];
+    var total = Number(initialPage && initialPage.total) || 0;
+    var offset = items.length;
+    function render() {
+      list.textContent = '';
+      if (!items.length) list.appendChild(el('p', 'profile-missing', tr('No recorded disagreements.', 'تعارض ثبت‌شده‌ای وجود ندارد.')));
+      items.forEach(function (conflict) {
+        var card = el('article', 'card live-detail');
+        card.appendChild(el('h5', null, tr('Conflict review · ', 'بازبینی تعارض · ') + conflict.status));
+        var comparison = conflict.comparison || {}, a = comparison.supporting || {}, b = comparison.contradicting || {};
+        card.appendChild(el('p', 'aic-hint', tr('Supporting: ', 'موافق: ') + (a.source_title || '—')
+          + tr(' · Contradicting: ', ' · مخالف: ') + (b.source_title || '—')));
+        card.appendChild(el('p', 'aic-hint', tr('Differences recorded: ', 'تفاوت‌های ثبت‌شده: ')
+          + ((comparison.differs_on || []).join(', ') || tr('none', 'هیچ‌کدام'))));
+        if (conflict.resolution_note) card.appendChild(el('p', 'aic-hint', tr('Review note: ', 'یادداشت بازبینی: ') + conflict.resolution_note));
+        var raw = el('details', 'live-detail'); raw.appendChild(el('summary', null, tr('Full comparison', 'مقایسهٔ کامل')));
+        var pre = el('pre', 'live-code'); pre.textContent = JSON.stringify(comparison, null, 2); raw.appendChild(pre); card.appendChild(raw);
+        var actions = el('div', 'page-actions'), select = el('select');
+        [['unreviewed', tr('Unreviewed', 'بازبینی‌نشده')], ['under_review', tr('Under review', 'در حال بازبینی')],
+          ['partially_resolved', tr('Partially resolved', 'تاحدی حل‌شده')], ['resolved', tr('Resolved', 'حل‌شده')],
+          ['unresolvable', tr('Unresolvable', 'حل‌ناشدنی')]].forEach(function (row) {
+          var option = el('option', null, row[1]); option.value = row[0]; select.appendChild(option);
+        });
+        select.value = conflict.status;
+        var note = el('textarea'); note.rows = 3; note.maxLength = 4000; note.value = conflict.resolution_note || '';
+        note.setAttribute('aria-label', tr('Review note', 'یادداشت بازبینی'));
+        var save = el('button', 'btn btn--primary', tr('Save review', 'ذخیرهٔ بازبینی')); save.type = 'button';
+        save.onclick = function () {
+          var needsNote = ['partially_resolved', 'resolved', 'unresolvable'].indexOf(select.value) >= 0;
+          if (needsNote && !note.value.trim()) { message.textContent = tr('A written reason is required.', 'ثبت دلیل نوشتاری الزامی است.'); note.focus(); return; }
+          save.disabled = true;
+          api('/evidence-conflicts/' + encodeURIComponent(conflict.id) + '/review', { method: 'POST', body: {
+            status: select.value, note: note.value.trim() || null
+          }}).then(function () { message.textContent = tr('Review saved.', 'بازبینی ذخیره شد.'); return reload(0); })
+            .catch(function (e) { message.textContent = tr('Review failed: ', 'بازبینی ناموفق بود: ') + e.message; save.disabled = false; });
+        };
+        actions.appendChild(select); actions.appendChild(note); actions.appendChild(save); card.appendChild(actions); list.appendChild(card);
+      });
+      more.hidden = items.length >= total;
+      if (total) message.textContent = tr('Showing ', 'نمایش ') + items.length + tr(' of ', ' از ') + total + tr(' conflicts.', ' تعارض.');
+    }
+    function reload(next) {
+      next = next || 0;
+      return api('/evidence-conflicts?knowledge_object_id=' + encodeURIComponent(koId)
+        + '&limit=50&offset=' + next).then(function (page) {
+        if (!next) { items = page.items || []; offset = items.length; }
+        else { items = items.concat(page.items || []); offset += (page.items || []).length; }
+        total = Number(page.total) || 0; render();
+      }).catch(function (e) { message.textContent = tr('Could not load conflicts: ', 'بارگذاری تعارض‌ها ناموفق بود: ') + e.message; });
+    }
+    more.onclick = function () { if (!more.hidden) reload(offset); };
+    render();
+  }
+
   function sourceUpdateWorkspace(box, koId) {
     var fa = document.documentElement.lang === 'fa' || document.documentElement.dir === 'rtl';
     var tr = function (en, faText) { return fa ? faText : en; };
@@ -10680,6 +10867,109 @@ button.card { color: inherit; font: inherit; }
           }
           block.appendChild(claimCard);
         });
+
+        var gapPage = payload.gaps || { items: [], total: 0 };
+        var gapsPanel = el('section', 'card live-detail');
+        gapsPanel.appendChild(el('h3', null, tr('Knowledge gaps', 'شکاف‌های دانش')
+          + ' (' + (gapPage.total || 0) + ')'));
+        if (!(gapPage.items || []).length) {
+          gapsPanel.appendChild(el('p', 'live-note', tr('No knowledge gaps are recorded for this object.', 'برای این دانش شکافی ثبت نشده است.')));
+        }
+        (gapPage.items || []).forEach(function (gap) {
+          var gapCard = el('article', 'live-detail');
+          gapCard.appendChild(el('h4', null, gap.description || tr('Knowledge gap', 'شکاف دانش')));
+          addFact(gapCard, tr('Priority', 'اولویت'), gap.priority);
+          addFact(gapCard, tr('Recommended action', 'اقدام پیشنهادی'), gap.recommended_action);
+          addFact(gapCard, tr('Status', 'وضعیت'), gap.status);
+          if (gap.source_evidence_conflict_id) {
+            gapCard.appendChild(el('p', 'live-note', tr(
+              'This gap follows an evidence conflict. Review the conflict below to update its state.',
+              'وضعیت این شکاف از تعارض شواهد پیروی می‌کند؛ برای تغییر، تعارض زیر را بازبینی کنید.'
+            )));
+          } else {
+            var gapActions = el('div', 'page-actions');
+            var gapStatus = el('select');
+            [['open', tr('Open', 'باز')], ['in_progress', tr('In progress', 'در حال بررسی')],
+              ['resolved', tr('Resolved', 'حل‌شده')], ['dismissed', tr('Dismissed', 'ردشده')]].forEach(function (option) {
+              var node = el('option', null, option[1]); node.value = option[0]; gapStatus.appendChild(node);
+            });
+            gapStatus.value = gap.status;
+            var gapSave = el('button', 'btn btn--quiet', tr('Save gap status', 'ذخیرهٔ وضعیت شکاف'));
+            gapSave.type = 'button';
+            gapSave.addEventListener('click', function () {
+              gapSave.disabled = true;
+              api(apiPath(userId, '/knowledge/' + encodeURIComponent(item.id) + '/gaps/' + encodeURIComponent(gap.id)),
+                { method: 'PATCH', body: { status: gapStatus.value } })
+                .then(function () { loadKnowledgeDetail(userId, item, host, offset); })
+                .catch(function (error) {
+                  gapCard.appendChild(el('p', 'callout callout--danger',
+                    tr('Gap update failed: ', 'به‌روزرسانی شکاف ناموفق بود: ') + error.message));
+                  gapSave.disabled = false;
+                });
+            });
+            gapActions.appendChild(gapStatus); gapActions.appendChild(gapSave); gapCard.appendChild(gapActions);
+          }
+          gapsPanel.appendChild(gapCard);
+        });
+        block.appendChild(gapsPanel);
+
+        var conflictPage = payload.conflicts || { items: [], total: 0 };
+        var conflictsPanel = el('section', 'card live-detail');
+        conflictsPanel.appendChild(el('h3', null, tr('Evidence conflicts', 'تعارض شواهد')
+          + ' (' + (conflictPage.total || 0) + ')'));
+        if (!(conflictPage.items || []).length) {
+          conflictsPanel.appendChild(el('p', 'live-note', tr('No recorded disagreements.', 'تعارض ثبت‌شده‌ای وجود ندارد.')));
+        }
+        (conflictPage.items || []).forEach(function (conflict) {
+          var conflictCard = el('article', 'live-detail');
+          conflictCard.appendChild(el('h4', null, tr('Conflict review', 'بازبینی تعارض')));
+          addFact(conflictCard, tr('Status', 'وضعیت'), conflict.status);
+          addFact(conflictCard, tr('Resolution note', 'یادداشت تعیین‌تکلیف'), conflict.resolution_note);
+          var comparison = conflict.comparison || {};
+          var supporting = comparison.supporting || {};
+          var contradicting = comparison.contradicting || {};
+          addFact(conflictCard, tr('Supporting source', 'منبع موافق'), supporting.source_title);
+          addFact(conflictCard, tr('Contradicting source', 'منبع مخالف'), contradicting.source_title);
+          var comparisonDetails = el('details', 'live-note');
+          comparisonDetails.appendChild(el('summary', null, tr('Recorded comparison', 'مقایسهٔ ثبت‌شده')));
+          var comparisonText = el('pre', 'live-code'); comparisonText.textContent = JSON.stringify(comparison, null, 2);
+          comparisonDetails.appendChild(comparisonText); conflictCard.appendChild(comparisonDetails);
+          var reviewForm = el('div', 'page-actions');
+          var reviewStatus = el('select');
+          [['unreviewed', tr('Unreviewed', 'بازبینی‌نشده')], ['under_review', tr('Under review', 'در حال بازبینی')],
+            ['partially_resolved', tr('Partially resolved', 'تاحدی حل‌شده')], ['resolved', tr('Resolved', 'حل‌شده')],
+            ['unresolvable', tr('Unresolvable', 'حل‌ناشدنی')]].forEach(function (option) {
+            var node = el('option', null, option[1]); node.value = option[0]; reviewStatus.appendChild(node);
+          });
+          reviewStatus.value = conflict.status;
+          var reviewNote = el('textarea'); reviewNote.rows = 3;
+          reviewNote.maxLength = 4000; reviewNote.value = conflict.resolution_note || '';
+          reviewNote.setAttribute('aria-label', tr('Review note; required to resolve', 'یادداشت بازبینی؛ برای تعیین‌تکلیف الزامی'));
+          var reviewButton = el('button', 'btn btn--primary', tr('Save conflict review', 'ذخیرهٔ بازبینی تعارض'));
+          reviewButton.type = 'button';
+          var reviewMessage = el('p', 'live-note'); reviewMessage.setAttribute('role', 'status');
+          reviewButton.addEventListener('click', function () {
+            var needsNote = ['partially_resolved', 'resolved', 'unresolvable'].indexOf(reviewStatus.value) >= 0;
+            if (needsNote && !reviewNote.value.trim()) {
+              reviewMessage.textContent = tr('Add a reason before resolving this conflict.', 'برای تعیین‌تکلیف تعارض، دلیل را بنویسید.');
+              reviewNote.focus(); return;
+            }
+            reviewButton.disabled = true; reviewMessage.textContent = tr('Saving conflict review…', 'در حال ذخیرهٔ بازبینی تعارض…');
+            api(apiPath(userId, '/knowledge/' + encodeURIComponent(item.id) + '/conflicts/'
+              + encodeURIComponent(conflict.id) + '/review'),
+              { method: 'POST', body: { status: reviewStatus.value, note: reviewNote.value.trim() || null } })
+              .then(function () { loadKnowledgeDetail(userId, item, host, offset); })
+              .catch(function (error) {
+                reviewMessage.textContent = tr('Conflict review failed: ', 'بازبینی تعارض ناموفق بود: ') + error.message;
+                reviewButton.disabled = false;
+              });
+          });
+          reviewForm.appendChild(reviewStatus); reviewForm.appendChild(reviewNote); reviewForm.appendChild(reviewButton);
+          conflictCard.appendChild(reviewForm); conflictCard.appendChild(reviewMessage);
+          conflictsPanel.appendChild(conflictCard);
+        });
+        block.appendChild(conflictsPanel);
+
         var rawPayload = el('details', 'live-detail');
         rawPayload.appendChild(el('summary', null, tr('Full response and version history', 'پاسخ کامل و تاریخچهٔ نسخه‌ها')));
         var rawPayloadText = el('pre', 'live-code');
