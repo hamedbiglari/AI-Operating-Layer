@@ -31,7 +31,9 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Integer,
+    Index,
     String,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -48,12 +50,19 @@ class SyncJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             ["site_id", "organization_id"], ["sites.id", "sites.organization_id"],
             name="fk_sync_jobs_site_organization", ondelete="CASCADE",
         ),
+        ForeignKeyConstraint(
+            ["owner_user_id", "organization_id"], ["users.id", "users.organization_id"],
+            name="fk_sync_jobs_owner_user", ondelete="RESTRICT",
+        ),
+        Index("uq_sync_jobs_idempotency", "organization_id", "idempotency_key", unique=True,
+              postgresql_where=text("idempotency_key IS NOT NULL")),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"),
         nullable=False, index=True,
     )
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     # Nullable: an organization-wide job need not belong to one site.
     site_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     # Document-ingestion jobs only (migration 0047); payload["document_id"] still carries it too.
@@ -83,7 +92,7 @@ class SyncJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # Idempotency handle supplied by the caller. Two deliveries of the same
     # webhook carry the same key and must not create two jobs. Unique per
     # organization rather than globally, so two tenants cannot collide.
-    idempotency_key: Mapped[str | None] = mapped_column(String(200), nullable=True, index=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<SyncJob {self.job_type.value} {self.status.value} attempts={self.attempts}>"

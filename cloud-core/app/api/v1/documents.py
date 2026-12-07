@@ -10,6 +10,7 @@ to end:
   GET  /documents/chunks/search      -> pgvector nearest-neighbor search
 """
 
+import hashlib
 import logging
 from uuid import UUID
 
@@ -25,15 +26,17 @@ from fastapi import (
     status,
 )
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.services.audit import record_audit_log
 from app.models.document import Document
-from app.models.enums import KNOWLEDGE_EDITOR_ROLES, DocumentConversionStatus
+from app.models.enums import ADMIN_ROLES, KNOWLEDGE_EDITOR_ROLES, DocumentConversionStatus
 from app.models.document_artifact import DocumentAsset, DocumentConversion, DocumentTable
 from app.models.user import User
+from app.models.sync_job import SyncJob
 from app.schemas.common import Page, PaginationParams, SortParams
 from app.schemas.document import (
     DocumentArtifactsResponse,
@@ -73,6 +76,26 @@ def _result_field(payload: dict, key: str):
     not produced one yet. None means 'not yet known', never zero."""
     result = payload.get("result")
     return result.get(key) if isinstance(result, dict) else None
+
+def _accepted_upload(db: Session, job: SyncJob, *, source_hash: str, created: bool) -> DocumentIngestionAccepted:
+    payload = job.payload or {}
+    document_id = UUID(payload["document_id"]) if payload.get("document_id") else job.document_id
+    conversion_id = UUID(payload["conversion_id"]) if payload.get("conversion_id") else None
+    conversion = db.execute(select(DocumentConversion).where(
+        DocumentConversion.id == conversion_id, DocumentConversion.organization_id == job.organization_id,
+    )).scalar_one_or_none() if conversion_id else None
+    if conversion is None and document_id is not None:
+        conversion = db.execute(select(DocumentConversion).where(
+            DocumentConversion.organization_id == job.organization_id,
+            DocumentConversion.document_id == document_id,
+        ).order_by(DocumentConversion.created_at.desc())).scalars().first()
+    return DocumentIngestionAccepted(
+        job_id=job.id, status=job.status, job_type=job.job_type, job_created=created,
+        source_hash=source_hash, storage_path_recorded=bool(conversion and conversion.storage_path),
+        created_at=job.created_at, status_url=f"/api/v1/documents/ingestion-jobs/{job.id}",
+        document_id=document_id, conversion_id=conversion.id if conversion else conversion_id,
+    )
+
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -302,9 +325,11 @@ async def upload_document(
     An identical upload returns the SAME job with `job_created: false`
     instead of starting a second ingestion (P12-04).
     """
-    source_service.get_source_or_404(
+    source = source_service.get_source_or_404(
         db, source_id=source_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
+    if source.owner_user_id is None:
+        raise HTTPException(status_code=404, detail="Source not found")
     from app.ingestion.providers.ocr import safe_languages
 
     try:
@@ -314,28 +339,55 @@ async def upload_document(
 
     data = await file.read(ingestion_service.MAX_UPLOAD_BYTES + 1)
     filename = file.filename or "upload"
+    ingestion_service.validate_upload(filename, data)
+    source_hash = hashlib.sha256(data).hexdigest()
 
-    document, conversion = ingestion_service.persist_source_only(
-        db, organization_id=current_user.organization_id,
-        actor_user_id=current_user.id, source_id=source_id,
-        filename=filename, data=data, title=title, language=language,
+    existing = ingestion_job_service.find_existing_ingestion_job(
+        db, organization_id=current_user.organization_id, owner_user_id=source.owner_user_id,
+        source_id=source_id, source_hash=source_hash, idempotency_key=idempotency_key,
     )
+    if existing is not None:
+        if idempotency_key and (existing.payload or {}).get("source_hash") not in (None, source_hash):
+            raise HTTPException(status_code=409, detail="Idempotency key was already used for different content.")
+        return _accepted_upload(db, existing, source_hash=source_hash, created=False)
 
-    job, created = ingestion_job_service.create_ingestion_job(
-        db,
-        organization_id=current_user.organization_id,
-        site_id=None,
-        document_id=document.id,
-        conversion_id=conversion.id,
-        source_hash=conversion.source_hash,
-        actor_user_id=current_user.id,
-        idempotency_key=idempotency_key,
-        ocr_languages=ocr_languages,
-        enable_ocr=enable_ocr,
-        is_initial=True,
-    )
-    db.commit()
-    db.refresh(job)
+    try:
+        document, conversion = ingestion_service.persist_source_only(
+            db, organization_id=current_user.organization_id,
+            actor_user_id=current_user.id, source_id=source_id,
+            filename=filename, data=data, title=title, language=language, commit=False,
+        )
+
+        job, created = ingestion_job_service.create_ingestion_job(
+            db,
+            organization_id=current_user.organization_id,
+            site_id=None,
+            source_id=source_id,
+            owner_user_id=source.owner_user_id,
+            document_id=document.id,
+            conversion_id=conversion.id,
+            source_hash=source_hash,
+            actor_user_id=current_user.id,
+            idempotency_key=idempotency_key,
+            ocr_languages=ocr_languages,
+            enable_ocr=enable_ocr,
+            is_initial=True,
+        )
+        db.commit()
+        db.refresh(job)
+    except IntegrityError:
+        # Two simultaneous identical uploads can race after the preflight.
+        # The unique key rolls back the losing document/conversion transaction.
+        db.rollback()
+        existing = ingestion_job_service.find_existing_ingestion_job(
+            db, organization_id=current_user.organization_id, owner_user_id=source.owner_user_id,
+            source_id=source_id, source_hash=source_hash, idempotency_key=idempotency_key,
+        )
+        if existing is None:
+            raise
+        if idempotency_key and (existing.payload or {}).get("source_hash") not in (None, source_hash):
+            raise HTTPException(status_code=409, detail="Idempotency key was already used for different content.")
+        return _accepted_upload(db, existing, source_hash=source_hash, created=False)
 
     if created:
         # Dispatched AFTER commit: enqueuing inside the transaction risks a
@@ -344,21 +396,9 @@ async def upload_document(
             ingest_document_job.delay(str(job.id))
         except Exception as exc:  # broker unavailable
             # The job row survives and the stalled-job sweeper reclaims it.
-            # A failed enqueue must not lose the upload.
             logger.warning("ingestion enqueue failed for job %s: %s", job.id, exc)
 
-    return DocumentIngestionAccepted(
-        job_id=job.id,
-        status=job.status,
-        job_type=job.job_type,
-        job_created=created,
-        source_hash=conversion.source_hash,
-        storage_path_recorded=bool(conversion.storage_path),
-        created_at=job.created_at,
-        status_url=f"/api/v1/documents/ingestion-jobs/{job.id}",
-        document_id=document.id,
-        conversion_id=conversion.id,
-    )
+    return _accepted_upload(db, job, source_hash=source_hash, created=created)
 
 
 @router.get("/{document_id}/markdown", response_class=PlainTextResponse)
@@ -444,13 +484,12 @@ def get_document_original(
 ) -> Response:
     """Returns the retained ORIGINAL bytes (P12-01, ADR-070).
 
-    Two independent tenant checks, deliberately: the document row is
-    tenant-scoped, and the store refuses any path outside the caller's
-    tenant directory. Either alone would be sufficient today; together they
-    mean a wrong database row cannot become a cross-tenant file read."""
+    The document query, source-owner check, and user-scoped storage path
+    are checked independently; a wrong database row cannot become another
+    owner's source-file read."""
     from app.ingestion.storage import get_store
 
-    document_service.get_document_or_404(
+    document = document_service.get_document_or_404(
         db, document_id=document_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     conversion = db.execute(
@@ -466,10 +505,19 @@ def get_document_original(
             detail="No retained original exists for this document.",
         )
     try:
-        payload = get_store().get(
-            organization_id=current_user.organization_id,
+        source = source_service.get_source_or_404(
+            db, source_id=document.source_id, organization_id=current_user.organization_id,
+            user_id=current_user.id,
+        )
+        if source.owner_user_id is None:
+            raise PermissionError("Source owner is unavailable.")
+        payload, owner_storage_path = get_store().get_for_owner(
+            organization_id=current_user.organization_id, owner_user_id=source.owner_user_id,
             storage_path=conversion.storage_path,
         )
+        if owner_storage_path != conversion.storage_path:
+            conversion.storage_path = owner_storage_path
+            db.commit()
     except (FileNotFoundError, PermissionError):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -500,12 +548,11 @@ def get_ingestion_job_status(
     outcome. A job can SUCCEED while reporting that the file could not be
     converted — those are different facts and collapsing them would hide a
     failed conversion behind a green job."""
-    from app.models.sync_job import SyncJob
-
     job = db.execute(
         select(SyncJob).where(
             SyncJob.id == job_id,
             SyncJob.organization_id == current_user.organization_id,
+            *([] if current_user.role in ADMIN_ROLES else [SyncJob.owner_user_id == current_user.id]),
         )
     ).scalar_one_or_none()
     if job is None:
@@ -568,6 +615,7 @@ def retry_ingestion_job(
         job, dispatched = retry_job(
             db, job_id=job_id, organization_id=current_user.organization_id,
             actor_user_id=current_user.id,
+            can_access_all=current_user.role in ADMIN_ROLES,
         )
     except RetryNotEligible as exc:
         raise HTTPException(
@@ -610,9 +658,11 @@ def ingest_url(
     """
     from app.ingestion.url_source import UrlRejected, validate_url
 
-    source_service.get_source_or_404(
+    source = source_service.get_source_or_404(
         db, source_id=payload.source_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
+    if source.owner_user_id is None:
+        raise HTTPException(status_code=404, detail="Source not found")
 
     try:
         validate_url(payload.url)
@@ -621,15 +671,32 @@ def ingest_url(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from None
 
-    job, created = url_ingestion_service.create_url_ingestion_job(
-        db,
-        organization_id=current_user.organization_id,
-        source_id=payload.source_id,
-        url=payload.url,
-        title=payload.title,
-        language=payload.language,
-        idempotency_key=payload.idempotency_key,
-    )
+    try:
+        try:
+            job, created = url_ingestion_service.create_url_ingestion_job(
+                db,
+                organization_id=current_user.organization_id,
+                source_id=payload.source_id,
+                owner_user_id=source.owner_user_id,
+                url=payload.url,
+                title=payload.title,
+                language=payload.language,
+                idempotency_key=payload.idempotency_key,
+            )
+        except IntegrityError:
+            db.rollback()
+            job, created = url_ingestion_service.create_url_ingestion_job(
+                db,
+                organization_id=current_user.organization_id,
+                source_id=payload.source_id,
+                owner_user_id=source.owner_user_id,
+                url=payload.url,
+                title=payload.title,
+                language=payload.language,
+                idempotency_key=payload.idempotency_key,
+            )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
     record_audit_log(
         db, organization_id=current_user.organization_id, user_id=current_user.id,
         action="document.url_ingestion_queued", resource_type="sync_job",
@@ -656,6 +723,7 @@ def ingest_url(
         # available before retrieval - and is explicitly NOT a content hash.
         source_hash=url_ingestion_service.url_idempotency_key(
             organization_id=current_user.organization_id,
+            owner_user_id=source.owner_user_id,
             source_id=payload.source_id,
             normalized_url=url_ingestion_service.normalize_url(payload.url),
         ),

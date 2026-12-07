@@ -60,6 +60,7 @@ from app.ingestion.extractors import AssetStatus, OcrStatus
 from app.ingestion.pipeline import process_document
 from app.ingestion.storage import get_store
 from app.models.document import Document
+from app.models.source import Source
 from app.models.document_artifact import DocumentAsset, DocumentConversion, DocumentTable
 from app.models.document_element import DocumentElement
 from app.models.enums import (
@@ -187,7 +188,7 @@ def find_reusable_conversion(
 def persist_source_only(
     db: Session, *, organization_id: UUID, actor_user_id: UUID | None,
     source_id: UUID, filename: str, data: bytes, title: str | None = None,
-    language: str = "en",
+    language: str = "en", commit: bool = True,
 ) -> tuple[Document, DocumentConversion]:
     """Phase 1 of ingestion: validate, retain the original, record a PENDING
     conversion. Runs inside the HTTP request because it is bounded — a hash
@@ -199,8 +200,13 @@ def persist_source_only(
     validate_upload(filename, data)
     source_hash = hashlib.sha256(data).hexdigest()
 
+    source_owner_id = db.execute(select(Source.owner_user_id).where(
+        Source.id == source_id, Source.organization_id == organization_id
+    )).scalar_one_or_none()
+    if source_owner_id is None:
+        raise PermissionError("Source has no verified owner; refusing to store bytes without user isolation.")
     stored = get_store().put(
-        organization_id=organization_id, data=data, filename=filename
+        organization_id=organization_id, owner_user_id=source_owner_id, data=data, filename=filename
     )
 
     document = Document(
@@ -242,9 +248,12 @@ def persist_source_only(
         new_value={"source_hash": source_hash, "bytes": len(data),
                    "deduplicated": stored.deduplicated},
     )
-    db.commit()
-    db.refresh(document)
-    db.refresh(conversion)
+    if commit:
+        db.commit()
+        db.refresh(document)
+        db.refresh(conversion)
+    else:
+        db.flush()
     return document, conversion
 
 
@@ -279,9 +288,20 @@ def process_pending_conversion(
     if document is None:
         raise ValueError(f"document {document_id} not found for this organization")
 
-    data = get_store().get(
-        organization_id=organization_id, storage_path=conversion.storage_path
+    source_owner_id = db.execute(select(Source.owner_user_id).where(
+        Source.id == document.source_id, Source.organization_id == organization_id
+    )).scalar_one_or_none()
+    if source_owner_id is None:
+        raise PermissionError("Source has no verified owner; refusing to read original bytes.")
+    if not conversion.storage_path:
+        raise FileNotFoundError(f"conversion {conversion_id} has no retained original path")
+    data, owner_storage_path = get_store().get_for_owner(
+        organization_id=organization_id, owner_user_id=source_owner_id,
+        storage_path=conversion.storage_path,
     )
+    if owner_storage_path != conversion.storage_path:
+        conversion.storage_path = owner_storage_path
+        db.flush()
 
     root = Path(tempfile.gettempdir()) / "aiol-quarantine"
     root.mkdir(parents=True, exist_ok=True)
