@@ -258,3 +258,10 @@ No test suite or browser run was executed for these changes; the user deferred l
 | ID | Status | Open requirement |
 |---|---|---|
 | `BILLING-RENEWAL-LOCK-ORDER` | OPEN — FIX COMMITTED; TEST PENDING | Commit `5b8d1045` aligns the scheduled renewal check's lock order with renewal-plan updates (wallet before plan) and rechecks due-state after acquiring locks. Verify concurrent scheduler checks and plan edits against PostgreSQL on the laptop. |
+
+
+## 2026-12-07 — Knowledge update source change detection
+
+| ID | Status | Open requirement |
+|---|---|---|
+| `KNOWLEDGE-UPDATE-FINGERPRINTS` | IMPLEMENTATION COMMITTED; MIGRATION/TEST PENDING | Commit `5dd243b2` stores source/document/content/conversion/prompt fingerprints, filters completed unchanged sources, and rejects direct duplicate processing. Apply migration 0089 and verify fresh, changed, converted, partially failed, and repeated documents against PostgreSQL. The feature currently requires nonempty extracted text; binary sources without extracted text are not eligible. |

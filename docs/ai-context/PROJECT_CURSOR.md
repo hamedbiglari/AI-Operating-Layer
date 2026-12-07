@@ -1,6 +1,6 @@
 # AIOL Project Cursor — Cross-Agent Continuity
 
-**Last updated:** 2026-12-03 (Asia/Tehran)
+**Last updated:** 2026-12-07 (Asia/Tehran)
 **Purpose:** the short, current handoff for Codex and Claude. This file records the latest known work and must be updated at each meaningful handoff. It does not replace the historical memory, debt register, ADRs, or phase gates.
 
 ## Start every continuation here
@@ -481,3 +481,12 @@ Code checkpoint: `683ac973fa051388b5b87f7700a1b633f9fcb9bc` on branch `ChatGPT`.
 - No tests were run. The concurrent scheduler-versus-plan-edit case remains pending database verification.
 
 Next: on the laptop, add and run the cross-member idempotency and concurrent renewal regressions with the focused wallet suite; then run the browser wallet/history/source flows, apply migrations 0086–0087 to a disposable database, verify renewal and email delivery with Celery/SMTP, and inspect CI logs when GitHub exposes runner steps. Keep deployment/runtime behavior unverified until these checks pass.
+
+
+### Knowledge source update change detection — 2026-12-07 (Asia/Tehran)
+
+- Commit `5dd243b277f31b3fcf9dc64a68ee0538d804bfb8` on `ChatGPT` adds per-document input fingerprints to KTP extraction items and migration `0089`.
+- The fingerprint covers source/document identity and titles, language, stored content hash, current conversion identity/output hash, and one shared extraction prompt version. The update-source listing filters documents whose full item set completed for this Knowledge Object with the same fingerprint. The direct create-job APIs reject an unchanged document already processed; changed source content or a changed current conversion yields a new fingerprint.
+- Version/audit snapshots retain fingerprints only for documents whose every job item completed. Failed or incomplete documents remain eligible for a later update. Source listing and job creation continue to enforce document ownership and Knowledge Object ownership.
+- Manual code review only. **No tests were run and migration 0089 was not applied.** The current source pipeline requires extracted nonempty text; image or other binary sources without extracted text are not eligible yet. URL/file/image extraction must be verified through their individual ingestion/conversion paths.
+- Next exact action: after laptop access, apply migration 0089 to a disposable database and run focused tests for unchanged, edited, converted, partially failed, and repeated documents; then verify the dashboard empty state when all sources have already been processed.
