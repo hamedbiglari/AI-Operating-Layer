@@ -13,7 +13,7 @@ The platform administrator can open **Inbox & support tickets → Messaging apps
 
 ## Telegram
 
-Create a bot with BotFather and set **TELEGRAM_BOT_TOKEN**, **TELEGRAM_BOT_USERNAME** (without @), and a random **TELEGRAM_WEBHOOK_SECRET** of at least 32 characters. Register the webhook URL shown in the admin status panel and send the same secret as Telegram's secret_token. For example, from a trusted deployment shell:
+Create a bot with BotFather and set **TELEGRAM_BOT_TOKEN**, **TELEGRAM_BOT_USERNAME** (without @), and a random **TELEGRAM_WEBHOOK_SECRET** of 32–256 characters using only letters, numbers, `_` and `-`. Register the webhook URL shown in the admin status panel and send the same secret as Telegram's secret_token. For example, from a trusted deployment shell:
 
 ~~~sh
 curl --fail-with-body --request POST "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" \
