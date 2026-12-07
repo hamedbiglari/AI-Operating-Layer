@@ -9685,6 +9685,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
           b.textContent = [c.predicate, c.object_value].filter(Boolean).join(' ') + ' — ' + c.status; li.appendChild(b); ul.appendChild(li); });
         box.appendChild(ul);
         box.appendChild(el('p', null, 'Knowledge gaps: ' + r[2].total));
+        sourceUpdateWorkspace(box, it.id);
         keywordWorkspace(box, it.id);
       } else {
         box.appendChild(kv([['SKU', x.sku], ['Status', x.status], ['Brand', x.brand], ['Category', x.category], ['Updated', x.updated_at, 'date']]));
@@ -9695,6 +9696,99 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
         box.appendChild(ul2);
       }
     }).catch(function (e) { box.appendChild(el('p', null, 'Could not load detail: ' + e.message)); });
+  }
+  function sourceUpdateWorkspace(box, koId) {
+    var sec = el('section', 'kw-workspace'); sec.style.marginBlockStart = 'var(--space-4)';
+    sec.appendChild(el('h4', null, 'Update knowledge from new or changed sources'));
+    sec.appendChild(el('p', 'aic-hint', 'Only documents with extracted text that are new or changed are listed. A source must be selected and a routing policy must be available.'));
+    var sourceStatus = el('p', 'aic-hint'); sourceStatus.setAttribute('role', 'status'); sec.appendChild(sourceStatus);
+    var list = el('ul', 'kw-list'); sec.appendChild(list);
+    var more = el('button', 'btn btn--quiet', 'Load more source documents'); more.type = 'button'; more.hidden = true; sec.appendChild(more);
+    var policyLabel = el('label', 'field'); policyLabel.appendChild(el('span', 'field__label', 'AI routing policy'));
+    var policy = el('select'); policy.required = true; policyLabel.appendChild(policy); sec.appendChild(policyLabel);
+    var tokenLabel = el('label', 'field'); tokenLabel.appendChild(el('span', 'field__label', 'Maximum output tokens'));
+    var tokens = el('input'); tokens.type = 'number'; tokens.min = '200'; tokens.max = '4000'; tokens.step = '100'; tokens.value = '900';
+    tokenLabel.appendChild(tokens); sec.appendChild(tokenLabel);
+    var submit = el('button', 'btn btn--primary', 'Start knowledge update'); submit.type = 'button'; sec.appendChild(submit);
+    var actionStatus = el('p', 'aic-hint'); actionStatus.setAttribute('role', 'status'); sec.appendChild(actionStatus);
+    var historyTitle = el('h4', null, 'Recent source updates'); sec.appendChild(historyTitle);
+    var historyStatus = el('p', 'aic-hint'); historyStatus.setAttribute('role', 'status'); sec.appendChild(historyStatus);
+    var history = el('ul', 'kw-list'); sec.appendChild(history);
+    box.appendChild(sec);
+    var offset = 0, total = 0, loadingSources = false;
+
+    function loadSources(reset) {
+      if (loadingSources) return Promise.resolve();
+      if (reset) { offset = 0; list.textContent = ''; }
+      loadingSources = true; more.disabled = true;
+      sourceStatus.textContent = 'Loading new or changed source documents…';
+      return api('/knowledge/' + encodeURIComponent(koId) + '/update-sources?limit=100&offset=' + offset).then(function (page) {
+        (page.items || []).forEach(function (item) {
+          var li = el('li'), label = el('label'), check = el('input'); check.type = 'checkbox'; check.value = item.document_id;
+          label.appendChild(check);
+          var title = [item.source_title, item.document_title].filter(Boolean).join(' — ');
+          label.appendChild(el('bdi', null, ' ' + (title || item.document_id)));
+          if (item.updated_at) label.appendChild(el('small', 'aic-hint', ' · Updated ' + String(item.updated_at)));
+          li.appendChild(label); list.appendChild(li);
+        });
+        offset += (page.items || []).length; total = page.total || 0;
+        more.hidden = offset >= total;
+        sourceStatus.textContent = total
+          ? 'Showing ' + offset + ' of ' + total + ' new or changed document(s).'
+          : 'No new or changed documents with extracted text are available. Add a source or change an existing document to create an update.';
+      }).catch(function (error) {
+        sourceStatus.textContent = 'Could not load source documents: ' + error.message;
+      }).then(function () { loadingSources = false; more.disabled = false; });
+    }
+    function loadPolicies() {
+      policy.textContent = '';
+      var placeholder = el('option', null, 'Choose a routing policy'); placeholder.value = ''; policy.appendChild(placeholder);
+      return api('/ai-center/routing-policies?limit=100').then(function (page) {
+        (page.items || []).forEach(function (item) {
+          var option = el('option', null, item.name + ' (' + item.mode + ')'); option.value = item.id; policy.appendChild(option);
+        });
+        if (!(page.items || []).length) actionStatus.textContent = 'No AI routing policy is available for this account.';
+      }).catch(function (error) { actionStatus.textContent = 'Could not load routing policies: ' + error.message; });
+    }
+    function loadHistory() {
+      history.textContent = ''; historyStatus.textContent = 'Loading source update history…';
+      return api('/knowledge/' + encodeURIComponent(koId) + '/updates?limit=10&offset=0').then(function (page) {
+        (page.items || []).forEach(function (item) {
+          var li = el('li');
+          var version = item.knowledge_version ? ' · Knowledge version ' + item.knowledge_version : ' · No new accepted content change';
+          var failed = item.progress && item.progress.failed ? ' · Failed items ' + item.progress.failed : '';
+          li.appendChild(el('bdi', null, String(item.created_at || '') + ' · ' + String(item.status || 'unknown') + version + failed));
+          var docs = (item.source_documents || []).map(function (doc) { return doc.document_title || doc.document_id; }).filter(Boolean);
+          if (docs.length) li.appendChild(el('small', 'aic-hint', ' · ' + docs.join(', ')));
+          history.appendChild(li);
+        });
+        historyStatus.textContent = (page.items || []).length ? 'Showing the latest ' + (page.items || []).length + ' update job(s).' : 'No source update has been recorded for this knowledge yet.';
+      }).catch(function (error) { historyStatus.textContent = 'Could not load source update history: ' + error.message; });
+    }
+
+    more.addEventListener('click', function () { loadSources(false); });
+    submit.addEventListener('click', function () {
+      var documentIds = Array.prototype.map.call(list.querySelectorAll('input[type="checkbox"]:checked'), function (check) { return check.value; });
+      if (!documentIds.length) { actionStatus.textContent = 'Select at least one source document.'; return; }
+      if (documentIds.length > 100) { actionStatus.textContent = 'Select no more than 100 source documents at a time.'; return; }
+      if (!policy.value) { actionStatus.textContent = 'Choose an AI routing policy.'; return; }
+      var maxOutputTokens = Number(tokens.value);
+      if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 200 || maxOutputTokens > 4000) {
+        actionStatus.textContent = 'Maximum output tokens must be between 200 and 4000.'; return;
+      }
+      submit.disabled = true; actionStatus.textContent = 'Queueing source update…';
+      api('/knowledge/' + encodeURIComponent(koId) + '/updates', { method: 'POST', body: {
+        document_ids: documentIds, policy_id: policy.value, max_output_tokens: maxOutputTokens,
+      }}).then(function (result) {
+        actionStatus.textContent = result.created
+          ? 'Update queued with ' + result.item_count + ' extraction item(s). A new version is recorded only after accepted claims or evidence links change.'
+          : 'This exact update already exists with status ' + result.status + '.';
+        return loadHistory();
+      }).catch(function (error) {
+        actionStatus.textContent = 'Could not queue source update: ' + error.message;
+      }).then(function () { submit.disabled = false; });
+    });
+    loadSources(true); loadPolicies(); loadHistory();
   }
   // Keyword & Query Workspace for one Knowledge Object (REQ-KW-001..003).
   function keywordWorkspace(box, koId) {

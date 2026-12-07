@@ -490,3 +490,12 @@ Next: on the laptop, add and run the cross-member idempotency and concurrent ren
 - Version/audit snapshots retain fingerprints only for documents whose every job item completed. Failed or incomplete documents remain eligible for a later update. Source listing and job creation continue to enforce document ownership and Knowledge Object ownership.
 - Manual code review only. **No tests were run and migration 0089 was not applied.** The current source pipeline requires extracted nonempty text; image or other binary sources without extracted text are not eligible yet. URL/file/image extraction must be verified through their individual ingestion/conversion paths.
 - Next exact action: after laptop access, apply migration 0089 to a disposable database and run focused tests for unchanged, edited, converted, partially failed, and repeated documents; then verify the dashboard empty state when all sources have already been processed.
+
+
+### Production dashboard source-update control — 2026-12-07 (Asia/Tehran)
+
+- The authenticated live dashboard at `website/dashboard/index.html` now adds a source-update panel to each Knowledge Object detail. It loads only new/changed documents from `GET /knowledge/{id}/update-sources`, lets the owner select documents and a routing policy, submits to `POST /knowledge/{id}/updates`, and shows recent update jobs and version outcomes.
+- The empty state now correctly says no new or changed documents with extracted text are available, covering both a knowledge object with no eligible sources and one whose current sources were already processed.
+- This UI change is code-reviewed only; no browser test was run.
+- GitHub Actions for the preceding code and cursor commits (Backend CI runs 453/455 and WordPress plugin CI runs 302/304) failed before assigning a runner: every job had runner ID 0, no steps, and no downloadable logs. A rerun of the latest Backend and WordPress jobs produced the same empty-step failure. This does not identify a code failure. The CI runner availability remains unresolved, so no passing CI evidence is available.
+- Next exact action: restore/confirm GitHub-hosted runner availability, rerun Backend and WordPress CI, then apply migration 0089 and verify source-update behavior in the disposable database and authenticated dashboard.

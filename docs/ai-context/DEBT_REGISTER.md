@@ -265,3 +265,11 @@ No test suite or browser run was executed for these changes; the user deferred l
 | ID | Status | Open requirement |
 |---|---|---|
 | `KNOWLEDGE-UPDATE-FINGERPRINTS` | IMPLEMENTATION COMMITTED; MIGRATION/TEST PENDING | Commit `5dd243b2` stores source/document/content/conversion/prompt fingerprints, filters completed unchanged sources, and rejects direct duplicate processing. Apply migration 0089 and verify fresh, changed, converted, partially failed, and repeated documents against PostgreSQL. The feature currently requires nonempty extracted text; binary sources without extracted text are not eligible. |
+
+
+## 2026-12-07 — Live dashboard source update and CI runner
+
+| ID | Status | Open requirement |
+|---|---|---|
+| `KNOWLEDGE-UPDATE-UI` | IMPLEMENTATION COMMITTED; BROWSER VERIFICATION PENDING | The live Knowledge detail now lists only new/changed extracted documents, submits selected sources with a routing policy, and displays recent update status. Verify the empty state, selection, authorization errors, and update history in a browser. |
+| `CI-RUNNER-ALLOCATION` | BLOCKED — NO RUNNER / LOGS | Backend CI runs 453 and 455 and WordPress plugin CI runs 302 and 304 completed with failure before any step; GitHub returned runner ID 0, empty step lists, and no job logs. Rerunning the latest jobs repeated the same condition. Check runner availability/settings and rerun before attributing these failures to code. |
