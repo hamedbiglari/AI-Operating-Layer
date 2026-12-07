@@ -24,7 +24,8 @@ from sqlalchemy.orm import Session
 from app.ai import prompt_safety
 from app.core.config import settings
 from app.services.audit import record_audit_log
-from app.ai.invocation import InvocationContext, ModelTarget, invoke_once
+from app.ai.invocation import (InvocationContext, ModelTarget, invoke_once, InsufficientWalletBalance,
+                                WalletBillingConfigurationError)
 from app.ai.pricing import ConfiguredPricing, reservation_upper_bound
 from app.integrations.llm.base import ModelRequest
 from app.models.ai_center import AIJob, AIJobItem, AIProvider, AIProviderAccount, AIRoutingPolicy, AIRoutingStep, AIWorkingMemory
@@ -453,11 +454,22 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
             else:
                 reason = AIAttemptReason.RETRY
         ctx = InvocationContext(organization_id=org, parent_type=AIParentType.AI_JOB, parent_id=job.id,
+                                user_id=job.created_by_user_id,
                                 knowledge_object_id=job.knowledge_object_id, stage=job.stage, budget_cleared=True)
-        out = invoke_once(db, ctx, ModelTarget(c.provider.adapter_key or c.provider.canonical_name, c.step.model),
-                          ModelRequest(prompt=item.prompt, max_output_tokens=job.max_output_tokens, system=system),
-                          adapter=adapter, pricing=pricing or ConfiguredPricing(), previous=prev, attempt_reason=reason,
-                          provider_account_id=c.account.id)
+        try:
+            out = invoke_once(db, ctx, ModelTarget(c.provider.adapter_key or c.provider.canonical_name, c.step.model),
+                              ModelRequest(prompt=item.prompt, max_output_tokens=job.max_output_tokens, system=system),
+                              adapter=adapter, pricing=pricing or ConfiguredPricing(), previous=prev, attempt_reason=reason,
+                              provider_account_id=c.account.id)
+        except InsufficientWalletBalance:
+            job.status, job.stop_reason, job.resume_after = "blocked", "WALLET_INSUFFICIENT", None
+            _checkpoint(db, job, last=last, reason="WALLET_INSUFFICIENT", excluded=excluded, handoff=False)
+            return {"status": "blocked", "stop_reason": job.stop_reason, **_counts(db, job)}
+        except WalletBillingConfigurationError:
+            job.status, job.stop_reason, job.resume_after = "blocked", "SPEND_LIMIT", None
+            _checkpoint(db, job, last=last, reason="SPEND_LIMIT: billing price/currency configuration missing",
+                        excluded=excluded, handoff=False)
+            return {"status": "blocked", "stop_reason": job.stop_reason, **_counts(db, job)}
         if linked_chat:
             db.refresh(job, with_for_update=True)
             if job.chat_deleted_at is not None:

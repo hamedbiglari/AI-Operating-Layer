@@ -102,32 +102,47 @@ def _reservation(db: Session, organization_id: UUID, reservation_id: UUID) -> Wa
     return r
 
 
-def settle(db: Session, *, organization_id: UUID, reservation_id: UUID, actual_cents: int) -> WalletReservation:
+def settle(
+    db: Session, *, organization_id: UUID, reservation_id: UUID, actual_cents: int, commit: bool = True
+) -> WalletReservation | None:
+    """Close a hold and charge reported usage.
+
+    When called from AIExecution finalization, commit=False lets the
+    execution and its ledger charge commit atomically. If reported usage is
+    above the conservative hold, that execution is still finalized and the
+    hold stays open for reconciliation rather than silently undercharging.
+    """
     if not isinstance(actual_cents, int) or actual_cents < 0:
         raise HTTPException(422, "actual_cents must be a non-negative integer.")
     r = _reservation(db, organization_id, reservation_id)
     if r.status == "settled":
         if r.settled_cents != actual_cents:
-            db.rollback()
+            if commit:
+                db.rollback()
             raise HTTPException(409, "Reservation already settled with a different amount.")
-        db.rollback()
+        if commit:
+            db.rollback()
         return r
     if r.status != "held":
-        db.rollback()
+        if commit:
+            db.rollback()
         raise HTTPException(409, f"Reservation is {r.status}; only a held reservation can be settled.")
     if actual_cents > r.amount_cents:
-        db.rollback()
-        raise HTTPException(422, "Actual cost exceeds the reserved amount.")
+        if commit:
+            db.rollback()
+            raise HTTPException(422, "Actual cost exceeds the reserved amount.")
+        return None
     w = db.get(Wallet, r.wallet_id)
     _entry(db, w, "release", r.amount_cents, f"rel:{r.id}", reservation_id=r.id,
            reference=r.reference, note=SETTLEMENT_RELEASE_NOTE)
     if actual_cents:
         _entry(db, w, "ai_usage_charge", -actual_cents, f"chg:{r.id}", reservation_id=r.id, reference=r.reference)
     r.status, r.settled_cents, r.closed_at = "settled", actual_cents, _now()
-    db.commit()
-    db.refresh(r)
+    db.flush()
+    if commit:
+        db.commit()
+        db.refresh(r)
     return r
-
 
 def release(db: Session, *, organization_id: UUID, reservation_id: UUID) -> WalletReservation:
     r = _reservation(db, organization_id, reservation_id)

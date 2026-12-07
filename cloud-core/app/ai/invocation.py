@@ -18,16 +18,20 @@ rewritten.
 from __future__ import annotations
 
 import logging
+from decimal import Decimal, ROUND_CEILING
 from dataclasses import dataclass, field
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy.orm import Session
+from fastapi import HTTPException, status
 
-from app.ai.pricing import ConfiguredPricing, PricingResolver
+from app.ai.pricing import ConfiguredPricing, PricingResolver, reservation_upper_bound
 from app.integrations.llm.base import AdapterError, AdapterResult, LLMAdapter, ModelRequest, get_adapter
 from app.models.ai_execution import AIExecution
 from app.models.enums import AIAttemptReason, AIExecutionStatus, AIParentType
 from app.services import ai_execution_service as executions
+from app.services import billing_service
+from app.core.config import settings
 
 logger = logging.getLogger("app.ai_invocation")
 
@@ -40,6 +44,13 @@ class BudgetGateNotCleared(RuntimeError):
 class ProviderNotConfigured(RuntimeError):
     """No usable adapter/credential. No execution is recorded."""
 
+
+class InsufficientWalletBalance(RuntimeError):
+    """No provider call was made because the shared organization wallet is short."""
+
+
+class WalletBillingConfigurationError(RuntimeError):
+    """Wallet-backed usage is blocked until model price and currency are configured."""
 
 @dataclass(frozen=True)
 class InvocationContext:
@@ -111,36 +122,81 @@ def invoke_once(
         raise ProviderNotConfigured(f"provider '{target.provider}' is not configured")
     pricing = pricing or ConfiguredPricing()
     price = pricing.price(target.provider, target.model)
+    if price is None:
+        raise WalletBillingConfigurationError(
+            f"Missing configured token price for {target.provider}/{target.model}; provider call was blocked."
+        )
+    wallet_currency = settings.WALLET_CURRENCY.upper()
+    if price.currency.upper() != wallet_currency:
+        raise WalletBillingConfigurationError(
+            f"Model price currency {price.currency} does not match wallet currency {wallet_currency}."
+        )
 
-    execution = executions.start_execution(
-        db, organization_id=ctx.organization_id, parent_type=ctx.parent_type, parent_id=ctx.parent_id,
-        operation_type=request.operation_type, provider=target.provider, model=target.model,
-        user_id=ctx.user_id, installation_id=ctx.installation_id,
-        knowledge_object_id=ctx.knowledge_object_id, stage=ctx.stage,
-        prompt_reference=ctx.prompt_reference,
-        input_hash_value=executions.input_hash(request.prompt), request_id=ctx.request_id,
-        previous=previous, attempt_reason=attempt_reason, provider_account_id=provider_account_id,
+    # UTF-8 bytes bound token count from above. Add an envelope allowance
+    # for provider message framing; the configured output cap bounds response tokens.
+    bound = reservation_upper_bound(
+        price, prompt=(request.system or "") + request.prompt,
+        max_output_tokens=request.max_output_tokens, attempts=1,
     )
+    if bound is None or bound < 0:
+        raise WalletBillingConfigurationError("Unable to calculate a safe wallet reservation.")
+    bound += price.input_per_mtok * Decimal(128) / Decimal(1_000_000)
+    reserve_cents = int((bound * Decimal("103")).to_integral_value(rounding=ROUND_CEILING))
+    execution_id = uuid4()
+    reservation = None
+    if reserve_cents > 0:
+        try:
+            reservation = billing_service.reserve(
+                db, organization_id=ctx.organization_id, amount_cents=reserve_cents,
+                reference=f"ai_execution:{execution_id}",
+                idempotency_key=f"ai-execution:{execution_id}",
+            )
+        except HTTPException as exc:
+            db.rollback()
+            if exc.status_code == status.HTTP_402_PAYMENT_REQUIRED:
+                raise InsufficientWalletBalance(str(exc.detail)) from exc
+            raise
+
+    try:
+        execution = executions.start_execution(
+            db, organization_id=ctx.organization_id, parent_type=ctx.parent_type, parent_id=ctx.parent_id,
+            operation_type=request.operation_type, provider=target.provider, model=target.model,
+            user_id=ctx.user_id, installation_id=ctx.installation_id,
+            knowledge_object_id=ctx.knowledge_object_id, stage=ctx.stage,
+            prompt_reference=ctx.prompt_reference,
+            input_hash_value=executions.input_hash(request.prompt), request_id=ctx.request_id,
+            previous=previous, attempt_reason=attempt_reason, provider_account_id=provider_account_id,
+            execution_id=execution_id,
+        )
+    except Exception:
+        db.rollback()
+        if reservation is not None:
+            billing_service.release(
+                db, organization_id=ctx.organization_id, reservation_id=reservation.id,
+            )
+        raise
+    reservation_id = reservation.id if reservation is not None else None
     try:
         result = adapter.invoke(request, model=target.model, execution=execution)
     except AdapterError as err:
         return _finalize_or_yield(db, execution, err, lambda: executions.finalize_failure(
             db, execution, status=err.status, error_code=err.error_code, error_message=err.safe_message,
             input_tokens=err.input_tokens, output_tokens=err.output_tokens, price=price,
-            provider_request_id=err.provider_request_id,
+            provider_request_id=err.provider_request_id, wallet_reservation_id=reservation_id,
         ))
     except Exception as exc:  # noqa: BLE001 — an execution must never stay RUNNING
         logger.exception("unexpected error during AI invocation %s", execution.id)
         err = AdapterError(error_code="internal_error", status=AIExecutionStatus.FAILED, retryable=False,
                            safe_message=f"Internal error during invocation ({type(exc).__name__})")
         return _finalize_or_yield(db, execution, err, lambda: executions.finalize_failure(
-            db, execution, status=err.status, error_code=err.error_code, error_message=err.safe_message))
+            db, execution, status=err.status, error_code=err.error_code, error_message=err.safe_message,
+            price=price, wallet_reservation_id=reservation_id))
 
     outcome = _finalize_or_yield(db, execution, None, lambda: executions.finalize_success(
         db, execution, input_tokens=result.input_tokens, output_tokens=result.output_tokens,
         price=price, actual_cost=result.actual_cost, actual_currency=result.currency,
         provider_request_id=result.provider_request_id, model_version=result.model_version,
-        stop_reason=result.stop_reason,
+        stop_reason=result.stop_reason, wallet_reservation_id=reservation_id,
     ))
     if outcome.error is None:
         outcome.result = result
