@@ -55,9 +55,9 @@ def _require_package_access(db: Session, *, package_id: UUID, user: User) -> Kno
     return package
 
 
-def _require_editor_access(db: Session, user: User) -> None:
-    if user.role not in KNOWLEDGE_EDITOR_ROLES and not is_platform_admin(db, user.id):
-        raise HTTPException(status_code=403, detail="Knowledge editor role or platform administrator access is required")
+def _require_editor_access(user: User) -> None:
+    if user.role not in KNOWLEDGE_EDITOR_ROLES:
+        raise HTTPException(status_code=403, detail="A knowledge editor role is required")
 
 
 class PackageIn(BaseModel):
@@ -192,7 +192,7 @@ def review_entity_resolution_suggestion(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_editor_access(db, user)
+    _require_editor_access(user)
     _require_package_access(db, package_id=package_id, user=user)
     event = entity_resolution_service.review_entity_resolution_suggestion(
         db,
@@ -215,7 +215,7 @@ def apply_confirmed_entity_resolutions(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_editor_access(db, user)
+    _require_editor_access(user)
     _require_package_access(db, package_id=package_id, user=user)
     record = entity_resolution_service.apply_confirmed_entity_resolutions(
         db,

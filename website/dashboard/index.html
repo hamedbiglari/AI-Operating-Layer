@@ -9605,6 +9605,8 @@ button.card { color: inherit; font: inherit; }
     }).catch(function (e) { box.appendChild(el('p', null, 'Could not load detail: ' + e.message)); });
   }
   function sourceUpdateWorkspace(box, koId) {
+    var fa = document.documentElement.lang === 'fa' || document.documentElement.dir === 'rtl';
+    var tr = function (en, faText) { return fa ? faText : en; };
     var sec = el('section', 'kw-workspace'); sec.style.marginBlockStart = 'var(--space-4)';
     sec.appendChild(el('h4', null, 'Update knowledge from new or changed sources'));
     sec.appendChild(el('p', 'aic-hint', 'Only documents with extracted text that are new or changed are listed. A source must be selected and a routing policy must be available.'));
@@ -9621,8 +9623,19 @@ button.card { color: inherit; font: inherit; }
     var historyTitle = el('h4', null, 'Recent source updates'); sec.appendChild(historyTitle);
     var historyStatus = el('p', 'aic-hint'); historyStatus.setAttribute('role', 'status'); sec.appendChild(historyStatus);
     var history = el('ul', 'kw-list'); sec.appendChild(history);
+    var packageTitle = el('h4', null, tr('Entity match review', 'بازبینی تطبیق نام موجودیت'));
+    sec.appendChild(packageTitle);
+    sec.appendChild(el('p', 'aic-hint', tr(
+      'Review name matches suggested for source-extracted claims. The system never confirms a match automatically.',
+      'تطبیق‌های پیشنهادی برای ادعاهای استخراج‌شده از منابع را بازبینی کنید؛ سامانه هیچ تطبیقی را خودکار تأیید نمی‌کند.'
+    )));
+    var packageStatus = el('p', 'aic-hint'); packageStatus.setAttribute('role', 'status'); sec.appendChild(packageStatus);
+    var packages = el('div', 'kw-list'); sec.appendChild(packages);
+    var morePackages = el('button', 'btn btn--quiet', tr('Load older extraction packages', 'بارگذاری بسته‌های استخراج قدیمی‌تر'));
+    morePackages.type = 'button'; morePackages.hidden = true; sec.appendChild(morePackages);
     box.appendChild(sec);
     var offset = 0, total = 0, loadingSources = false;
+    var packageOffset = 0, packageTotal = 0, loadingPackages = false;
 
     function loadSources(reset) {
       if (loadingSources) return Promise.resolve();
@@ -9673,7 +9686,155 @@ button.card { color: inherit; font: inherit; }
       }).catch(function (error) { historyStatus.textContent = 'Could not load source update history: ' + error.message; });
     }
 
+    function renderPackage(pkg, decisions) {
+      var card = el('details', 'card'); card.style.marginBlockStart = 'var(--space-3)';
+      var summary = el('summary');
+      summary.appendChild(el('strong', null, tr('Package: ', 'بسته: ') + String(pkg.status || 'unknown')));
+      summary.appendChild(el('small', 'aic-hint', ' · ' + String(pkg.created_at || '') + ' · ' + String(pkg.id || '')));
+      card.appendChild(summary);
+      var claims = pkg.validation && Array.isArray(pkg.validation.claims) ? pkg.validation.claims : [];
+      var accepted = claims.filter(function (claim) { return !!claim.accepted; }).length;
+      var rejected = claims.length - accepted;
+      card.appendChild(el('p', 'aic-hint', tr('Claims accepted: ', 'ادعاهای پذیرفته‌شده: ') + accepted
+        + tr(' · Rejected or pending: ', ' · ردشده یا نیازمند بررسی: ') + rejected));
+      if (pkg.invalid_reason) card.appendChild(el('p', 'aic-hint', tr('Package issue: ', 'مشکل بسته: ') + pkg.invalid_reason));
+
+      var confirmed = (decisions || []).filter(function (decision) { return decision.decision === 'confirmed_match'; });
+      var slots = {};
+      confirmed.forEach(function (decision) {
+        var key = decision.local_id + '|' + decision.role;
+        slots[key] = (slots[key] || 0) + 1;
+      });
+      var multipleConfirmed = Object.keys(slots).some(function (key) { return slots[key] > 1; });
+
+      var suggestionCount = 0;
+      claims.forEach(function (claim) {
+        var suggestions = Array.isArray(claim.entity_resolution_suggestions) ? claim.entity_resolution_suggestions : [];
+        suggestions.forEach(function (slot) {
+          var candidates = Array.isArray(slot.candidates) ? slot.candidates : [];
+          if (!candidates.length) return;
+          suggestionCount += 1;
+          var group = el('section', 'kw-workspace');
+          group.appendChild(el('bdi', null,
+            tr('Unmatched ', 'نامِ تطبیق‌نیافتهٔ ') + String(slot.unknown_name || '') + ' · '
+            + (slot.role === 'subject' ? tr('subject', 'فاعل') : tr('object', 'مفعول'))
+            + ' · ' + tr('claim ', 'ادعا ') + String(claim.local_id || '')));
+          if (claim.reason) group.appendChild(el('small', 'aic-hint', ' · ' + String(claim.reason)));
+          candidates.forEach(function (candidate) {
+            var row = el('div', 'card'); row.style.marginBlockStart = 'var(--space-2)';
+            row.appendChild(el('bdi', null, String(candidate.canonical_name || candidate.entity_id || '')));
+            row.appendChild(el('small', 'aic-hint', ' · ' + tr('matched as ', 'تطبیق بر اساس ') + String(candidate.matched_name || '')
+              + ' · ' + Math.round((Number(candidate.similarity) || 0) * 100) + '%'));
+            var decision = (decisions || []).find(function (item) {
+              return item.local_id === claim.local_id && item.role === slot.role
+                && item.candidate_entity_id === candidate.entity_id;
+            });
+            if (decision) row.appendChild(el('p', 'aic-hint',
+              tr('Saved review: ', 'بازبینی ثبت‌شده: ') + decision.decision
+              + (decision.notes ? ' · ' + decision.notes : '')));
+            var noteLabel = el('label', 'field');
+            noteLabel.appendChild(el('span', 'field__label', tr('Review note (required)', 'یادداشت بازبینی (الزامی)')));
+            var note = el('input'); note.type = 'text'; note.maxLength = 2000; note.dir = 'auto';
+            note.value = decision ? (decision.notes || '') : '';
+            noteLabel.appendChild(note); row.appendChild(noteLabel);
+            var actions = el('div', 'page-actions');
+            var confirm = el('button', 'btn btn--primary', tr('Confirm match', 'تأیید تطبیق')); confirm.type = 'button';
+            var reject = el('button', 'btn btn--quiet', tr('Reject match', 'رد تطبیق')); reject.type = 'button';
+            var key = claim.local_id + '|' + slot.role;
+            var conflictingConfirmed = confirmed.some(function (item) {
+              return item.local_id === claim.local_id && item.role === slot.role
+                && item.candidate_entity_id !== candidate.entity_id;
+            });
+            confirm.disabled = conflictingConfirmed;
+            if (conflictingConfirmed) confirm.title = tr(
+              'Reject or revise the existing confirmed match first.',
+              'ابتدا تطبیق تأییدشدهٔ فعلی را رد یا اصلاح کنید.'
+            );
+            function saveDecision(value, button) {
+              if (!note.value.trim()) { packageStatus.textContent = tr('Enter a review note first.', 'ابتدا یادداشت بازبینی را وارد کنید.'); return; }
+              button.disabled = true; packageStatus.textContent = tr('Saving entity review…', 'در حال ذخیرهٔ بازبینی موجودیت…');
+              api('/knowledge-transfer/packages/' + encodeURIComponent(pkg.id) + '/entity-resolution-decisions', {
+                method: 'POST',
+                body: {local_id: claim.local_id, role: slot.role, candidate_entity_id: candidate.entity_id,
+                  decision: value, notes: note.value.trim()}
+              }).then(function () {
+                packageStatus.textContent = tr('Review saved.', 'بازبینی ثبت شد.');
+                return loadPackages(true);
+              }).catch(function (error) {
+                packageStatus.textContent = tr('Could not save review: ', 'ثبت بازبینی انجام نشد: ') + error.message;
+              }).then(function () { button.disabled = false; });
+            }
+            confirm.addEventListener('click', function () { saveDecision('confirmed_match', confirm); });
+            reject.addEventListener('click', function () { saveDecision('rejected_match', reject); });
+            actions.append(confirm, reject); row.appendChild(actions); group.appendChild(row);
+          });
+          card.appendChild(group);
+        });
+      });
+      var unmatched = pkg.reconciliation && Array.isArray(pkg.reconciliation.entity_candidates)
+        ? pkg.reconciliation.entity_candidates : [];
+      if (suggestionCount === 0) {
+        card.appendChild(el('p', 'aic-hint', unmatched.length
+          ? tr('No similar existing entity was suggested. Unmatched names: ', 'موجودیت مشابهی پیشنهاد نشد. نام‌های بدون تطبیق: ')
+            + unmatched.join(', ')
+          : tr('No unresolved entity-name matches in this package.', 'در این بسته تطبیق حل‌نشده‌ای برای نام موجودیت نیست.')));
+      }
+      if (confirmed.length) {
+        var apply = el('button', 'btn btn--primary', tr('Apply confirmed matches and reprocess', 'اعمال تطبیق‌های تأییدشده و پردازش دوباره'));
+        apply.type = 'button'; apply.disabled = multipleConfirmed;
+        if (multipleConfirmed) card.appendChild(el('p', 'aic-hint',
+          tr('Only one entity may be confirmed for each claim endpoint.', 'برای هر سرِ ادعا فقط یک موجودیت را می‌توان تأیید کرد.')));
+        apply.addEventListener('click', function () {
+          if (multipleConfirmed) return;
+          if (!window.confirm(tr('Apply the confirmed entity matches and reprocess this package? This creates a new package and preserves this review history.',
+            'تطبیق‌های تأییدشده اعمال و این بسته دوباره پردازش شود؟ بستهٔ تازه ساخته می‌شود و سابقهٔ بازبینی حفظ خواهد شد.'))) return;
+          apply.disabled = true; packageStatus.textContent = tr('Reprocessing package…', 'در حال پردازش دوبارهٔ بسته…');
+          api('/knowledge-transfer/packages/' + encodeURIComponent(pkg.id) + '/apply-confirmed-entity-resolutions', {
+            method: 'POST', body: {decision_ids: confirmed.map(function (item) { return item.id; })}
+          }).then(function () {
+            packageStatus.textContent = tr('A new package was created from the reviewed matches.', 'بستهٔ تازه‌ای بر اساس تطبیق‌های بازبینی‌شده ساخته شد.');
+            return loadPackages(true);
+          }).catch(function (error) {
+            packageStatus.textContent = tr('Could not reprocess package: ', 'پردازش دوباره انجام نشد: ') + error.message;
+          }).then(function () { apply.disabled = false; });
+        });
+        card.appendChild(apply);
+      }
+      packages.appendChild(card);
+    }
+
+    function loadPackages(reset) {
+      if (loadingPackages) return Promise.resolve();
+      if (reset) { packageOffset = 0; packages.textContent = ''; }
+      loadingPackages = true; morePackages.disabled = true;
+      packageStatus.textContent = tr('Loading extraction packages…', 'در حال بارگذاری بسته‌های استخراج…');
+      return api('/knowledge-transfer/packages?knowledge_object_id=' + encodeURIComponent(koId)
+        + '&limit=20&offset=' + packageOffset).then(function (page) {
+        var incoming = page.items || [];
+        packageTotal = page.total || 0;
+        packageOffset += incoming.length;
+        morePackages.hidden = packageOffset >= packageTotal;
+        if (!incoming.length && packageOffset === 0) {
+          packageStatus.textContent = tr('No extraction packages are available for this knowledge yet.', 'هنوز بستهٔ استخراجی برای این دانش وجود ندارد.');
+          return;
+        }
+        packageStatus.textContent = tr('Showing ', 'نمایش ') + packageOffset + tr(' of ', ' از ')
+          + packageTotal + tr(' extraction packages, newest first.', ' بستهٔ استخراج، از جدید به قدیم.');
+        return Promise.all(incoming.map(function (pkg) {
+          return api('/knowledge-transfer/packages/' + encodeURIComponent(pkg.id) + '/entity-resolution-decisions?limit=100&offset=0')
+            .then(function (decisionPage) { renderPackage(pkg, decisionPage.items || []); })
+            .catch(function (error) {
+              renderPackage(pkg, []);
+              packageStatus.textContent = tr('Some review decisions could not be loaded: ', 'بارگذاری بخشی از بازبینی‌ها انجام نشد: ') + error.message;
+            });
+        }));
+      }).catch(function (error) {
+        packageStatus.textContent = tr('Could not load extraction packages: ', 'بارگذاری بسته‌های استخراج انجام نشد: ') + error.message;
+      }).then(function () { loadingPackages = false; morePackages.disabled = false; });
+    }
+
     more.addEventListener('click', function () { loadSources(false); });
+    morePackages.addEventListener('click', function () { loadPackages(false); });
     submit.addEventListener('click', function () {
       var documentIds = Array.prototype.map.call(list.querySelectorAll('input[type="checkbox"]:checked'), function (check) { return check.value; });
       if (!documentIds.length) { actionStatus.textContent = 'Select at least one source document.'; return; }
@@ -9690,12 +9851,12 @@ button.card { color: inherit; font: inherit; }
         actionStatus.textContent = result.created
           ? 'Update queued with ' + result.item_count + ' extraction item(s). A new version is recorded only after accepted claims or evidence links change.'
           : 'This exact update already exists with status ' + result.status + '.';
-        return loadHistory();
+        return loadHistory().then(function () { return loadPackages(true); });
       }).catch(function (error) {
         actionStatus.textContent = 'Could not queue source update: ' + error.message;
       }).then(function () { submit.disabled = false; });
     });
-    loadSources(true); loadPolicies(); loadHistory();
+    loadSources(true); loadPolicies(); loadHistory(); loadPackages(true);
   }
   function knowledgeHistoryWorkspace(box, koId, knowledgeVersion) {
     var fa = document.documentElement.lang === 'fa' || document.documentElement.dir === 'rtl';
