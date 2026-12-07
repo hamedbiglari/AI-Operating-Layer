@@ -43,7 +43,7 @@ from app.models.conversation import (
 from app.models.enums import ADMIN_ROLES
 from app.models.user import User
 from app.schemas.common import Page, PaginationParams, SortDirection, SortParams, apply_sort
-from app.security.dependencies import get_current_user, require_roles
+from app.security.dependencies import get_current_user, require_platform_admin, require_roles
 from app.services import chat_service as svc
 from app.services import chat_deletion_service
 
@@ -171,7 +171,7 @@ def unarchive_conversation(conversation_id: UUID, user: User = Reader,
 
 
 @router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_conversation(conversation_id: UUID, user: User = Reader,
+def delete_conversation(conversation_id: UUID, user: User = Depends(require_platform_admin),
                         db: Session = Depends(get_db)) -> Response:
     convo = svc.get_conversation(db, organization_id=user.organization_id, user_id=user.id,
                                  conversation_id=conversation_id, for_update=True)

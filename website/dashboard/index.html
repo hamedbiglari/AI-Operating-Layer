@@ -14495,6 +14495,18 @@ document.addEventListener('click', function (e) {
    shell.append(left,detail);var status=el('p');status.dataset.supportStatus='';status.setAttribute('role','status');host.append(top,shell,status);
    add.onclick=function(){if(admin){say(tr('Select a customer ticket from the queue.','یک تیکت را از فهرست انتخاب کنید.'));return;}newTicket(detail);};
    search.oninput=function(){var q=search.value.toLocaleLowerCase();list.querySelectorAll('[data-ticket-id]').forEach(function(n){n.hidden=n.dataset.search.indexOf(q)<0;});};}
+
+ // Reuse the same inbox, active thread and reply composer on both dashboard screens.
+ var inboxHome=host.parentNode, anchor=document.createComment('support inbox');
+ inboxHome.insertBefore(anchor,host);
+ var chatScreen=document.getElementById('screen-chat');
+ function placeInbox(){
+   if(chatScreen.classList.contains('is-active')){
+     if(host.parentNode!==chatScreen){chatScreen.appendChild(host);if(live())load();}
+   }else if(host.parentNode!==inboxHome){anchor.after(host);}
+ }
+ new MutationObserver(placeInbox).observe(chatScreen,{attributes:true,attributeFilter:['class']});
+ placeInbox();
  function showChannels(detail){
    detail.textContent='';
    var title=el('h2','inbox-thread__subject',tr('Messaging apps','پیام‌رسان‌ها'));
