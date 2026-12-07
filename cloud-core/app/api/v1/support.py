@@ -41,6 +41,25 @@ def _kick_email_outbox() -> None:
         pass
 
 
+def _kick_support_dialogue(db: Session, payload: dict) -> None:
+    try:
+        from app.workers.tasks import run_support_vacation_dialogue
+        run_support_vacation_dialogue.delay(**payload)
+        return
+    except Exception:  # noqa: BLE001
+        logger.exception("Could not enqueue vacation support dialogue for ticket %s", payload.get("ticket_id"))
+
+    # Keep the customer informed if the broker is unavailable. The durable
+    # incoming support message has already been committed and emailed to staff.
+    try:
+        from app.services.support_dialogue import finish_queued_reply
+
+        finish_queued_reply(db, **payload, answer=None)
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        logger.exception("Could not finalize vacation support handoff for ticket %s", payload.get("ticket_id"))
+
+
 def _kick_channel_outbox() -> None:
     try:
         from app.workers.tasks import dispatch_support_channel_outbox
@@ -488,47 +507,93 @@ def save_vacation(payload: VacationSettings, actor: User = Depends(require_platf
     return payload
 
 
-def _vacation_reply(db: Session, ticket: SupportTicket, message: SupportTicketMessage):
-    question = message.body
-    config = db.execute(text("SELECT enabled, answers, policy_id, generation FROM support_vacation WHERE id=1 FOR SHARE")).mappings().one()
+def _vacation_reply(db: Session, ticket: SupportTicket, message: SupportTicketMessage) -> dict | None:
+    config = db.execute(
+        text("SELECT enabled, answers, policy_id, generation FROM support_vacation WHERE id=1 FOR SHARE")
+    ).mappings().one()
+
+    # Clear abandoned placeholders from older turns before creating a new one.
+    from app.services.support_dialogue import handoff_message, pending_message
+
+    stale_placeholders = db.scalars(
+        select(SupportTicketMessage).where(
+            SupportTicketMessage.organization_id == ticket.organization_id,
+            SupportTicketMessage.ticket_id == ticket.id,
+            SupportTicketMessage.author_kind == "assistant",
+            SupportTicketMessage.body.in_([pending_message("fa"), pending_message("en")]),
+        )
+    ).all()
+    for placeholder in stale_placeholders:
+        db.delete(placeholder)
+
     if not config["enabled"]:
-        return
-    def normalize(value):
-        return " ".join(re.findall(r"\w+", unicodedata.normalize("NFKC", value).casefold().replace("ي","ی").replace("ك","ک")))
-    query = normalize(question)
-    matches = {a["answer"] for a in config["answers"]
-               if a["language"] == ticket.language and query and normalize(a["question"]) == query}
-    answered = len(matches) == 1
-    fallback = ("مدیر در مرخصی است. برای این پرسش پاسخ تأییدشده‌ای ندارم. پیام شما برای پیگیری ثبت شد."
-                if ticket.language == "fa" else
-                "The administrator is away. I have no approved answer for this question. Your message is queued for follow-up.")
-    answer = next(iter(matches)) if answered else fallback
-    if not answered and config["policy_id"]:
-        from app.services.support_dialogue import generate_reply
-        generation, ticket_id, message_id = config["generation"], ticket.id, message.id
-        # Persist the customer turn and release its locks before external I/O.
-        db.commit()
-        try:
-            generated = generate_reply(db, ticket, message_id, config["policy_id"], config["answers"])
-            if generated:
-                answer, answered = generated, True
-        except Exception:
-            db.rollback()
-            logger.warning("Support dialogue deferred for ticket %s", ticket_id)
-        ticket = db.scalar(select(SupportTicket).where(SupportTicket.id == ticket_id).with_for_update().execution_options(populate_existing=True))
-        current = db.scalar(text("SELECT generation FROM support_vacation WHERE enabled AND id=1 FOR SHARE"))
-        if ticket is None or ticket.status != "waiting_on_admin" or current != generation:
-            return
-        latest = db.scalar(select(SupportTicketMessage.id).where(SupportTicketMessage.ticket_id == ticket.id)
-                           .order_by(SupportTicketMessage.created_at.desc(), SupportTicketMessage.id.desc()).limit(1))
-        if latest != message_id:
-            return
-    reply = SupportTicketMessage(organization_id=ticket.organization_id, ticket_id=ticket.id,
-                                 author_kind="assistant", source="dashboard",
-                                 body=answer)
+        return None
+
+    def normalize(value: str) -> str:
+        value = unicodedata.normalize("NFKC", value).casefold().replace("ي", "ی").replace("ك", "ک")
+        return " ".join(re.findall(r"\w+", value))
+
+    query = normalize(message.body)
+    matches = {
+        row["answer"]
+        for row in config["answers"]
+        if row["language"] == ticket.language and query and normalize(row["question"]) == query
+    }
+    if len(matches) == 1:
+        reply = SupportTicketMessage(
+            organization_id=ticket.organization_id,
+            ticket_id=ticket.id,
+            author_kind="assistant",
+            source="dashboard",
+            body=next(iter(matches)),
+        )
+        db.add(reply)
+        db.flush()
+        ticket.last_message_at = datetime.now(timezone.utc)
+        ticket.status = "waiting_on_user"
+        email_campaign_service.enqueue_support_message(db, ticket=ticket, message=reply)
+        return None
+
+    if config["policy_id"]:
+        placeholder = SupportTicketMessage(
+            organization_id=ticket.organization_id,
+            ticket_id=ticket.id,
+            author_kind="assistant",
+            source="dashboard",
+            body=pending_message(ticket.language),
+        )
+        db.add(placeholder)
+        db.flush()
+        return {
+            "ticket_id": str(ticket.id),
+            "user_message_id": str(message.id),
+            "assistant_message_id": str(placeholder.id),
+            "generation": int(config["generation"]),
+            "policy_id": str(config["policy_id"]),
+        }
+
+    reply = SupportTicketMessage(
+        organization_id=ticket.organization_id,
+        ticket_id=ticket.id,
+        author_kind="assistant",
+        source="dashboard",
+        body=handoff_message(ticket.language),
+    )
     db.add(reply)
+    db.flush()
     ticket.last_message_at = datetime.now(timezone.utc)
-    ticket.status = "waiting_on_user" if answered else "waiting_on_admin"
+    ticket.status = "waiting_on_admin"
+    email_campaign_service.enqueue_support_message(db, ticket=ticket, message=reply)
+    return None
+
+@router.get("/support/assistant-status")
+def assistant_status(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Expose only the user-facing availability state, never policy or answer data."""
+    row = db.execute(
+        text("SELECT enabled, policy_id FROM support_vacation WHERE id=1")
+    ).mappings().one_or_none()
+    enabled = bool(row and row["enabled"])
+    return {"enabled": enabled, "ai_assistant_enabled": bool(enabled and row["policy_id"])}
 
 
 @router.get("/support/tickets", response_model=Page[dict])
@@ -554,8 +619,10 @@ def create_ticket(payload: TicketCreate, user: User = Depends(get_current_user),
     db.add(row)
     db.flush()
     email_campaign_service.enqueue_support_message(db, ticket=ticket, message=row)
-    _vacation_reply(db, ticket, row)
+    dialogue = _vacation_reply(db, ticket, row)
     db.commit()
+    if dialogue:
+        _kick_support_dialogue(db, dialogue)
     _kick_email_outbox()
     db.refresh(ticket)
     return {**_out(ticket), "messages": [_msg(row)]}
@@ -588,8 +655,10 @@ def user_reply(ticket_id: UUID, payload: MessageCreate, user: User = Depends(get
     ticket = _owned(db, user, ticket_id, True)
     row = _append(db, ticket, user, "user", payload.body, attachment_ids=payload.attachment_ids)
     email_campaign_service.enqueue_support_message(db, ticket=ticket, message=row)
-    _vacation_reply(db, ticket, row)
+    dialogue = _vacation_reply(db, ticket, row)
     db.commit()
+    if dialogue:
+        _kick_support_dialogue(db, dialogue)
     _kick_email_outbox()
     db.refresh(row)
     return _msg(row)
@@ -930,3 +999,4 @@ def restore_user_backup(
     if target is None:
         raise HTTPException(404, "User not found.")
     return _restore_backup_upload(file, target, actor, db, admin=True)
+

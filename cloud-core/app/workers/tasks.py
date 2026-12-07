@@ -11,6 +11,7 @@ has no Celery dependency of its own and is exercised directly by tests
 worker process at all.
 """
 
+import logging
 from uuid import UUID
 
 from app.db.session import SessionLocal
@@ -402,6 +403,54 @@ def process_lifecycle_email_campaigns(limit: int = 250) -> dict[str, int]:
         return {"scheduled_" + key: value for key, value in scheduled.items()} | delivered
 
 
+@celery_app.task(
+    name="support.vacation_dialogue",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=15,
+    acks_late=True,
+    reject_on_worker_lost=True,
+)
+def run_support_vacation_dialogue(
+    self,
+    ticket_id: str,
+    user_message_id: str,
+    assistant_message_id: str,
+    generation: int,
+    policy_id: str,
+) -> dict:  # noqa: ANN001
+    """Generate an away-mode reply outside the web request and always hand off on failure."""
+    from app.services import support_dialogue
+
+    task_id = str(self.request.id)
+    kwargs = {
+        "ticket_id": ticket_id,
+        "user_message_id": user_message_id,
+        "assistant_message_id": assistant_message_id,
+        "generation": generation,
+        "policy_id": policy_id,
+    }
+    try:
+        with SessionLocal() as db:
+            result = support_dialogue.process_queued_reply(db, **kwargs, task_id=task_id)
+    except Exception as exc:  # noqa: BLE001
+        if self.request.retries < self.max_retries:
+            raise self.retry(exc=exc)
+        logging.getLogger(__name__).exception(
+            "Vacation support dialogue exhausted retries for ticket %s", ticket_id
+        )
+        with SessionLocal() as db:
+            result = support_dialogue.finish_queued_reply(db, **kwargs, answer=None)
+
+    if result.get("status") != "in_progress":
+        try:
+            dispatch_email_outbox.delay()
+        except Exception:  # noqa: BLE001
+            # The durable email outbox is picked up by its periodic sweep.
+            pass
+    return result
+
+
 @celery_app.task(name="support.dispatch_channel_outbox")
 def dispatch_support_channel_outbox(limit: int = 100) -> dict[str, int]:
     """Drain durable Telegram/WhatsApp support replies with bounded retries."""
@@ -468,3 +517,4 @@ def purge_expired_support_ticket_attachments(limit: int = 500) -> int:
         ))
         db.commit()
         return int(result.rowcount or 0)
+
