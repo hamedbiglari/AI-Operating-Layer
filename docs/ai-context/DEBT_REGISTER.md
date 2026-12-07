@@ -280,3 +280,13 @@ No test suite or browser run was executed for these changes; the user deferred l
 | ID | Status | Open requirement |
 |---|---|---|
 | `KNOWLEDGE-RESTORE-UI` | IMPLEMENTATION COMMITTED; BROWSER VERIFICATION PENDING | The live dashboard selector uses saved timestamps and the paired Knowledge/graph restore API with expected current heads. Verify successful restore, current-point disablement, stale-head 409, permission denial, and legacy-snapshot 409 in a browser and disposable database. |
+
+
+## 2026-12-07 — Wallet dashboard finance wiring
+
+| ID | Status | Open requirement |
+|---|---|---|
+| `WALLET-DASHBOARD-UI` | IMPLEMENTATION COMMITTED; BROWSER/DB VERIFICATION PENDING | The live dashboard now uses manual top-up/withdrawal requests, renewal settings, notifications, request cancellation, ledger filtering, organization admin review, and complete ledger export. Verify owner/member permissions, holds/releases, renewal idempotency, notice delivery, exports, and UI outcomes. |
+| `WALLET-ORG-SHARED-SCOPE` | OPEN — CONFIRM ACCOUNT MODEL | `Wallet` is unique per organization, so members share its available/reserved balance; finance requests and notifications are user-owned. Verify whether each customer has a one-user organization. If not, add isolated per-user wallets and migrate balances/ledger references without mixing tenant funds. |
+| `WALLET-PLATFORM-ADMIN` | OPEN — API IS ORGANIZATION-SCOPED | Admin finance routes use the signed-in user's `organization_id`. Add an explicit platform-superadmin permission and user-ID search before enabling cross-tenant balance/review operations. The dashboard now states this boundary. |
+| `WALLET-CARD-INVOICES` | DEFERRED — PROVIDER/INVOICE INTEGRATION ABSENT | Manual verified-reference requests are supported. A live card rail and downloadable tax invoices are not configured; do not represent the sandbox payment provider as real money movement. |

@@ -498,7 +498,7 @@ Next: on the laptop, add and run the cross-member idempotency and concurrent ren
 - The empty state now correctly says no new or changed documents with extracted text are available, covering both a knowledge object with no eligible sources and one whose current sources were already processed.
 - This UI change is code-reviewed only; no browser test was run.
 - GitHub Actions for the preceding code and cursor commits (Backend CI runs 453/455 and WordPress plugin CI runs 302/304) failed before assigning a runner: every job had runner ID 0, no steps, and no downloadable logs. A rerun of the latest Backend and WordPress jobs produced the same empty-step failure. This does not identify a code failure. The CI runner availability remains unresolved, so no passing CI evidence is available.
-- Next exact action: restore/confirm GitHub-hosted runner availability and rerun Backend and WordPress CI; then apply migration 0089 and verify the source-update and point-restore controls in a disposable database and authenticated dashboard.
+- Next exact action: restore/confirm GitHub-hosted runner availability and rerun Backend and WordPress CI; then apply migration 0089 and verify source updates, point restore, wallet requests, renewal, notification and admin-review flows in a disposable database and authenticated dashboard. Review the unresolved organization-versus-personal wallet scope and cross-tenant admin requirement before claiming full finance completion.
 
 
 ### Knowledge history restore control — 2026-12-07 (Asia/Tehran)
@@ -506,3 +506,11 @@ Next: on the laptop, add and run the cross-member idempotency and concurrent ren
 - The live dashboard Knowledge detail now includes a collapsed history panel backed by `GET /knowledge/{id}/history-points` and `POST /knowledge/{id}/restore`.
 - The selector displays saved local date/time, Knowledge version, graph version, and change summary. Restore sends the selected pair plus expected current heads, confirms the action, reports the newly appended head, and reloads history. Version-zero points without a restorable Knowledge snapshot are disabled.
 - The backend preserves earlier history and can reject legacy snapshots or concurrent changes without applying a partial restore. The UI shows those API errors. No browser or database test was run.
+
+
+### Wallet dashboard and finance review — 2026-12-07 (Asia/Tehran)
+
+- The live Payment screen in `website/dashboard/index.html` now reads the wallet, reservations, ledger, finance requests, renewal settings and notifications from `/api/v1/billing`. It submits manual top-up and withdrawal requests, saves monthly renewal settings, cancels the user's pending requests, marks notifications read, and paginates ledger history with server-side type filters.
+- The Admin billing screen now reviews requests and downloads every ledger page for the signed-in organization. It no longer presents sample balances or implies cross-tenant access. The billing API still scopes wallets and reviews to `current_user.organization_id`; platform-wide superadmin search by user ID and cross-tenant wallet management are not implemented.
+- Current rails are manual requests with verified external references. The dashboard explicitly identifies card processing and downloadable invoices as unavailable. The wallet schema has one wallet per organization, while requests and notifications belong to individual users; verify whether this satisfies the owner's personal-wallet isolation requirement.
+- No tests or browser verification were run. The previously observed GitHub Actions jobs ended before runner assignment with no steps/logs; check the newest commit after push. Do not mark the finance flow verified until the migration/runtime and permission cases pass.
