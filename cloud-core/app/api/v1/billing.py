@@ -238,7 +238,7 @@ def create_top_up_request(body: FinanceRequestIn, user: User = Reader, db: Sessi
 
 
 @router.post("/wallet/withdrawal-requests", status_code=201)
-def create_withdrawal_request(body: FinanceRequestIn, user: User = Admin, db: Session = Depends(get_db)) -> dict:
+def create_withdrawal_request(body: FinanceRequestIn, user: User = Reader, db: Session = Depends(get_db)) -> dict:
     """Hold the requested funds atomically until the organization operator completes or rejects payout."""
     return finance_svc.create_finance_request(
         db, organization_id=user.organization_id, user_id=user.id, request_type="withdrawal",
@@ -287,7 +287,7 @@ def renewal_plan(user: User = Reader, db: Session = Depends(get_db)) -> dict:
 
 
 @router.put("/wallet/renewal")
-def update_renewal_plan(body: RenewalPlanIn, user: User = Admin, db: Session = Depends(get_db)) -> dict:
+def update_renewal_plan(body: RenewalPlanIn, user: User = Reader, db: Session = Depends(get_db)) -> dict:
     return finance_svc.save_renewal_plan(
         db, organization_id=user.organization_id, user_id=user.id, enabled=body.enabled,
         amount_cents=body.amount_cents, renewal_day=body.renewal_day, notice_days=body.notice_days,

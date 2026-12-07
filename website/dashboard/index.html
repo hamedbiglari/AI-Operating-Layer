@@ -14448,6 +14448,7 @@ document.addEventListener('click', function (e) {
  function live(){return window.AIOL_LIVE_STATE&&window.AIOL_LIVE_STATE();}
  function fa(){return(document.documentElement.lang||'en').slice(0,2)==='fa';}
  function tr(a,b){return fa()?b:a;}
+ function faText(points){return String.fromCharCode.apply(String,points);}
  function label(k){var names={"open":"باز","closed":"بسته","waiting_on_user":"در انتظار پاسخ کاربر","waiting_on_admin":"در انتظار پاسخ پشتیبانی","low":"کم","normal":"عادی","high":"زیاد","urgent":"فوری","account":"حساب","billing":"مالی","knowledge":"دانش","technical":"فنی","other":"سایر"};return fa() && names[k] || String(k).replace(/_/g,' ');}
  function el(tag,cls,txt){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;}
  function api(path,method,body){var L=live();if(!L)return Promise.reject(Error('Connect to Cloud Core first.'));
@@ -14502,12 +14503,21 @@ document.addEventListener('click', function (e) {
      }).catch(function(e){say(e.message,true);});};top.appendChild(vacation);}
    channels.onclick=function(){showChannels(detail);};
    var refresh=el('button','btn',tr('Refresh','بازخوانی'));refresh.type='button';refresh.onclick=load;top.append(add,channels,refresh);
-   var shell=el('div','inbox-shell');shell.style.minHeight='28rem';var left=el('div','inbox-list-pane'),bar=el('div','inbox-list-pane__toolbar'),search=el('input');
+   var shell=el('div','inbox-shell'),assistantNotice=null;
+   if(!admin){assistantNotice=el('p','live-note',tr('Checking vacation support availability…',faText([0x62f,0x631,0x20,0x62d,0x627,0x644,0x20,0x628,0x631,0x631,0x633,0x6cc,0x20,0x648,0x636,0x639,0x6cc,0x62a,0x20,0x67e,0x634,0x62a,0x6cc,0x628,0x627,0x646,0x6cc,0x20,0x62f,0x631,0x20,0x645,0x631,0x62e,0x635,0x6cc,0x2026])));assistantNotice.setAttribute('role','status');}
+   shell.style.minHeight='28rem';var left=el('div','inbox-list-pane'),bar=el('div','inbox-list-pane__toolbar'),search=el('input');
    search.type='search';search.placeholder=tr('Search conversations…','جست‌وجوی گفت‌وگوها…');search.setAttribute('aria-label',search.placeholder);bar.appendChild(search);left.appendChild(bar);
    var list=el('ul','inbox-list');list.id='support-ticket-list';left.appendChild(list);
    var more=el('button','btn btn--quiet',tr('Load more','موارد بیشتر'));more.type='button';more.hidden=true;more.onclick=moreTickets;left.appendChild(more);
    var detail=el('div','inbox-detail-pane');detail.id='support-ticket-detail';detail.appendChild(el('p','live-note',tr('Select a conversation to view its history.','برای دیدن تاریخچه، یک گفت‌وگو را انتخاب کنید.')));
-   shell.append(left,detail);var status=el('p');status.dataset.supportStatus='';status.setAttribute('role','status');host.append(top,shell,status);
+   if(assistantNotice)shell.appendChild(assistantNotice);shell.append(left,detail);var status=el('p');status.dataset.supportStatus='';status.setAttribute('role','status');host.append(top,shell,status);
+   if(assistantNotice){api('/support/assistant-status').then(function(cfg){
+     if(!assistantNotice.isConnected)return;
+     if(!cfg.enabled){assistantNotice.remove();return;}
+     assistantNotice.textContent=cfg.ai_assistant_enabled
+       ?tr('While the administrator is away, approved answers and an AI support assistant may help. Messages that need a person remain in the support queue.',faText([0x62f,0x631,0x20,0x632,0x645,0x627,0x646,0x20,0x645,0x631,0x62e,0x635,0x6cc,0x20,0x645,0x62f,0x6cc,0x631,0x60c,0x20,0x67e,0x627,0x633,0x62e,0x200c,0x647,0x627,0x6cc,0x20,0x62a,0x623,0x6cc,0x6cc,0x62f,0x634,0x62f,0x647,0x20,0x648,0x20,0x62f,0x633,0x62a,0x6cc,0x627,0x631,0x20,0x647,0x648,0x634,0x20,0x645,0x635,0x646,0x648,0x639,0x6cc,0x20,0x67e,0x634,0x62a,0x6cc,0x628,0x627,0x646,0x6cc,0x20,0x645,0x6cc,0x200c,0x62a,0x648,0x627,0x646,0x646,0x62f,0x20,0x6a9,0x645,0x6a9,0x20,0x6a9,0x646,0x646,0x62f,0x2e,0x20,0x67e,0x6cc,0x627,0x645,0x200c,0x647,0x627,0x6cc,0x20,0x646,0x6cc,0x627,0x632,0x645,0x646,0x62f,0x20,0x67e,0x6cc,0x6af,0x6cc,0x631,0x6cc,0x20,0x627,0x646,0x633,0x627,0x646,0x6cc,0x20,0x62f,0x631,0x20,0x635,0x641,0x20,0x67e,0x634,0x62a,0x6cc,0x628,0x627,0x646,0x6cc,0x20,0x645,0x6cc,0x200c,0x645,0x627,0x646,0x646,0x62f,0x2e]))
+       :tr('While the administrator is away, approved answers may be sent automatically. Unanswered questions remain in the support queue.',faText([0x62f,0x631,0x20,0x632,0x645,0x627,0x646,0x20,0x645,0x631,0x62e,0x635,0x6cc,0x20,0x645,0x62f,0x6cc,0x631,0x60c,0x20,0x67e,0x627,0x633,0x62e,0x200c,0x647,0x627,0x6cc,0x20,0x62a,0x623,0x6cc,0x6cc,0x62f,0x634,0x62f,0x647,0x20,0x645,0x645,0x6a9,0x646,0x20,0x627,0x633,0x62a,0x20,0x62e,0x648,0x62f,0x6a9,0x627,0x631,0x20,0x627,0x631,0x633,0x627,0x644,0x20,0x634,0x648,0x646,0x62f,0x2e,0x20,0x67e,0x631,0x633,0x634,0x200c,0x647,0x627,0x6cc,0x20,0x628,0x6cc,0x200c,0x67e,0x627,0x633,0x62e,0x20,0x62f,0x631,0x20,0x635,0x641,0x20,0x67e,0x634,0x62a,0x6cc,0x628,0x627,0x646,0x6cc,0x20,0x645,0x6cc,0x200c,0x645,0x627,0x646,0x646,0x62f,0x2e]));
+   }).catch(function(){if(assistantNotice.isConnected)assistantNotice.remove();});}
    add.onclick=function(){if(admin){say(tr('Select a customer ticket from the queue.','یک تیکت را از فهرست انتخاب کنید.'));return;}newTicket(detail);};
    search.oninput=function(){var q=search.value.toLocaleLowerCase();list.querySelectorAll('[data-ticket-id]').forEach(function(n){n.hidden=n.dataset.search.indexOf(q)<0;});};}
 
@@ -14515,6 +14525,11 @@ document.addEventListener('click', function (e) {
  var inboxHome=host.parentNode, anchor=document.createComment('support inbox');
  inboxHome.insertBefore(anchor,host);
  var chatScreen=document.getElementById('screen-chat');
+ function supportVisible(){
+   var inboxScreen=document.getElementById('screen-inbox');
+   return !!((inboxScreen&&inboxScreen.classList.contains('is-active'))
+     ||(chatScreen&&chatScreen.classList.contains('is-active')&&host.parentNode===chatScreen));
+ }
  function placeInbox(){
    if(chatScreen.classList.contains('is-active')){
      if(host.parentNode!==chatScreen){chatScreen.appendChild(host);if(live())load();}
@@ -14661,7 +14676,7 @@ document.addEventListener('click', function (e) {
        file.value='';return api(prefix+'/messages','POST',{body:text.value.trim(),attachment_ids:pendingAttachments.map(function(x){return x.id;})});
      }).then(function(){say(tr('Reply saved.','پاسخ ذخیره شد.'));open(active);})
       .catch(function(e){say(supportError(e),true);}).finally(function(){send.disabled=false;});};log.scrollTop=log.scrollHeight;}
- function message(log,m,prepend){var a=el('article','inbox-thread__message');a.dataset.messageId=m.id;a.dir='auto';a.lang=active.language||'en';
+ function message(log,m,prepend){var a=el('article','inbox-thread__message');a.dataset.messageId=m.id;a.dataset.messageBody=m.body||'';a.dir='auto';a.lang=active.language||'en';
    a.appendChild(el('strong',null,m.author_kind==='assistant'?tr('Support assistant','دستیار پشتیبانی'):m.author_kind==='platform_admin'?tr('Support team','تیم پشتیبانی'):tr('You','شما')));
    if(m.body){var p=el('p');p.textContent=m.body;p.style.whiteSpace='pre-wrap';p.dir='auto';p.lang=active.language||'en';a.appendChild(p);}
    if(m.attachments&&m.attachments.length){var files=el('ul','support-attachments');m.attachments.forEach(function(item){
@@ -14676,10 +14691,16 @@ document.addEventListener('click', function (e) {
  function refreshActive(){if(!active||refreshing)return;var current=active,id=current.id;refreshing=true;
    api((admin?'/admin/support/tickets/':'/support/tickets/')+id+'?limit=100&offset=0').then(function(p){
      if(!active||active.id!==id)return;var log=document.getElementById('support-transcript');if(!log)return;
-     var known=Object.create(null);log.querySelectorAll('[data-message-id]').forEach(function(n){known[n.dataset.messageId]=1;});
-     var added=0,atBottom=log.scrollTop+log.clientHeight>=log.scrollHeight-32;
-     (p.messages||[]).forEach(function(m){if(!known[m.id]){message(log,m,false);added++;}});
-     if(added){active.offset+=added;active.total=p.message_total||active.total;if(atBottom)log.scrollTop=log.scrollHeight;}
+     var known=Object.create(null);log.querySelectorAll('[data-message-id]').forEach(function(n){known[n.dataset.messageId]=n;});
+     var added=0,changed=0,atBottom=log.scrollTop+log.clientHeight>=log.scrollHeight-32;
+     (p.messages||[]).forEach(function(m){
+       if(!known[m.id]){message(log,m,false);known[m.id]=log.lastElementChild;added++;}
+       else if(known[m.id].dataset.messageBody!==(m.body||'')){
+         var previous=known[m.id];message(log,m,false);var refreshed=log.lastElementChild;
+         previous.replaceWith(refreshed);known[m.id]=refreshed;changed++;
+       }
+     });
+     if(added||changed){active.offset+=added;active.total=p.message_total||active.total;if(atBottom)log.scrollTop=log.scrollHeight;}
      active.status=p.status||active.status;
      if(closeButton){closeButton.disabled=active.status!=='waiting_on_user';if(closeHint)closeHint.textContent=closeButton.disabled
        ?tr('You can close this conversation after support replies.','پس از دریافت پاسخ پشتیبانی می‌توانید این گفت‌وگو را ببندید.')
@@ -14688,7 +14709,7 @@ document.addEventListener('click', function (e) {
  function loadOlder(btn,count){api((admin?'/admin/support/tickets/':'/support/tickets/')+active.id+'?limit=100&offset='+active.offset).then(function(p){
    var log=document.getElementById('support-transcript');(p.messages||[]).slice().reverse().forEach(function(m){message(log,m,true);});active.offset+=p.messages.length;if(active.offset>=count)btn.remove();}).catch(function(e){say(e.message,true);});}
  document.addEventListener('aiol:live',load);document.querySelectorAll('[data-nav-target="screen-inbox"]').forEach(function(a){a.addEventListener('click',function(){if(live())load();});});
- if(live())load();setInterval(function(){var sc=document.getElementById('screen-inbox');if(live()&&sc&&sc.classList.contains('is-active'))refreshActive();},5000);
+ if(live())load();setInterval(function(){if(live()&&supportVisible())refreshActive();},5000);
  setInterval(function(){var sc=document.getElementById('screen-inbox');if(live()&&sc&&sc.classList.contains('is-active'))load();},30000);
 })();
 </script>
@@ -14964,5 +14985,7 @@ document.addEventListener('click', function (e) {
 })();
 </script>
 
+<script src="/dashboard/admin-finance.js" defer></script>
+<script src="/dashboard/admin-finance.js" defer></script>
 </body>
 </html>
