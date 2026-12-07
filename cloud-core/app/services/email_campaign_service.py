@@ -12,7 +12,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import case, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -294,6 +294,43 @@ def enqueue_support_message(db: Session, *, ticket: SupportTicket, message: Supp
     return entry
 
 
+def scrub_support_ticket_notifications(db: Session, ticket: SupportTicket) -> int:
+    """Remove message content and recipient PII from the app-side email outbox on ticket deletion.
+
+    Sent-state metadata remains for audit. Pending, sending, and failed notifications are
+    suppressed so queued support content is not delivered after the thread is deleted.
+    """
+    message_ids = db.scalars(select(SupportTicketMessage.id).where(
+        SupportTicketMessage.ticket_id == ticket.id,
+        SupportTicketMessage.organization_id == ticket.organization_id,
+    )).all()
+    if not message_ids:
+        return 0
+    keys = [f"support:{ticket.id}:{message_id}" for message_id in message_ids]
+    result = db.execute(update(EmailOutbox).where(
+        EmailOutbox.organization_id == ticket.organization_id,
+        EmailOutbox.kind == "support",
+        EmailOutbox.idempotency_key.in_(keys),
+    ).values(
+        organization_id=None,
+        user_id=None,
+        recipient="deleted@redacted.invalid",
+        subject="[Deleted support conversation]",
+        text_body="[Notification content removed after conversation deletion.]",
+        html_body=None,
+        headers={},
+        status=case(
+            (EmailOutbox.status.in_(("pending", "sending", "failed")), "suppressed"),
+            else_=EmailOutbox.status,
+        ),
+        next_attempt_at=None,
+        locked_until=None,
+        last_error="Support conversation deleted; notification content purged.",
+        updated_at=_now(),
+    ))
+    return int(result.rowcount or 0)
+
+
 def schedule_due_lifecycle_emails(db: Session, *, limit: int = 250) -> dict[str, int]:
     ensure_default_campaigns(db)
     now = _now()
@@ -410,11 +447,38 @@ def process_email_outbox(db: Session, *, limit: int = 100) -> dict[str, int]:
         row.attempts = (row.attempts or 0) + 1
         row.last_attempt_at = now
         row.last_error = None
+        outbox_id, outbox_kind, outbox_key = row.id, row.kind, row.idempotency_key
         snapshot = {
             "to": row.recipient, "subject": row.subject, "body": row.text_body,
             "html_body": row.html_body, "headers": dict(row.headers or {}),
         }
         db.commit()
+        if outbox_kind == "support":
+            parts = (outbox_key or "").split(":", 2)
+            try:
+                ticket_id = UUID(parts[1]) if len(parts) == 3 and parts[0] == "support" else None
+            except ValueError:
+                ticket_id = None
+            db.expire_all()
+            current = db.get(EmailOutbox, outbox_id)
+            ticket_exists = ticket_id is not None and db.get(SupportTicket, ticket_id) is not None
+            if current is None or current.status != "sending" or not ticket_exists:
+                if current is not None and current.status == "sending":
+                    current.organization_id = None
+                    current.user_id = None
+                    current.recipient = "deleted@redacted.invalid"
+                    current.subject = "[Deleted support conversation]"
+                    current.text_body = "[Notification content removed after conversation deletion.]"
+                    current.html_body = None
+                    current.headers = {}
+                    current.status = "suppressed"
+                    current.next_attempt_at = None
+                    current.locked_until = None
+                    current.last_error = "Support conversation no longer exists."
+                    current.updated_at = _now()
+                db.commit()
+                suppressed += 1
+                continue
         attempted += 1
         try:
             email_delivery.send(**snapshot)
@@ -425,14 +489,14 @@ def process_email_outbox(db: Session, *, limit: int = 100) -> dict[str, int]:
         except Exception as exc:  # noqa: BLE001
             error = type(exc).__name__[:500]
         else:
-            current = db.get(EmailOutbox, row.id)
+            current = db.get(EmailOutbox, outbox_id)
             if current is not None:
                 current.status, current.sent_at, current.locked_until, current.last_error = "sent", _now(), None, None
                 db.commit()
             sent += 1
             continue
 
-        current = db.get(EmailOutbox, row.id)
+        current = db.get(EmailOutbox, outbox_id)
         if current is not None:
             current.last_error = error
             current.locked_until = None

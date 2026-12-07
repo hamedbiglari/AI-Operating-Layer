@@ -1196,6 +1196,7 @@ def process_outbox(db: Session, *, limit: int = 100) -> dict[str, int]:
         outbox_id = row.id
         message_id = message.id
         link_id = link.id
+        ticket_id = ticket.id
         db.commit()
 
         attempted += 1
@@ -1231,6 +1232,34 @@ def process_outbox(db: Session, *, limit: int = 100) -> dict[str, int]:
                         "content_type": _safe_media_content_type(descriptor["content_type"]),
                         "data": data,
                     })
+            # Re-check durable state as close as possible to the external send. A ticket may
+            # have been deleted, or its owner may have disconnected the channel, while a
+            # worker was loading attachments. Do not send a stale snapshot in that case.
+            db.expire_all()
+            current = db.get(SupportChannelOutbox, outbox_id)
+            current_link = db.get(SupportChannelLink, link_id)
+            current_message = db.get(SupportTicketMessage, message_id)
+            current_ticket = db.get(SupportTicket, ticket_id)
+            if (
+                current is None
+                or current.status != "sending"
+                or current_link is None
+                or current_link.revoked_at is not None
+                or current_message is None
+                or current_ticket is None
+                or current_ticket.organization_id != attachment_owner["organization_id"]
+                or current_ticket.user_id != attachment_owner["user_id"]
+            ):
+                if current is not None and current.status == "sending":
+                    current.status = "blocked"
+                    current.last_error = "The support conversation or channel link changed before delivery."
+                    current.next_attempt_at = None
+                    current.locked_until = None
+                    db.commit()
+                else:
+                    db.rollback()
+                blocked += 1
+                continue
             provider_ids = _deliver(link, text, datetime.now(timezone.utc), attachments)
         except ChannelDeliveryError as exc:
             error = exc

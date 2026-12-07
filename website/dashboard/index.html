@@ -14084,7 +14084,7 @@ document.addEventListener('click', function (e) {
    {value:'inactive_90d',label:tr('Inactive account offer','پیشنهاد بازگشت پس از عدم فعالیت')}
  ]);
  var enabledWrap=el('label','field');var enabled=el('input');enabled.type='checkbox';enabledWrap.append(enabled,el('span','field__label',tr('Enabled','فعال')));panel.appendChild(enabledWrap);
- var delay=inputRow(panel,tr('Delay after signup/login (minutes)','تأخیر پس از ثبت‌نام/ورود (دقیقه)'), 'number','0');delay.min='0';
+ var delay=inputRow(panel,tr('Delay after first successful login (minutes)','تأخیر پس از نخستین ورود موفق (دقیقه)'), 'number','0');delay.min='0';
  var inactivity=inputRow(panel,tr('Inactive period (days)','مدت عدم فعالیت (روز)'), 'number','90');inactivity.min='0';
  var code=inputRow(panel,tr('Coupon code for return offer','کد تخفیف پیشنهاد بازگشت'),'text','');code.maxLength=40;
  var subjectEn=inputRow(panel,tr('English subject','موضوع انگلیسی'),'text','');
@@ -14111,7 +14111,10 @@ document.addEventListener('click', function (e) {
    var x=campaigns[campaign.value];if(!x)return;
    enabled.checked=!!x.enabled;delay.value=x.delay_minutes||0;inactivity.value=x.inactivity_days||0;code.value=x.coupon_code||'';
    subjectEn.value=x.subject_en||'';bodyEn.value=x.body_en||'';subjectFa.value=x.subject_fa||'';bodyFa.value=x.body_fa||'';
-   state.textContent=tr('SMTP: ','SMTP: ')+(result.smtp_configured?tr('configured','تنظیم شده'):tr('not configured','تنظیم نشده'))
+   var smtpMissing=result.smtp_missing_configuration||[];
+   var smtpState=result.smtp_configured?tr('configured','تنظیم شده')
+     :(tr('not configured','تنظیم نشده')+(smtpMissing.length?' ('+smtpMissing.join(', ')+')':''));
+   state.textContent=tr('SMTP: ','SMTP: ')+smtpState
      +' · '+tr('Public HTTPS URL: ','نشانی عمومی HTTPS: ')+(result.public_base_url_configured?tr('configured','تنظیم شده'):tr('not configured; marketing is suppressed','تنظیم نشده؛ پیام بازاریابی ارسال نمی‌شود'));
  }).catch(function(e){state.textContent=tr('Campaign manager unavailable: ','مدیریت کمپین در دسترس نیست: ')+e.message;});}
  function loadOutbox(){return api('/admin/email/outbox?limit=30').then(function(result){outboxList.textContent='';

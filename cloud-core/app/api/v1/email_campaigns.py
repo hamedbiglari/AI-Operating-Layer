@@ -101,7 +101,8 @@ def list_campaigns(actor: User = Depends(require_platform_admin), db: Session = 
         action="email.campaigns_read", resource_type="email_campaigns")
     db.commit()
     return {"items": items, "public_base_url_configured": bool(settings.PUBLIC_BASE_URL),
-            "smtp_configured": bool(settings.SMTP_HOST)}
+            "smtp_configured": email_delivery.is_configured(),
+            "smtp_missing_configuration": email_delivery.missing_configuration()}
 
 
 @router.put("/admin/email/campaigns/{campaign_key}")

@@ -142,14 +142,15 @@ class Settings(BaseSettings):
     # the sign-up flow. None = enabled outside production only; set true to allow it in production (SEC-03).
     PASSWORD_REGISTRATION_ENABLED: bool | None = None
     REGISTRATION_IP_LIMIT_PER_HOUR: int = 10
-    # SMTP delivery. Unset SMTP_HOST = delivery not configured: no code is
-    # created and the request is refused honestly (never a fake "sent").
+    # Outbound mail stays queued until SMTP host, sender, valid port, and any supplied
+    # authentication pair are complete. STARTTLS is the default; SMTP_USE_SSL supports implicit TLS.
     SMTP_HOST: str | None = None
     SMTP_PORT: int = 587
     SMTP_USERNAME: str | None = None
     SMTP_PASSWORD: SecretStr | None = None
     SMTP_STARTTLS: bool = True
-    SMTP_FROM: str = "no-reply@localhost"
+    SMTP_USE_SSL: bool = False
+    SMTP_FROM: str | None = None
     SUPPORT_EMAIL: str | None = None
     INBOUND_EMAIL_WEBHOOK_SECRET: SecretStr | None = None
     # External support channels. Tokens and app secrets stay server-side; never expose them via APIs.

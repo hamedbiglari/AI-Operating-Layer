@@ -6,17 +6,17 @@ Apply database revisions through the repository's normal migration process, then
 
 Configure these environment variables in the deployment secret manager:
 
-- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_STARTTLS`, and `SMTP_FROM` for outbound mail.
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_STARTTLS`, `SMTP_USE_SSL`, and `SMTP_FROM` for outbound mail. Use certificate-verified STARTTLS (normally port 587) or implicit SSL (normally port 465), not both.
 - `SUPPORT_EMAIL` for the support mailbox. The mailbox domain must accept plus-addresses such as `support+<ticket-uuid>@example.com`.
 - `INBOUND_EMAIL_WEBHOOK_SECRET` as a separate high-entropy secret. An inbound provider adapter must send the normalized JSON described below and the `X-AIOL-Inbound-Token` header.
 - `PUBLIC_BASE_URL` as the public HTTPS API origin without `/api/v1`; unsubscribe links are built from it.
 - `DASHBOARD_URL` as the dashboard URL placed in emails. If omitted, the application links to `PUBLIC_BASE_URL/dashboard`.
 
-The application queues mail while SMTP is not configured and does not consume delivery attempts. The admin outbox shows delivery state and can retry a failed delivery after SMTP has been fixed. Configure SPF, DKIM, and DMARC with the sending provider; providers must preserve and DKIM-sign the one-click unsubscribe headers for mailbox-provider compliance.
+The application queues mail until the host, sender, port, and any supplied authentication pair are complete; it does not consume delivery attempts while SMTP is unconfigured. The admin panel lists missing setting names without exposing secret values, and the outbox can retry a failed delivery after SMTP has been fixed. Configure SPF, DKIM, and DMARC with the sending provider; providers must preserve and DKIM-sign the one-click unsubscribe headers for mailbox-provider compliance.
 
 ## Support conversations and email replies
 
-A support ticket is a durable user-to-platform conversation. Users can create tickets, read the paginated message history, reply, close, and delete a ticket with its history. Platform admins can search/filter the queue, read and reply, change status/priority, delete a ticket, and export a user's account or knowledge. Admin read, reply, state-change, delete, and export actions are audit logged.
+A support ticket is a durable user-to-platform conversation. Users can create tickets, read the paginated message history, reply, close, and delete a ticket with its history. Platform admins can search/filter the queue, read and reply, change status/priority, delete a ticket, and export a user's account or knowledge. Admin read, reply, state-change, delete, and export actions are audit logged. Ticket deletion also scrubs the application-side email notification content and suppresses unsent notifications; messages already delivered to external mailboxes or messaging apps cannot be recalled.
 
 Outbound messages use SMTP and the ticket's selected language. User-submitted message text is stored as plain text and rendered safely; the dashboard sets Persian messages to RTL and uses automatic bidirectional direction for mixed text. Email delivery is asynchronous and does not replace the in-app transcript.
 

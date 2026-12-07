@@ -65,6 +65,14 @@ class TicketCreate(BaseModel):
             raise ValueError("Ticket subjects must be a non-empty single line.")
         return value
 
+    @field_validator("message")
+    @classmethod
+    def validate_message(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Ticket messages must contain non-whitespace text.")
+        return value
+
     model_config = {"extra": "forbid"}
 
 
@@ -528,6 +536,7 @@ def user_delete(ticket_id: UUID, user: User = Depends(get_current_user), db: Ses
         SupportTicketAttachment.ticket_id == ticket.id,
     )).all())
     organization_id, owner_id = ticket.organization_id, ticket.user_id
+    email_campaign_service.scrub_support_ticket_notifications(db, ticket)
     db.delete(ticket)
     db.commit()
     _remove_attachment_files(organization_id, owner_id, attachment_ids)
@@ -622,6 +631,7 @@ def admin_delete(ticket_id: UUID, actor: User = Depends(require_platform_admin),
         SupportTicketAttachment.ticket_id == ticket.id,
     )).all())
     organization_id, owner_id = ticket.organization_id, ticket.user_id
+    email_campaign_service.scrub_support_ticket_notifications(db, ticket)
     db.delete(ticket)
     db.commit()
     _remove_attachment_files(organization_id, owner_id, attachment_ids)
