@@ -97,7 +97,7 @@ def _pay(p: Payment) -> dict:
 
 @router.get("/wallet")
 def get_wallet(user: User = Reader, db: Session = Depends(get_db)) -> dict:
-    w = svc.wallet(db, user.organization_id)
+    w = svc.wallet(db, user.organization_id, user.id)
     db.commit()
     return {
         **svc.balances(db, w),
@@ -121,7 +121,8 @@ def usage(user: User = Reader, db: Session = Depends(get_db)) -> dict:
     pref = db.execute(select(UserPreferences).where(UserPreferences.organization_id == user.organization_id,
                                                     UserPreferences.user_id == user.id)).scalar_one_or_none()
     threshold = ((pref.usage_alert_threshold if pref else None) or 80) / 100
-    out = svc.usage_summary(db, user.organization_id, show_costs=user.role in (UserRole.OWNER, UserRole.ADMIN),
+    out = svc.usage_summary(db, user.organization_id, user_id=user.id,
+                            show_costs=user.role in (UserRole.OWNER, UserRole.ADMIN),
                             threshold=threshold)
     db.commit()            # the wallet row may have just been created
     return out
@@ -139,7 +140,9 @@ def ledger(
         raise HTTPException(422, "Unsupported wallet-ledger entry type.")
 
     ledger_model = WalletLedgerEntry
-    organization_filter = ledger_model.organization_id == user.organization_id
+    wallet_row = svc.wallet(db, user.organization_id, user.id)
+    db.commit()
+    organization_filter = ledger_model.wallet_id == wallet_row.id
     # Both window totals run in this statement, so a concurrent ledger write
     # cannot mix two different balance snapshots.
     # Compute each entry's post-movement balance from all newer rows before
@@ -215,8 +218,12 @@ def preview_ledger_export(body: LedgerExportPage, user: User = Admin) -> JSONRes
 
 @router.get("/wallet/reservations", response_model=Page[dict])
 def reservations(p: PaginationParams = Depends(), sort: SortParams = Depends(), user: User = Reader, db: Session = Depends(get_db)):
-    total, rows = _page(db, select(WalletReservation).where(WalletReservation.organization_id == user.organization_id),
-                        WalletReservation, p, sort, "created_at")
+    stmt = select(WalletReservation).where(WalletReservation.organization_id == user.organization_id)
+    if user.role not in (UserRole.OWNER, UserRole.ADMIN):
+        wallet_row = svc.wallet(db, user.organization_id, user.id)
+        db.commit()
+        stmt = stmt.where(WalletReservation.wallet_id == wallet_row.id)
+    total, rows = _page(db, stmt, WalletReservation, p, sort, "created_at")
     return Page(items=[_res(r) for r in rows], total=total, limit=p.limit, offset=p.offset)
 
 
@@ -313,29 +320,38 @@ def mark_wallet_notification_read(
 
 @router.post("/wallet/reservations", status_code=201)
 def reserve(body: ReserveIn, user: User = Admin, db: Session = Depends(get_db)) -> dict:
-    return _res(svc.reserve(db, organization_id=user.organization_id, amount_cents=body.amount_cents,
-                            reference=body.reference, idempotency_key=body.idempotency_key))
+    return _res(svc.reserve(db, organization_id=user.organization_id, user_id=user.id,
+                            amount_cents=body.amount_cents, reference=body.reference,
+                            idempotency_key=body.idempotency_key))
 
 
 @router.post("/wallet/reservations/{reservation_id}/settle")
 def settle(reservation_id: UUID, body: SettleIn, user: User = Admin, db: Session = Depends(get_db)) -> dict:
-    return _res(svc.settle(db, organization_id=user.organization_id, reservation_id=reservation_id, actual_cents=body.actual_cents))
+    return _res(svc.settle(db, organization_id=user.organization_id, user_id=user.id,
+                           reservation_id=reservation_id, actual_cents=body.actual_cents))
 
 
 @router.post("/wallet/reservations/{reservation_id}/release")
 def release(reservation_id: UUID, user: User = Admin, db: Session = Depends(get_db)) -> dict:
-    return _res(svc.release(db, organization_id=user.organization_id, reservation_id=reservation_id))
+    return _res(svc.release(db, organization_id=user.organization_id, user_id=user.id,
+                             reservation_id=reservation_id))
 
 
 @router.get("/payments", response_model=Page[dict])
 def payments(p: PaginationParams = Depends(), sort: SortParams = Depends(), user: User = Reader, db: Session = Depends(get_db)):
-    total, rows = _page(db, select(Payment).where(Payment.organization_id == user.organization_id), Payment, p, sort, "created_at")
+    stmt = select(Payment).where(Payment.organization_id == user.organization_id)
+    if user.role not in (UserRole.OWNER, UserRole.ADMIN):
+        wallet_row = svc.wallet(db, user.organization_id, user.id)
+        db.commit()
+        stmt = stmt.where(Payment.wallet_id == wallet_row.id)
+    total, rows = _page(db, stmt, Payment, p, sort, "created_at")
     return Page(items=[_pay(x) for x in rows], total=total, limit=p.limit, offset=p.offset)
 
 
 @router.post("/payments", status_code=201)
 def create_payment(body: PaymentIn, response: Response, user: User = Admin, db: Session = Depends(get_db)) -> dict:
-    pay, created = svc.create_payment(db, organization_id=user.organization_id, amount_cents=body.amount_cents,
+    pay, created = svc.create_payment(db, organization_id=user.organization_id, user_id=user.id,
+                                      amount_cents=body.amount_cents,
                                       idempotency_key=body.idempotency_key)
     if not created:
         response.status_code = 200
@@ -344,7 +360,7 @@ def create_payment(body: PaymentIn, response: Response, user: User = Admin, db: 
 
 @router.post("/payments/{payment_id}/sandbox-complete")
 def sandbox_complete(payment_id: UUID, user: User = Admin, db: Session = Depends(get_db)) -> dict:
-    return svc.sandbox_complete(db, organization_id=user.organization_id, payment_id=payment_id)
+    return svc.sandbox_complete(db, organization_id=user.organization_id, user_id=user.id, payment_id=payment_id)
 
 
 @router.post("/webhooks/{provider}")

@@ -84,7 +84,7 @@ class WalletRenewalPlan(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint("amount_cents > 0", name="positive_amount"),
         CheckConstraint("renewal_day BETWEEN 1 AND 28", name="renewal_day"),
         CheckConstraint("notice_days BETWEEN 1 AND 30", name="notice_days"),
-        UniqueConstraint("organization_id", name="uq_wallet_renewal_plans_organization"),
+        UniqueConstraint("organization_id", "user_id", name="uq_wallet_renewal_plans_org_user"),
         Index("ix_wallet_renewal_due", "enabled", "next_due_at"),
     )
 

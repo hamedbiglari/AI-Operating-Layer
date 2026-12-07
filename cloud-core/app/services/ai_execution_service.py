@@ -138,14 +138,17 @@ def _finalize(db: Session, execution: AIExecution, *, status: AIExecutionStatus,
         if estimated is None:
             logger.warning("wallet hold awaits usage reconciliation execution=%s reservation=%s",
                            execution.id, wallet_reservation_id)
+        elif execution.user_id is None:
+            logger.error("wallet hold cannot be charged without an owner user execution=%s reservation=%s",
+                         execution.id, wallet_reservation_id)
         else:
             customer_cents = int((estimated * Decimal("103")).to_integral_value(rounding=ROUND_CEILING))
             settlement = billing_service.settle(
-                db, organization_id=execution.organization_id,
+                db, organization_id=execution.organization_id, user_id=execution.user_id,
                 reservation_id=wallet_reservation_id, actual_cents=customer_cents, commit=False,
             )
             if settlement is None:
-                logger.error("wallet hold is below reported usage; left open for reconciliation execution=%s reservation=%s",
+                logger.error("wallet hold is below the reserved amount; left open for reconciliation execution=%s reservation=%s",
                              execution.id, wallet_reservation_id)
     db.commit()
     db.refresh(execution)

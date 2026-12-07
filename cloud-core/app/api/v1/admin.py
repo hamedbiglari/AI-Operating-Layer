@@ -223,7 +223,7 @@ def list_platform_wallets(
     actor: User = PlatformAdmin,
     db: Session = Depends(get_db),
 ) -> dict:
-    """Read-only, platform-wide wallet balances; currencies remain separate and unconverted."""
+    """List each user's wallet plus frozen, unallocated pre-migration balances."""
     ledger = (
         select(
             WalletLedgerEntry.wallet_id.label("wallet_id"),
@@ -232,69 +232,97 @@ def list_platform_wallets(
                 (WalletLedgerEntry.entry_type == "ai_usage_charge", WalletLedgerEntry.amount_cents),
                 else_=0,
             )).label("usage_charge_cents"),
-        )
-        .group_by(WalletLedgerEntry.wallet_id)
-        .subquery()
+        ).group_by(WalletLedgerEntry.wallet_id).subquery()
     )
     held = (
         select(
             WalletReservation.wallet_id.label("wallet_id"),
             func.sum(WalletReservation.amount_cents).label("reserved_cents"),
-        )
-        .where(WalletReservation.status == "held")
-        .group_by(WalletReservation.wallet_id)
-        .subquery()
+        ).where(WalletReservation.status == "held").group_by(WalletReservation.wallet_id).subquery()
     )
-    organizations = select(Organization.id)
     stmt = (
         select(
-            Organization.id,
-            Organization.name,
-            Organization.slug,
-            Organization.status,
-            func.coalesce(Wallet.currency, settings.WALLET_CURRENCY).label("currency"),
+            User.id, User.name, User.email, User.status,
+            Organization.id, Organization.name, Organization.slug, Organization.status,
+            Wallet.id, func.coalesce(Wallet.currency, settings.WALLET_CURRENCY).label("currency"),
             func.coalesce(ledger.c.available_cents, 0).label("available_cents"),
             func.coalesce(held.c.reserved_cents, 0).label("reserved_cents"),
             func.coalesce(ledger.c.usage_charge_cents, 0).label("usage_charge_cents"),
         )
-        .outerjoin(Wallet, Wallet.organization_id == Organization.id)
+        .join(Organization, Organization.id == User.organization_id)
+        .outerjoin(Wallet, (Wallet.owner_user_id == User.id) & (Wallet.organization_id == User.organization_id))
         .outerjoin(ledger, ledger.c.wallet_id == Wallet.id)
         .outerjoin(held, held.c.wallet_id == Wallet.id)
     )
-    if q and q.strip():
-        like = f"%{q.strip()}%"
-        predicate = or_(
-            Organization.name.ilike(like),
-            Organization.slug.ilike(like),
-            cast(Organization.id, String).ilike(like),
+    legacy_stmt = (
+        select(
+            Wallet.id, Wallet.organization_id, Organization.name, Organization.slug,
+            Organization.status, Wallet.currency,
+            func.coalesce(ledger.c.available_cents, 0).label("available_cents"),
+            func.coalesce(held.c.reserved_cents, 0).label("reserved_cents"),
+            func.coalesce(ledger.c.usage_charge_cents, 0).label("usage_charge_cents"),
         )
-        stmt = stmt.where(predicate)
-        organizations = organizations.where(predicate)
-    total = _count(db, organizations)
-    rows = db.execute(stmt.order_by(Organization.name.asc(), Organization.id.asc())
-                      .limit(p.limit).offset(p.offset)).all()
+        .join(Organization, Organization.id == Wallet.organization_id)
+        .outerjoin(ledger, ledger.c.wallet_id == Wallet.id)
+        .outerjoin(held, held.c.wallet_id == Wallet.id)
+        .where(Wallet.owner_user_id.is_(None))
+    )
+    query = (q or "").strip()
+    if query:
+        like = "%" + query + "%"
+        stmt = stmt.where(or_(
+            User.name.ilike(like), User.email.ilike(like), cast(User.id, String).ilike(like),
+            Organization.name.ilike(like), Organization.slug.ilike(like),
+            cast(Organization.id, String).ilike(like),
+        ))
+        legacy_stmt = legacy_stmt.where(or_(
+            Organization.name.ilike(like), Organization.slug.ilike(like),
+            cast(Organization.id, String).ilike(like), cast(Wallet.id, String).ilike(like),
+        ))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.execute(
+        stmt.order_by(Organization.name.asc(), User.name.asc(), User.id.asc())
+        .limit(p.limit).offset(p.offset)
+    ).all()
     items = []
-    for org_id, name, slug, org_status, currency, available, reserved, usage_charge in rows:
+    for (user_id, user_name, email, user_status, org_id, org_name, slug, org_status,
+         wallet_id, currency, available, reserved, usage_charge) in rows:
         available_cents, reserved_cents = int(available or 0), int(reserved or 0)
         items.append({
-            "organization_id": str(org_id),
-            "organization_name": name,
-            "slug": slug,
-            "status": org_status.value if hasattr(org_status, "value") else str(org_status),
-            "currency": currency,
-            "available_cents": available_cents,
-            "reserved_cents": reserved_cents,
-            "consumed_cents": -int(usage_charge or 0),
-            "balance_cents": available_cents + reserved_cents,
+            "wallet_id": str(wallet_id) if wallet_id else None,
+            "user_id": str(user_id), "user_name": user_name, "email": email,
+            "user_status": user_status.value if hasattr(user_status, "value") else str(user_status),
+            "organization_id": str(org_id), "organization_name": org_name, "slug": slug,
+            "organization_status": org_status.value if hasattr(org_status, "value") else str(org_status),
+            "currency": currency, "available_cents": available_cents, "reserved_cents": reserved_cents,
+            "consumed_cents": -int(usage_charge or 0), "balance_cents": available_cents + reserved_cents,
+        })
+    legacy_total = db.scalar(select(func.count()).select_from(legacy_stmt.subquery())) or 0
+    legacy_rows = db.execute(
+        legacy_stmt.order_by(Organization.name.asc(), Wallet.id.asc()).limit(p.limit).offset(p.offset)
+    ).all()
+    legacy_wallets = []
+    for wallet_id, org_id, org_name, slug, org_status, currency, available, reserved, usage_charge in legacy_rows:
+        available_cents, reserved_cents = int(available or 0), int(reserved or 0)
+        legacy_wallets.append({
+            "wallet_id": str(wallet_id), "user_id": None, "user_name": None, "email": None,
+            "organization_id": str(org_id), "organization_name": org_name, "slug": slug,
+            "organization_status": org_status.value if hasattr(org_status, "value") else str(org_status),
+            "currency": currency, "available_cents": available_cents, "reserved_cents": reserved_cents,
+            "consumed_cents": -int(usage_charge or 0), "balance_cents": available_cents + reserved_cents,
+            "requires_allocation": True,
         })
     as_of = datetime.now(timezone.utc)
     record_audit_log(
         db, organization_id=actor.organization_id, user_id=actor.id,
         action="platform_billing.wallet_directory_read", resource_type="platform_billing",
-        resource_id=None, new_value={"total": total, "returned": len(items), "filtered": bool(q and q.strip())},
+        resource_id=None,
+        new_value={"total_users": total, "returned_users": len(items),
+                   "legacy_wallets": legacy_total, "filtered": bool(query)},
     )
     db.commit()
-    return {"items": items, "total": total, "limit": p.limit, "offset": p.offset, "as_of": as_of}
+    return {"items": items, "total": total, "limit": p.limit, "offset": p.offset,
+            "legacy_wallets": legacy_wallets, "legacy_total": legacy_total, "as_of": as_of}
 
 
 @router.get("/organizations", response_model=Page[AdminOrganization])
@@ -436,6 +464,8 @@ def purge_user(user_id: UUID, actor: User = PlatformAdmin, db: Session = Depends
     if target.deleted_at is None:
         raise HTTPException(status_code=409, detail="Move the user to the trash first.")
     org = target.organization_id
+    # Keep any unspent balance in an unallocated wallet before deleting its owner.
+    db.execute(update(Wallet).where(Wallet.owner_user_id == target.id).values(owner_user_id=None))
     db.expunge(target)
     try:
         db.execute(delete(User).where(User.id == user_id))
@@ -1388,6 +1418,7 @@ def list_platform_wallet_ledger(
     organization_id: UUID,
     p: PaginationParams = Depends(),
     entry_type: str | None = Query(default=None, min_length=1, max_length=30),
+    wallet_id: UUID | None = Query(default=None),
     q: str | None = Query(default=None, max_length=200),
     actor: User = PlatformAdmin,
     db: Session = Depends(get_db),
@@ -1397,6 +1428,13 @@ def list_platform_wallet_ledger(
     if organization_name is None:
         raise HTTPException(status_code=404, detail="Organization not found.")
     stmt = select(WalletLedgerEntry).where(WalletLedgerEntry.organization_id == organization_id)
+    if wallet_id is not None:
+        wallet_exists = db.scalar(select(Wallet.id).where(
+            Wallet.id == wallet_id, Wallet.organization_id == organization_id,
+        ))
+        if wallet_exists is None:
+            raise HTTPException(status_code=404, detail="Wallet not found in this organization.")
+        stmt = stmt.where(WalletLedgerEntry.wallet_id == wallet_id)
     if entry_type:
         stmt = stmt.where(WalletLedgerEntry.entry_type == entry_type)
     query = (q or "").strip()
@@ -1430,3 +1468,108 @@ def list_platform_wallet_ledger(
     db.commit()
     return {"items": items, "total": total, "limit": p.limit, "offset": p.offset,
             "organization_id": str(organization_id), "organization_name": organization_name}
+
+
+class LegacyWalletAllocationIn(BaseModel):
+    user_id: UUID
+    amount_cents: int = Field(gt=0)
+    idempotency_key: str = Field(min_length=8, max_length=150)
+    note: str = Field(min_length=8, max_length=1000)
+
+    model_config = {"extra": "forbid"}
+
+
+@router.post("/billing/legacy-wallets/{wallet_id}/allocations")
+def allocate_legacy_wallet_balance(
+    wallet_id: UUID,
+    body: LegacyWalletAllocationIn,
+    actor: User = PlatformAdmin,
+    db: Session = Depends(get_db),
+) -> dict:
+    """Move legacy credit to one explicitly selected user with a balanced, idempotent audit trail."""
+    from app.services import billing_service, wallet_finance_service
+
+    billing_service._amount(body.amount_cents)
+    source = db.scalar(select(Wallet).where(Wallet.id == wallet_id, Wallet.owner_user_id.is_(None)))
+    if source is None:
+        raise HTTPException(status_code=404, detail="Unallocated legacy wallet not found.")
+    target = db.scalar(select(User).where(
+        User.id == body.user_id, User.organization_id == source.organization_id,
+        User.status == UserStatus.ACTIVE, User.deleted_at.is_(None),
+    ))
+    if target is None:
+        raise HTTPException(status_code=404, detail="Active user not found in the wallet organization.")
+    destination = billing_service.wallet(db, source.organization_id, target.id)
+    source_id, destination_id = source.id, destination.id
+    locked_rows = db.scalars(
+        select(Wallet).where(Wallet.id.in_((source_id, destination_id)))
+        .order_by(Wallet.id).with_for_update()
+    ).all()
+    locked = {row.id: row for row in locked_rows}
+    source, destination = locked.get(source_id), locked.get(destination_id)
+    if source is None or destination is None or source.owner_user_id is not None or destination.owner_user_id != target.id:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Wallet ownership changed; reload and retry.")
+    if source.currency != destination.currency:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Legacy and personal wallet currencies must match.")
+
+    key_out = "legacy-allocation:" + body.idempotency_key + ":out"
+    key_in = "legacy-allocation:" + body.idempotency_key + ":in"
+    prior = db.scalars(select(WalletLedgerEntry).where(
+        WalletLedgerEntry.organization_id == source.organization_id,
+        WalletLedgerEntry.idempotency_key.in_((key_out, key_in)),
+    )).all()
+    if prior:
+        by_key = {row.idempotency_key: row for row in prior}
+        if (len(prior) == 2 and key_out in by_key and key_in in by_key
+            and by_key[key_out].wallet_id == source.id
+            and by_key[key_out].amount_cents == -body.amount_cents
+            and by_key[key_in].wallet_id == destination.id
+            and by_key[key_in].amount_cents == body.amount_cents):
+            db.rollback()
+            return {"status": "completed", "idempotent_replay": True,
+                    "source_wallet_id": str(source.id), "wallet_id": str(destination.id),
+                    "user_id": str(target.id), "amount_cents": body.amount_cents,
+                    "currency": destination.currency}
+        db.rollback()
+        raise HTTPException(status_code=409, detail="This allocation key was already used with different details.")
+
+    if billing_service.balances(db, source)["available_cents"] < body.amount_cents:
+        db.rollback()
+        raise HTTPException(status_code=402, detail="Insufficient unallocated legacy balance.")
+    note = body.note.strip()
+    if len(note) < 8:
+        db.rollback()
+        raise HTTPException(status_code=422, detail="Add a reason for this balance allocation.")
+    reference = "legacy-wallet-allocation:" + body.idempotency_key
+    billing_service._entry(
+        db, source, "manual_adjustment", -body.amount_cents, key_out,
+        reference=reference, note="Allocation out: " + note,
+    )
+    billing_service._entry(
+        db, destination, "manual_adjustment", body.amount_cents, key_in,
+        reference=reference, note="Allocation in: " + note,
+    )
+    wallet_finance_service._notify(
+        db, organization_id=target.organization_id, user_id=target.id, request_id=None,
+        notification_type="wallet_legacy_credit", title="Wallet balance allocated",
+        body=f"{body.amount_cents / 100:.2f} {destination.currency} was allocated to your personal wallet.",
+        idempotency_key="legacy-allocation:" + body.idempotency_key + ":notice",
+    )
+    record_audit_log(
+        db, organization_id=actor.organization_id, user_id=actor.id,
+        action="platform_billing.legacy_balance_allocated", resource_type="platform_billing",
+        resource_id=source.id,
+        new_value={"target_organization_id": str(target.organization_id), "target_user_id": str(target.id),
+                   "source_wallet_id": str(source.id), "destination_wallet_id": str(destination.id),
+                   "amount_cents": body.amount_cents, "currency": destination.currency,
+                   "reference": reference, "note": note},
+    )
+    db.commit()
+    return {"status": "completed", "idempotent_replay": False,
+            "source_wallet_id": str(source.id), "wallet_id": str(destination.id),
+            "user_id": str(target.id), "amount_cents": body.amount_cents,
+            "currency": destination.currency}
+
+

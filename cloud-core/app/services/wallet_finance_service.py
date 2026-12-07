@@ -83,7 +83,7 @@ def create_finance_request(
             raise HTTPException(409, "This request key was already used with different finance details.")
         return _request_data(existing)
 
-    w = billing.wallet(db, organization_id, lock=True)
+    w = billing.wallet(db, organization_id, user_id, lock=True)
     # The wallet row lock serializes duplicate creation and concurrent holds.
     existing = db.scalar(select(WalletFinanceRequest).where(
         WalletFinanceRequest.organization_id == organization_id,
@@ -253,9 +253,12 @@ def _next_due_after(current: datetime, renewal_day: int) -> datetime:
 
 
 def get_renewal_plan(db: Session, *, organization_id: UUID, user_id: UUID) -> dict:
-    row = db.scalar(select(WalletRenewalPlan).where(WalletRenewalPlan.organization_id == organization_id))
+    row = db.scalar(select(WalletRenewalPlan).where(
+        WalletRenewalPlan.organization_id == organization_id,
+        WalletRenewalPlan.user_id == user_id,
+    ))
     if row is None:
-        w = billing.wallet(db, organization_id)
+        w = billing.wallet(db, organization_id, user_id)
         return {"enabled": False, "amount_cents": None, "currency": w.currency,
                 "renewal_day": 1, "notice_days": 5, "next_due_at": None}
     return {key: getattr(row, key) for key in (
@@ -270,9 +273,10 @@ def save_renewal_plan(
     if renewal_day < 1 or renewal_day > 28 or notice_days < 1 or notice_days > 30:
         raise HTTPException(422, "Renewal day must be 1–28 and reminder days 1–30.")
     amount = billing._amount(amount_cents)
-    w = billing.wallet(db, organization_id, lock=True)
+    w = billing.wallet(db, organization_id, user_id, lock=True)
     row = db.scalar(select(WalletRenewalPlan).where(
         WalletRenewalPlan.organization_id == organization_id,
+        WalletRenewalPlan.user_id == user_id,
     ).with_for_update())
     due = _next_due(_now(), renewal_day)
     if row is None:
@@ -318,7 +322,7 @@ def check_renewal_notice(db: Session, *, organization_id: UUID, user_id: UUID) -
     if now < observed.next_due_at - timedelta(days=observed.notice_days):
         return {"notice_due": False, "request": None, "plan": get_renewal_plan(db, organization_id=organization_id, user_id=user_id)}
 
-    billing.wallet(db, organization_id, lock=True)
+    billing.wallet(db, organization_id, user_id, lock=True)
     plan = db.scalar(select(WalletRenewalPlan).where(
         WalletRenewalPlan.organization_id == organization_id,
         WalletRenewalPlan.user_id == user_id,
@@ -329,7 +333,7 @@ def check_renewal_notice(db: Session, *, organization_id: UUID, user_id: UUID) -
     if now < plan.next_due_at - timedelta(days=plan.notice_days):
         return {"notice_due": False, "request": None, "plan": get_renewal_plan(db, organization_id=organization_id, user_id=user_id)}
     period = plan.next_due_at.strftime("%Y-%m")
-    key = f"renewal:{organization_id}:{period}"
+    key = f"renewal:{organization_id}:{user_id}:{period}"
     result = create_finance_request(
         db, organization_id=organization_id, user_id=user_id, request_type="renewal",
         amount_cents=plan.amount_cents, idempotency_key=key,
