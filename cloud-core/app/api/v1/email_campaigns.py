@@ -142,6 +142,7 @@ def send_campaign_to_user(campaign_key: str, user_id: UUID, payload: SendCampaig
                                          "target_user_id": str(target.id)})
     db.commit()
     db.refresh(entry)
+    _kick_email_outbox()
     return _outbox(entry)
 
 
