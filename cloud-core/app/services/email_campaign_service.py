@@ -240,7 +240,13 @@ def _render_campaign(db: Session, user: User, key: str, language: str, *, manual
 
 
 def record_successful_login(db: Session, user: User) -> None:
-    first_login = user.last_login_at is None
+    # Serialize concurrent first sign-ins so only one transaction queues welcome mail.
+    locked_state = db.execute(
+        select(User.id, User.last_login_at).where(User.id == user.id).with_for_update()
+    ).one_or_none()
+    if locked_state is None:
+        return
+    first_login = locked_state[1] is None
     user.last_login_at = _now()
     if first_login:
         try:
@@ -425,7 +431,7 @@ def schedule_due_lifecycle_emails(db: Session, *, limit: int = 250) -> dict[str,
                 EmailOutbox.user_id == User.id,
                 EmailOutbox.campaign_key == "profile_completion",
             ).exists(),
-        ).order_by(User.last_login_at).limit(limit)).all()
+        ).order_by(User.last_login_at).limit(limit).with_for_update(skip_locked=True)).all()
         for user in users:
             key = f"profile_completion:{user.id}"
             if db.scalar(select(EmailOutbox.id).where(EmailOutbox.idempotency_key == key)):
@@ -456,7 +462,7 @@ def schedule_due_lifecycle_emails(db: Session, *, limit: int = 250) -> dict[str,
                     EmailOutbox.campaign_key == "inactive_90d",
                     EmailOutbox.triggered_login_at == User.last_login_at,
                 ).exists(),
-            ).order_by(User.last_login_at).limit(limit)).all()
+            ).order_by(User.last_login_at).limit(limit).with_for_update(skip_locked=True)).all()
             for user in users:
                 key = f"inactive_90d:{user.id}:{user.last_login_at.isoformat()}"
                 if db.scalar(select(EmailOutbox.id).where(EmailOutbox.idempotency_key == key)):
