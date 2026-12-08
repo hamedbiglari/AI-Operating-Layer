@@ -267,7 +267,7 @@ def enqueue_admin_message(
     language: str,
     request_id: UUID,
 ) -> tuple[EmailOutbox, bool]:
-    """Queue an audited platform-admin support message with retry-safe request identity.
+    """Queue a one-off administrative email with retry-safe request identity.
 
     The caller must enforce platform-admin authorization, active-account eligibility,
     input validation, and audit the target without copying message content into logs.
@@ -290,7 +290,9 @@ def enqueue_admin_message(
             raise HTTPException(409, "This request ID has already been used for a different email.")
         return existing, False
 
-    headers = {"Reply-To": settings.SUPPORT_EMAIL} if settings.SUPPORT_EMAIL else {}
+    # This one-off message is not attached to a support ticket; do not imply that
+    # a reply can be correlated with the dashboard Inbox thread.
+    headers: dict[str, str] = {}
     entry = EmailOutbox(
         organization_id=user.organization_id,
         user_id=user.id,
