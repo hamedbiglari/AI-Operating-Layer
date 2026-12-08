@@ -362,3 +362,10 @@ No test suite or browser run was executed for these changes; the user deferred l
 | ID | Status | Open requirement |
 |---|---|---|
 | `DASHBOARD-ADMIN-SUPPORT-ACTIONS` | SOURCE ROUTE REVIEW COMPLETE; RUNTIME VERIFICATION PENDING | Static source mapping covers the live admin account workspace's profile, source/document, knowledge/conflict/gap, conversation/upload, audit, and session actions. Verify these flows with authorized and non-authorized sessions when runtime testing is requested. |
+
+
+## 2026-12-08 — AI access policy editor
+
+| ID | Status | Open requirement |
+|---|---|---|
+| `DASHBOARD-AI-ACCESS-POLICY-CRUD` | LIVE API WIRING COMMITTED; RUNTIME VERIFICATION PENDING | The AI access screen now lists organization agents and offers tenant-scoped policy upsert/delete with confirmation and error reporting. Verify owner/admin authorization, cross-tenant denial, precedence changes, and refresh after mutation in an authenticated environment. No policy was changed during source work. |
