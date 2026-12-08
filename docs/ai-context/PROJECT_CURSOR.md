@@ -657,3 +657,11 @@ Restore rejects version pairs that never coexisted. Wallet payout completion che
 - Reviewed the live support workspace mapping for account profiles/structure, source/document actions, knowledge version/edit/archive, conflict and gap review, conversation history/uploads/deletion, audit, and session revocation.
 - No tests, CI, browser, migration, or database operations were run.
 - Next: continue source-level coverage of the remaining dashboard menu modules; preserve API-backed status separately from runtime-verified status.
+
+
+### AI access policy editor — 2026-12-08 (Asia/Tehran)
+
+- Added a bilingual editor to the AI access screen for listing organization agents, upserting a policy by subject and purpose, and deleting a selected policy after confirmation. Mutations use existing tenant-scoped routes; the owner/admin role boundary remains server-enforced.
+- Clarified in the UI that crawler access policy does not alter chat internet-search consent.
+- No tests, CI, browser, migrations, database operations, or policy changes were run.
+- Next: continue the remaining menu source review; runtime acceptance remains deferred.
