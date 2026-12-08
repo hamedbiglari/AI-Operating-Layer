@@ -7619,8 +7619,8 @@ button.card { color: inherit; font: inherit; }
     // sub-screen like "screen-knowledge-taranjebin" or
     // "screen-visibility-detail" still belongs to its parent's nav
     // entry (Knowledge Objects / AI Visibility), so this matches on the
-    // screen id STARTING WITH the nav target, not an exact match, or
-    // every sub-screen would show no active tab at all.
+    // screen id starting with the nav target, with explicit aliases for
+    // source, provenance, product, and administrator detail screens.
     var owner = null;
     navLinks.forEach(function (a) {
       var targetId = a.dataset.navTarget;
@@ -10650,6 +10650,7 @@ button.card { color: inherit; font: inherit; }
           var label = cfg.filterLabels && cfg.filterLabels[v] ? cfg.filterLabels[v] : (v || 'All');
           var o = el('option', null, label); o.value = v; fs.appendChild(o);
         });
+        if (st.filter) fs.value = st.filter;
         fl.appendChild(fs); tbar.appendChild(fl);
         fs.addEventListener('change', function () { st.filter = fs.value; st.offset = 0; if (LIVE) table(panel, cfg, st); }); }
       tbar.hidden = true; panel.appendChild(tbar);
