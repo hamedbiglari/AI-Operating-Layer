@@ -109,14 +109,14 @@ A static source scan found 34 unique sidebar destinations and 319 button element
 | Admin: overview | /admin/overview | Caller-scoped, role-gated metrics |
 | Admin: wallet & billing | /admin/billing/wallets, finance-requests and legacy allocations | Live review/allocation routes; external transfer still needs independent evidence |
 | Admin: users | /admin/users and /admin/support/users/{id}/* | Live account lookup, private workspace, backup, session and audit paths; runtime pending |
-| Settings | /users/me/preferences, /users/me/profile, /chat/settings and /admin/email/* | API-backed settings and campaign/outbox surfaces; one-off custom mail and plan grants remain open |
+| Settings | /users/me/preferences, /users/me/profile, /chat/settings and /admin/email/* | Campaign configuration and outbox, transactional account warning, and idempotent support-email queue are API-backed; plan grants remain open; runtime pending |
 
 ### Controls corrected in this follow-up
 
 - Chat, chat settings and Inbox navigation now show a sign-in-required state before a cookie-backed browser session exists. The router and all-screens picker also block these screens, and a direct hash routes to login. The server continues to enforce authorization for API data.
 - Removed the Traffic & content Clear log button. The dashboard telemetry router exposes read endpoints but no delete operation; the old text incorrectly promised permanent deletion through a WordPress plugin method.
 - Reworded fixture save/reply/email/plan messages so local preview interactions do not claim that an account was changed or a message was sent. Custom-email preview keeps the draft in place.
-- Static detail screens with u1–u5 identifiers remain demo fixtures. Live account details are loaded through the platform-admin search panel. Live lifecycle campaigns are separate; ad hoc custom messages, deletion-warning campaign, and user plan grants are not implemented in this dashboard.
+- Static detail screens with u1–u5 identifiers remain demo fixtures. Live account details are loaded through the platform-admin search panel. Their sample email and deletion-warning actions remain previews; the separate live support workspace can queue configured transactional warnings and support messages. User plan grants still lack an API-backed workflow.
 
 ### Static control scan
 
@@ -180,3 +180,12 @@ Reference for authorization defaults and per-request checks: [OWASP Authorizatio
 - Replaced the read-only status for this menu with a bilingual policy editor. It lists registered organization agents, creates or updates the subject/purpose rule through tenant-scoped `PUT /telemetry/access-policies`, and deletes a selected rule through the tenant-scoped delete route after confirmation. The existing policy table refreshes after a change.
 - The editor clarifies that crawler access policy is separate from a user's internet-search setting in chat. The API remains authoritative for owner/admin write permissions and tenant isolation; read-only roles receive server errors.
 - No tests, CI, browser, or policy changes were run.
+
+
+### Transactional warning and one-off support email — 2026-12-08
+
+- Added the bilingual `account_deletion_warning` campaign to the existing campaign settings and outbox. The template is disabled by default and must be configured and enabled by a platform admin before use. It is manually queued for an active account, is rate-deduplicated to one warning per user per UTC day, and does not schedule or perform deletion or suspension.
+- The live user support workspace now offers a plain-text operational/support email endpoint. It requires a platform-admin grant, an active target account, a single-line subject, bounded message body, and a client UUID for idempotent retry. HTML rendering escapes the message; audit records store target and language without the subject/body. The endpoint queues through the durable outbox and triggers dispatch after commit.
+- Sample u1–u5 email cards remain preview-only. A queued status is not a delivery receipt; SMTP configuration, worker execution, inbox receipt, and retry behavior remain unverified.
+- Migration `0097_account_deletion_warning_campaign.py` extends the campaign-key constraint. It has not been applied. Its downgrade refuses to remove the campaign while configuration or outbox history remains.
+- No tests, CI, browser session, migration, or email delivery were run. The user-plan-grant control remains a preview because no entitlement API exists.
