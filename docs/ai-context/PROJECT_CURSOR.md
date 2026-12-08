@@ -619,3 +619,12 @@ Restore rejects version pairs that never coexisted. Wallet payout completion che
 - Chat, chat settings, and support Inbox now require a cookie-backed login in menu state, route resolution, and the all-screens picker. Successful login or session restore resumes a pending private deep link. Server authorization remains authoritative.
 - Removed the dead, destructive Traffic clear control because Cloud Core telemetry has no delete route. Changed fixture save/reply/email/plan messages to say that they are previews and do not change accounts or send messages; custom drafts are preserved.
 - No tests, CI, browser run, migrations, database operations, or external email/payment actions were run. Custom user email, deletion-warning campaign, plan grants, and a tenant-safe telemetry purge remain explicit gaps.
+
+
+### Dashboard account lifecycle follow-up — 2026-12-08 (Asia/Tehran)
+
+- Updated `website/dashboard/index.html`: live platform-admin account search has active/all/trash filters and API-backed move-to-trash, restore, and permanent-purge controls. Backend response details are surfaced; existing server-side authorization and deletion safeguards remain in force.
+- Marked static sample account, trash, plan, and block interactions as previews so they no longer imply real changes.
+- Updated `docs/project-closure/DASHBOARD_MENU_AUDIT_2026-12-08.md` and this debt register with source-level status and deferred runtime acceptance.
+- No tests, CI, browser, migration, or database operations were run.
+- Next exact action: continue the nested action audit for the 34 dashboard destinations, prioritizing user email/plan workflows and any other UI control that promises an operation without a matching live API.
