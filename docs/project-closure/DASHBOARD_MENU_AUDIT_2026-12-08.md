@@ -166,3 +166,10 @@ Reference for authorization defaults and per-request checks: [OWASP Authorizatio
 
 - The API-backed user workspace now exposes the existing audited platform-admin grant and revoke routes. A confirmation explains the cross-organization privilege; the account is reloaded after a change, and deleted accounts cannot be changed through this UI. The server continues to block self-revocation.
 - No tests or authenticated browser/API acceptance were run.
+
+
+### Static screen and admin support route follow-up — 2026-12-08
+
+- A source scan found 52 screen elements and no screen ID missing from the dashboard's hash-reference set. One user-detail destination is generated from a user-ID template, so this scan is not runtime route acceptance.
+- The API-backed platform-admin support workspace was checked against its route family: account profile/structure, sources and documents, knowledge edits and archive, conflict/gap review, conversation transcripts/uploads/deletion, audit history, sessions, and session revocation are represented in the source.
+- Runtime interaction, role-denial, keyboard, and language-switch acceptance remains open and was not attempted.
