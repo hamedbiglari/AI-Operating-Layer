@@ -20,7 +20,7 @@ The canonical harness has 47 screen sections and 32 navigation targets. Every na
 
 ## Static validation performed
 
-- Parsed the modified dashboard modules with the JavaScript parser.
+- Earlier billing-snapshot pass: parsed those dashboard modules with a JavaScript parser. The later dashboard-menu and email changes were not syntax-checked or runtime-tested in this session.
 - Checked source structure: 47 canonical screens and 32 navigation targets in the canonical harness; 52 screens and 31 navigation targets in the website snapshot; no unresolved targets or duplicate static IDs; both screen pickers include every screen exactly once; and each dashboard has one live Inbox host.
 - Matched the allocation UI request fields and paths to the active-user directory and platform-admin allocation API in `admin.py`; checked the user-owned wallet lookup and migration 0096 contracts.
 - Confirmed the source does not add an ordinary-user ticket/message deletion route or relax existing platform-admin deletion guards.
@@ -46,6 +46,13 @@ This follow-up was source review only. No tests, CI, browser session, migration,
 ## Website dashboard email follow-up — 2026-12-08
 
 - Added a disabled-by-default bilingual account-deletion warning campaign. A platform admin must configure and enable it, then manually queue it for an active account. It is not scheduled and does not change account lifecycle state.
-- Added a platform-admin-only, idempotent plain-text support email route with active-account checks, bounded inputs, HTML escaping, and audit metadata that omits message content. Both warning and support messages use the existing outbox; queueing does not prove delivery.
+- Added a platform-admin-only, idempotent one-off plain-text admin email route with active-account checks, bounded inputs, HTML escaping, and audit metadata that omits message content. Both warning and one-off admin messages use the existing outbox; queueing does not prove delivery.
 - Added migration 0097 to widen the existing campaign-key constraint. It is committed but not applied. The static demo email controls remain previews, and user plan grants remain unavailable.
 - No tests, CI, browser session, migration, SMTP send, or inbox-receipt check was run. Runtime status remains unverified.
+
+
+## Inbound email-to-ticket source review — 2026-12-08
+
+- The existing `POST /support/inbound/email` maps replies addressed to `support+<ticket UUID>@<SUPPORT_EMAIL domain>` back to a ticket. It requires the shared webhook secret, verifies the sender against the ticket owner, deduplicates by message ID, and writes the reply and audit record.
+- Ticket email replies are dispatched through the durable outbox. The one-off account email added in this pass is not linked to a ticket; tracked replies should use the existing Inbox ticket workflow.
+- No inbound-mail provider or SMTP worker was configured or exercised. Production delivery and incoming receipt are unverified, and no tests, CI, browser session, migration, or message send occurred.
