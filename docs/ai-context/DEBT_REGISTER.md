@@ -355,3 +355,10 @@ No test suite or browser run was executed for these changes; the user deferred l
 | ID | Status | Open requirement |
 |---|---|---|
 | `DASHBOARD-PLATFORM-ADMIN-GRANT-UI` | LIVE API WIRING COMMITTED; RUNTIME VERIFICATION PENDING | The live admin user workspace now confirms and calls the existing platform-admin grant/revoke routes, reloads the account, and disables the grant control for trashed accounts. Verify role refresh, direct denial, and audit entries in an authenticated environment. |
+
+
+## 2026-12-08 — Dashboard support-workspace route review
+
+| ID | Status | Open requirement |
+|---|---|---|
+| `DASHBOARD-ADMIN-SUPPORT-ACTIONS` | SOURCE ROUTE REVIEW COMPLETE; RUNTIME VERIFICATION PENDING | Static source mapping covers the live admin account workspace's profile, source/document, knowledge/conflict/gap, conversation/upload, audit, and session actions. Verify these flows with authorized and non-authorized sessions when runtime testing is requested. |
