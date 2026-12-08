@@ -175,9 +175,13 @@ def _render_campaign(db: Session, user: User, key: str, language: str, *, manual
             raise HTTPException(503, "Marketing email is disabled until PUBLIC_BASE_URL is configured.")
         if not coupon_service.campaign_coupon_available(db, config.get("coupon_code")):
             raise HTTPException(409, "An active scheduled discount code must be configured for this campaign.")
-    elif key == "profile_completion" and user.profile_completed_at is not None:
+
+    # This is deliberately independent of the marketing branch above:
+    # reactivation mail is also a marketing campaign, so the inactivity
+    # eligibility check must run after the consent/configuration checks.
+    if key == "profile_completion" and user.profile_completed_at is not None:
         raise HTTPException(409, "The user's profile is already marked complete.")
-    elif key == "inactive_90d":
+    if key == "inactive_90d":
         inactivity = max(1, int(config["inactivity_days"] or 90))
         if user.last_login_at is None or user.last_login_at > _now() - timedelta(days=inactivity):
             raise HTTPException(409, "The user has not been inactive for the campaign period.")
