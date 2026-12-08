@@ -667,10 +667,17 @@ Restore rejects version pairs that never coexisted. Wallet payout completion che
 - Next: continue the remaining menu source review; runtime acceptance remains deferred.
 
 
-### Transactional account warning and one-off support email — 2026-12-08 (Asia/Tehran)
+### Transactional account warning and one-off admin email — 2026-12-08 (Asia/Tehran)
 
 - Added a manually queued `account_deletion_warning` campaign and dashboard configuration. The template is disabled by default, must be enabled/configured by a platform admin, targets active accounts only, and is idempotently limited to one warning per user per UTC day. It does not automatically schedule, delete, or suspend an account.
-- Added a platform-admin-only custom support email route with a bounded subject/body, auto or explicit language, active-account check, UUID request idempotency, escaped HTML rendering, metadata-only audit event, and durable outbox dispatch after commit. The live support workspace reports queue acceptance only.
+- Added a platform-admin-only one-off admin email route with a bounded subject/body, auto or explicit language, active-account check, UUID request idempotency, escaped HTML rendering, metadata-only audit event, and durable outbox dispatch after commit. The live support workspace reports queue acceptance only.
 - Added migration 0097 to widen the existing campaign-key constraint; it is committed but has not been applied. Static u1–u5 email controls remain previews. Plan-grant API/UI is still open.
 - No tests, CI, browser checks, migrations, SMTP sends, or delivery checks were run. Runtime status is unknown.
 - Next: continue mapping and wiring remaining dashboard controls only where a server contract exists; keep plan grants and all deployment-dependent behavior explicitly open until a real API/provider contract is available and runtime verification is requested.
+
+
+### Email reply intake — 2026-12-08 (Asia/Tehran)
+
+- Source review confirmed the existing `POST /support/inbound/email` webhook. It checks the shared secret in constant time, validates `support+<ticket UUID>@<SUPPORT_EMAIL domain>`, requires the sender to match the ticket owner, deduplicates the provider Message-ID, appends the text to the ticket, and records an audit event.
+- Ticket email notifications/replies use the durable outbox and ticket-scoped Reply-To address. The new one-off admin email is not linked to a ticket; the UI now explains that distinction.
+- No inbound provider adapter, SMTP credentials, worker, actual send, or receipt was configured or exercised. Provider setup and real email delivery/receipt remain open. No tests or CI were run.
