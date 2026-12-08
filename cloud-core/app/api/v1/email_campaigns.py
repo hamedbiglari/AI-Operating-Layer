@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from html import escape
+import logging
 from typing import Literal
 from uuid import UUID
 from urllib.parse import parse_qs
@@ -25,6 +26,7 @@ from app.services.audit import record_audit_log
 from app.services import email_delivery
 
 router = APIRouter(tags=["email"])
+logger = logging.getLogger(__name__)
 
 
 class CampaignUpdate(BaseModel):
@@ -39,11 +41,21 @@ class CampaignUpdate(BaseModel):
 
     @model_validator(mode="after")
     def validate_subjects(self):
+        if not self.model_fields_set:
+            raise ValueError("At least one field is required.")
+        for name in self.model_fields_set:
+            if name != "coupon_code" and getattr(self, name) is None:
+                raise ValueError(f"{name} cannot be null; omit the field to leave it unchanged.")
+        for name in ("subject_en", "body_en", "subject_fa", "body_fa"):
+            value = getattr(self, name)
+            if value is not None:
+                value = value.strip()
+                if not value:
+                    raise ValueError(f"{name} must contain non-whitespace text.")
+                setattr(self, name, value)
         for value in (self.subject_en, self.subject_fa):
             if value and ("\r" in value or "\n" in value):
                 raise ValueError("Email subject lines must be a single line.")
-        if not self.model_fields_set:
-            raise ValueError("At least one field is required.")
         return self
 
     model_config = {"extra": "forbid"}
@@ -213,8 +225,11 @@ def _kick_email_outbox() -> None:
     try:
         from app.workers.tasks import dispatch_email_outbox
         dispatch_email_outbox.delay()
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        # The durable outbox is picked up by the periodic worker; expose broker
+        # trouble to operators without logging any email content or credentials.
+        logger.warning("Could not enqueue email outbox dispatch; periodic worker will retry (%s).",
+                       type(exc).__name__)
 
 
 @router.post("/admin/email/outbox/{outbox_id}/retry", status_code=202)
