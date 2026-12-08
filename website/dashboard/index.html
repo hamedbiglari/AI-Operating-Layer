@@ -10932,6 +10932,17 @@ function loginDestinationHash() {
 
   // Platform-admin workspace. All reads and writes go through the audited support API.
   (function installPlatformSupportWorkspace() {
+    var supportFa = document.documentElement.lang === 'fa' || document.documentElement.dir === 'rtl';
+    var supportText = function (en, faText) { return supportFa ? faText : en; };
+    function newEmailRequestId() {
+      if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
+      var bytes = new Uint8Array(16);
+      if (window.crypto && typeof window.crypto.getRandomValues === 'function') window.crypto.getRandomValues(bytes);
+      else for (var i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+      bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
+      var hex = Array.prototype.map.call(bytes, function (x) { return x.toString(16).padStart(2, '0'); }).join('');
+      return hex.slice(0,8)+'-'+hex.slice(8,12)+'-'+hex.slice(12,16)+'-'+hex.slice(16,20)+'-'+hex.slice(20);
+    }
     var usersPanel = document.getElementById('live-screen-admin-users');
     if (!usersPanel) return;
     var panel = el('section', 'card live-panel');
@@ -11841,13 +11852,14 @@ function loginDestinationHash() {
           ['Platform administrator', user.is_platform_admin ? 'Yes' : 'No']]));
         var emailSection = el('section', 'live-detail-section');
         emailSection.appendChild(el('h4', null, 'Queue a campaign email'));
-        emailSection.appendChild(el('p', 'live-note', 'Queues one of the configured templates. The server checks campaign settings and account eligibility; a queued response does not confirm delivery.'));
+        emailSection.appendChild(el('p', 'live-note', 'Queues a configured template for this active account. Reactivation offers require product-email consent. The account-deletion warning must be enabled in Email campaigns and does not delete or suspend this account. A queued response does not confirm delivery.'));
         var emailToolbar = el('div', 'live-toolbar');
         var campaignLabel = el('label', 'field');
         campaignLabel.appendChild(el('span', 'field__label', 'Campaign template'));
         var campaignSelect = el('select');
         campaignSelect.setAttribute('aria-label', 'Email campaign template');
-        [['welcome', 'Welcome'], ['profile_completion', 'Profile completion'], ['inactive_90d', 'Reactivation offer (consent required)']].forEach(function (item) {
+        [['welcome', 'Welcome'], ['profile_completion', 'Profile completion'], ['inactive_90d', 'Reactivation offer (consent required)'],
+          ['account_deletion_warning', 'Account deletion warning (manual; transactional)']].forEach(function (item) {
           var option = el('option', null, item[1]); option.value = item[0]; campaignSelect.appendChild(option);
         });
         campaignLabel.appendChild(campaignSelect);
@@ -11902,11 +11914,99 @@ function loginDestinationHash() {
               queueEmailButton.disabled = !canQueueEmail;
             });
           };
-          var confirmText = 'Queue the ' + campaignName + ' template for ' + recipient
-            + '? Campaign enablement, eligibility and marketing consent are checked by the server.';
-          if (typeof window.aiolConfirm === 'function') window.aiolConfirm('Queue campaign email?', confirmText, 'Queue email', run);
-          else if (window.confirm('Queue campaign email?' + String.fromCharCode(10, 10) + confirmText)) run();
+          var warningCampaign = campaignSelect.value === 'account_deletion_warning';
+          var confirmText = warningCampaign
+            ? 'Send the configured account-status warning to ' + recipient + '? This does not delete or suspend the account; delivery is not confirmed by queueing.'
+            : 'Queue the ' + campaignName + ' template for ' + recipient + '? Campaign enablement and account eligibility are checked by the server; marketing consent is enforced where required.';
+          var confirmTitle = warningCampaign ? 'Queue account-deletion warning?' : 'Queue campaign email?';
+          var confirmButton = warningCampaign ? 'Queue warning' : 'Queue email';
+          if (typeof window.aiolConfirm === 'function') window.aiolConfirm(confirmTitle, confirmText, confirmButton, run);
+          else if (window.confirm(confirmTitle + String.fromCharCode(10, 10) + confirmText)) run();
         });
+        var customDetails = el('details', 'live-custom-email');
+        customDetails.appendChild(el('summary', null, supportText('Write a support email to this account', 'نوشتن ایمیل پشتیبانی برای این حساب')));
+        customDetails.appendChild(el('p', 'live-note', supportText(
+          'Plain-text operational/support message only; do not use this form for marketing. Queueing is not delivery. Delivery status is available in the Email campaigns outbox.',
+          'فقط برای پیام متنیِ پشتیبانی یا عملیاتی است؛ برای بازاریابی از این فرم استفاده نکنید. قرارگرفتن در صف به معنی تحویل نیست و وضعیت در صندوق ارسال کمپین‌های ایمیلی دیده می‌شود.'
+        )));
+        var customForm = el('form', 'live-connect');
+        var customLanguageLabel = el('label', 'field');
+        customLanguageLabel.appendChild(el('span', 'field__label', supportText('Email language', 'زبان ایمیل')));
+        var customLanguage = el('select');
+        [['auto', supportText('Account preference', 'زبان ترجیحی حساب')], ['fa', 'فارسی'], ['en', 'English']].forEach(function (item) {
+          var option = el('option', null, item[1]); option.value = item[0]; customLanguage.appendChild(option);
+        });
+        customLanguageLabel.appendChild(customLanguage); customForm.appendChild(customLanguageLabel);
+        var customSubjectLabel = el('label', 'field');
+        customSubjectLabel.appendChild(el('span', 'field__label', supportText('Subject', 'موضوع')));
+        var customSubject = el('input'); customSubject.type = 'text'; customSubject.maxLength = 300; customSubject.required = true;
+        customSubject.setAttribute('aria-label', supportText('Support email subject', 'موضوع ایمیل پشتیبانی'));
+        customSubjectLabel.appendChild(customSubject); customForm.appendChild(customSubjectLabel);
+        var customBodyLabel = el('label', 'field');
+        customBodyLabel.appendChild(el('span', 'field__label', supportText('Message', 'متن پیام')));
+        var customBody = el('textarea'); customBody.rows = 5; customBody.maxLength = 5000; customBody.required = true;
+        customBody.setAttribute('aria-label', supportText('Support email message', 'متن ایمیل پشتیبانی'));
+        customBodyLabel.appendChild(customBody); customForm.appendChild(customBodyLabel);
+        var customSend = el('button', 'btn btn--primary', supportText('Queue support email', 'قرار دادن ایمیل پشتیبانی در صف'));
+        customSend.type = 'submit'; customSend.disabled = !canQueueEmail; customForm.appendChild(customSend);
+        customDetails.appendChild(customForm);
+        var customStatus = el('p', 'live-note'); customStatus.setAttribute('role', 'status'); customStatus.setAttribute('aria-live', 'polite');
+        customDetails.appendChild(customStatus);
+        var customRequestId = null, customRequestSignature = '', customQueued = false, customBusy = false;
+        customForm.addEventListener('input', function () {
+          if (customBusy) return;
+          var signature = JSON.stringify([customLanguage.value, customSubject.value.trim(), customBody.value.trim()]);
+          if (signature !== customRequestSignature) { customRequestId = null; customRequestSignature = signature; customQueued = false; }
+          customStatus.textContent = '';
+          customSend.disabled = !canQueueEmail;
+        });
+        customLanguage.addEventListener('change', function () {
+          customRequestId = null; customRequestSignature = ''; customQueued = false;
+          customStatus.textContent = ''; customSend.disabled = !canQueueEmail;
+        });
+        customForm.addEventListener('submit', function (event) {
+          event.preventDefault();
+          var subject = customSubject.value.trim(), body = customBody.value.trim();
+          var signature = JSON.stringify([customLanguage.value, subject, body]);
+          if (!subject || !body) { customForm.reportValidity(); return; }
+          if (signature !== customRequestSignature) { customRequestId = null; customRequestSignature = signature; }
+          if (!customRequestId) customRequestId = newEmailRequestId();
+          var requestId = customRequestId;
+          customBusy = true; customLanguage.disabled = true; customSubject.disabled = true; customBody.disabled = true;
+          customSend.disabled = true;
+          customStatus.textContent = supportText('Queueing support email…', 'در حال قرارگرفتن ایمیل پشتیبانی در صف…');
+          var path = '/admin/email/users/' + encodeURIComponent(userId) + '/send';
+          fetch(LIVE.base.replace(/\/+$/, '') + '/api/v1' + path, {
+            method: 'POST',
+            headers: { Authorization: 'Bearer ' + LIVE.token, 'Content-Type': 'application/json' },
+            cache: 'no-store',
+            body: JSON.stringify({ request_id: requestId, language: customLanguage.value, subject: subject, body: body })
+          }).then(function (response) {
+            return response.text().then(function (raw) {
+              var payload = {};
+              if (raw) { try { payload = JSON.parse(raw); } catch (_) {} }
+              if (!response.ok) {
+                var detail = payload.detail || payload.message;
+                throw new Error(typeof detail === 'string' ? detail : (detail ? JSON.stringify(detail) : 'HTTP ' + response.status));
+              }
+              return payload;
+            });
+          }).then(function (payload) {
+            customQueued = true;
+            var deliveryState = payload.status || 'accepted';
+            customStatus.textContent = supportText(
+              'Email queued (outbox status: ' + deliveryState + '). Delivery is not confirmed.',
+              'ایمیل در صف قرار گرفت (وضعیت صندوق ارسال: ' + deliveryState + '). تحویل هنوز تأیید نشده است.'
+            );
+            document.dispatchEvent(new CustomEvent('aiol:email-outbox-refresh'));
+          }).catch(function (error) {
+            customStatus.textContent = supportText('Email was not queued: ', 'ایمیل در صف قرار نگرفت: ') + error.message;
+          }).then(function () {
+            customBusy = false; customLanguage.disabled = false; customSubject.disabled = false; customBody.disabled = false;
+            customSend.disabled = customQueued || !canQueueEmail;
+          });
+        });
+        emailSection.appendChild(customDetails);
         detailBox.appendChild(emailSection);
         var adminGrantSection = el('section', 'live-detail-section');
         adminGrantSection.appendChild(el('h4', null, 'Platform administrator access'));
@@ -15736,16 +15836,19 @@ document.addEventListener('click', function (e) {
 
  var panel=el('section','card live-panel');panel.id='admin-email-campaign-control';
  panel.appendChild(el('h2','card__title',tr('Email campaigns and messaging','کمپین‌ها و پیام‌های ایمیلی')));
- panel.appendChild(el('p','live-note',tr('Edit English and Persian templates, configure onboarding timing, schedule opted-in reactivation offers, and review delivery status.','متن انگلیسی و فارسی را ویرایش کنید، زمان پیام‌های شروع کار را تنظیم کنید، پیشنهاد بازگشت را فقط برای افراد دارای رضایت زمان‌بندی کنید و وضعیت ارسال را ببینید.')));
+ panel.appendChild(el('p','live-note',tr('Edit bilingual templates, configure onboarding timing, schedule consent-based reactivation offers, and review queued delivery status. The account-deletion warning is sent manually after you enable and configure it.','متن دوزبانه را ویرایش کنید، زمان پیام‌های شروع کار را تنظیم کنید، پیشنهاد بازگشت را فقط برای افراد دارای رضایت زمان‌بندی کنید و وضعیت صف ارسال را ببینید. هشدار حذف حساب پس از فعال‌سازی و تنظیم، به‌صورت دستی ارسال می‌شود.')));
  var campaign=selectRow(panel,tr('Campaign','کمپین'),[
    {value:'welcome',label:tr('Welcome','خوش‌آمدگویی')},
    {value:'profile_completion',label:tr('Profile completion','تکمیل پروفایل')},
-   {value:'inactive_90d',label:tr('Inactive account offer','پیشنهاد بازگشت پس از عدم فعالیت')}
+   {value:'inactive_90d',label:tr('Inactive account offer','پیشنهاد بازگشت پس از عدم فعالیت')},
+   {value:'account_deletion_warning',label:tr('Account deletion warning (manual, transactional)','هشدار حذف حساب (دستی، تراکنشی)')}
  ]);
+ var warningNote=el('p','live-note',tr('This warning is manually queued for one active account at a time. It does not schedule or perform deletion. Configure and enable the template before sending.','این هشدار برای هر حساب فعال به‌صورت دستی در صف قرار می‌گیرد و حذف را زمان‌بندی یا اجرا نمی‌کند. پیش از ارسال، متن را تنظیم و کمپین را فعال کنید.'));warningNote.setAttribute('role','note');warningNote.hidden=true;panel.appendChild(warningNote);
  var enabledWrap=el('label','field');var enabled=el('input');enabled.type='checkbox';enabledWrap.append(enabled,el('span','field__label',tr('Enabled','فعال')));panel.appendChild(enabledWrap);
  var delay=inputRow(panel,tr('Delay after first successful login (minutes)','تأخیر پس از نخستین ورود موفق (دقیقه)'), 'number','0');delay.min='0';
  var inactivity=inputRow(panel,tr('Inactive period (days)','مدت عدم فعالیت (روز)'), 'number','90');inactivity.min='0';
  var code=inputRow(panel,tr('Coupon code for return offer','کد تخفیف پیشنهاد بازگشت'),'text','');code.maxLength=40;
+ function syncCampaignControls(){var warning=campaign.value==='account_deletion_warning';delay.disabled=warning;inactivity.disabled=warning;code.disabled=warning;warningNote.hidden=!warning;}
  var subjectEn=inputRow(panel,tr('English subject','موضوع انگلیسی'),'text','');
  var bodyEn=el('textarea');bodyEn.rows=5;bodyEn.maxLength=5000;bodyEn.lang='en';bodyEn.dir='ltr';var enWrap=el('label','field');enWrap.append(el('span','field__label',tr('English message. Placeholders: $name, $code, $discount, $dashboard_url','متن انگلیسی. جایگزین‌ها: $name, $code, $discount, $dashboard_url')),bodyEn);panel.appendChild(enWrap);
  var subjectFa=inputRow(panel,tr('Persian subject','موضوع فارسی'),'text','');subjectFa.lang='fa';subjectFa.dir='rtl';
@@ -15769,7 +15872,7 @@ document.addEventListener('click', function (e) {
    campaigns={};(result.items||[]).forEach(function(x){campaigns[x.campaign_key]=x;});
    var x=campaigns[campaign.value];if(!x)return;
    enabled.checked=!!x.enabled;delay.value=x.delay_minutes||0;inactivity.value=x.inactivity_days||0;code.value=x.coupon_code||'';
-   subjectEn.value=x.subject_en||'';bodyEn.value=x.body_en||'';subjectFa.value=x.subject_fa||'';bodyFa.value=x.body_fa||'';
+   subjectEn.value=x.subject_en||'';bodyEn.value=x.body_en||'';subjectFa.value=x.subject_fa||'';bodyFa.value=x.body_fa||'';syncCampaignControls();
    var smtpMissing=result.smtp_missing_configuration||[];
    var smtpState=result.smtp_configured?tr('configured','تنظیم شده')
      :(tr('not configured','تنظیم نشده')+(smtpMissing.length?' ('+smtpMissing.join(', ')+')':''));
@@ -15785,23 +15888,30 @@ document.addEventListener('click', function (e) {
      outboxList.appendChild(li);});
    if(!result.items||!result.items.length)outboxList.appendChild(el('li','aic-empty',tr('No queued messages yet.','هنوز پیامی در صف نیست.')));
  }).catch(function(e){state.textContent=tr('Delivery status unavailable: ','وضعیت ارسال در دسترس نیست: ')+e.message;});}
- campaign.onchange=function(){loadCampaigns();};
+ campaign.onchange=function(){syncCampaignControls();loadCampaigns();};
  save.onclick=function(){save.disabled=true;state.textContent=tr('Saving campaign…','در حال ذخیره کمپین…');
    api('/admin/email/campaigns/'+encodeURIComponent(campaign.value),'PUT',{
-     enabled:enabled.checked,delay_minutes:Number(delay.value||0),inactivity_days:Number(inactivity.value||0),
-     coupon_code:code.value.trim()||null,subject_en:subjectEn.value.trim(),body_en:bodyEn.value.trim(),
+     enabled:enabled.checked,delay_minutes:campaign.value==='account_deletion_warning'?0:Number(delay.value||0),inactivity_days:campaign.value==='account_deletion_warning'?0:Number(inactivity.value||0),
+     coupon_code:campaign.value==='account_deletion_warning'?null:(code.value.trim()||null),subject_en:subjectEn.value.trim(),body_en:bodyEn.value.trim(),
      subject_fa:subjectFa.value.trim(),body_fa:bodyFa.value.trim()
    }).then(function(){state.textContent=tr('Campaign saved.','کمپین ذخیره شد.');return loadCampaigns();})
      .catch(function(e){state.textContent=tr('Campaign was not saved: ','ذخیره کمپین انجام نشد: ')+e.message;})
      .then(function(){save.disabled=false;});
  };
  send.onclick=function(){if(!userId.value.trim()){state.textContent=tr('Enter a user ID.','شناسه کاربر را وارد کنید.');return;}
-   send.disabled=true;api('/admin/email/campaigns/'+encodeURIComponent(campaign.value)+'/users/'+encodeURIComponent(userId.value.trim())+'/send','POST',{language:language.value})
+   var run=function(){send.disabled=true;api('/admin/email/campaigns/'+encodeURIComponent(campaign.value)+'/users/'+encodeURIComponent(userId.value.trim())+'/send','POST',{language:language.value})
     .then(function(x){state.textContent=tr('Email queued as ','ایمیل در صف قرار گرفت: ')+x.status+' · '+x.language;return loadOutbox();})
     .catch(function(e){state.textContent=tr('Email was not queued: ','ایمیل در صف قرار نگرفت: ')+e.message;})
-    .then(function(){send.disabled=false;});
+    .then(function(){send.disabled=false;});};
+   if(campaign.value==='account_deletion_warning'){
+     var title=tr('Queue an account-deletion warning?','هشدار حذف حساب در صف ارسال قرار بگیرد؟');
+     var message=tr('This sends the configured transactional warning to the active account. It does not delete or suspend the account. The server checks platform-admin access and campaign enablement.','این کار هشدار تراکنشیِ تنظیم‌شده را برای حساب فعال ارسال می‌کند و حساب را حذف یا تعلیق نمی‌کند. سرور دسترسی مدیر اصلی و فعال‌بودن کمپین را بررسی می‌کند.');
+     if(typeof window.aiolConfirm==='function')window.aiolConfirm(title,message,tr('Queue warning','ارسال هشدار'),run);
+     else if(window.confirm(title+String.fromCharCode(10,10)+message))run();
+   }else run();
  };
  refresh.onclick=function(){loadOutbox();};
+ document.addEventListener('aiol:email-outbox-refresh',loadOutbox);
  header.insertAdjacentElement('afterend',panel);
  document.addEventListener('aiol:live',function(){loadCampaigns();loadOutbox();});
  if(window.AIOL_LIVE_STATE&&window.AIOL_LIVE_STATE()){loadCampaigns();loadOutbox();}
