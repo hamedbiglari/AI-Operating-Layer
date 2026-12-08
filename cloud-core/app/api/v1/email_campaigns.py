@@ -155,7 +155,7 @@ def update_campaign(campaign_key: str, payload: CampaignUpdate,
 @router.post("/admin/email/campaigns/{campaign_key}/users/{user_id}/send", status_code=202)
 def send_campaign_to_user(campaign_key: str, user_id: UUID, payload: SendCampaign,
                           actor: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
-    target = db.get(User, user_id)
+    target = db.scalar(select(User).where(User.id == user_id).with_for_update())
     if target is None or target.deleted_at is not None:
         raise HTTPException(404, "User not found.")
     language = payload.language
