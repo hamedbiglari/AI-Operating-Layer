@@ -208,7 +208,8 @@ def _count(db: Session, stmt) -> int:
 
 
 @router.get("/overview", response_model=AdminOverview)
-def overview(_: User = PlatformAdmin, db: Session = Depends(get_db)) -> AdminOverview:
+def overview(response: Response, _: User = PlatformAdmin, db: Session = Depends(get_db)) -> AdminOverview:
+    response.headers["Cache-Control"] = "private, no-store"
     now = datetime.now(timezone.utc)
     day, month = now - timedelta(hours=24), now - timedelta(days=30)
     return AdminOverview(
