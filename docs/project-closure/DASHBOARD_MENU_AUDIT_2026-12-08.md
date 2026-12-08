@@ -60,6 +60,7 @@ Known design/reference screens remain distinct from live data screens. Interface
 ## Changes made in this pass
 
 - Reorganized the site menu into Dashboard, Knowledge, AI Center, Website, Commerce, Admin, and Settings.
+- The hash router now separates screen IDs from query parameters, passes query filters to live list controls, maps processing-state aliases to the queue's supported groups, and highlights source/provenance/product/admin detail routes under their owning menu item.
 - Added Persian and English labels and accessible names to menu links and disclosures.
 - Marked collapsed submenu links as inert and hidden from assistive technology; disclosure state tracks `aria-expanded`; Escape closes a focused submenu and returns focus to its button.
 - Disabled submenu motion when reduced motion is requested.
