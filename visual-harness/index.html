@@ -3694,6 +3694,29 @@ button.card { color: inherit; font: inherit; }
   :is(#screen-admin-users, #screen-ai-center, #screen-ai-executions, #screen-memory) .table tbody tr { transition: none; }
 }
 </style>
+<style>
+/* Support transcript and attachments share the dashboard's semantic tokens. */
+.support-transcript {
+  display: grid; gap: var(--space-3); max-block-size: min(60vh, 38rem);
+  overflow-y: auto; overscroll-behavior: contain; padding: var(--space-3);
+}
+.support-transcript .inbox-thread__message {
+  flex: none; padding: var(--space-3); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface-sunken);
+}
+.support-attachments { list-style: none; margin: var(--space-2) 0; padding: 0; display: grid; gap: var(--space-2); }
+.support-attachment {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+  flex-wrap: wrap; min-inline-size: 0; overflow-wrap: anywhere;
+  padding: var(--space-2) var(--space-3); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface-raised);
+}
+.inbox-thread__reply input[type="file"] {
+  inline-size: 100%; padding: var(--space-2); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface); color: var(--text);
+}
+</style>
+
 </head>
 <body>
 
@@ -3716,7 +3739,7 @@ button.card { color: inherit; font: inherit; }
 
 <p class="harness-note">
   Representative fixture data, not production content. Counts and identifiers are illustrative.
-  This harness demonstrates the UX architecture; it is not wired to AI Core.
+  Some panels can load live Cloud Core data; other screens use illustrative fixture data and are identified as demos.
 </p>
 
 <div class="frame" id="frame" data-width="desktop">
@@ -3772,7 +3795,7 @@ button.card { color: inherit; font: inherit; }
     <div class="auth-divider" data-debt-hidden="CLIENT-oidc"><span>or continue with email</span></div>
     <form class="auth-form" data-auth-step="email" method="post" action="#screen-login-code" novalidate>
       <label for="login-email">Work email</label>
-      <input type="email" id="login-email" name="email" class="auth-input" placeholder="you@company.com" autocomplete="username email" autocapitalize="off" spellcheck="false" inputmode="email" required>
+      <input type="email" id="login-email" name="email" class="auth-input" placeholder="sample-contact-7@example.test" autocomplete="username email" autocapitalize="off" spellcheck="false" inputmode="email" required>
       <button type="submit" class="btn btn--primary auth-btn auth-btn--glow"><span>Send login code</span></button>
       <p class="auth-form__note">We'll email you an 8-digit code — no password to remember or leak.</p>
       <p class="auth-form__error" id="login-error" role="alert" aria-live="assertive"></p>
@@ -3797,7 +3820,7 @@ button.card { color: inherit; font: inherit; }
       <label for="signup-name">Full name</label>
       <input type="text" id="signup-name" name="name" class="auth-input" autocomplete="name" maxlength="120" required>
       <label for="signup-email">Work email</label>
-      <input type="email" id="signup-email" name="email" class="auth-input" placeholder="you@company.com" autocomplete="email" autocapitalize="off" spellcheck="false" inputmode="email" required>
+      <input type="email" id="signup-email" name="email" class="auth-input" placeholder="sample-contact-7@example.test" autocomplete="email" autocapitalize="off" spellcheck="false" inputmode="email" required>
       <label for="signup-company">Company or workspace name</label>
       <input type="text" id="signup-company" name="company" class="auth-input" autocomplete="organization" maxlength="200" required>
       <div class="auth-field">
@@ -3821,7 +3844,7 @@ button.card { color: inherit; font: inherit; }
     <a class="auth-back" href="#screen-login"><svg class="icon icon--mirror" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-icon-size="default"><path d="M15 18l-6-6 6-6"/></svg><span>Use a different email</span></a>
     <div class="brand auth-card__brand"><svg class="icon brand-logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><g class="brand-logo__mark"><line class="brand-logo__spoke" x1="16.00" y1="12.40" x2="16.00" y2="7.00" style="stroke:var(--logo-a)"/><line class="brand-logo__spoke" x1="19.49" y1="15.13" x2="22.36" y2="14.42" style="stroke:var(--logo-b)"/><line class="brand-logo__spoke" x1="17.91" y1="19.05" x2="21.19" y2="24.31" style="stroke:var(--logo-c)"/><line class="brand-logo__spoke" x1="13.78" y1="18.84" x2="11.60" y2="21.63" style="stroke:var(--logo-b)"/><line class="brand-logo__spoke" x1="12.54" y1="15.01" x2="7.83" y2="13.66" style="stroke:var(--logo-a)"/><circle class="brand-logo__node brand-logo__node--1" cx="16.00" cy="4.60" r="2.05" style="stroke:var(--logo-a)"/><circle class="brand-logo__node brand-logo__node--2" cx="24.34" cy="13.92" r="1.7" style="stroke:var(--logo-b)"/><circle class="brand-logo__node brand-logo__node--3" cx="22.52" cy="26.43" r="2.15" style="stroke:var(--logo-c)"/><circle class="brand-logo__node brand-logo__node--4" cx="10.27" cy="23.33" r="1.8" style="stroke:var(--logo-b)"/><circle class="brand-logo__node brand-logo__node--5" cx="5.62" cy="13.02" r="1.95" style="stroke:var(--logo-a)"/><circle class="brand-logo__hub" cx="16" cy="16" r="3.1" style="fill:url(#aiol-grad-hub)"/></g></svg><span class="identifier identifier--plain">AI Operating Layer</span></div>
     <h1 id="h-login-code">Check your email</h1>
-    <p class="auth-card__sub">Enter the 8-digit code we sent to <bdi id="login-code-email">you@example.com</bdi>.</p>
+    <p class="auth-card__sub">Enter the 8-digit code we sent to <bdi id="login-code-email">sample-contact-8@example.test</bdi>.</p>
     <div class="otp-boxes" role="group" aria-label="8-digit verification code"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 1 of 8" data-otp-index="0" autocomplete="one-time-code" name="code"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 2 of 8" data-otp-index="1" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 3 of 8" data-otp-index="2" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 4 of 8" data-otp-index="3" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 5 of 8" data-otp-index="4" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 6 of 8" data-otp-index="5" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 7 of 8" data-otp-index="6" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 8 of 8" data-otp-index="7" autocomplete="off"></div>
     <button type="button" class="btn btn--primary auth-btn auth-btn--glow" id="otp-verify-btn"><span>Verify and continue</span></button>
     <p class="otp-message" id="otp-message" role="status" aria-live="polite"></p>
@@ -3847,7 +3870,7 @@ button.card { color: inherit; font: inherit; }
         <div class="user-menu" style="position:relative">
           <button type="button" class="btn btn--icon" id="user-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Account menu"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/><path d="M4 20c0-3.3 3.6-6 8-6s8 2.7 8 6"/></svg></button>
           <div role="menu" id="user-menu" hidden style="position:absolute;inset-inline-end:0;top:calc(100% + 6px);min-width:220px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);box-shadow:var(--shadow-md);z-index:20;padding:var(--space-2)">
-            <div style="padding:var(--space-2) var(--space-3);color:var(--text-subtle);font-size:var(--text-sm);border-block-end:1px solid var(--border)" title="soleimanimarzieh5@gmail.com">soleimanimarzieh5@gmail.com</div>
+            <div style="padding:var(--space-2) var(--space-3);color:var(--text-subtle);font-size:var(--text-sm);border-block-end:1px solid var(--border)" title="sample-contact-5@example.test">sample-contact-5@example.test</div>
             <a role="menuitem" href="#screen-settings" style="display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3)"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9.6a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.14.6.6 1.07 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span></a>
             <a role="menuitem" href="#screen-admin-overview" data-platform-only data-platform-display="flex" style="display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3)" title="Shown only to platform administrators in live mode; the API also enforces access."><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V6a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 14 6v15M14 10h4.5A1.5 1.5 0 0 1 20 11.5V21M2.5 21h19M7 8h4M7 11.5h4M7 15h4M16.5 13.5h1M16.5 17h1"/></svg><span>Admin console</span></a>
             <a role="menuitem" href="#" id="user-menu-language" style="display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3)"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z"/><path d="M3 12h18M12 3c2.5 2.5 3.8 6 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-6-3.8-9s1.3-6.5 3.8-9z"/></svg><span>Language</span></a>
@@ -3877,7 +3900,7 @@ button.card { color: inherit; font: inherit; }
           <div class="sidebar-profile__text">
             <span class="sidebar-profile__name">مریم سلیمانی</span>
             <span class="badge badge--info sidebar-profile__role">Admin</span>
-            <span class="sidebar-profile__meta"><span class="identifier" title="soleimanimarzieh5@gmail.com">soleimanimarzieh5@gm…</span></span>
+            <span class="sidebar-profile__meta"><span class="identifier" title="sample-contact-5@example.test">soleimanimarzieh5@gm…</span></span>
             <span class="sidebar-profile__meta"><span class="identifier" title="toranjebin.ir">toranjebin.ir</span></span>
           </div>
         </div>
@@ -3937,7 +3960,7 @@ button.card { color: inherit; font: inherit; }
       <main class="main" id="main" tabindex="-1">
         
 <section class="screen is-active" id="screen-dashboard" aria-labelledby="h-dashboard">
-  <nav class="breadcrumbs" aria-label="Breadcrumb"><bdi>Hamed Commerce</bdi><span class="breadcrumbs__sep" aria-hidden="true"><svg aria-hidden="true" class="icon icon--mirror" focusable="false" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></span><span>toranjebin.ir</span></nav>
+  <nav class="breadcrumbs" aria-label="Breadcrumb"><bdi>Example User Commerce</bdi><span class="breadcrumbs__sep" aria-hidden="true"><svg aria-hidden="true" class="icon icon--mirror" focusable="false" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></span><span>toranjebin.ir</span></nav>
   <div class="page-header">
     <div>
       <h1 id="h-dashboard">Dashboard</h1><div class="callout page-intro" role="note"><span class="callout__icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8.2h.01"/></svg></span><div><p>What entered the system, what it became, and what needs a person.</p></div></div>
@@ -4262,7 +4285,7 @@ button.card { color: inherit; font: inherit; }
       <button type="button" class="icon-button" aria-label="More actions" title="More actions" data-debt-hidden="V5-source-detail-more-actions"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h.01M12 12h.01M18 12h.01"/></svg></button>
     </div>
   </div>
-  <div class="callout page-intro" role="note"><span class="callout__icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8.2h.01"/></svg></span><div><p>Scientific paper · uploaded by Hamed · 2 Sep 2026 · processing version v3</p></div></div>
+  <div class="callout page-intro" role="note"><span class="callout__icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8.2h.01"/></svg></span><div><p>Scientific paper · uploaded by Example User · 2 Sep 2026 · processing version v3</p></div></div>
 
 
   <div class="tabs" role="tablist" aria-label="Source detail sections">
@@ -4897,7 +4920,7 @@ button.card { color: inherit; font: inherit; }
     <div class="ws-body" hidden>
       <div class="live-toolbar">
         <label class="field"><span class="field__label">Status</span><select id="wn-status"><option value="">All</option><option value="subscribed">Subscribed</option><option value="unsubscribed">Unsubscribed</option></select></label>
-        <label class="field"><span class="field__label">Search</span><input id="wn-q" type="search" placeholder="name@example.com"></label>
+        <label class="field"><span class="field__label">Search</span><input id="wn-q" type="search" placeholder="sample-contact-2@example.test"></label>
         <button type="button" class="btn" id="wn-refresh">Refresh</button>
         <button type="button" class="btn btn--primary" id="wn-export">Export CSV</button>
       </div>
@@ -6371,60 +6394,11 @@ button.card { color: inherit; font: inherit; }
 </section>
 
 
-<section class="screen" id="screen-inbox" aria-labelledby="h-inbox">
-  <h1 id="h-inbox"><svg class="icon icon--heading" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4H6.5A2.5 2.5 0 0 1 4 13.5v-8z"/></svg> Inbox</h1>
-  <div class="callout page-intro" role="note"><span class="callout__icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8.2h.01"/></svg></span><div><p>Every reply to an account-status email, plus general contact messages from people who are not customers yet — in one place, clearly labelled so you never mistake one for the other.</p></div></div>
-
-  <div class="inbox-shell">
-    <div class="inbox-list-pane">
-      <div class="inbox-list-pane__toolbar">
-        <label class="visually-hidden" for="inbox-search">Search inbox</label>
-        <input type="search" id="inbox-search" placeholder="Search by name, email or subject…">
-      </div>
-      <ul class="inbox-list" id="inbox-list">
-        <li class="inbox-item is-unread" data-thread="t1" tabindex="0" role="button" aria-label="Open message from Hamed Biglari"><span class="inbox-item__avatar" aria-hidden="true">HB</span><span class="inbox-item__body"><span class="inbox-item__row1"><span class="inbox-item__name">Hamed Biglari</span><span class="inbox-badge inbox-badge--user">Existing user</span></span><span class="inbox-item__subject">Re: Your account has been inactive</span><span class="inbox-item__snippet">Sorry, I've been busy with a product launch — still using this, please don't close it.</span></span><span class="inbox-item__meta">2026-09-18 <span class='inbox-item__dot' aria-hidden='true'></span></span></li>
-        <li class="inbox-item is-unread" data-thread="t2" tabindex="0" role="button" aria-label="Open message from Sahar Ahmadi"><span class="inbox-item__avatar" aria-hidden="true">SA</span><span class="inbox-item__body"><span class="inbox-item__row1"><span class="inbox-item__name">Sahar Ahmadi</span><span class="inbox-badge inbox-badge--user">Existing user</span></span><span class="inbox-item__subject">Payment failed — card expired</span><span class="inbox-item__snippet">My card on file expired last month, can you send a new payment link?</span></span><span class="inbox-item__meta">2026-09-17 <span class='inbox-item__dot' aria-hidden='true'></span></span></li>
-        <li class="inbox-item is-unread" data-thread="t3" tabindex="0" role="button" aria-label="Open message from Leila Moradi"><span class="inbox-item__avatar" aria-hidden="true">LM</span><span class="inbox-item__body"><span class="inbox-item__row1"><span class="inbox-item__name">Leila Moradi</span><span class="inbox-badge inbox-badge--new">New contact</span></span><span class="inbox-item__subject">Question before signing up</span><span class="inbox-item__snippet">Do you support Persian-language sources for the visibility reports?</span></span><span class="inbox-item__meta">2026-09-17 <span class='inbox-item__dot' aria-hidden='true'></span></span></li>
-        <li class="inbox-item" data-thread="t4" tabindex="0" role="button" aria-label="Open message from Unknown applicant"><span class="inbox-item__avatar" aria-hidden="true">UA</span><span class="inbox-item__body"><span class="inbox-item__row1"><span class="inbox-item__name">Unknown applicant</span><span class="inbox-badge inbox-badge--user">Existing user</span></span><span class="inbox-item__subject">Re: Your account has been blocked</span><span class="inbox-item__snippet">(No response after 3 automated warnings.)</span></span><span class="inbox-item__meta">2026-09-08</span></li>
-        <li class="inbox-item" data-thread="t5" tabindex="0" role="button" aria-label="Open message from Reza Kiani"><span class="inbox-item__avatar" aria-hidden="true">RK</span><span class="inbox-item__body"><span class="inbox-item__row1"><span class="inbox-item__name">Reza Kiani</span><span class="inbox-badge inbox-badge--user">Existing user</span></span><span class="inbox-item__subject">Thank you + a small suggestion</span><span class="inbox-item__snippet">Loving the product so far. One suggestion: bulk export for claims.</span></span><span class="inbox-item__meta">2026-09-05</span></li>
-        <li class="inbox-item" data-thread="t6" tabindex="0" role="button" aria-label="Open message from Amir Rostami"><span class="inbox-item__avatar" aria-hidden="true">AR</span><span class="inbox-item__body"><span class="inbox-item__row1"><span class="inbox-item__name">Amir Rostami</span><span class="inbox-badge inbox-badge--new">New contact</span></span><span class="inbox-item__subject">Partnership inquiry</span><span class="inbox-item__snippet">I run a logistics consultancy and wanted to explore a referral partnership.</span></span><span class="inbox-item__meta">2026-09-02</span></li>
-      </ul>
-    </div>
-    <div class="inbox-detail-pane" id="inbox-detail-pane">
-      <div class="inbox-thread" data-thread-pane="t1"><div class="inbox-thread__header"><div><h2 class="inbox-thread__subject">Re: Your account has been inactive</h2><p class="inbox-thread__from"><strong>Hamed Biglari</strong> &lt;<span class="identifier">hamed.biglari@gmail.com</span>&gt; <span class="inbox-badge inbox-badge--user">Existing user</span></p></div><a class="btn btn--icon" href="#screen-admin-user-detail" data-nav-target="screen-admin-user-detail" aria-label="Open Hamed Biglari's account" title="Open account"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a></div><div class="inbox-thread__message"><p style="white-space:pre-line">Hi,
-
-Sorry, I've been busy with a product launch and haven't logged in for a couple of weeks. I'm still actively using Toranjebin for our supplier documentation — please don't close the account.
-
-Is there anything I need to do to keep it active?
-
-Thanks,
-Hamed</p><p class="inbox-thread__timestamp">2026-09-18 09:14</p></div><div class="inbox-thread__reply"><label class="visually-hidden" for="reply-t1">Reply to Hamed Biglari</label><textarea id="reply-t1" rows="3" placeholder="Write a reply…"></textarea><div class="btn-group" style="justify-content:flex-end"><button type="button" class="btn" data-mark-unread="t1">Mark as unread</button><button type="button" class="btn btn--primary" data-send-reply="t1">Send reply</button></div></div></div>
-      <div class="inbox-thread" data-thread-pane="t2" hidden><div class="inbox-thread__header"><div><h2 class="inbox-thread__subject">Payment failed — card expired</h2><p class="inbox-thread__from"><strong>Sahar Ahmadi</strong> &lt;<span class="identifier">sahar.a@example.com</span>&gt; <span class="inbox-badge inbox-badge--user">Existing user</span></p></div><a class="btn btn--icon" href="#screen-admin-user-detail" data-nav-target="screen-admin-user-detail" aria-label="Open Sahar Ahmadi's account" title="Open account"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a></div><div class="inbox-thread__message"><p style="white-space:pre-line">Hello,
-
-I think the payment that failed was because my card on file expired last month. Could you send me a new payment link so I can update it and clear the past-due balance?
-
-Best,
-Sahar</p><p class="inbox-thread__timestamp">2026-09-17 16:40</p></div><div class="inbox-thread__reply"><label class="visually-hidden" for="reply-t2">Reply to Sahar Ahmadi</label><textarea id="reply-t2" rows="3" placeholder="Write a reply…"></textarea><div class="btn-group" style="justify-content:flex-end"><button type="button" class="btn" data-mark-unread="t2">Mark as unread</button><button type="button" class="btn btn--primary" data-send-reply="t2">Send reply</button></div></div></div>
-      <div class="inbox-thread" data-thread-pane="t3" hidden><div class="inbox-thread__header"><div><h2 class="inbox-thread__subject">Question before signing up</h2><p class="inbox-thread__from"><strong>Leila Moradi</strong> &lt;<span class="identifier">leila.moradi@outlook.com</span>&gt; <span class="inbox-badge inbox-badge--new">New contact — not a customer yet</span></p></div></div><div class="inbox-thread__message"><p style="white-space:pre-line">Hi there,
-
-I run a small saffron export business and I'm considering Toranjebin, but before signing up I wanted to ask: do you support Persian-language sources for the AI visibility reports, or is everything English-only?
-
-Thanks,
-Leila</p><p class="inbox-thread__timestamp">2026-09-17 11:02</p></div><div class="inbox-thread__reply"><label class="visually-hidden" for="reply-t3">Reply to Leila Moradi</label><textarea id="reply-t3" rows="3" placeholder="Write a reply…"></textarea><div class="btn-group" style="justify-content:flex-end"><button type="button" class="btn" data-mark-unread="t3">Mark as unread</button><button type="button" class="btn btn--primary" data-send-reply="t3">Send reply</button></div></div></div>
-      <div class="inbox-thread" data-thread-pane="t4" hidden><div class="inbox-thread__header"><div><h2 class="inbox-thread__subject">Re: Your account has been blocked</h2><p class="inbox-thread__from"><strong>Unknown applicant</strong> &lt;<span class="identifier">test-abuse-7@mailinator.com</span>&gt; <span class="inbox-badge inbox-badge--user">Existing user</span></p></div><a class="btn btn--icon" href="#screen-admin-user-detail" data-nav-target="screen-admin-user-detail" aria-label="Open Unknown applicant's account" title="Open account"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a></div><div class="inbox-thread__message"><p style="white-space:pre-line">(No reply has been received. This account was sent three scheduled warning emails before being blocked — see the Contact user history on their profile.)</p><p class="inbox-thread__timestamp">2026-09-08 02:55</p></div><div class="inbox-thread__reply"><label class="visually-hidden" for="reply-t4">Reply to Unknown applicant</label><textarea id="reply-t4" rows="3" placeholder="Write a reply…"></textarea><div class="btn-group" style="justify-content:flex-end"><button type="button" class="btn" data-mark-unread="t4">Mark as unread</button><button type="button" class="btn btn--primary" data-send-reply="t4">Send reply</button></div></div></div>
-      <div class="inbox-thread" data-thread-pane="t5" hidden><div class="inbox-thread__header"><div><h2 class="inbox-thread__subject">Thank you + a small suggestion</h2><p class="inbox-thread__from"><strong>Reza Kiani</strong> &lt;<span class="identifier">reza.kiani@example.com</span>&gt; <span class="inbox-badge inbox-badge--user">Existing user</span></p></div><a class="btn btn--icon" href="#screen-admin-user-detail" data-nav-target="screen-admin-user-detail" aria-label="Open Reza Kiani's account" title="Open account"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></a></div><div class="inbox-thread__message"><p style="white-space:pre-line">Hi team,
-
-Just wanted to say the product has been genuinely useful for us this quarter. One small suggestion — a bulk CSV export for claims under review would save our team some manual work.
-
-Keep it up,
-Reza</p><p class="inbox-thread__timestamp">2026-09-05 14:20</p></div><div class="inbox-thread__reply"><label class="visually-hidden" for="reply-t5">Reply to Reza Kiani</label><textarea id="reply-t5" rows="3" placeholder="Write a reply…"></textarea><div class="btn-group" style="justify-content:flex-end"><button type="button" class="btn" data-mark-unread="t5">Mark as unread</button><button type="button" class="btn btn--primary" data-send-reply="t5">Send reply</button></div></div></div>
-      <div class="inbox-thread" data-thread-pane="t6" hidden><div class="inbox-thread__header"><div><h2 class="inbox-thread__subject">Partnership inquiry</h2><p class="inbox-thread__from"><strong>Amir Rostami</strong> &lt;<span class="identifier">amir.rostami@gmail.com</span>&gt; <span class="inbox-badge inbox-badge--new">New contact — not a customer yet</span></p></div></div><div class="inbox-thread__message"><p style="white-space:pre-line">Hello,
-
-I run a logistics consultancy working with several export businesses in Khorasan and wanted to explore whether a referral partnership might make sense. Happy to set up a call.
-
-Regards,
-Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class="inbox-thread__reply"><label class="visually-hidden" for="reply-t6">Reply to Amir Rostami</label><textarea id="reply-t6" rows="3" placeholder="Write a reply…"></textarea><div class="btn-group" style="justify-content:flex-end"><button type="button" class="btn" data-mark-unread="t6">Mark as unread</button><button type="button" class="btn btn--primary" data-send-reply="t6">Send reply</button></div></div></div>
-    </div>
+<section class="screen" id="screen-inbox" aria-labelledby="h-inbox" data-live-wired>
+  <div class="page-header"><div><h1 id="h-inbox">Inbox &amp; support tickets</h1>
+    <p class="page-intro">Private support conversations with the platform team. Replies are saved in your account; email notification delivery requires configured mail.</p></div></div>
+  <div class="live-panel card" id="support-inbox-live" aria-live="polite">
+    <p class="live-state callout" role="status">Connect to Cloud Core to load your private support conversations.</p>
   </div>
 </section>
 
@@ -6508,7 +6482,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
           <div id="ws-result"><p class="aic-empty">Nothing has run yet.</p></div>
           <h3>Versions</h3>
           <div id="ws-versions"></div>
-          <p id="ws-msg" role="status" aria-live="polite"></p>
+          <p id="ws-command-status" role="status" aria-live="polite"></p>
         </div>
       </div>
     </div>
@@ -6561,7 +6535,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   <div class="card" style="margin-top:var(--space-4)" data-live-keep>
     <h2 class="card__title">Account</h2>
     <dl class="kv" id="account-kv">
-      <dt>Email</dt><dd><bdi>soleimanimarzieh5@gmail.com</bdi></dd>
+      <dt>Email</dt><dd><bdi>sample-contact-5@example.test</bdi></dd>
       <dt>Site</dt><dd><bdi>toranjebin.ir</bdi></dd>
       <dt>Sign-in method</dt><dd>Email code</dd>
     </dl>
@@ -6989,7 +6963,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       <thead><tr><th scope="col">Organization</th><th scope="col">Available</th><th scope="col">Held</th><th scope="col">Currency</th><th scope="col">Last movement</th><th scope="col">Status</th><th scope="col" data-no-sort>Actions</th></tr></thead>
       <tbody>
         <tr>
-          <td data-label="Organization"><bdi>Hamed Commerce</bdi></td>
+          <td data-label="Organization"><bdi>Example User Commerce</bdi></td>
           <td data-label="Available" class="num">$3,214.50</td>
           <td data-label="Held" class="num">$120.00</td>
           <td data-label="Currency">USD</td>
@@ -7027,7 +7001,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     <table class="table sortable"><caption class="visually-hidden">Refund queue</caption>
       <thead><tr><th scope="col">Requested</th><th scope="col">Organization</th><th scope="col">Amount</th><th scope="col">Against charge</th><th scope="col">Reason</th><th scope="col">State</th><th scope="col" data-no-sort>Decision</th></tr></thead>
       <tbody>
-        <tr><td data-label="Requested">2026-09-18</td><td data-label="Organization"><bdi>Hamed Commerce</bdi></td><td data-label="Amount" class="num">$120.00</td><td data-label="Against charge"><code>ch_9f21</code></td><td data-label="Reason">Duplicate top-up</td><td data-label="State"><span class="badge badge--warn">Awaiting approval</span></td><td data-label="Decision"><div class="btn-group"><button type="button" class="btn btn--primary">Approve</button><button type="button" class="btn">Decline</button></div></td></tr>
+        <tr><td data-label="Requested">2026-09-18</td><td data-label="Organization"><bdi>Example User Commerce</bdi></td><td data-label="Amount" class="num">$120.00</td><td data-label="Against charge"><code>ch_9f21</code></td><td data-label="Reason">Duplicate top-up</td><td data-label="State"><span class="badge badge--warn">Awaiting approval</span></td><td data-label="Decision"><div class="btn-group"><button type="button" class="btn btn--primary">Approve</button><button type="button" class="btn">Decline</button></div></td></tr>
         <tr><td data-label="Requested">2026-09-16</td><td data-label="Organization"><bdi>Saffron Export Co</bdi></td><td data-label="Amount" class="num">$40.00</td><td data-label="Against charge"><code>ch_8c05</code></td><td data-label="Reason">Probe budget unused</td><td data-label="State"><span class="badge badge--warn">Awaiting approval</span></td><td data-label="Decision"><div class="btn-group"><button type="button" class="btn btn--primary">Approve</button><button type="button" class="btn">Decline</button></div></td></tr>
         <tr><td data-label="Requested">2026-09-09</td><td data-label="Organization"><bdi>Herbal Trade Ltd</bdi></td><td data-label="Amount" class="num">€65.00</td><td data-label="Against charge"><code>ch_7b44</code></td><td data-label="Reason">Service credit</td><td data-label="State"><span class="badge badge--ok">Settled 2026-09-10</span></td><td data-label="Decision" style="color:var(--text-subtle)">— Approved by admin@aiol</td></tr>
       </tbody>
@@ -7042,8 +7016,8 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     <table class="table sortable"><caption class="visually-hidden">Recent account activity</caption>
       <thead><tr><th scope="col">When</th><th scope="col">Actor</th><th scope="col">Action</th><th scope="col">Subject</th></tr></thead>
       <tbody>
-        <tr><td data-label="When">2026-09-18 11:04</td><td data-label="Actor">admin@aiol</td><td data-label="Action">Wallet top-up $500.00</td><td data-label="Subject"><bdi>Hamed Commerce</bdi></td></tr>
-        <tr><td data-label="When">2026-09-17 09:12</td><td data-label="Actor">admin@aiol</td><td data-label="Action">User blocked</td><td data-label="Subject">reza.kiani@example.com</td></tr>
+        <tr><td data-label="When">2026-09-18 11:04</td><td data-label="Actor">admin@aiol</td><td data-label="Action">Wallet top-up $500.00</td><td data-label="Subject"><bdi>Example User Commerce</bdi></td></tr>
+        <tr><td data-label="When">2026-09-17 09:12</td><td data-label="Actor">admin@aiol</td><td data-label="Action">User blocked</td><td data-label="Subject">sample-contact-3@example.test</td></tr>
         <tr><td data-label="When">2026-09-12 08:51</td><td data-label="Actor">system</td><td data-label="Action">Organization suspended — unpaid</td><td data-label="Subject"><bdi>Herbal Trade Ltd</bdi></td></tr>
         <tr><td data-label="When">2026-09-10 14:30</td><td data-label="Actor">admin@aiol</td><td data-label="Action">Refund approved €65.00</td><td data-label="Subject"><bdi>Herbal Trade Ltd</bdi></td></tr>
       </tbody>
@@ -7089,8 +7063,8 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     </tr></thead>
     <tbody>
     <tr class="row-link" tabindex="0" role="link" data-row-href="#screen-admin-user-detail" aria-label="Open account details">
-      <td data-label="User"><a href="#screen-admin-user-detail" class="clamp-user" style="text-decoration:none;color:var(--text)"><bdi>hamed.biglari@gmail.com</bdi></a></td>
-      <td data-label="Organization"><bdi class="clamp-org">Hamed Commerce</bdi></td>
+      <td data-label="User"><a href="#screen-admin-user-detail" class="clamp-user" style="text-decoration:none;color:var(--text)"><bdi>sample-contact-1@example.test</bdi></a></td>
+      <td data-label="Organization"><bdi class="clamp-org">Example User Commerce</bdi></td>
       <td data-label="Plan" data-debt-hidden="V5-admin-billing">Pro Monthly</td>
       <td data-label="Wallet" data-debt-hidden="V5-admin-billing" class="num" data-sort-value="42.7">$42.70</td>
       <td data-label="Status"><span class="badge badge--success"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.2 12.2l2.6 2.6 5-5.4"/></svg><span>Active</span></span></td>
@@ -7098,7 +7072,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       
     </tr>
     <tr class="row-link" tabindex="0" role="link" data-row-href="#screen-admin-user-detail" aria-label="Open account details">
-      <td data-label="User"><a href="#screen-admin-user-detail" class="clamp-user" style="text-decoration:none;color:var(--text)"><bdi>soleimanimarzieh5@gmail.com</bdi></a></td>
+      <td data-label="User"><a href="#screen-admin-user-detail" class="clamp-user" style="text-decoration:none;color:var(--text)"><bdi>sample-contact-5@example.test</bdi></a></td>
       <td data-label="Organization"><bdi class="clamp-org">Toranjebin</bdi></td>
       <td data-label="Plan" data-debt-hidden="V5-admin-billing">Basic</td>
       <td data-label="Wallet" data-debt-hidden="V5-admin-billing" class="num" data-sort-value="0">$0.00</td>
@@ -7107,7 +7081,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       
     </tr>
     <tr class="row-link" tabindex="0" role="link" data-row-href="#screen-admin-user-detail" aria-label="Open account details">
-      <td data-label="User"><a href="#screen-admin-user-detail" class="clamp-user" style="text-decoration:none;color:var(--text)"><bdi>reza.kiani@example.com</bdi></a></td>
+      <td data-label="User"><a href="#screen-admin-user-detail" class="clamp-user" style="text-decoration:none;color:var(--text)"><bdi>sample-contact-3@example.test</bdi></a></td>
       <td data-label="Organization"><bdi class="clamp-org">Kiani Herbs</bdi></td>
       <td data-label="Plan" data-debt-hidden="V5-admin-billing">Pro Annual</td>
       <td data-label="Wallet" data-debt-hidden="V5-admin-billing" class="num" data-sort-value="118.4">$118.40</td>
@@ -7116,7 +7090,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       
     </tr>
     <tr class="row-link" tabindex="0" role="link" data-row-href="#screen-admin-user-detail" aria-label="Open account details">
-      <td data-label="User"><a href="#screen-admin-user-detail" class="clamp-user" style="text-decoration:none;color:var(--text)"><bdi>sahar.a@example.com</bdi></a></td>
+      <td data-label="User"><a href="#screen-admin-user-detail" class="clamp-user" style="text-decoration:none;color:var(--text)"><bdi>sample-contact-4@example.test</bdi></a></td>
       <td data-label="Organization"><bdi class="clamp-org">Golestan Saffron</bdi></td>
       <td data-label="Plan" data-debt-hidden="V5-admin-billing">Pro Monthly</td>
       <td data-label="Wallet" data-debt-hidden="V5-admin-billing" class="num" data-sort-value="6.1">$6.10</td>
@@ -7125,7 +7099,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       
     </tr>
     <tr class="row-link" tabindex="0" role="link" data-row-href="#screen-admin-user-detail" aria-label="Open account details">
-      <td data-label="User"><a href="#screen-admin-user-detail" class="clamp-user" style="text-decoration:none;color:var(--text)"><bdi>test-abuse-7@mailinator.com</bdi></a></td>
+      <td data-label="User"><a href="#screen-admin-user-detail" class="clamp-user" style="text-decoration:none;color:var(--text)"><bdi>sample-contact-6@example.test</bdi></a></td>
       <td data-label="Organization"><bdi class="clamp-org">(unassigned)</bdi></td>
       <td data-label="Plan" data-debt-hidden="V5-admin-billing">Basic</td>
       <td data-label="Wallet" data-debt-hidden="V5-admin-billing" class="num" data-sort-value="0">$0.00</td>
@@ -7353,13 +7327,13 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
       language: 'فارسی', country: 'Iran', state: 'Tehran', city: 'Tehran', postal_code: '', address1: '', address2: '',
       legal_name: 'Toranjebin', business_type: 'Sole proprietor', registration_number: '', tax_id: '', website: 'https://toranjebin.ir',
       id_type: 'National ID card', id_number: '', id_country: 'Iran', id_expiry: '', phone_verified: false, email_verified: true, kyc: 'not_submitted' },
-    u1: { first_name: 'Hamed', last_name: 'Biglari', date_of_birth: '1987-09-03', nationality: 'Iran', national_id: '0012345678', phone: '+98 935 111 2233',
+    u1: { first_name: 'Example User', last_name: 'Biglari', date_of_birth: '2000-01-01', nationality: 'Iran', national_id: 'SAMPLE-ID-0001', phone: '+98 000 000 0000',
       language: 'English', country: 'Iran', state: 'Isfahan', city: 'Isfahan', postal_code: '8174673441', address1: 'Chaharbagh Abbasi St, No. 12',
-      address2: '', legal_name: 'Hamed Commerce', business_type: 'Company', registration_number: '10320876543', tax_id: '411122233344',
-      website: 'https://hamedcommerce.example', id_type: 'National ID card', id_number: '0012345678', id_country: 'Iran', id_expiry: '2031-05-01',
+      address2: '', legal_name: 'Example User Commerce', business_type: 'Company', registration_number: '10320876543', tax_id: '411122233344',
+      website: 'https://hamedcommerce.example', id_type: 'National ID card', id_number: 'SAMPLE-ID-0001', id_country: 'Iran', id_expiry: '2031-05-01',
       phone_verified: true, email_verified: true, kyc: 'verified', uploads: { id_front: 'id-front.jpg', id_back: 'id-back.jpg', selfie: 'selfie.jpg' } },
     u2: { first_name: 'Marzieh', last_name: 'Soleimani', phone: '+98 912 345 6789', country: 'Iran', legal_name: 'Toranjebin', business_type: 'Sole proprietor',
-      phone_verified: false, email_verified: true, kyc: 'pending', id_type: 'Passport', id_number: 'P12345678', id_country: 'Iran', id_expiry: '2028-11-30',
+      phone_verified: false, email_verified: true, kyc: 'pending', id_type: 'Passport', id_number: 'SAMPLE-PASSPORT-0001', id_country: 'Iran', id_expiry: '2028-11-30',
       uploads: { id_front: 'passport.jpg' } },
     u3: { first_name: 'Sara', last_name: 'Ahmadi', country: 'Türkiye', phone: '+90 532 000 1122', email_verified: true, kyc: 'more_info' },
     u4: { email_verified: false, kyc: 'not_submitted' },
@@ -8858,7 +8832,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     // what starts it beating.
     function syncFromScreen() {
       var onAuthPage = document.querySelector('.auth-screen.is-active');
-      applySession(!onAuthPage, 'soleimanimarzieh5@gmail.com');
+      applySession(!onAuthPage, 'sample-contact-5@example.test');
     }
     syncFromScreen();
     document.addEventListener('aiol:screenchange', syncFromScreen);
@@ -9151,7 +9125,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     function openCodeStep(email, seconds, challenge) {
       codeEmail = email;
       codeChallenge = challenge || null;
-      if (codeEmailLabel) codeEmailLabel.textContent = email || 'you@example.com';
+      if (codeEmailLabel) codeEmailLabel.textContent = email || 'sample-contact-8@example.test';
       otpBoxes.forEach(function (b) { b.disabled = false; b.value = ''; });
       if (verifyBtn) verifyBtn.disabled = false;
       setOtpMessage('');
@@ -15931,7 +15905,6 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     'screen-product-saffron-negin-5g': 'A design sample of one product. Real products and offers: Products screen (live).',
     'screen-product-garlic-oil-30ml': 'A design sample of one product. Real products and offers: Products screen (live).',
     'screen-states': 'A reference of empty, loading, error and dialog states — not data.',
-    'screen-inbox': 'No backend: support messaging is not an established requirement (FINAL_EXISTING_OWNER_AUDIT).',
     'screen-transactions': 'Sample transactions. Real ledger entries: Payment screen (live wallet).'
   };
   Object.keys(FIXTURE).forEach(function (id) {
@@ -19472,7 +19445,7 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
     "Source detail sections": "بخش‌های جزئیات منبع",
     "3 — OCR": "۳ — OCR",
     "Level 4 not run": "سطح ۴ اجرا نشد",
-    "Scientific paper · uploaded by Hamed · 2 Sep 2026 · processing version v3": "مقاله علمی · بارگذاری‌شده توسط \u2068Hamed\u2069 · ۱۱ شهریور ۱۴۰۵ · نسخهٔ پردازش \u2068v3\u2069",
+    "Scientific paper · uploaded by Example User · 2 Sep 2026 · processing version v3": "مقاله علمی · بارگذاری‌شده توسط \u2068Example User\u2069 · ۱۱ شهریور ۱۴۰۵ · نسخهٔ پردازش \u2068v3\u2069",
     "31 evidence records exist. 19 are verified; 12 are still pending review and count toward nothing.": "۳۱ شاهد ثبت شده است. ۱۹ مورد تأییدشده است؛ ۱۲ مورد هنوز در انتظار بررسی است و در هیچ شماری حساب نمی‌شود.",
     "The original PDF stays authoritative. Markdown is derived, and is not knowledge.": "PDF اصلی همچنان مرجع است. Markdown از آن برگرفته شده و دانش نیست.",
     "Could not load sources ({error}).": "بارگذاری منابع ناموفق بود ({error}).",
@@ -21499,5 +21472,294 @@ Amir</p><p class="inbox-thread__timestamp">2026-09-02 10:11</p></div><div class=
   sync();
 })();
 </script>
-</body>
+<script>
+/* Live user/admin support inbox; message bodies are plain text and use Unicode bidirectional auto-detection. */
+(function(){
+ var host=document.getElementById('support-inbox-live');if(!host)return;
+ var active=null,admin=false,offset=0,total=0,busy=false,listRefreshing=false,refreshing=false,initialized=false,sessionToken=null,closeButton=null,closeHint=null,pendingAttachments=[];
+ function live(){return window.AIOL_LIVE_STATE&&window.AIOL_LIVE_STATE();}
+ function fa(){return(document.documentElement.lang||'en').slice(0,2)==='fa';}
+ function tr(a,b){return fa()?b:a;}
+ function faText(points){return String.fromCharCode.apply(String,points);}
+ function label(k){var names={"open":"باز","closed":"بسته","waiting_on_user":"در انتظار پاسخ کاربر","waiting_on_admin":"در انتظار پاسخ پشتیبانی","low":"کم","normal":"عادی","high":"زیاد","urgent":"فوری","account":"حساب","billing":"مالی","knowledge":"دانش","technical":"فنی","other":"سایر"};return fa() && names[k] || String(k).replace(/_/g,' ');}
+ function el(tag,cls,txt){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n;}
+ function api(path,method,body){var L=live();if(!L)return Promise.reject(Error('Connect to Cloud Core first.'));
+   var h={Authorization:'Bearer '+L.token};if(body)h['Content-Type']='application/json';
+   return fetch(L.base.replace(/\/+$/,'')+'/api/v1'+path,{method:method||'GET',headers:h,body:body?JSON.stringify(body):undefined})
+   .then(function(r){return r.json().catch(function(){return{};}).then(function(d){if(!r.ok){var e=Error((d.error&&d.error.message)||d.detail||('HTTP '+r.status));e.status=r.status;throw e;}return d;});});}
+ function supportError(error){var message=error&&error.message||'Request failed.';
+   if(!fa())return message;
+   if(error&&error.status===413)return 'حجم هر فایل باید حداکثر ۵ مگابایت باشد.';
+   if(error&&error.status===429)return 'تعداد فایل‌های در انتظار زیاد است؛ فایل‌های فعلی را ارسال یا حذف کنید.';
+   if(error&&error.status===404)return 'پیوست پیدا نشد یا دیگر در دسترس نیست.';
+   if(error&&error.status===422)return 'پیام یا پیوست نامعتبر، منقضی یا غیرقابل‌دسترسی است.';
+    if(error&&error.status===410)return 'فایل پیوست حذف شده یا بررسی صحت آن ناموفق بوده است.';
+    if(error&&error.status===503)return 'ذخیره‌سازی امن فایل‌ها فعلاً در دسترس نیست.';
+   return message;}
+ function upload(path,file){var L=live();if(!L)return Promise.reject(Error('Connect to Cloud Core first.'));
+   var form=new FormData();form.append('file',file,file.name);
+   return fetch(L.base.replace(/\/+$/,'')+'/api/v1'+path,{method:'POST',headers:{Authorization:'Bearer '+L.token},body:form})
+    .then(function(r){return r.json().catch(function(){return{};}).then(function(d){if(!r.ok){var e=Error((d.error&&d.error.message)||d.detail||('HTTP '+r.status));e.status=r.status;throw e;}return d;});});}
+ function downloadAttachment(path,name){var L=live();if(!L){say('Connect to Cloud Core first.',true);return;}
+   fetch(L.base.replace(/\/+$/,'')+'/api/v1'+path,{headers:{Authorization:'Bearer '+L.token}})
+    .then(function(r){if(!r.ok){var e=Error('HTTP '+r.status);e.status=r.status;throw e;}return r.blob();}).then(function(blob){
+      var url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name||'attachment';a.style.display='none';
+      document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url);},30000);
+    }).catch(function(e){say(tr('Download failed: ','دریافت فایل انجام نشد: ')+supportError(e),true);});}
+ function say(txt,bad){var n=host.querySelector('[data-support-status]');if(n){n.textContent=txt||'';n.className='callout'+(bad?' callout--danger':'');n.lang=fa()?'fa':'en';n.dir=fa()?'rtl':'ltr';}}
+ function empty(txt){host.textContent='';var p=el('p','live-state callout',txt);p.setAttribute('role','status');host.appendChild(p);}
+ function date(x){try{return x?new Date(x).toLocaleString(fa()?'fa-IR':'en-US'):'';}catch(_){return'';}}
+ function localizeScreen(){var sc=document.getElementById('screen-inbox');if(!sc)return;var title=sc.querySelector('#h-inbox'),intro=sc.querySelector('.page-intro');
+   if(title)title.textContent=tr('Inbox & support tickets','صندوق گفت‌وگو و تیکت پشتیبانی');
+   if(intro)intro.textContent=tr('Private support conversations with the platform team. Replies are saved in your account; email notification delivery requires configured mail.','گفت‌وگوهای پشتیبانی خصوصی با تیم پلتفرم. پاسخ‌ها در حساب شما نگهداری می‌شوند؛ ارسال اعلان ایمیلی به تنظیمات ایمیل نیاز دارد.');}
+ function load(){
+   var L=live();localizeScreen();
+   if(!L){initialized=false;sessionToken=null;active=null;admin=false;offset=0;total=0;pendingAttachments=[];
+     empty(tr('Connect to Cloud Core to load your private support conversations.','برای مشاهدهٔ گفت‌وگوهای خصوصی پشتیبانی به Cloud Core متصل شوید.'));return;}
+   if(sessionToken&&sessionToken!==L.token){host.textContent='';active=null;admin=false;offset=0;total=0;pendingAttachments=[];initialized=false;}
+   sessionToken=L.token;
+   if(busy)return;
+   if(initialized){refreshList();return;}
+   busy=true;admin=false;offset=0;
+   api('/admin/support/tickets?limit=100&offset=0').then(function(p){
+     admin=true;offset=0;total=p.total||0;build();rows(p.items||[],false);initialized=true;
+   }).catch(function(e){
+     if(e.status!==403)throw e;
+     admin=false;offset=0;
+     return api('/support/tickets?limit=100&offset=0').then(function(p){total=p.total||0;build();rows(p.items||[],false);initialized=true;});
+   }).catch(function(e){empty(tr('Inbox unavailable: ','صندوق پشتیبانی در دسترس نیست: ')+e.message);})
+    .finally(function(){busy=false;});
+ }
+ function refreshList(){
+   if(busy||listRefreshing||!initialized||!live())return;
+   listRefreshing=true;
+   var path=admin?'/admin/support/tickets':'/support/tickets';
+   api(path+'?limit=100&offset=0').then(function(p){total=p.total||0;offset=0;rows(p.items||[],false);})
+    .catch(function(e){if(admin&&e.status===403){host.textContent='';active=null;admin=false;offset=0;pendingAttachments=[];initialized=false;load();return;}say(e.message,true);})
+    .finally(function(){listRefreshing=false;});
+ }
+ function build(){host.textContent='';var top=el('div','page-actions');top.style.marginBlockEnd='var(--space-3)';
+   var add=el('button','btn btn--primary',tr('New support chat','گفت‌وگوی جدید با پشتیبانی'));add.type='button';
+   var channels=el('button','btn btn--quiet',tr('Messaging apps','پیام‌رسان‌ها'));channels.type='button';
+   if(admin){var vacation=el('button','btn',tr('Vacation assistant','دستیار مرخصی'));vacation.type='button';
+     vacation.onclick=function(){api('/admin/support/vacation').then(function(cfg){
+       detail.textContent='';var form=el('form','card'),label=el('label','field',tr('Reply automatically while away','پاسخ خودکار در مرخصی'));
+       var enabled=el('input');enabled.type='checkbox';enabled.checked=cfg.enabled;label.appendChild(enabled);form.appendChild(label);
+       var route=el('input');route.value=cfg.policy_id||'';var routeLabel=el('label','field',tr('AI routing policy ID · usage billed to the administrator organization','شناسهٔ سیاست مسیریابی هوش مصنوعی · هزینه از سازمان مدیر کسر می‌شود'));routeLabel.appendChild(route);form.appendChild(routeLabel);
+       var rows=el('div');form.appendChild(rows);
+       function entry(a){var group=el('fieldset'),lang=el('select'),q=el('input'),answer=el('textarea');
+         ['fa','en'].forEach(function(v){var o=el('option',null,v==='fa'?'فارسی':'English');o.value=v;lang.appendChild(o);});
+         lang.value=a.language;q.placeholder=tr('Question','پرسش');q.value=a.question;answer.placeholder=tr('Approved answer','پاسخ تأییدشده');answer.value=a.answer;
+         var del=el('button','btn',tr('Remove','برداشتن'));del.type='button';del.onclick=function(){group.remove();};group.append(lang,q,answer,del);rows.appendChild(group);}
+       cfg.answers.forEach(entry);var addRow=el('button','btn',tr('Add answer','افزودن پاسخ'));addRow.type='button';addRow.onclick=function(){entry({language:fa()?'fa':'en',question:'',answer:''});};
+       var save=el('button','btn btn--primary',tr('Save','ذخیره'));save.type='submit';form.append(addRow,save);detail.appendChild(form);
+       form.onsubmit=function(e){e.preventDefault();var answers=Array.from(rows.children,function(g){return {language:g.children[0].value,question:g.children[1].value.trim(),answer:g.children[2].value.trim()};});
+         api('/admin/support/vacation','PUT',{enabled:enabled.checked,answers:answers,policy_id:route.value.trim()||null}).then(function(){say(tr('Saved','ذخیره شد'));}).catch(function(e){say(e.message,true);});};
+     }).catch(function(e){say(e.message,true);});};top.appendChild(vacation);}
+   channels.onclick=function(){showChannels(detail);};
+   var refresh=el('button','btn',tr('Refresh','بازخوانی'));refresh.type='button';refresh.onclick=refreshList;top.append(add,channels,refresh);
+   var shell=el('div','inbox-shell'),assistantNotice=null;
+   if(!admin){assistantNotice=el('p','live-note',tr('Checking vacation support availability…',faText([0x62f,0x631,0x20,0x62d,0x627,0x644,0x20,0x628,0x631,0x631,0x633,0x6cc,0x20,0x648,0x636,0x639,0x6cc,0x62a,0x20,0x67e,0x634,0x62a,0x6cc,0x628,0x627,0x646,0x6cc,0x20,0x62f,0x631,0x20,0x645,0x631,0x62e,0x635,0x6cc,0x2026])));assistantNotice.setAttribute('role','status');}
+   shell.style.minHeight='28rem';var left=el('div','inbox-list-pane'),bar=el('div','inbox-list-pane__toolbar'),search=el('input');
+   search.type='search';search.placeholder=tr('Search conversations…','جست‌وجوی گفت‌وگوها…');search.setAttribute('aria-label',search.placeholder);bar.appendChild(search);left.appendChild(bar);
+   var list=el('ul','inbox-list');list.id='support-ticket-list';left.appendChild(list);
+   var more=el('button','btn btn--quiet',tr('Load more','موارد بیشتر'));more.type='button';more.hidden=true;more.onclick=moreTickets;left.appendChild(more);
+   var detail=el('div','inbox-detail-pane');detail.id='support-ticket-detail';detail.appendChild(el('p','live-note',tr('Select a conversation to view its history.','برای دیدن تاریخچه، یک گفت‌وگو را انتخاب کنید.')));
+   if(assistantNotice)shell.appendChild(assistantNotice);shell.append(left,detail);var status=el('p');status.dataset.supportStatus='';status.setAttribute('role','status');host.append(top,shell,status);
+   if(assistantNotice){api('/support/assistant-status').then(function(cfg){
+     if(!assistantNotice.isConnected)return;
+     if(!cfg.enabled){assistantNotice.remove();return;}
+     assistantNotice.textContent=cfg.ai_assistant_enabled
+       ?tr('While the administrator is away, approved answers and an AI support assistant may help. Messages that need a person remain in the support queue.',faText([0x62f,0x631,0x20,0x632,0x645,0x627,0x646,0x20,0x645,0x631,0x62e,0x635,0x6cc,0x20,0x645,0x62f,0x6cc,0x631,0x60c,0x20,0x67e,0x627,0x633,0x62e,0x200c,0x647,0x627,0x6cc,0x20,0x62a,0x623,0x6cc,0x6cc,0x62f,0x634,0x62f,0x647,0x20,0x648,0x20,0x62f,0x633,0x62a,0x6cc,0x627,0x631,0x20,0x647,0x648,0x634,0x20,0x645,0x635,0x646,0x648,0x639,0x6cc,0x20,0x67e,0x634,0x62a,0x6cc,0x628,0x627,0x646,0x6cc,0x20,0x645,0x6cc,0x200c,0x62a,0x648,0x627,0x646,0x646,0x62f,0x20,0x6a9,0x645,0x6a9,0x20,0x6a9,0x646,0x646,0x62f,0x2e,0x20,0x67e,0x6cc,0x627,0x645,0x200c,0x647,0x627,0x6cc,0x20,0x646,0x6cc,0x627,0x632,0x645,0x646,0x62f,0x20,0x67e,0x6cc,0x6af,0x6cc,0x631,0x6cc,0x20,0x627,0x646,0x633,0x627,0x646,0x6cc,0x20,0x62f,0x631,0x20,0x635,0x641,0x20,0x67e,0x634,0x62a,0x6cc,0x628,0x627,0x646,0x6cc,0x20,0x645,0x6cc,0x200c,0x645,0x627,0x646,0x646,0x62f,0x2e]))
+       :tr('While the administrator is away, approved answers may be sent automatically. Unanswered questions remain in the support queue.',faText([0x62f,0x631,0x20,0x632,0x645,0x627,0x646,0x20,0x645,0x631,0x62e,0x635,0x6cc,0x20,0x645,0x62f,0x6cc,0x631,0x60c,0x20,0x67e,0x627,0x633,0x62e,0x200c,0x647,0x627,0x6cc,0x20,0x62a,0x623,0x6cc,0x6cc,0x62f,0x634,0x62f,0x647,0x20,0x645,0x645,0x6a9,0x646,0x20,0x627,0x633,0x62a,0x20,0x62e,0x648,0x62f,0x6a9,0x627,0x631,0x20,0x627,0x631,0x633,0x627,0x644,0x20,0x634,0x648,0x646,0x62f,0x2e,0x20,0x67e,0x631,0x633,0x634,0x200c,0x647,0x627,0x6cc,0x20,0x628,0x6cc,0x200c,0x67e,0x627,0x633,0x62e,0x20,0x62f,0x631,0x20,0x635,0x641,0x20,0x67e,0x634,0x62a,0x6cc,0x628,0x627,0x646,0x6cc,0x20,0x645,0x6cc,0x200c,0x645,0x627,0x646,0x646,0x62f,0x2e]));
+   }).catch(function(){if(assistantNotice.isConnected)assistantNotice.remove();});}
+   add.onclick=function(){if(admin){say(tr('Select a customer ticket from the queue.','یک تیکت را از فهرست انتخاب کنید.'));return;}newTicket(detail);};
+   search.oninput=function(){var q=search.value.toLocaleLowerCase();list.querySelectorAll('[data-ticket-id]').forEach(function(n){n.hidden=n.dataset.search.indexOf(q)<0;});};}
+
+ function supportVisible(){var sc=document.getElementById('screen-inbox');return !!(sc&&sc.classList.contains('is-active'));}
+ function showChannels(detail){
+   detail.textContent='';
+   var title=el('h2','inbox-thread__subject',tr('Messaging apps','پیام‌رسان‌ها'));
+   var intro=el('p','inbox-thread__from',tr(
+     'Connect Telegram or WhatsApp to keep messages in this support inbox. Channel credentials are managed securely by the platform.',
+     'تلگرام یا واتساپ را وصل کنید تا پیام‌ها در همین صندوق پشتیبانی ثبت شوند. اطلاعات اتصال کانال فقط در سرور و توسط مدیر پیکربندی می‌شود.'
+   ));
+   intro.dir='auto';detail.append(title,intro);
+   var status=el('p','live-note',tr('Loading channel status…','در حال دریافت وضعیت کانال‌ها…'));status.setAttribute('role','status');detail.appendChild(status);
+   var refresh=el('button','btn btn--quiet',tr('Refresh channel status','بازخوانی وضعیت کانال‌ها'));refresh.type='button';refresh.onclick=function(){showChannels(detail);};
+   detail.appendChild(refresh);
+   if(!live()){status.textContent=tr('Connect to Cloud Core first.','ابتدا به Cloud Core متصل شوید.');return;}
+   var path=admin?'/admin/support/channels/status':'/support/channels';
+   api(path).then(function(data){
+     status.remove();
+     if(admin){
+       var providers=data.providers||[];
+       providers.forEach(function(p){
+         var card=el('section','card');card.style.marginBlock='var(--space-3)';
+         var head=el('h3','card__title',p.channel==='telegram'?'Telegram':'WhatsApp');
+         var state=el('p','live-note',p.configured?tr('Server configuration is complete.','تنظیمات سرور کامل است.'):tr('Not configured on the server.','در سرور پیکربندی نشده است.'));
+         card.append(head,state);
+         if(p.webhook_url){var u=el('p','live-note',tr('Webhook URL: ','نشانی وبهوک: ')+p.webhook_url);u.dir='auto';card.appendChild(u);}
+         if(p.missing_configuration&&p.missing_configuration.length){var m=el('p','live-note',tr('Missing server settings: ','تنظیمات سرورِ لازم: ')+p.missing_configuration.join(', '));m.dir='auto';card.appendChild(m);}
+         detail.appendChild(card);
+       });
+       var counts=data.outbox_counts||{},summary=el('section','card');
+       summary.appendChild(el('h3','card__title',tr('Message delivery queue','صف ارسال پیام')));
+       summary.appendChild(el('p','live-note',tr('Pending: ','در انتظار: ')+(counts.pending||0)+' · '+tr('Sending: ','در حال ارسال: ')+(counts.sending||0)+' · '+tr('Sent: ','ارسال‌شده: ')+(counts.sent||0)+' · '+tr('Blocked: ','متوقف: ')+(counts.blocked||0)+' · '+tr('Failed: ','ناموفق: ')+(counts.failed||0)));
+       detail.appendChild(summary);
+       (data.recent_delivery_issues||[]).forEach(function(issue){
+         var row=el('section','card');row.style.marginBlock='var(--space-2)';
+         row.append(el('strong',null,issue.provider+' · '+issue.status),el('p','live-note',issue.last_error||''));
+         var retry=el('button','btn btn--quiet',tr('Retry delivery','تلاش دوباره برای ارسال'));retry.type='button';
+         retry.onclick=function(){retry.disabled=true;api('/admin/support/channels/outbox/'+encodeURIComponent(issue.id)+'/retry','POST',{}).then(function(){showChannels(detail);}).catch(function(e){retry.disabled=false;row.appendChild(el('p','live-note',e.message));});};
+         row.appendChild(retry);detail.appendChild(row);
+       });
+       return;
+     }
+     var items=data.items||[];
+     items.forEach(function(ch){
+       var card=el('section','card');card.style.marginBlock='var(--space-3)';
+       var head=el('h3','card__title',ch.channel==='telegram'?'Telegram':'WhatsApp');
+       var info=el('p','live-note',ch.linked
+         ?tr('Connected','متصل')+(ch.account_hint?' · '+ch.account_hint:'')+(ch.display_name?' · '+ch.display_name:'')
+         :ch.configured?tr('Not connected yet.','هنوز متصل نشده است.'):tr('This channel has not been configured by the platform yet.','این کانال هنوز توسط پلتفرم پیکربندی نشده است.'));
+       info.dir='auto';card.append(head,info);
+       if(ch.linked){
+         if(ch.last_inbound_at){var latest=el('p','live-note',tr('Last message: ','آخرین پیام: ')+new Date(ch.last_inbound_at).toLocaleString(fa()?'fa-IR':'en-US'));latest.dir='auto';card.appendChild(latest);}
+         var unlink=el('button','btn btn--quiet',tr('Disconnect','قطع اتصال'));unlink.type='button';
+         unlink.onclick=function(){if(!confirm(tr('Disconnect this channel? Existing support history will remain in your dashboard.','اتصال این کانال قطع شود؟ تاریخچهٔ قبلی در داشبورد باقی می‌ماند.')))return;unlink.disabled=true;api('/support/channels/'+encodeURIComponent(ch.channel),'DELETE').then(function(){showChannels(detail);}).catch(function(e){unlink.disabled=false;info.textContent=e.message;});};
+         card.appendChild(unlink);
+       }else if(ch.configured){
+         var connect=el('button','btn btn--primary',tr('Connect','اتصال'));connect.type='button';
+         connect.onclick=function(){
+           connect.disabled=true;connect.textContent=tr('Creating secure link…','در حال ساخت پیوند امن…');
+           api('/support/channels/'+encodeURIComponent(ch.channel)+'/link','POST',{}).then(function(link){
+             info.textContent=link.instruction+(link.expires_at?' · '+tr('Expires: ','انقضا: ')+new Date(link.expires_at).toLocaleTimeString(fa()?'fa-IR':'en-US'):'');
+             info.dir='auto';
+             var a=el('a','btn btn--primary',ch.channel==='telegram'?tr('Open Telegram','باز کردن تلگرام'):tr('Open WhatsApp','باز کردن واتساپ'));
+             a.href=link.link_url;a.target='_blank';a.rel='noopener noreferrer';
+             var row=el('div','page-actions');row.style.marginBlockStart='var(--space-2)';row.appendChild(a);card.appendChild(row);
+             card.appendChild(el('p','live-note',tr('After linking, refresh this panel. Support history stays available here.','پس از اتصال، وضعیت را بازخوانی کنید. تاریخچهٔ پشتیبانی در همین‌جا می‌ماند.')));
+           }).catch(function(e){info.textContent=e.message;info.dir='auto';})
+             .finally(function(){connect.disabled=false;connect.textContent=tr('Connect','اتصال');});
+         };
+         card.appendChild(connect);
+       }
+       detail.appendChild(card);
+     });
+     detail.appendChild(el('p','live-note',tr(
+       'Messages and supported files up to 5 MiB are supported through these channels. Use the dashboard inbox for files that cannot be sent here.',
+       'در این کانال‌ها پیام و فایل‌های پشتیبانی‌شده تا حجم ۵ مگابایت پذیرفته می‌شوند. برای فایل‌هایی که از این مسیر قابل‌ارسال نیستند از صندوق پشتیبانی داشبورد استفاده کنید.'
+     )));
+   }).catch(function(e){status.textContent=tr('Channel status unavailable: ','وضعیت کانال در دسترس نیست: ')+e.message;status.dir='auto';});
+ }
+ function rows(items,append){var list=document.getElementById('support-ticket-list'),more=host.querySelector('.inbox-list-pane > button');if(!append)list.textContent='';
+   items.forEach(function(x){var li=el('li','inbox-item');li.tabIndex=0;li.setAttribute('role','button');li.dataset.ticketId=x.id;
+     var who=admin?((x.user&&(x.user.name||x.user.email))||x.user_id):'';
+     var body=el('span','inbox-item__body'),line=el('span','inbox-item__row1');line.append(el('span','inbox-item__name',x.subject),el('span','inbox-badge inbox-badge--user',label(x.status)));
+     body.append(line,el('span','inbox-item__subject',tr('Priority: ','اولویت: ')+label(x.priority)+(who?' · '+who:'')),el('span','inbox-item__snippet',label(x.category)+(x.channel_provider?' · '+x.channel_provider:'')+' · '+date(x.last_message_at)));
+     li.appendChild(body);li.dataset.search=(x.subject+' '+who+' '+x.id).toLocaleLowerCase();li.onclick=function(){open(x);};li.onkeydown=function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();open(x);}};list.appendChild(li);});
+   offset+=items.length;more.hidden=offset>=total;if(!items.length&&!append)list.appendChild(el('li','live-note',tr('No conversations yet.','هنوز گفت‌وگویی وجود ندارد.')));var q=host.querySelector('.inbox-list-pane__toolbar input');if(q&&q.value)list.querySelectorAll('[data-ticket-id]').forEach(function(n){n.hidden=n.dataset.search.indexOf(q.value.toLocaleLowerCase())<0;});}
+ function moreTickets(){api((admin?'/admin/support/tickets':'/support/tickets')+'?limit=100&offset='+offset).then(function(p){total=p.total||total;rows(p.items||[],true);}).catch(function(e){say(e.message,true);});}
+ function newTicket(d,saved){d.textContent='';d.appendChild(el('h2','inbox-thread__subject',tr('Start a support conversation','شروع گفت‌وگوی پشتیبانی')));
+   var f=el('form','card');f.noValidate=true;var sub=el('input');sub.required=true;sub.maxLength=200;sub.value=saved&&saved.subject||'';var sl=el('label','field');sl.append(el('span','field__label',tr('Subject','موضوع')),sub);
+   var cat=el('select');[['account','Account'],['billing','Billing'],['knowledge','Knowledge'],['technical','Technical'],['other','Other']].forEach(function(x){var o=el('option',null,label(x[0]));o.value=x[0];cat.appendChild(o);});if(saved&&saved.category)cat.value=saved.category;
+   var lang=el('select');[['en','English'],['fa','فارسی']].forEach(function(x){var o=el('option',null,x[1]);o.value=x[0];lang.appendChild(o);});lang.value=saved&&saved.language|| (fa()?'fa':'en');
+   var msg=el('textarea');msg.rows=6;msg.maxLength=8000;msg.required=true;msg.value=saved&&saved.message||'';msg.lang=lang.value;msg.dir=lang.value==='fa'?'rtl':'ltr';lang.onchange=function(){msg.lang=lang.value;msg.dir=lang.value==='fa'?'rtl':'ltr';};
+   var cl=el('label','field');cl.append(el('span','field__label',tr('Category','دسته‌بندی')),cat);
+   var ll=el('label','field');ll.append(el('span','field__label',tr('Message language','زبان پیام')),lang);
+   var ml=el('label','field');ml.append(el('span','field__label',tr('Message','پیام')),msg);
+   var send=el('button','btn btn--primary',tr('Send to support','ارسال برای پشتیبانی'));send.type='submit';f.append(sl,cl,ll,ml,send);d.appendChild(f);
+   f.onsubmit=function(e){e.preventDefault();if(!sub.value.trim()||!msg.value.trim())return;send.disabled=true;
+     api('/support/tickets','POST',{subject:sub.value.trim(),category:cat.value,priority:'normal',language:lang.value,message:msg.value.trim()})
+     .then(function(created){say(tr('Support conversation created.','گفت‌وگو ثبت شد.'));if(created&&created.id)open(created);refreshList();}).catch(function(x){say(x.message,true);}).finally(function(){send.disabled=false;});};}
+ function open(x,keepDraft){var same=!!(keepDraft&&active&&active.id===x.id),draft='';
+   if(same){var draftNode=host.querySelector('.inbox-thread__reply textarea');draft=draftNode?draftNode.value:'';}else pendingAttachments=[];
+   active=x;api((admin?'/admin/support/tickets/':'/support/tickets/')+encodeURIComponent(x.id)+'?limit=100&offset=0')
+   .then(function(d){active=Object.assign({},x,d);active.offset=d.messages.length;render(d.messages||[],d.message_total||0,draft);}).catch(function(e){say(e.message,true);});}
+ function render(messages,count,draft){active.total=count;closeButton=null;closeHint=null;var d=document.getElementById('support-ticket-detail');d.textContent='';var h=el('div','inbox-thread__header');
+   h.appendChild(el('h2','inbox-thread__subject',active.subject));var meta=label(active.category)+' · '+label(active.priority)+' · '+label(active.status)+(active.channel_provider?' · '+active.channel_provider:'');
+   if(admin&&active.user)meta+=' · '+active.user.name+' <'+active.user.email+'>';h.appendChild(el('p','inbox-thread__from',meta));d.appendChild(h);
+   if(messages.length<count){var older=el('button','btn btn--quiet',tr('Load earlier messages','پیام‌های قدیمی‌تر'));older.type='button';older.onclick=function(){loadOlder(older,count);};d.appendChild(older);}
+   var log=el('div','support-transcript');log.id='support-transcript';messages.forEach(function(m){message(log,m,false);});d.appendChild(log);
+   var actions=el('div','page-actions');actions.style.marginBlock='var(--space-3)';
+   if(admin){var st=el('select');[['open','Open'],['waiting_on_user','Waiting on user'],['waiting_on_admin','Waiting on support'],['closed','Closed']].forEach(function(x){var o=el('option',null,label(x[0]));o.value=x[0];st.appendChild(o);});st.value=active.status;
+     var pr=el('select');[['low','Low'],['normal','Normal'],['high','High'],['urgent','Urgent']].forEach(function(x){var o=el('option',null,label(x[0]));o.value=x[0];pr.appendChild(o);});pr.value=active.priority;
+     var save=el('button','btn',tr('Save status','ذخیره وضعیت'));save.type='button';save.onclick=function(){api('/admin/support/tickets/'+active.id,'PATCH',{status:st.value,priority:pr.value}).then(function(updated){active=Object.assign({},active,updated,{status:updated.status||st.value,priority:updated.priority||pr.value});open(active,true);refreshList();}).catch(function(e){say(e.message,true);});};actions.append(st,pr,save);
+   }else if(active.status!=='closed'){closeButton=el('button','btn',tr('Close conversation','بستن گفت‌وگو'));closeButton.type='button';closeButton.disabled=active.status!=='waiting_on_user';closeButton.onclick=function(){closeButton.disabled=true;api('/support/tickets/'+active.id+'/close','POST').then(function(updated){active=Object.assign({},active,updated,{status:updated.status||'closed'});open(active,true);refreshList();}).catch(function(e){closeButton.disabled=false;say(e.message,true);});};actions.appendChild(closeButton);
+     closeHint=el('p','live-note',closeButton.disabled?tr('You can close this conversation after support replies.','پس از دریافت پاسخ پشتیبانی می‌توانید این گفت‌وگو را ببندید.'):tr('Support has replied. You can close this conversation.','پشتیبانی پاسخ داده است و می‌توانید گفت‌وگو را ببندید.'));actions.appendChild(closeHint);}
+   if(admin){var del=el('button','btn',tr('Delete history','حذف تاریخچه'));del.type='button';del.style.color='var(--danger)';del.onclick=function(){
+     if(!confirm(tr('Permanently delete this ticket and every message?','این تیکت و همهٔ پیام‌هایش برای همیشه حذف شود؟')))return;
+     if(!admin){say(tr('Only a platform administrator can delete support history.','فقط مدیر اصلی می‌تواند تاریخچهٔ پشتیبانی را حذف کند.'),true);return;}
+     api('/admin/support/tickets/'+active.id,'DELETE').then(function(){active=null;var detail=document.getElementById('support-ticket-detail');if(detail){detail.textContent='';detail.appendChild(el('p','live-note',tr('Select a conversation to view its history.','برای دیدن تاریخچه، یک گفت‌وگو را انتخاب کنید.')));}say(tr('History deleted.','تاریخچه حذف شد.'));refreshList();}).catch(function(e){say(e.message,true);});};
+   actions.appendChild(del);}d.appendChild(actions);
+   var f=el('form','inbox-thread__reply'),text=el('textarea');text.rows=4;text.maxLength=8000;text.placeholder=tr('Write a reply…','پاسخ خود را بنویسید…');text.value=draft||'';
+   var closedForUser=!admin&&active.status==='closed';if(closedForUser){text.disabled=true;text.placeholder=tr('This conversation is closed. Start a new one to continue.','این گفت‌وگو بسته است. برای ادامه یک گفت‌وگوی تازه باز کنید.');}
+   text.lang=active.language||'en';text.dir=text.lang==='fa'?'rtl':'ltr';
+   var file=el('input');file.type='file';file.multiple=true;file.disabled=closedForUser;file.setAttribute('aria-label',tr('Attach files','پیوست فایل'));
+   var fileLabel=el('label','field');fileLabel.append(el('span','field__label',tr('Attach files (up to 5 files, 5 MiB each)','پیوست فایل (حداکثر ۵ فایل، هرکدام ۵ مگابایت)')),file);
+   var pending=el('ul','support-attachments');
+   function paintPending(){pending.textContent='';pendingAttachments.forEach(function(item){
+     var li=el('li','support-attachment');var label=el('span',null,item.filename+' · '+item.byte_size+' B');
+     var remove=el('button','btn btn--quiet',tr('Remove','حذف'));remove.type='button';
+     remove.onclick=function(){api((admin?'/admin/support/tickets/':'/support/tickets/')+active.id+'/attachments/'+item.id,'DELETE')
+       .then(function(){pendingAttachments=pendingAttachments.filter(function(x){return x.id!==item.id;});paintPending();})
+       .catch(function(e){say(supportError(e),true);});};li.append(label,remove);pending.appendChild(li);
+   });}
+   var send=el('button','btn btn--primary',tr('Send reply','ارسال پاسخ'));send.type='submit';send.disabled=closedForUser;f.append(text,fileLabel,pending,send);d.appendChild(f);
+   f.onsubmit=function(e){e.preventDefault();if(!admin&&active.status==='closed'){say(tr('This conversation is closed. Start a new one to continue.','این گفت‌وگو بسته است. برای ادامه یک گفت‌وگوی تازه باز کنید.'),true);return;}var selected=Array.prototype.slice.call(file.files||[]);
+     if(!text.value.trim()&&!selected.length&&!pendingAttachments.length)return;
+     if(selected.length+pendingAttachments.length>5){say(tr('A reply can include up to five files.','هر پاسخ حداکثر می‌تواند پنج فایل داشته باشد.'),true);return;}
+     if(selected.some(function(x){return x.size>5242880;})){say(tr('Each file must be 5 MiB or smaller.','حجم هر فایل باید حداکثر ۵ مگابایت باشد.'),true);return;}
+     send.disabled=true;var prefix=(admin?'/admin/support/tickets/':'/support/tickets/')+active.id;
+     selected.reduce(function(chain,item){return chain.then(function(){
+       var key=item.name+'|'+item.size+'|'+item.lastModified;
+       if(pendingAttachments.some(function(x){return x.client_key===key;}))return;
+       return upload(prefix+'/attachments',item).then(function(uploaded){uploaded.client_key=key;pendingAttachments.push(uploaded);paintPending();});
+     });},Promise.resolve()).then(function(){
+       file.value='';return api(prefix+'/messages','POST',{body:text.value.trim(),attachment_ids:pendingAttachments.map(function(x){return x.id;})});
+     }).then(function(){say(tr('Reply saved.','پاسخ ذخیره شد.'));open(active);})
+      .catch(function(e){say(supportError(e),true);}).finally(function(){send.disabled=false;});};log.scrollTop=log.scrollHeight;}
+ function message(log,m,prepend){var a=el('article','inbox-thread__message');a.dataset.messageId=m.id;a.dataset.messageBody=m.body||'';a.dir='auto';a.lang=active.language||'en';
+   a.appendChild(el('strong',null,m.author_kind==='assistant'?tr('Support assistant','دستیار پشتیبانی'):m.author_kind==='platform_admin'?tr('Support team','تیم پشتیبانی'):tr('You','شما')));
+   if(m.body){var p=el('p');p.textContent=m.body;p.style.whiteSpace='pre-wrap';p.dir='auto';p.lang=active.language||'en';a.appendChild(p);}
+   if(m.attachments&&m.attachments.length){var files=el('ul','support-attachments');m.attachments.forEach(function(item){
+     var li=el('li','support-attachment'),button=el('button','btn btn--quiet',item.filename+' · '+item.byte_size+' B');button.type='button';
+     button.onclick=function(){downloadAttachment(item.download_url,item.filename);};li.appendChild(button);files.appendChild(li);
+   });a.appendChild(files);}
+   a.appendChild(el('p','inbox-thread__timestamp',date(m.created_at)+(m.source==='email'?' · email':(m.provider?' · '+m.provider:''))));
+   if(admin){var remove=el('button','btn btn--quiet',tr('Delete message','حذف پیام'));remove.type='button';
+     var thread=active;remove.onclick=function(){if(!admin){say(tr('Only a platform administrator can delete support messages.','فقط مدیر اصلی می‌تواند پیام‌های پشتیبانی را حذف کند.'),true);return;}
+       if(!confirm(tr('Delete this message?','این پیام حذف شود؟')))return;
+       api('/admin/support/tickets/'+thread.id+'/messages/'+m.id,'DELETE').then(function(){if(active&&active.id===thread.id)open(thread);}).catch(function(e){say(e.message,true);});};a.appendChild(remove);}
+   if(prepend)log.insertBefore(a,log.firstChild);else log.appendChild(a);}
+ function refreshActive(){if(!active||refreshing)return;var current=active,id=current.id;refreshing=true;
+   api((admin?'/admin/support/tickets/':'/support/tickets/')+id+'?limit=100&offset=0').then(function(p){
+     if(!active||active.id!==id)return;var log=document.getElementById('support-transcript');if(!log)return;
+     var known=Object.create(null);log.querySelectorAll('[data-message-id]').forEach(function(n){known[n.dataset.messageId]=n;});
+     var added=0,changed=0,atBottom=log.scrollTop+log.clientHeight>=log.scrollHeight-32;
+     (p.messages||[]).forEach(function(m){
+       if(!known[m.id]){message(log,m,false);known[m.id]=log.lastElementChild;added++;}
+       else if(known[m.id].dataset.messageBody!==(m.body||'')){
+         var previous=known[m.id];message(log,m,false);var refreshed=log.lastElementChild;
+         previous.replaceWith(refreshed);known[m.id]=refreshed;changed++;
+       }
+     });
+     if(added||changed){active.offset+=added;active.total=p.message_total||active.total;if(atBottom)log.scrollTop=log.scrollHeight;}
+     active.status=p.status||active.status;
+     if(!admin){var composer=host.querySelector('.inbox-thread__reply');if(composer){composer.querySelectorAll('textarea,input[type="file"],button[type="submit"]').forEach(function(n){n.disabled=active.status==='closed';});}}
+     if(closeButton){closeButton.disabled=active.status!=='waiting_on_user';if(closeHint)closeHint.textContent=closeButton.disabled
+       ?tr('You can close this conversation after support replies.','پس از دریافت پاسخ پشتیبانی می‌توانید این گفت‌وگو را ببندید.')
+       :tr('Support has replied. You can close this conversation.','پشتیبانی پاسخ داده است و می‌توانید گفت‌وگو را ببندید.');}
+   }).catch(function(e){say(e.message,true);}).finally(function(){refreshing=false;});}
+ function loadOlder(btn,count){api((admin?'/admin/support/tickets/':'/support/tickets/')+active.id+'?limit=100&offset='+active.offset).then(function(p){
+   var log=document.getElementById('support-transcript');(p.messages||[]).slice().reverse().forEach(function(m){message(log,m,true);});active.offset+=p.messages.length;if(active.offset>=count)btn.remove();}).catch(function(e){say(e.message,true);});}
+ document.addEventListener('aiol:live',load);
+ document.addEventListener('aiol:screenchange',function(e){if(e.detail&&e.detail.id==='screen-inbox'&&live())load();});
+ var langPicker=document.getElementById('pick-lang');if(langPicker)langPicker.addEventListener('change',function(){localizeScreen();if(initialized)refreshList();if(active){var file=host.querySelector('.inbox-thread__reply input[type="file"]');if(file&&file.files&&file.files.length)return;open(active,true);}
+   else{var detail=document.getElementById('support-ticket-detail'),form=detail&&detail.querySelector('form.card'),subject=form&&form.querySelector('input[maxlength="200"]');if(subject){var saved={subject:subject.value,category:(function(){var q=form.querySelectorAll('select');return q[0]?q[0].value:'account';})(),language:(fa()?'fa':'en'),message:(function(){var q=form.querySelector('textarea');return q?q.value:'';})()};newTicket(detail,saved);}}});
+ load();setInterval(function(){if(live()&&supportVisible())refreshActive();},5000);
+ setInterval(function(){if(live()&&supportVisible())refreshList();},30000);
+})();
+</script></body>
 </html>

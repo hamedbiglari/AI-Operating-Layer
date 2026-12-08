@@ -12,7 +12,7 @@ to measure.
 | File | What it is |
 |---|---|
 | `build.js` | Generates `index.html` by inlining `frontend/design-system/*.css` and rendering icons from `frontend/icons/icon-paths.json`. **Out of date:** `index.html` is now well ahead of it, so edit `index.html` directly until `build.js` is reconciled (see `docs/v5/V5_DASHBOARD_AUDIT.md`, "Build drift"). It refuses to overwrite without `--force-overwrite`. |
-| `index.html` | The generated prototype. Opens from `file://`; no server, no network beyond the web font. |
+| `index.html` | The generated prototype. Opens from `file://` for disconnected preview. API-backed panels need an HTTP(S) origin allowed by Cloud Core CORS and a valid live session; screens without a live-data panel remain fixtures. |
 | `check.js` | Static conformance checks. No browser needed. **Not** the visual gate. |
 | `measure.js` | Rendered verification across screen × locale × theme × width. **This** is the visual gate. |
 | `e2e/` | Currently holds component-level browser checks (`knowledge-quickfix.js` runs against `file://` with AI Core mocked) plus `seed.py` for future live tests and `seed-edge-cases.py` (one organization with knowledge objects in edge-case states, checked against the live overview). Only the component checks run in CI today. Usage is in each file's header. |
@@ -25,6 +25,12 @@ AI Core. Keeping everything in one file is a pragmatic choice, not a
 permanent one. Revisit splitting it into a separate frontend when **either**
 the file passes about 15,000 lines **or** a second frontend consumer needs the
 same screens.
+
+### Live panels and support
+
+The harness contains both API-backed screens and representative fixtures. Its Inbox uses the authenticated support-ticket API for history, replies, attachments, channel links, and the platform-admin vacation assistant. Ticket history is ordered by its last-message timestamp. Ticket/message deletion and AI-chat conversation deletion require a platform-admin role; a user can close their ticket only after support replies.
+
+The corresponding support module is mirrored in `website/dashboard/index.html`. The two dashboard files are maintained separately and are not generated from one another; update both when changing shared support behavior. Source presence is not deployment or runtime verification.
 
 ## Run
 

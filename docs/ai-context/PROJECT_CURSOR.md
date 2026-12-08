@@ -584,3 +584,12 @@ Next: on the laptop, add and run the cross-member idempotency and concurrent ren
 ### 2026-12-07 — Restore, payout and release handoff
 
 Restore rejects version pairs that never coexisted. Wallet payout completion checks for reuse of a completed payout reference under the wallet lock. Download pages using release-links.js read releases.json; populate only with available official artifacts. Client packaging, publication, database tests and browser acceptance remain unverified. No project tests run.
+
+### Dashboard audit — 2026-12-08 (Asia/Tehran)
+
+- Reviewed the canonical `visual-harness/index.html`, the distinct `website/dashboard/index.html` snapshot, and current support/chat API routes.
+- Added the live bilingual support inbox to the canonical harness and aligned its support script with the website snapshot. It preserves an open thread/draft during polling, opens a new ticket transcript after creation, keeps the command workspace separate, and localizes the Inbox heading/state.
+- Confirmed source-level access rules: support-ticket/message delete routes and chat-conversation deletion require the platform-admin role; user ticket closure is allowed only after a support reply. The UI mirrors those rules and disables replies on closed user tickets.
+- Removed the stale fixture-only Inbox label, fixed one duplicate HTML ID, anonymized static contact/identity fixture values, and clarified live API prerequisites in `visual-harness/README.md`.
+- Static checks: 47 canonical screens, 32 navigation targets, zero missing targets/duplicate IDs; modified support JavaScript parsed with Node. No project tests, CI, database, migrations, or browser checks were run.
+- Full audit and open items: `docs/project-closure/DASHBOARD_AUDIT_2026-12-08.md`. Runtime status remains unverified. Priority follow-up: implement the owner-selected per-user wallet model (currently organization-shared), then continue the admin-account and cross-organization finance gaps listed in the audit.
