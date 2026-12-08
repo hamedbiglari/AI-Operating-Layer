@@ -94,7 +94,7 @@ A static source scan found 34 unique sidebar destinations and 319 button element
 | AI executions | /ai-executions | Live execution history module; runtime pending |
 | AI visibility | /visibility/projects and /visibility/observations | Live project/observation tables |
 | AI catalog | /ai-center/providers, accounts, models and discovery | API-backed catalog/import flows |
-| AI access | /telemetry/access-policies | Live policy read path; mutation acceptance remains open |
+| AI access | /telemetry/access-policies, /telemetry/agents | Live tenant-scoped list, upsert, and delete controls; runtime acceptance pending |
 | Memory Center | /ai-center/memory, /memory/search and exports | API-backed memory view and export actions |
 | Chat settings | /chat/settings | Route and menu now require a cookie-backed browser login; API remains authenticated |
 | Command workspace | /workspace/commands | Route and menu now require a cookie-backed browser login; API remains authenticated |
@@ -173,3 +173,10 @@ Reference for authorization defaults and per-request checks: [OWASP Authorizatio
 - A source scan found 52 screen elements and no screen ID missing from the dashboard's hash-reference set. One user-detail destination is generated from a user-ID template, so this scan is not runtime route acceptance.
 - The API-backed platform-admin support workspace was checked against its route family: account profile/structure, sources and documents, knowledge edits and archive, conflict/gap review, conversation transcripts/uploads/deletion, audit history, sessions, and session revocation are represented in the source.
 - Runtime interaction, role-denial, keyboard, and language-switch acceptance remains open and was not attempted.
+
+
+### AI access policy management — 2026-12-08
+
+- Replaced the read-only status for this menu with a bilingual policy editor. It lists registered organization agents, creates or updates the subject/purpose rule through tenant-scoped `PUT /telemetry/access-policies`, and deletes a selected rule through the tenant-scoped delete route after confirmation. The existing policy table refreshes after a change.
+- The editor clarifies that crawler access policy is separate from a user's internet-search setting in chat. The API remains authoritative for owner/admin write permissions and tenant isolation; read-only roles receive server errors.
+- No tests, CI, browser, or policy changes were run.
