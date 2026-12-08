@@ -201,15 +201,16 @@ def _render_campaign(db: Session, user: User, key: str, language: str, *, manual
 
     if manual and key == "account_deletion_warning":
         # A repeated click or network retry must not send duplicate warnings to the
-        # same account in one UTC day; later, intentional notices may be queued.
+        # same account in one UTC day; a later day's notice is an explicit action.
         idempotency = f"account_deletion_warning:{user.id}:{_now().date().isoformat()}"
-    elif manual:
-        idempotency = "manual:" + uuid4().hex
+    elif key == "inactive_90d":
+        # Manual retries and the scheduled campaign share one key per inactivity
+        # period, so a double submit cannot enqueue duplicate reactivation mail.
+        idempotency = f"inactive_90d:{user.id}:{(user.last_login_at or user.created_at).isoformat()}"
     else:
-        idempotency = (
-            f"{key}:{user.id}" if key != "inactive_90d" else
-            f"inactive_90d:{user.id}:{(user.last_login_at or user.created_at).isoformat()}"
-        )
+        # Lifecycle emails are one-per-account. Use the same key for manual and
+        # automated delivery; a deliberate separate contact uses admin_message.
+        idempotency = f"{key}:{user.id}"
     existing = db.scalar(select(EmailOutbox).where(EmailOutbox.idempotency_key == idempotency))
     if existing is not None:
         return existing
