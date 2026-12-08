@@ -620,7 +620,6 @@ Restore rejects version pairs that never coexisted. Wallet payout completion che
 - Removed the dead, destructive Traffic clear control because Cloud Core telemetry has no delete route. Changed fixture save/reply/email/plan messages to say that they are previews and do not change accounts or send messages; custom drafts are preserved.
 - No tests, CI, browser run, migrations, database operations, or external email/payment actions were run. Custom user email, deletion-warning campaign, plan grants, and a tenant-safe telemetry purge remain explicit gaps.
 
-
 ### Dashboard account lifecycle follow-up — 2026-12-08 (Asia/Tehran)
 
 - Updated `website/dashboard/index.html`: live platform-admin account search has active/all/trash filters and API-backed move-to-trash, restore, and permanent-purge controls. Backend response details are surfaced; existing server-side authorization and deletion safeguards remain in force.
