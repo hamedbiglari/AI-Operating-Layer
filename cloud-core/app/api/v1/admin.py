@@ -60,10 +60,12 @@ logger = logging.getLogger(__name__)
 
 @router.get("/access")
 def platform_admin_access(
+    response: Response,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, bool]:
     """Return only the signed-in caller's platform-admin grant state for dashboard navigation."""
+    response.headers["Cache-Control"] = "no-store"
     return {"is_platform_admin": is_platform_admin(db, current_user.id)}
 
 
@@ -308,6 +310,8 @@ def list_platform_wallets(
             "consumed_cents": -int(usage_charge or 0), "balance_cents": available_cents + reserved_cents,
         })
     legacy_total = db.scalar(select(func.count()).select_from(legacy_stmt.subquery())) or 0
+    last_legacy_offset = ((legacy_total - 1) // p.limit) * p.limit if legacy_total else 0
+    legacy_offset = min(legacy_offset, last_legacy_offset)
     legacy_rows = db.execute(
         legacy_stmt.order_by(Organization.name.asc(), Wallet.id.asc()).limit(p.limit).offset(legacy_offset)
     ).all()
