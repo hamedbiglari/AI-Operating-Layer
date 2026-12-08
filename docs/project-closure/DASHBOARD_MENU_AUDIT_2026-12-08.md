@@ -116,7 +116,7 @@ A static source scan found 34 unique sidebar destinations and 319 button element
 - Chat, chat settings and Inbox navigation now show a sign-in-required state before a cookie-backed browser session exists. The router and all-screens picker also block these screens, and a direct hash routes to login. The server continues to enforce authorization for API data.
 - Removed the Traffic & content Clear log button. The dashboard telemetry router exposes read endpoints but no delete operation; the old text incorrectly promised permanent deletion through a WordPress plugin method.
 - Reworded fixture save/reply/email/plan messages so local preview interactions do not claim that an account was changed or a message was sent. Custom-email preview keeps the draft in place.
-- Static detail screens with u1–u5 identifiers remain demo fixtures. Live account details are loaded through the platform-admin search panel. Their sample email and deletion-warning actions remain previews; the separate live support workspace can queue configured transactional warnings and support messages. User plan grants still lack an API-backed workflow.
+- Static detail screens with u1–u5 identifiers remain demo fixtures. Live account details are loaded through the platform-admin search panel. Their sample email and deletion-warning actions remain previews; the separate live support workspace can queue configured transactional warnings and one-off admin messages. User plan grants still lack an API-backed workflow.
 
 ### Static control scan
 
@@ -178,14 +178,21 @@ Reference for authorization defaults and per-request checks: [OWASP Authorizatio
 ### AI access policy management — 2026-12-08
 
 - Replaced the read-only status for this menu with a bilingual policy editor. It lists registered organization agents, creates or updates the subject/purpose rule through tenant-scoped `PUT /telemetry/access-policies`, and deletes a selected rule through the tenant-scoped delete route after confirmation. The existing policy table refreshes after a change.
-- The editor clarifies that crawler access policy is separate from a user's internet-search setting in chat. The API remains authoritative for owner/admin write permissions and tenant isolation; read-only roles receive server errors.
+- The editor clarifies that crawler access policy is separate from a user's internet-search setting in chat. The API remains authoritative for owner/admin write permissions and tenant isolation; read-only roles receive server errors. A failed post-write policy-list refresh remains visible instead of being overwritten by success feedback.
 - No tests, CI, browser, or policy changes were run.
 
 
-### Transactional warning and one-off support email — 2026-12-08
+### Transactional warning and one-off admin email — 2026-12-08
 
 - Added the bilingual `account_deletion_warning` campaign to the existing campaign settings and outbox. The template is disabled by default and must be configured and enabled by a platform admin before use. It is manually queued for an active account, is rate-deduplicated to one warning per user per UTC day, and does not schedule or perform deletion or suspension.
-- The live user support workspace now offers a plain-text operational/support email endpoint. It requires a platform-admin grant, an active target account, a single-line subject, bounded message body, and a client UUID for idempotent retry. HTML rendering escapes the message; audit records store target and language without the subject/body. The endpoint queues through the durable outbox and triggers dispatch after commit.
+- The live user support workspace now offers a plain-text one-off admin email endpoint. It requires a platform-admin grant, an active target account, a single-line subject, bounded message body, and a client UUID for idempotent retry. HTML rendering escapes the message; audit records store target and language without the subject/body. The endpoint queues through the durable outbox and triggers dispatch after commit.
 - Sample u1–u5 email cards remain preview-only. A queued status is not a delivery receipt; SMTP configuration, worker execution, inbox receipt, and retry behavior remain unverified.
 - Migration `0097_account_deletion_warning_campaign.py` extends the campaign-key constraint. It has not been applied. Its downgrade refuses to remove the campaign while configuration or outbox history remains.
 - No tests, CI, browser session, migration, or email delivery were run. The user-plan-grant control remains a preview because no entitlement API exists.
+
+
+### Inbound email-to-ticket route review — 2026-12-08
+
+- Source review found `POST /support/inbound/email`: a constant-time compared shared webhook token is required; the recipient must be `support+<ticket UUID>@<SUPPORT_EMAIL domain>`; the sender must exactly match the ticket owner's account email; message IDs are deduplicated; accepted text is appended to the existing ticket and audit logged.
+- Normal ticket replies use the durable email outbox, with ticket-scoped reply-to addressing. The one-off admin email is deliberately not linked to a ticket, so the interface now directs users to the Inbox when replies must be tracked.
+- The inbound provider/adapter must forward only after verifying its own webhook/signature as applicable, use HTTPS, and attach the server-held `INBOUND_EMAIL_WEBHOOK_SECRET`. No provider is configured or contacted here; inbound receipt and SMTP delivery remain unverified.
