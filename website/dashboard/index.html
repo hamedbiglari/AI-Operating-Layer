@@ -9585,6 +9585,58 @@ button.card { color: inherit; font: inherit; }
   }
   window.AIOL_LIVE_CONNECT = connect;
   window.AIOL_LIVE_STATE = function () { return LIVE; };
+  window.AIOL_ADMIN_ACCESS_READY = false;
+  window.AIOL_PLATFORM_ADMIN = false;
+  window.AIOL_PENDING_ADMIN_SCREEN = window.AIOL_PENDING_ADMIN_SCREEN || null;
+
+  function isAdminRouteId(id, element) {
+    return !!(element && (element.classList.contains('admin-screen') || /^screen-admin-/.test(id)));
+  }
+  function applyAdminAccess(isAdmin) {
+    window.AIOL_ADMIN_ACCESS_READY = true;
+    window.AIOL_PLATFORM_ADMIN = isAdmin === true;
+    var appShell = document.querySelector('.app');
+    if (appShell) appShell.classList.toggle('is-platform-admin', window.AIOL_PLATFORM_ADMIN);
+    var active = document.querySelector('.screen.is-active');
+    if (!window.AIOL_PLATFORM_ADMIN) {
+      window.AIOL_PENDING_ADMIN_SCREEN = null;
+      if (isAdminRouteId(active && active.id, active)) location.hash = '#screen-dashboard';
+      return;
+    }
+    var pending = window.AIOL_PENDING_ADMIN_SCREEN;
+    if (pending && isAdminRouteId(pending, document.getElementById(pending))) {
+      window.AIOL_PENDING_ADMIN_SCREEN = null;
+      if (location.hash !== '#' + pending) location.hash = '#' + pending;
+    }
+  }
+  function refreshAdminAccess() {
+    if (!LIVE || !LIVE.base || !LIVE.token) return Promise.resolve(false);
+    var endpoint = LIVE.base.replace(/\\/+$/, '') + '/api/v1/admin/access';
+    return fetch(endpoint, {
+      headers: { Authorization: 'Bearer ' + LIVE.token },
+      cache: 'no-store'
+    }).then(function (response) {
+      if (!response.ok) return null;
+      return response.json();
+    }).then(function (payload) {
+      applyAdminAccess(!!(payload && payload.is_platform_admin === true));
+      return window.AIOL_PLATFORM_ADMIN;
+    }).catch(function () {
+      window.AIOL_ADMIN_ACCESS_READY = false;
+      window.AIOL_PLATFORM_ADMIN = false;
+      var appShell = document.querySelector('.app');
+      if (appShell) appShell.classList.remove('is-platform-admin', 'is-admin-context');
+      var active = document.querySelector('.screen.is-active');
+      if (isAdminRouteId(active && active.id, active)) location.hash = '#screen-dashboard';
+      return false;
+    });
+  }
+  document.addEventListener('aiol:live', refreshAdminAccess);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') refreshAdminAccess();
+  });
+  refreshAdminAccess();
+
   function table(panel, cfg, st) {
     var body = panel.querySelector('.live-body'); body.textContent = '';
     var q = ['limit=20', 'offset=' + st.offset];
