@@ -194,6 +194,13 @@ Reference for authorization defaults and per-request checks: [OWASP Authorizatio
 - No tests, CI, browser session, migration, or email delivery were run. The user-plan-grant control remains a preview because no entitlement API exists.
 
 
+### Plan-grant workflow — contract gap
+
+- Source inventory found no Plan, Subscription, or Entitlement model, no user-plan grant API, and no plan/tier field in the User schema. The wallet/billing routes do not by themselves enforce AI usage tiers or product quotas.
+- The dashboard therefore leaves sample grant controls preview-only and labels live plan management as unconnected. Adding a record-only “grant” would not change limits or billing and would falsely imply that an entitlement took effect.
+- A real implementation needs the plan catalog and policy inputs (included usage/limits, billing period, effective/expiry dates, renewal, and enforcement behavior) so grants can affect the same server-side authorization and metering paths. No values were invented in this pass.
+
+
 ### Inbound email-to-ticket route review — 2026-12-08
 
 - Source review found `POST /support/inbound/email`: a constant-time compared shared webhook token is required; the recipient must be `support+<ticket UUID>@<SUPPORT_EMAIL domain>`; the sender must exactly match the ticket owner's account email; message IDs are deduplicated; accepted text is appended to the existing ticket and audit logged.
