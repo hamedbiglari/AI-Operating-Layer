@@ -3,7 +3,7 @@
 
 These files are optional discovery aids for some AI crawlers; they are not a
 Google ranking requirement and are never treated as proof of indexing.
-Usage: python3 -I tools/build_llms.py website --domain "$REAL_HTTPS_ORIGIN"
+Usage: python3 -I tools/build_llms.py website --domain "https://<registered-domain>"
 """
 from __future__ import annotations
 

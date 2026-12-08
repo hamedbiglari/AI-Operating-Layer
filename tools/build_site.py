@@ -5,7 +5,7 @@ Preview:
     python3 -I tools/build_site.py website
 
 Production preparation, after the real domain is known:
-    python3 -I tools/build_site.py website --domain "$REAL_HTTPS_ORIGIN"
+    python3 -I tools/build_site.py website --domain "https://<registered-domain>"
 """
 from __future__ import annotations
 

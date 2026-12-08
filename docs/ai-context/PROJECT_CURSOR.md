@@ -19,7 +19,7 @@ For December 1–10 mobile work, start with [the mobile handoff](MOBILE_HANDOFF_
 - Production metadata generation requires the real HTTPS origin. It builds canonical URLs, sitemap.xml, robots.txt, and reciprocal hreflang only for existing language pairs; it does not invent local-business, price, review, app-release, or translated-page facts.
 - Static syntax parsing of the five Python scripts passed in Python 3.12. No project tests, CI, deployment, Search Console, or real-user performance checks were run.
 - Blocker: no public domain, DNS/TLS endpoint, Search Console property, or field Core Web Vitals data exists for this task.
-- Next action: after the owner registers the domain, set REAL_HTTPS_ORIGIN, run python3 -I tools/build_site.py website --domain "$REAL_HTTPS_ORIGIN", run python3 -I tools/check_seo.py website --require-production-domain, then perform the project test and live Search Console queues when available.
+- Next action: after the owner registers the domain, set $env:REAL_HTTPS_ORIGIN in Windows PowerShell (or export REAL_HTTPS_ORIGIN on macOS/Linux), run the domain-aware build and production SEO checker as documented in website/README.md, then perform project tests and live Search Console checks when available.
 
 ## Vacation support assistant — current handoff (2026-12-07)
 

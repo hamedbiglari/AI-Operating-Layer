@@ -2,7 +2,7 @@
 """Prepare a static website for production after its real HTTPS domain is known.
 
 Usage:
-    REAL_HTTPS_ORIGIN=https://your-registered-domain.example python3 -I tools/configure_site.py website --domain "$REAL_HTTPS_ORIGIN"
+    python3 -I tools/configure_site.py website --domain "https://<registered-domain>"
 
 The domain is deliberately required. This script never guesses a production URL,
 business address, price, review, or app-store release.
