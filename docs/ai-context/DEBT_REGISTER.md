@@ -327,20 +327,20 @@ No test suite or browser run was executed for these changes; the user deferred l
 | `DASHBOARD-MENU-CONTROLS` | STATIC ROUTE/ACTION SCAN RECORDED; RUNTIME ACCEPTANCE OPEN | Mapped all 34 sidebar destinations to their source/API families and statically scanned 319 button tags. Verified delegated list/grid toggles; removed the unsupported destructive Traffic clear control and corrected preview-only success messages. Dynamic click behavior, failure paths, assistive-technology output, and deployment still need runtime verification. |
 | `DASHBOARD-PRIVATE-ROUTES` | CODE COMMITTED; RUNTIME VERIFICATION PENDING | Chat workspace, chat settings, and support Inbox menu/hash/picker routes now require a cookie-backed browser login. Direct hashes route to login and a pending private destination resumes after successful login/restore. Server authorization remains authoritative. |
 | `DASHBOARD-TRAFFIC-CLEAR` | NONFUNCTIONAL CONTROL REMOVED; API GAP DOCUMENTED | Cloud Core telemetry offers read APIs but no delete endpoint. The old dashboard button falsely promised permanent clearing via a WordPress-plugin method. Add a tenant-scoped purge capability only if the product requirement is approved; keep the screen read-only until then. |
-| `DASHBOARD-PREVIEW-ACTIONS` | FALSE SUCCESS TEXT CORRECTED; LIVE ACTION GAPS OPEN | Static u1–u5 admin profiles, inbox replies, sample email sends, and plan grants are preview interactions, not remote operations. They no longer report that messages were sent, accounts saved, or entitlements granted. Live campaign management exists separately; custom one-off email, deletion warning campaign, and plan-grant API/UI are still open. |
+| `DASHBOARD-PREVIEW-ACTIONS` | FALSE SUCCESS TEXT CORRECTED; FIXTURE FLOWS REMAIN PREVIEW | Static u1–u5 admin profiles, inbox replies, sample email sends, and plan grants are preview interactions, not remote operations. The live support workspace separately queues an audited transactional account warning and an idempotent support message through the outbox. User plan grants still have no API/UI. |
 
 ## 2026-12-08 — Dashboard account lifecycle controls
 
 | ID | Status | Open requirement |
 |---|---|---|
-| `DASHBOARD-ACCOUNT-LIFECYCLE` | LIVE API WIRING COMMITTED; RUNTIME VERIFICATION PENDING | The platform-admin user workspace now filters active/all/trash accounts and wires soft delete, restore, and permanent purge to existing admin routes. Server guards are authoritative; verify confirmation flows, permission errors, deletion conflicts, and trash refresh in an authenticated environment. The static user/trash/plan/block controls are previews only. Ad hoc user email, deletion-warning campaign, and plan grants remain open. |
+| `DASHBOARD-ACCOUNT-LIFECYCLE` | LIVE API WIRING COMMITTED; RUNTIME VERIFICATION PENDING | The platform-admin user workspace now filters active/all/trash accounts and wires soft delete, restore, and permanent purge to existing admin routes. Server guards are authoritative; verify confirmation flows, permission errors, deletion conflicts, and trash refresh in an authenticated environment. The static user/trash/plan/block controls are previews only. Transactional warnings and idempotent support messages are available separately in the live workspace; plan grants remain open. |
 
 
 ## 2026-12-08 — Live account campaign queue
 
 | ID | Status | Open requirement |
 |---|---|---|
-| `DASHBOARD-ACCOUNT-CAMPAIGN-QUEUE` | LIVE API WIRING COMMITTED; RUNTIME VERIFICATION PENDING | The live platform-admin account workspace queues existing welcome, profile-completion, and reactivation templates through the guarded email campaign endpoint and exposes language selection. The server checks state, enablement, consent, and eligibility. A queue acceptance is not delivery confirmation. One-off custom email and a dedicated account-deletion warning have no backend route and remain open. |
+| `DASHBOARD-ACCOUNT-CAMPAIGN-QUEUE` | LIVE API WIRING COMMITTED; RUNTIME VERIFICATION PENDING | The live platform-admin account workspace queues welcome, profile-completion, reactivation, and manually triggered account-deletion-warning templates. The warning template is disabled by default, active-account-only, and limited to one queued warning per user per UTC day. Marketing consent and campaign eligibility remain server-enforced where applicable. Queue acceptance is not delivery confirmation; migration 0097 and SMTP/worker/runtime verification remain pending. |
 
 
 ## 2026-12-08 — Manual campaign dispatch trigger
@@ -369,3 +369,10 @@ No test suite or browser run was executed for these changes; the user deferred l
 | ID | Status | Open requirement |
 |---|---|---|
 | `DASHBOARD-AI-ACCESS-POLICY-CRUD` | LIVE API WIRING COMMITTED; RUNTIME VERIFICATION PENDING | The AI access screen now lists organization agents and offers tenant-scoped policy upsert/delete with confirmation and error reporting. Verify owner/admin authorization, cross-tenant denial, precedence changes, and refresh after mutation in an authenticated environment. No policy was changed during source work. |
+
+
+## 2026-12-08 — Transactional account warning and admin support email
+
+| ID | Status | Open requirement |
+|---|---|---|
+| `DASHBOARD-ADMIN-EMAIL-QUEUE` | API/UI CODE COMMITTED; MIGRATION AND RUNTIME VERIFICATION PENDING | The account-deletion warning uses a disabled-by-default transactional campaign that must be enabled and configured, is manually queued for active users, and is deduplicated to one per account per UTC day. A separate platform-admin-only support-message endpoint accepts bounded plain text, validates subject headers, uses UUID idempotency, escapes HTML, and records metadata-only audit events. Migration 0097 widens the campaign key constraint and has not been applied. Verify campaign authorization, duplicate/replay behavior, outbox dispatch, SMTP delivery, and account lifecycle interactions later. No email was sent. |
