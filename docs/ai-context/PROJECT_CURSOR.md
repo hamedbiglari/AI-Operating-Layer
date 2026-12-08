@@ -665,3 +665,12 @@ Restore rejects version pairs that never coexisted. Wallet payout completion che
 - Clarified in the UI that crawler access policy does not alter chat internet-search consent.
 - No tests, CI, browser, migrations, database operations, or policy changes were run.
 - Next: continue the remaining menu source review; runtime acceptance remains deferred.
+
+
+### Transactional account warning and one-off support email — 2026-12-08 (Asia/Tehran)
+
+- Added a manually queued `account_deletion_warning` campaign and dashboard configuration. The template is disabled by default, must be enabled/configured by a platform admin, targets active accounts only, and is idempotently limited to one warning per user per UTC day. It does not automatically schedule, delete, or suspend an account.
+- Added a platform-admin-only custom support email route with a bounded subject/body, auto or explicit language, active-account check, UUID request idempotency, escaped HTML rendering, metadata-only audit event, and durable outbox dispatch after commit. The live support workspace reports queue acceptance only.
+- Added migration 0097 to widen the existing campaign-key constraint; it is committed but has not been applied. Static u1–u5 email controls remain previews. Plan-grant API/UI is still open.
+- No tests, CI, browser checks, migrations, SMTP sends, or delivery checks were run. Runtime status is unknown.
+- Next: continue mapping and wiring remaining dashboard controls only where a server contract exists; keep plan grants and all deployment-dependent behavior explicitly open until a real API/provider contract is available and runtime verification is requested.
