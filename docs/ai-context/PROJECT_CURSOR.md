@@ -649,3 +649,11 @@ Restore rejects version pairs that never coexisted. Wallet payout completion che
 
 - Added role grant/revoke controls to the live platform-admin account workspace using the existing audited `/admin/grant` routes. The confirmation states the cross-organization effect; the profile reloads after success. Trashed accounts are disabled in this control and the backend remains the authorization boundary.
 - No tests, CI, browser, migration, or database operations were run.
+
+
+### Admin support workspace route review — 2026-12-08 (Asia/Tehran)
+
+- Source-only scan found 52 dashboard screen elements with hash references; the user-detail screen family is dynamically generated from user IDs. This is not browser acceptance.
+- Reviewed the live support workspace mapping for account profiles/structure, source/document actions, knowledge version/edit/archive, conflict and gap review, conversation history/uploads/deletion, audit, and session revocation.
+- No tests, CI, browser, migration, or database operations were run.
+- Next: continue source-level coverage of the remaining dashboard menu modules; preserve API-backed status separately from runtime-verified status.
