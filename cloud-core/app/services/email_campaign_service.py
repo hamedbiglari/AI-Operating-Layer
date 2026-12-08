@@ -195,10 +195,17 @@ def _render_campaign(db: Session, user: User, key: str, language: str, *, manual
     if not subject or not body:
         raise HTTPException(422, "The campaign needs a subject and message in both supported languages.")
 
-    idempotency = ("manual:" + uuid4().hex) if manual else (
-        f"{key}:{user.id}" if key != "inactive_90d" else
-        f"inactive_90d:{user.id}:{(user.last_login_at or user.created_at).isoformat()}"
-    )
+    if manual and key == "account_deletion_warning":
+        # A repeated click or network retry must not send duplicate warnings to the
+        # same account in one UTC day; later, intentional notices may be queued.
+        idempotency = f"account_deletion_warning:{user.id}:{_now().date().isoformat()}"
+    elif manual:
+        idempotency = "manual:" + uuid4().hex
+    else:
+        idempotency = (
+            f"{key}:{user.id}" if key != "inactive_90d" else
+            f"inactive_90d:{user.id}:{(user.last_login_at or user.created_at).isoformat()}"
+        )
     existing = db.scalar(select(EmailOutbox).where(EmailOutbox.idempotency_key == idempotency))
     if existing is not None:
         return existing
