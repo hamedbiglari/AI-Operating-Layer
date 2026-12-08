@@ -1,6 +1,6 @@
 # AIOL Project Cursor — Cross-Agent Continuity
 
-**Last updated:** 2026-12-07 (Asia/Tehran)
+**Last updated:** 2026-12-08 (Asia/Tehran)
 **Purpose:** the short, current handoff for Codex and Claude. This file records the latest known work and must be updated at each meaningful handoff. It does not replace the historical memory, debt register, ADRs, or phase gates.
 
 ## Start every continuation here
@@ -11,6 +11,15 @@ For December 1–10 mobile work, start with [the mobile handoff](MOBILE_HANDOFF_
 2. Compare the result with this cursor. The values below are a checkpoint, not a reason to reset, stash, or reject newer work.
 3. Read only the relevant diff, source, test, and `docs/ai-context/AIOL_MEMORY.md` sections. For graph work, follow `AGENTS.md` Graphify guidance and the owner’s graph requirements.
 4. Before ending a session, update this cursor with verified facts, files touched, checks run, blockers, and the next exact action. Never record a user-pasted result as if this session ran it; identify it as owner-reported evidence.
+
+## Public website SEO — implementation handoff (2026-12-08)
+
+- Source review started from ChatGPT commit b975a31c4ecc559fc02a1a6f5814677abcf2801e. The site has no confirmed public domain; the owner explicitly asked to prepare code without one.
+- Updated tools/configure_site.py, tools/build_site.py, tools/build_llms.py, tools/crumbs.py, tools/check_seo.py, website/README.md, and added docs/seo/2026-12-07-google-seo-review.md.
+- Production metadata generation requires the real HTTPS origin. It builds canonical URLs, sitemap.xml, robots.txt, and reciprocal hreflang only for existing language pairs; it does not invent local-business, price, review, app-release, or translated-page facts.
+- Static syntax parsing of the five Python scripts passed in Python 3.12. No project tests, CI, deployment, Search Console, or real-user performance checks were run.
+- Blocker: no public domain, DNS/TLS endpoint, Search Console property, or field Core Web Vitals data exists for this task.
+- Next action: after the owner registers the domain, set REAL_HTTPS_ORIGIN, run python3 -I tools/build_site.py website --domain "$REAL_HTTPS_ORIGIN", run python3 -I tools/check_seo.py website --require-production-domain, then perform the project test and live Search Console queues when available.
 
 ## Vacation support assistant — current handoff (2026-12-07)
 

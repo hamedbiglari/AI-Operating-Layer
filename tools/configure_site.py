@@ -1,165 +1,321 @@
-"""Point the website at its real domain and (optionally) publish LocalBusiness structured data.
+#!/usr/bin/env python3
+"""Prepare a static website for production after its real HTTPS domain is known.
 
-    python3 -I tools/configure_site.py website --domain https://www.your-domain.com
-    python3 -I tools/configure_site.py website --business tools/business.json
-    python3 -I tools/configure_site.py website --domain https://www.your-domain.com --business tools/business.json
+Usage:
+    REAL_HTTPS_ORIGIN=https://your-registered-domain.example python3 -I tools/configure_site.py website --domain "$REAL_HTTPS_ORIGIN"
 
---domain    Replaces the current origin everywhere it is written: canonical and hreflang links, Open Graph and
-            Twitter tags, JSON-LD, sitemap.xml, robots.txt, llms.txt / llms-full.txt. Pages themselves use
-            relative links, so nothing else changes. Connecting the domain (DNS + TLS) is done at the host;
-            see "Connect a custom domain" in website/README.md.
---business  Adds a LocalBusiness node (or a subtype such as ProfessionalService) to the home and contact pages in
-            both languages, linked to the one Organization. Every required field must be real: the script refuses
-            the placeholder values of business.example.json, because structured data that describes a business
-            that does not exist at that address is a false statement to search engines.
-
-Always (idempotent): the English and Persian pages describe ONE organization (@id <origin>/#org), and its
-address carries what the site already states publicly — the city and country in the footer.
+The domain is deliberately required. This script never guesses a production URL,
+business address, price, review, or app-store release.
 """
-import argparse, glob, json, os, re, sys
-from urllib.parse import urlparse
+from __future__ import annotations
 
-ap = argparse.ArgumentParser()
-ap.add_argument("root")
-ap.add_argument("--domain")
-ap.add_argument("--business")
-ap.add_argument("--email", help="public contact address; default hello@<your domain without www>")
-a = ap.parse_args()
-root = a.root
-LD = re.compile(r'(<script type="application/ld\+json">)(.*?)(</script>)', re.S)
-
-
-def origin_now() -> str:
-    s = open(os.path.join(root, "index.html"), encoding="utf-8").read()
-    return re.search(r'<link rel="canonical" href="(https?://[^/"]+)/', s).group(1)
+import argparse
+import html
+import json
+import re
+import xml.etree.ElementTree as ET
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urlsplit
 
 
-def text_files():
-    pats = ["**/*.html", "sitemap.xml", "robots.txt", "llms.txt", "llms-full.txt", "manifest.webmanifest",
-            "assets/js/site.js", "assets/js/site.min.js"]
-    for p in pats:
-        yield from glob.glob(os.path.join(root, p), recursive=True)
+PLACEHOLDER = "https://aioperatinglayer.example"
+RESERVED_SUFFIXES = (".example", ".invalid", ".test", ".localhost", ".local", ".tld")
+RESERVED_DOMAINS = {"example.com", "example.org", "example.net"}
+NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
+ET.register_namespace("", NS)
 
 
-# ------------------------------------------------------------------------------------------------ domain
-if a.domain:
-    u = urlparse(a.domain.strip())
-    if u.scheme != "https" or not u.hostname or u.path not in ("", "/") or u.query or u.fragment:
-        sys.exit("--domain must be an https origin with no path, e.g. https://www.example.com")
-    if u.hostname.endswith(".example") or u.hostname in ("example.com", "www.example.com"):
-        sys.exit("--domain is still an example domain")
-    new = f"https://{u.netloc}"
-    old = origin_now()
-    old_host = urlparse(old).hostname
-    apex = u.hostname[4:] if u.hostname.startswith("www.") else u.hostname
-    email = a.email or f"hello@{apex}"
-    if not re.fullmatch(r"[^@\s<>]+@[^@\s<>]+\.[a-z]{2,}", email, re.I):
-        sys.exit("--email is not a valid address")
-    n = 0
-    for f in text_files():
-        s = open(f, encoding="utf-8").read()
-        # the contact address on the old domain first (mailto links, the newsletter fallback), then the origin
-        t = re.sub(r"[A-Za-z0-9._%+-]+@" + re.escape(old_host) + r"\b", email, s).replace(old, new)
-        if t != s:
-            open(f, "w", encoding="utf-8").write(t)
-            n += 1
-    print(f"domain: {old} -> {new}, contact {email}, in {n} files")
+class HeadParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.lang = ""
+        self.robots = ""
+        self.canonicals: list[str] = []
+        self.alternates: list[tuple[str, str]] = []
+        self.meta: list[dict[str, str]] = []
 
-ORIGIN = origin_now()
-ORG_ID = f"{ORIGIN}/#org"
-CITY = {"addressLocality": "Mashhad", "addressCountry": "IR"}     # as stated in the footer of every page
+    def handle_starttag(self, tag: str, values: list[tuple[str, str | None]]) -> None:
+        attrs = {key.lower(): (value or "") for key, value in values}
+        if tag.lower() == "html":
+            self.lang = attrs.get("lang", "").strip()
+        if tag.lower() == "meta":
+            self.meta.append(attrs)
+            if attrs.get("name", "").lower() == "robots":
+                self.robots = attrs.get("content", "")
+        if tag.lower() == "link":
+            rel = set(attrs.get("rel", "").lower().split())
+            if "canonical" in rel and attrs.get("href"):
+                self.canonicals.append(attrs["href"])
+            if "alternate" in rel and attrs.get("hreflang") and attrs.get("href"):
+                self.alternates.append((attrs["hreflang"], attrs["href"]))
 
+    def handle_endtag(self, tag: str) -> None:
+        pass
 
-def edit_jsonld(path, fn):
-    s = open(path, encoding="utf-8").read()
-
-    def repl(m):
-        data = json.loads(m.group(2))
-        data = fn(data)
-        return m.group(1) + json.dumps(data, ensure_ascii=False) + m.group(3)
-
-    t = LD.sub(repl, s)
-    if t != s:
-        open(path, "w", encoding="utf-8").write(t)
-
-
-# --------------------------------------------------------------------------------- one organization entity
-def unify(data):
-    nodes = data.get("@graph") if isinstance(data, dict) and "@graph" in data else None
-    if nodes is None:
-        return data
-    old_ids = set()
-    for n in nodes:
-        if n.get("@type") == "Organization":
-            old_ids.add(n.get("@id"))
-            n["@id"], n["url"] = ORG_ID, f"{ORIGIN}/"
-            addr = n.get("address") or {"@type": "PostalAddress"}
-            for k, v in CITY.items():
-                addr.setdefault(k, v)
-            n["address"] = addr
-
-    def relink(o):
-        if isinstance(o, dict):
-            if set(o) == {"@id"} and o["@id"] in old_ids:
-                o["@id"] = ORG_ID
-            for v in o.values():
-                relink(v)
-        elif isinstance(o, list):
-            for v in o:
-                relink(v)
-
-    relink(nodes)
-    return data
+def parse_origin(value: str) -> str:
+    parsed = urlsplit(value.strip())
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("--domain contains an invalid port") from exc
+    if (
+        parsed.scheme.lower() != "https"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or port
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("--domain must be an HTTPS origin without a path, port, query, or fragment")
+    host = parsed.hostname.encode("idna").decode("ascii").lower()
+    labels = host.split(".")
+    if (
+        len(labels) < 2
+        or any(host == reserved or host.endswith("." + reserved) for reserved in RESERVED_DOMAINS)
+        or any(host.endswith(suffix) for suffix in RESERVED_SUFFIXES)
+        or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)
+    ):
+        raise ValueError("--domain is a placeholder; provide the real production domain")
+    return f"https://{host}"
 
 
-for f in glob.glob(os.path.join(root, "**/*.html"), recursive=True):
-    edit_jsonld(f, unify)
-print(f"organization: one entity {ORG_ID}, address {CITY['addressLocality']}, {CITY['addressCountry']}")
+def page_files(root: Path) -> list[Path]:
+    return sorted(p for p in root.rglob("*.html") if p.is_file())
 
-# ------------------------------------------------------------------------------------------- local business
-if a.business:
-    b = json.load(open(a.business, encoding="utf-8"))
-    need = ["name", "telephone", ("address", "streetAddress"), ("address", "addressLocality"), ("address", "addressCountry")]
-    missing, fake = [], []
-    for k in need:
-        v = b.get(k) if isinstance(k, str) else (b.get(k[0]) or {}).get(k[1])
-        if not v:
-            missing.append(k if isinstance(k, str) else ".".join(k))
-        elif re.search(r"<|>|example|placeholder|000-0000|xxx", str(v), re.I):
-            fake.append(k if isinstance(k, str) else ".".join(k))
-    if missing or fake:
-        sys.exit(f"business.json not usable — missing: {missing or 'none'}; placeholder values: {fake or 'none'}")
-    lb = {"@type": b.get("type", "LocalBusiness"), "@id": f"{ORIGIN}/#localbusiness", "name": b["name"],
-          "url": f"{ORIGIN}/", "telephone": b["telephone"], "parentOrganization": {"@id": ORG_ID},
-          "image": f"{ORIGIN}/assets/icons/og-image.jpg", "logo": f"{ORIGIN}/assets/icons/icon-512.png",
-          "address": {"@type": "PostalAddress", **b["address"]}}
-    for k in ("email", "priceRange", "areaServed", "sameAs", "description"):
-        if b.get(k):
-            lb[k] = b[k]
-    if b.get("geo"):
-        lb["geo"] = {"@type": "GeoCoordinates", "latitude": b["geo"]["latitude"], "longitude": b["geo"]["longitude"]}
-    if b.get("openingHours"):
-        lb["openingHoursSpecification"] = [
-            {"@type": "OpeningHoursSpecification", "dayOfWeek": h["days"], "opens": h["opens"], "closes": h["closes"]}
-            for h in b["openingHours"]]
-    block = '<script type="application/ld+json">' + json.dumps({"@context": "https://schema.org", **lb},
-                                                                ensure_ascii=False) + "</script>"
-    n = 0
-    for page in ("index.html", "fa/index.html", "contact.html", "fa/contact.html"):
-        p = os.path.join(root, page)
-        s = open(p, encoding="utf-8").read()
-        s = re.sub(r'<script type="application/ld\+json">\{"@context": "https://schema.org", "@type": "[A-Za-z]+", '
-                   r'"@id": "[^"]*#localbusiness".*?</script>\n?', "", s, flags=re.S)        # replace, never duplicate
-        s = s.replace("</head>", block + "\n</head>", 1)
-        open(p, "w", encoding="utf-8").write(s)
-        n += 1
-    print(f"local business: {lb['@type']} '{lb['name']}' added to {n} pages")
 
-# ------------------------------------------------------------------------------------------- rebuild
-# The domain and contact address are also inside the scripts and llms.txt, so the derived files and the cache
-# version are rebuilt here; without it returning visitors could keep the old files from their service worker.
-import subprocess
+def inspect(source: str) -> HeadParser:
+    parser = HeadParser()
+    parser.feed(source)
+    return parser
 
-subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "build_site.py"), root],
-               check=True, stdout=subprocess.DEVNULL)
-print("rebuilt: breadcrumbs, llms.txt, site.min.js (when Node is available), asset version")
+
+def indexable(path: Path, source: str) -> bool:
+    rel = path.as_posix()
+    meta = inspect(source)
+    robots = meta.robots.lower()
+    return (
+        path.name != "404.html"
+        and path.name != "offline.html"
+        and not re.search(r"(?:^|[,;\s])noindex(?:$|[,;\s])", robots)
+        and not re.search(r"(?:^|[,;\s])none(?:$|[,;\s])", robots)
+        and "/dashboard/" not in f"/{rel}"
+    )
+
+
+def route_for(root: Path, path: Path) -> str:
+    rel = path.relative_to(root).as_posix()
+    if rel == "index.html":
+        return "/"
+    if rel.endswith("/index.html"):
+        return "/" + rel[: -len("index.html")]
+    return "/" + rel
+
+
+def replace_link_tag(source: str, rel_name: str, tag: str) -> str:
+    pattern = re.compile(r"<link\b[^>]*>", re.IGNORECASE)
+
+    def keep(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        attrs = {
+            key.lower(): value
+            for key, quote, value in re.findall(r"""([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(["'])(.*?)\2""", raw)
+        }
+        rels = set(attrs.get("rel", "").lower().split())
+        if rel_name == "canonical" and "canonical" in rels:
+            return ""
+        return raw
+
+    source = pattern.sub(keep, source)
+    match = re.search(r"</head\s*>", source, re.IGNORECASE)
+    if not match:
+        raise ValueError("HTML document has no closing </head>")
+    return source[: match.start()] + tag + "\n" + source[match.start() :]
+
+
+def replace_alternate_tags(source: str, targets: list[tuple[str, str]]) -> str:
+    pattern = re.compile(r"<link\b[^>]*>", re.IGNORECASE)
+
+    def keep(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        attrs = {
+            key.lower(): value
+            for key, _, value in re.findall(r"""([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(["'])(.*?)\2""", raw)
+        }
+        rels = set(attrs.get("rel", "").lower().split())
+        if "alternate" in rels and attrs.get("hreflang"):
+            return ""
+        return raw
+
+    source = pattern.sub(keep, source)
+    tags = "\n".join(
+        f'<link rel="alternate" hreflang="{html.escape(language, quote=True)}" href="{html.escape(url, quote=True)}">'
+        for language, url in targets
+    )
+    match = re.search(r"</head\s*>", source, re.IGNORECASE)
+    if not match:
+        raise ValueError("HTML document has no closing </head>")
+    return source[: match.start()] + (tags + "\n" if tags else "") + source[match.start() :]
+
+
+def set_meta_property(source: str, property_name: str, value: str) -> str:
+    pattern = re.compile(r"<meta\b[^>]*>", re.IGNORECASE)
+
+    def keep(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        attrs = {
+            key.lower(): val
+            for key, _, val in re.findall(r"""([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(["'])(.*?)\2""", raw)
+        }
+        return "" if attrs.get("property", "").lower() == property_name.lower() else raw
+
+    source = pattern.sub(keep, source)
+    tag = f'<meta property="{html.escape(property_name, quote=True)}" content="{html.escape(value, quote=True)}">'
+    match = re.search(r"</head\s*>", source, re.IGNORECASE)
+    if not match:
+        raise ValueError("HTML document has no closing </head>")
+    return source[: match.start()] + tag + "\n" + source[match.start() :]
+
+
+def hreflang_targets(root: Path, page: Path, origin: str, published: set[Path]) -> list[tuple[str, str]]:
+    rel = page.relative_to(root).as_posix()
+    if rel.startswith("fa/"):
+        en_rel = rel[3:]
+        fa_rel = rel
+    else:
+        en_rel = rel
+        fa_rel = "fa/" + rel
+    en_path = root / en_rel
+    fa_path = root / fa_rel
+    if en_path not in published or fa_path not in published:
+        return []
+    return [
+        ("en", origin + route_for(root, en_path)),
+        ("fa-IR", origin + route_for(root, fa_path)),
+        ("x-default", origin + route_for(root, en_path)),
+    ]
+
+
+def update_homepage_schema(path: Path, origin: str) -> None:
+    source = path.read_text(encoding="utf-8")
+    pattern = re.compile(
+        r'(<script\b[^>]*type=["\']application/ld\+json["\'][^>]*>)(.*?)(</script\s*>)',
+        re.IGNORECASE | re.DOTALL,
+    )
+    logo = origin + "/downloads/assets/aiol-logo.svg"
+    organization_id = origin + "/#org"
+
+    def rewrite(match: re.Match[str]) -> str:
+        data = json.loads(match.group(2))
+        if not isinstance(data, dict) or not isinstance(data.get("@graph"), list):
+            return match.group(0)
+        graph = []
+        for node in data["@graph"]:
+            if not isinstance(node, dict):
+                graph.append(node)
+                continue
+            if "SoftwareApplication" in node.get("@type", [] if isinstance(node.get("@type"), list) else [node.get("@type")]):
+                continue
+            if node.get("@type") == "Organization":
+                node["logo"] = logo
+            if node.get("@type") == "WebPage":
+                node["about"] = {"@id": organization_id}
+            graph.append(node)
+        data["@graph"] = graph
+        return match.group(1) + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + match.group(3)
+
+    updated = pattern.sub(rewrite, source)
+    path.write_text(updated, encoding="utf-8")
+
+
+def write_sitemap(root: Path, origin: str, published: set[Path]) -> int:
+    urlset = ET.Element(f"{{{NS}}}urlset")
+    for path in sorted(published):
+        url = origin + route_for(root, path)
+        entry = ET.SubElement(urlset, f"{{{NS}}}url")
+        ET.SubElement(entry, f"{{{NS}}}loc").text = url
+    tree = ET.ElementTree(urlset)
+    ET.indent(tree, space="  ")
+    tree.write(root / "sitemap.xml", encoding="utf-8", xml_declaration=True)
+    (root / "robots.txt").write_text(
+        "User-agent: *\n"
+        "Allow: /\n"
+        f"Sitemap: {origin}/sitemap.xml\n",
+        encoding="utf-8",
+    )
+    return len(published)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path, help="website root directory")
+    parser.add_argument("--domain", required=True, help="real production HTTPS origin")
+    args = parser.parse_args()
+    root = args.root.resolve()
+    if not (root / "index.html").is_file():
+        parser.error(f"{root} does not contain index.html")
+    try:
+        origin = parse_origin(args.domain)
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    home_source = (root / "index.html").read_text(encoding="utf-8")
+    current = inspect(home_source)
+    old_origins = {PLACEHOLDER}
+    for candidate in current.canonicals:
+        parts = urlsplit(candidate)
+        if parts.scheme in {"http", "https"} and parts.netloc:
+            old_origins.add(f"{parts.scheme}://{parts.netloc}")
+    for meta in current.meta:
+        if meta.get("property", "").lower() == "og:url":
+            parts = urlsplit(meta.get("content", ""))
+            if parts.scheme in {"http", "https"} and parts.netloc:
+                old_origins.add(f"{parts.scheme}://{parts.netloc}")
+
+    text_suffixes = {".html", ".js", ".mjs", ".css", ".json", ".txt", ".xml", ".svg", ".webmanifest"}
+    text_paths = {path for path in root.rglob("*") if path.is_file() and path.suffix.lower() in text_suffixes}
+    changed = 0
+    for path in sorted(text_paths):
+        source = path.read_text(encoding="utf-8")
+        updated = source
+        for old in sorted(old_origins, key=len, reverse=True):
+            updated = updated.replace(old, origin)
+        updated = updated.replace("/assets/icons/og-image.jpg", "/downloads/assets/chat-desktop.png")
+        updated = updated.replace("/assets/icons/icon-512.png", "/downloads/assets/aiol-logo.svg")
+        updated = re.sub(r'<meta property="og:image:type"[^>]*>\s*', "", updated, flags=re.IGNORECASE)
+        updated = re.sub(r'<meta property="og:image:(?:width|height)"[^>]*>\s*', "", updated, flags=re.IGNORECASE)
+        if updated != source:
+            path.write_text(updated, encoding="utf-8")
+            changed += 1
+
+    published: set[Path] = set()
+    for path in page_files(root):
+        source = path.read_text(encoding="utf-8")
+        if indexable(path, source):
+            published.add(path)
+
+    for path in sorted(published):
+        source = path.read_text(encoding="utf-8")
+        canonical = origin + route_for(root, path)
+        source = replace_link_tag(
+            source, "canonical",
+            f'<link rel="canonical" href="{html.escape(canonical, quote=True)}">',
+        )
+        source = set_meta_property(source, "og:url", canonical)
+        source = replace_alternate_tags(source, hreflang_targets(root, path, origin, published))
+        (path).write_text(source, encoding="utf-8")
+
+    homepage = root / "index.html"
+    update_homepage_schema(homepage, origin)
+    count = write_sitemap(root, origin, published)
+    print(f"Configured {count} indexable pages at {origin}; updated {changed} source files.")
+    if not any(path.relative_to(root).as_posix().startswith("fa/") for path in published):
+        print("No Persian page counterparts exist yet; no hreflang tags were fabricated.")
+    print("Sitemap and robots.txt are ready. Verify the real host, redirects, Search Console, and field performance after deployment.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
