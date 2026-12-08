@@ -328,3 +328,9 @@ No test suite or browser run was executed for these changes; the user deferred l
 | `DASHBOARD-PRIVATE-ROUTES` | CODE COMMITTED; RUNTIME VERIFICATION PENDING | Chat workspace, chat settings, and support Inbox menu/hash/picker routes now require a cookie-backed browser login. Direct hashes route to login and a pending private destination resumes after successful login/restore. Server authorization remains authoritative. |
 | `DASHBOARD-TRAFFIC-CLEAR` | NONFUNCTIONAL CONTROL REMOVED; API GAP DOCUMENTED | Cloud Core telemetry offers read APIs but no delete endpoint. The old dashboard button falsely promised permanent clearing via a WordPress-plugin method. Add a tenant-scoped purge capability only if the product requirement is approved; keep the screen read-only until then. |
 | `DASHBOARD-PREVIEW-ACTIONS` | FALSE SUCCESS TEXT CORRECTED; LIVE ACTION GAPS OPEN | Static u1–u5 admin profiles, inbox replies, sample email sends, and plan grants are preview interactions, not remote operations. They no longer report that messages were sent, accounts saved, or entitlements granted. Live campaign management exists separately; custom one-off email, deletion warning campaign, and plan-grant API/UI are still open. |
+
+## 2026-12-08 — Dashboard account lifecycle controls
+
+| ID | Status | Open requirement |
+|---|---|---|
+| `DASHBOARD-ACCOUNT-LIFECYCLE` | LIVE API WIRING COMMITTED; RUNTIME VERIFICATION PENDING | The platform-admin user workspace now filters active/all/trash accounts and wires soft delete, restore, and permanent purge to existing admin routes. Server guards are authoritative; verify confirmation flows, permission errors, deletion conflicts, and trash refresh in an authenticated environment. The static user/trash/plan/block controls are previews only. Ad hoc user email, deletion-warning campaign, and plan grants remain open. |
