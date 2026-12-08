@@ -9611,7 +9611,9 @@ button.card { color: inherit; font: inherit; }
   }
   function refreshAdminAccess() {
     if (!LIVE || !LIVE.base || !LIVE.token) return Promise.resolve(false);
-    var endpoint = LIVE.base.replace(/\\/+$/, '') + '/api/v1/admin/access';
+    var endpoint = LIVE.base;
+    while (endpoint.charAt(endpoint.length - 1) === '/') endpoint = endpoint.slice(0, -1);
+    endpoint += '/api/v1/admin/access';
     return fetch(endpoint, {
       headers: { Authorization: 'Bearer ' + LIVE.token },
       cache: 'no-store'
