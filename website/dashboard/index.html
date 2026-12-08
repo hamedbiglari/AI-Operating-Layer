@@ -11926,8 +11926,8 @@ function loginDestinationHash() {
         var customDetails = el('details', 'live-custom-email');
         customDetails.appendChild(el('summary', null, supportText('Write a support email to this account', 'نوشتن ایمیل پشتیبانی برای این حساب')));
         customDetails.appendChild(el('p', 'live-note', supportText(
-          'Plain-text operational/support message only; do not use this form for marketing. Queueing is not delivery. Delivery status is available in the Email campaigns outbox.',
-          'فقط برای پیام متنیِ پشتیبانی یا عملیاتی است؛ برای بازاریابی از این فرم استفاده نکنید. قرارگرفتن در صف به معنی تحویل نیست و وضعیت در صندوق ارسال کمپین‌های ایمیلی دیده می‌شود.'
+          'One-off plain-text admin email only; it is not linked to a support ticket. Use the Inbox ticket flow for tracked replies. Do not use it for marketing. Queueing is not delivery.',
+          'فقط ایمیل متنیِ موردی از طرف مدیر است و به تیکت پشتیبانی وصل نیست. برای ثبت و دریافت پاسخ از مسیر تیکت صندوق پشتیبانی استفاده کنید. از این فرم برای بازاریابی استفاده نکنید. قرارگرفتن در صف به معنی تحویل نیست.'
         )));
         var customForm = el('form', 'live-connect');
         var customLanguageLabel = el('label', 'field');
@@ -11947,7 +11947,7 @@ function loginDestinationHash() {
         var customBody = el('textarea'); customBody.rows = 5; customBody.maxLength = 5000; customBody.required = true;
         customBody.setAttribute('aria-label', supportText('Support email message', 'متن ایمیل پشتیبانی'));
         customBodyLabel.appendChild(customBody); customForm.appendChild(customBodyLabel);
-        var customSend = el('button', 'btn btn--primary', supportText('Queue support email', 'قرار دادن ایمیل پشتیبانی در صف'));
+        var customSend = el('button', 'btn btn--primary', supportText('Queue one-off email', 'قرار دادن ایمیل موردی در صف'));
         customSend.type = 'submit'; customSend.disabled = !canQueueEmail; customForm.appendChild(customSend);
         customDetails.appendChild(customForm);
         var customStatus = el('p', 'live-note'); customStatus.setAttribute('role', 'status'); customStatus.setAttribute('aria-live', 'polite');
