@@ -147,3 +147,10 @@ Reference for authorization defaults and per-request checks: [OWASP Authorizatio
 - Source review confirmed the backend guards against self-deletion and removal of the last active platform owner, and permanent purge is restricted to trashed accounts. Remaining wallet balance is detached from the deleted owner rather than spent. Runtime outcomes remain unverified.
 - The built-in user table, trash, plan, and block controls are explicitly marked as local previews; they do not represent real account changes. Live lifecycle actions are exposed in the API-backed support workspace.
 - Still open: browser/API acceptance; one-off custom email, deletion-warning campaigns, and user plan grants. No tests, CI, browser run, migrations, or external actions were run.
+
+
+### Live per-account email action — 2026-12-08
+
+- The API-backed platform-admin account workspace can now queue one of the three existing configured templates (welcome, profile completion, or opted-in reactivation offer) for the selected active account. Language can follow the account preference or be selected explicitly. The endpoint enforces campaign enablement, account state, profile completion, inactivity, marketing consent, HTTPS URL, and coupon eligibility; the interface reports queue acceptance without claiming delivery.
+- Static per-account email cards and delivery history are now labeled as previews. There is no backend route for arbitrary one-off email or a dedicated account-deletion warning, so those actions remain unavailable rather than sending an invented message.
+- No tests, CI, browser, migration, or email delivery were run.
