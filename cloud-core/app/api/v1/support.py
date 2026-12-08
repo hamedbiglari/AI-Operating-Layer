@@ -36,9 +36,11 @@ def _kick_email_outbox() -> None:
     try:
         from app.workers.tasks import dispatch_email_outbox
         dispatch_email_outbox.delay()
-    except Exception:  # noqa: BLE001
-        # The durable outbox is picked up by the periodic worker.
-        pass
+    except Exception as exc:  # noqa: BLE001
+        # The durable outbox is picked up by the periodic worker. Keep the
+        # broker failure visible to operators without recording message content.
+        logger.warning("Could not enqueue support email dispatch; periodic worker will retry (%s).",
+                       type(exc).__name__)
 
 
 def _kick_support_dialogue(db: Session, payload: dict) -> None:
