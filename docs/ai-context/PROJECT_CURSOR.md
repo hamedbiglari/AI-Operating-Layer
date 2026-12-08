@@ -643,3 +643,9 @@ Restore rejects version pairs that never coexisted. Wallet payout completion che
 - Updated `cloud-core/app/api/v1/email_campaigns.py` so per-account campaign queueing invokes the existing outbox dispatcher after the audit record and queued email are committed.
 - This is a dispatch trigger, not delivery confirmation. SMTP/worker runtime acceptance remains open; no messages were sent during this work.
 - No tests, CI, browser, migration, or database operations were run.
+
+
+### Platform-admin grant controls — 2026-12-08 (Asia/Tehran)
+
+- Added role grant/revoke controls to the live platform-admin account workspace using the existing audited `/admin/grant` routes. The confirmation states the cross-organization effect; the profile reloads after success. Trashed accounts are disabled in this control and the backend remains the authorization boundary.
+- No tests, CI, browser, migration, or database operations were run.
