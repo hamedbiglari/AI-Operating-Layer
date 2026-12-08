@@ -380,10 +380,13 @@ def _users_stmt():
 
 @router.get("/users", response_model=Page[AdminUser])
 def list_users(p: PaginationParams = Depends(), sort: SortParams = Depends(), q: str | None = Query(default=None, max_length=200),
-               status: UserStatus | None = None, include_deleted: bool = False, deleted_only: bool = False,
+               status: UserStatus | None = None, organization_id: UUID | None = Query(default=None),
+               include_deleted: bool = False, deleted_only: bool = False,
                actor: User = PlatformAdmin, db: Session = Depends(get_db)) -> Page[AdminUser]:
     """Deleted users (V5-admin-trash) are left out unless include_deleted=true; deleted_only=true is the trash."""
     stmt = _users_stmt()
+    if organization_id is not None:
+        stmt = stmt.where(User.organization_id == organization_id)
     if deleted_only:
         stmt = stmt.where(User.deleted_at.is_not(None))
     elif not include_deleted:
