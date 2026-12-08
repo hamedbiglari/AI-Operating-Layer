@@ -44,6 +44,13 @@ _DEFAULTS: dict[str, dict[str, Any]] = {
         "subject_fa": "فضای کاری AIOL منتظر بازگشت شماست",
         "body_fa": "سلام $name،\n\nمدتی از آخرین بازدید شما گذشته است. به فضای کاری خود برگردید و کد $code را برای $discount تخفیف روی شارژ واجدشرایط کیف پول استفاده کنید:\n$dashboard_url\n\nاین پیام به دلیل موافقت شما با دریافت خبرهای محصول ارسال شده است. هر زمان بخواهید می‌توانید لغو اشتراک کنید.",
     },
+    "account_deletion_warning": {
+        "enabled": False, "delay_minutes": 0, "inactivity_days": 0, "coupon_code": None,
+        "subject_en": "Important notice about your AIOL account",
+        "body_en": "Hello $name,\n\nAn administrator has asked us to contact you about the possible deletion of your account. No deletion has been performed by this notice. Sign in to review your account or contact support to discuss the next steps:\n$dashboard_url\n\nIf you believe this notice is incorrect, reply to this email or open a support ticket.",
+        "subject_fa": "هشدار دربارهٔ احتمال حذف حساب AIOL",
+        "body_fa": "سلام $name،\n\nیکی از مدیران از ما خواسته است دربارهٔ احتمال حذف حساب شما با شما تماس بگیریم. با ارسال این پیام هیچ حذفی انجام نشده است. برای بررسی حساب یا گفت‌وگو دربارهٔ مراحل بعدی وارد داشبورد شوید یا با پشتیبانی تماس بگیرید:\n$dashboard_url\n\nاگر فکر می‌کنید این پیام اشتباه است، به همین ایمیل پاسخ دهید یا تیکت پشتیبانی ثبت کنید.",
+    },
 }
 _CAMPAIGN_KEYS = set(_DEFAULTS)
 
@@ -84,7 +91,7 @@ def campaign_data(row: EmailCampaign | None, key: str) -> dict:
 def list_campaigns(db: Session) -> list[dict]:
     ensure_default_campaigns(db)
     rows = {r.campaign_key: r for r in db.scalars(select(EmailCampaign)).all()}
-    return [campaign_data(rows.get(key), key) for key in ("welcome", "profile_completion", "inactive_90d")]
+    return [campaign_data(rows.get(key), key) for key in _DEFAULTS]
 
 
 def save_campaign(db: Session, *, key: str, values: dict, actor: User) -> EmailCampaign:
@@ -242,6 +249,64 @@ def record_successful_login(db: Session, user: User) -> None:
 
 def enqueue_manual_campaign(db: Session, *, user: User, key: str, language: str) -> EmailOutbox:
     return _render_campaign(db, user, key, language, manual=True)
+
+
+def enqueue_admin_message(
+    db: Session,
+    *,
+    user: User,
+    subject: str,
+    body: str,
+    language: str,
+    request_id: UUID,
+) -> tuple[EmailOutbox, bool]:
+    """Queue an audited platform-admin support message with retry-safe request identity.
+
+    The caller must enforce platform-admin authorization, active-account eligibility,
+    input validation, and audit the target without copying message content into logs.
+    """
+    if language not in {"en", "fa"}:
+        raise HTTPException(422, "Unsupported email language.")
+    subject = subject.strip()
+    body = body.strip()
+    if not subject or not body or "\r" in subject or "\n" in subject:
+        raise HTTPException(422, "A non-empty, single-line subject and message are required.")
+
+    base_url = _base_url()
+    dashboard_url = (settings.DASHBOARD_URL or (base_url + "/dashboard" if base_url else "")).strip()
+    text_body = body + (f"\n\nDashboard: {dashboard_url}" if dashboard_url else "")
+    idempotency = f"admin-message:{user.id}:{request_id}"
+    existing = db.scalar(select(EmailOutbox).where(EmailOutbox.idempotency_key == idempotency))
+    if existing is not None:
+        if (existing.user_id != user.id or existing.subject != subject
+                or existing.language != language or existing.text_body != text_body):
+            raise HTTPException(409, "This request ID has already been used for a different email.")
+        return existing, False
+
+    headers = {"Reply-To": settings.SUPPORT_EMAIL} if settings.SUPPORT_EMAIL else {}
+    entry = EmailOutbox(
+        organization_id=user.organization_id,
+        user_id=user.id,
+        recipient=user.email,
+        kind="support",
+        campaign_key="admin_message",
+        language=language,
+        subject=subject,
+        text_body=text_body,
+        html_body=_html_message(
+            language=language,
+            subject=subject,
+            body=body,
+            dashboard_url=dashboard_url or None,
+        ),
+        headers=headers,
+        idempotency_key=idempotency,
+        status="pending",
+        scheduled_at=_now(),
+    )
+    db.add(entry)
+    db.flush()
+    return entry, True
 
 
 def enqueue_support_message(db: Session, *, ticket: SupportTicket, message: SupportTicketMessage) -> EmailOutbox | None:
