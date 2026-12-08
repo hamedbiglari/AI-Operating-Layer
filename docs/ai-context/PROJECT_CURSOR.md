@@ -627,3 +627,12 @@ Restore rejects version pairs that never coexisted. Wallet payout completion che
 - Updated `docs/project-closure/DASHBOARD_MENU_AUDIT_2026-12-08.md` and this debt register with source-level status and deferred runtime acceptance.
 - No tests, CI, browser, migration, or database operations were run.
 - Next exact action: continue the nested action audit for the 34 dashboard destinations, prioritizing user email/plan workflows and any other UI control that promises an operation without a matching live API.
+
+
+### Live account campaign queue — 2026-12-08 (Asia/Tehran)
+
+- Added a per-account campaign queue action to the API-backed platform-admin workspace for the existing welcome, profile-completion, and opted-in reactivation templates. It allows automatic account language or explicit Persian/English, confirms the queue action, shows API errors, and reports queue status without claiming delivery.
+- The backend route and service were inspected: its server-side eligibility and consent checks remain authoritative. No email was actually queued or delivered.
+- Labeled static per-account custom-email, warning, plan, and history controls as previews. One-off custom email and a dedicated account-deletion warning still need backend routes and remain open.
+- No tests, CI, browser, migration, or database operations were run.
+- Next exact action: continue the remaining menu action audit. Keep unsupported one-off email, deletion-warning, and plan-grant actions marked open until their API and server-side policy exist.
