@@ -30,9 +30,15 @@ No project tests, CI jobs, migrations, database changes, or browser interactions
 ## Dashboard work still open
 
 - Verify migration 0096 and user-wallet isolation against a disposable database, then check personal balance visibility, legacy allocations, concurrent retries, and permission failures in the browser/API suite.
-- The platform administrator can explicitly allocate frozen legacy credit. General cross-organization finance-request review, payouts, platform-wide credit/refund actions, and plan grants are still not exposed by this directory.
+- Platform admins can explicitly allocate frozen legacy credit and the site dashboard now wires cross-organization finance-request filters plus complete/reject review through the locked ledger service. A reviewer must supply an external reference verified outside the dashboard; no bank/payment-provider transfer is initiated. Platform-wide credit/refund/adjustment and plan-grant actions remain unavailable.
 - Password reset and administrator email workflows remain incomplete or unverified.
 - Several screens are representative fixtures or still lack end-to-end API wiring. A valid navigation target alone does not mean its controls work.
 - Email delivery, scheduled work, provider credentials/webhooks, migrations, and deployment configuration still need environment-level verification.
 
 Keep the status code-complete only where source contracts exist. Do not mark the dashboard operational until the deferred browser/API/database checks pass.
+
+## Website dashboard menu/access follow-up — 2026-12-08
+
+The isolated branch codex/dashboard-completion-20261208 reorganizes the website dashboard menu into 34 unique targets, adds the missing Sources, Add source, Processing, and Knowledge gaps links, adds bilingual labels and keyboard-operable disclosure behavior, and gates platform-admin screens using the caller's server-derived grant. The static platform-overview values were replaced with data from /admin/overview; no provider spend is displayed because the endpoint does not provide that verified total. Finance request type filtering, independent legacy-wallet pagination, stale-offset clamping, and organization-scoped active recipient search are also wired.
+
+This follow-up was source review only. No tests, CI, browser session, migration, or database operation was run. See DASHBOARD_MENU_AUDIT_2026-12-08.md for the full menu map, API wiring inventory, remaining checks, and standards references. Do not treat source-level API wiring as runtime acceptance.
