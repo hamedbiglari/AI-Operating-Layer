@@ -154,3 +154,9 @@ Reference for authorization defaults and per-request checks: [OWASP Authorizatio
 - The API-backed platform-admin account workspace can now queue one of the three existing configured templates (welcome, profile completion, or opted-in reactivation offer) for the selected active account. Language can follow the account preference or be selected explicitly. The endpoint enforces campaign enablement, account state, profile completion, inactivity, marketing consent, HTTPS URL, and coupon eligibility; the interface reports queue acceptance without claiming delivery.
 - Static per-account email cards and delivery history are now labeled as previews. There is no backend route for arbitrary one-off email or a dedicated account-deletion warning, so those actions remain unavailable rather than sending an invented message.
 - No tests, CI, browser, migration, or email delivery were run.
+
+
+### Manual campaign queue dispatch — 2026-12-08
+
+- After recording and committing a per-account campaign request, the API now invokes the durable email outbox dispatcher, matching the existing failed-email retry path. The endpoint still reports queue acceptance; delivery must be confirmed from outbox status.
+- No tests or delivery attempts were run.
