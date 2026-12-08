@@ -2628,6 +2628,9 @@ tr.is-paged-out { display: none; }
 .nav__sub-inner { overflow: hidden; } /* the actual clipping surface for the slide */
 .nav__group.is-open .nav__sub { grid-template-rows: 1fr; }
 .nav__sub a { font-size: var(--text-sm); padding-block: 6px; display: block; }
+@media (prefers-reduced-motion: reduce) {
+  .nav__chevron, .nav__sub { transition: none; }
+}
 
 /* ---------- Logged-in avatar: identical icon, internal colour pulse ----------
    The login icon must look exactly like its neighbours — same size, same
@@ -7661,6 +7664,9 @@ button.card { color: inherit; font: inherit; }
   document.getElementById('pick-all').addEventListener('click', function () {
     screens.forEach(function (s) { s.classList.toggle('is-active', !isAdminScreen(s) || window.AIOL_PLATFORM_ADMIN === true); });
     navLinks.forEach(function (a) { a.removeAttribute('aria-current'); });
+    var appShell = document.querySelector('.app');
+    if (appShell) appShell.classList.toggle('is-admin-context',
+      window.AIOL_PLATFORM_ADMIN === true && screens.some(function (s) { return isAdminScreen(s) && s.classList.contains('is-active'); }));
   });
 
   document.getElementById('pick-lang').addEventListener('change', function (e) {
