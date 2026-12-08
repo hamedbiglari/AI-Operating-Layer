@@ -7919,8 +7919,7 @@ function isLoginRequiredScreen(id) {
             });
             lines.push(cells.join(','));
           });
-          var blob = new Blob([lines.join('\
-')], { type: 'text/csv;charset=utf-8' });
+          var blob = new Blob([lines.join('\\n')], { type: 'text/csv;charset=utf-8' });
           var a = document.createElement('a');
           a.href = URL.createObjectURL(blob);
           a.download = card.id.replace('loginlog-', 'login-history-') + '.csv';
@@ -8462,8 +8461,7 @@ function isLoginRequiredScreen(id) {
       var cell = tr.querySelector('td');
       if (!cell) return 'this account';
       // First line only: the cell also carries the email beneath the name.
-      return (cell.textContent || '').trim().split('\
-')[0].trim() || 'this account';
+      return (cell.textContent || '').trim().split('\\n')[0].trim() || 'this account';
     }
 
     function ask(headline, message, confirmLabel, run) {
@@ -10804,9 +10802,7 @@ function loginDestinationHash() {
         };
         if (typeof window.aiolConfirm === 'function') {
           window.aiolConfirm(confirmTitle, confirmMessage, label, run);
-        } else if (window.confirm(confirmTitle + '
-
-' + confirmMessage)) {
+        } else if (window.confirm(confirmTitle + '\n\n' + confirmMessage)) {
           run();
         }
       });
@@ -13313,11 +13309,7 @@ function loginDestinationHash() {
         + String(provider.status || 'not configured') + (provider.detail ? ' — ' + provider.detail : '')
         + '. Manual funding and withdrawal requests are listed below.';
       var manual = wallet.manual_payment || {}, instructions = $('wallet-manual-instructions');
-      instructions.textContent = (manual.available && manual.instructions ? manual.instructions + '
-
-' : 'No payment instructions are configured. Contact the account administrator.
-
-')
+      instructions.textContent = (manual.available && manual.instructions ? manual.instructions + '\n\n' : 'No payment instructions are configured. Contact the account administrator.\n\n')
         + String(manual.confirmation || 'Credit is posted only after an authorized operator verifies the payment.');
       instructions.style.whiteSpace = 'pre-wrap'; instructions.hidden = false;
       document.querySelector('#wallet-topup .field__label').textContent = 'Amount (' + walletCurrency + ')';
@@ -13619,9 +13611,7 @@ function loginDestinationHash() {
     fetch(L.base + '/api/v1/ai-center/jobs/' + encodeURIComponent(key) + '/events', { headers: { Authorization: 'Bearer ' + L.token, Accept: 'text/event-stream' }, signal: ctrl.signal })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); var rd = r.body.getReader(), dec = new TextDecoder(), buf = '';
         function pump() { return rd.read().then(function (x) { if (x.done) return; buf += dec.decode(x.value, { stream: true });
-          var parts = buf.split('
-
-'); buf = parts.pop();
+          var parts = buf.split('\n\n'); buf = parts.pop();
           parts.forEach(function (blk) { var ev = (blk.match(/^event: (.*)$/m) || [])[1], dt = (blk.match(/^data: (.*)$/m) || [])[1]; if (!ev || !dt) return;
             var d = JSON.parse(dt);
             if (ev === 'progress') out.textContent = 'Live: ' + d.status + ' — ' + d.completed + ' done, ' + d.pending + ' pending, ' + d.failed + ' failed of ' + d.total + '.';
@@ -14097,8 +14087,7 @@ function loginDestinationHash() {
     $('wb-f-slug').value = p ? p.slug : ''; $('wb-f-slug').disabled = !!p;
     $('wb-f-title').value = p ? p.title : ''; $('wb-f-excerpt').value = p ? (p.excerpt || '') : '';
     $('wb-f-body').value = p ? (p.body || '') : ''; $('wb-f-author').value = p ? (p.author_name || '') : '';
-    $('wb-f-refs').value = p ? (p.references || []).map(function (r) { return [r.title, r.publisher || '', r.url || ''].join(' | '); }).join('
-') : '';
+    $('wb-f-refs').value = p ? (p.references || []).map(function (r) { return [r.title, r.publisher || '', r.url || ''].join(' | '); }).join('\n') : '';
     $('wb-f-note').value = ''; $('wb-f-translation').disabled = !!p;
     $('wb-publish').hidden = !p || p.status === 'published'; $('wb-unpublish').hidden = !p || p.status !== 'published';
     $('wb-history').textContent = '';
@@ -14109,8 +14098,7 @@ function loginDestinationHash() {
     $('wb-f-title').focus();
   }
   function openPost(id) { api('/website/posts/' + id).then(fillForm).catch(function (e) { say('wb-msg', e.message); }); }
-  function refs() { return $('wb-f-refs').value.split('
-').map(function (l) { return l.trim(); }).filter(Boolean).map(function (l) {
+  function refs() { return $('wb-f-refs').value.split('\n').map(function (l) { return l.trim(); }).filter(Boolean).map(function (l) {
     var p = l.split('|').map(function (x) { return x.trim(); }); return { title: p[0], publisher: p[1] || null, url: p[2] || null }; }); }
   $('wb-new').addEventListener('click', function () { fillForm(null); });
   $('wb-cancel').addEventListener('click', function () { $('wb-form').hidden = true; editing = null; });
@@ -14355,9 +14343,7 @@ function loginDestinationHash() {
         + (cov.information_loss_rate === null ? 'not measured' : (Math.round(cov.information_loss_rate * 1000) / 10) + ' %')
         + '. Lost means neither cited nor accounted for — a merged duplicate is not a loss.'));
       (r.audit && r.audit.findings || []).forEach(function (f) { box.appendChild(el('p', 'aic-hint', 'Audit: ' + f)); });
-      if (r.result_text) { var doc = el('div', 'kx-doc'); r.result_text.split('---LEDGER---')[0].split(/
-\s*
-/).forEach(function (p) { if (p.trim()) doc.appendChild(el('p', null, p.trim())); });
+      if (r.result_text) { var doc = el('div', 'kx-doc'); r.result_text.split('---LEDGER---')[0].split(/\n\s*\n/).forEach(function (p) { if (p.trim()) doc.appendChild(el('p', null, p.trim())); });
         box.appendChild(doc); }
       var ps = r.audit && r.audit.prompt_safety;
       if (ps && ps.review_required) {
@@ -14404,8 +14390,7 @@ function loginDestinationHash() {
         li.appendChild(view); li.appendChild(document.createTextNode(' ')); li.appendChild(restore);
         if (v.version > 1) { var cmp = el('button', 'btn', 'Compare with v' + (v.version - 1)); cmp.type = 'button';
           cmp.addEventListener('click', function () { api('/workspace/commands/' + current.id + '/compare?a=' + (v.version - 1) + '&b=' + v.version).then(function (d) {
-            var pre = el('pre', 'ws-diff', d.text_diff.join('
-') || 'Same text.'); li.appendChild(pre); }).catch(function (e) { say(e.message); }); });
+            var pre = el('pre', 'ws-diff', d.text_diff.join('\n') || 'Same text.'); li.appendChild(pre); }).catch(function (e) { say(e.message); }); });
           li.appendChild(document.createTextNode(' ')); li.appendChild(cmp); }
         ul.appendChild(li); });
       box.appendChild(ul); }).catch(function () {});
