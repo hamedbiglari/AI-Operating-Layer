@@ -636,3 +636,10 @@ Restore rejects version pairs that never coexisted. Wallet payout completion che
 - Labeled static per-account custom-email, warning, plan, and history controls as previews. One-off custom email and a dedicated account-deletion warning still need backend routes and remain open.
 - No tests, CI, browser, migration, or database operations were run.
 - Next exact action: continue the remaining menu action audit. Keep unsupported one-off email, deletion-warning, and plan-grant actions marked open until their API and server-side policy exist.
+
+
+### Manual campaign outbox dispatch — 2026-12-08 (Asia/Tehran)
+
+- Updated `cloud-core/app/api/v1/email_campaigns.py` so per-account campaign queueing invokes the existing outbox dispatcher after the audit record and queued email are committed.
+- This is a dispatch trigger, not delivery confirmation. SMTP/worker runtime acceptance remains open; no messages were sent during this work.
+- No tests, CI, browser, migration, or database operations were run.
