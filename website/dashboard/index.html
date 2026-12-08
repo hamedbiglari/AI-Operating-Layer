@@ -10665,6 +10665,9 @@ function loginDestinationHash() {
     document.addEventListener('aiol:screenchange', function (event) {
       if (event.detail && event.detail.id === id) applyRouteFilter(event.detail.query);
     });
+    document.addEventListener('aiol:refresh-screen', function (event) {
+      if (event.detail && event.detail.id === id && LIVE && cfg.kind !== 'overview') table(panel, cfg, st);
+    });
     if (cfg.search || cfg.filter) {
       var tbar = el('div', 'live-toolbar');
       if (cfg.search) { var sl = el('label', 'field'); sl.appendChild(el('span', 'field__label', 'Search'));
@@ -10691,6 +10694,240 @@ function loginDestinationHash() {
       if (cfg.kind === 'overview') overview(panel); else if (cfg.kind === 'org') org(panel); else table(panel, cfg, st);
     });
   });
+  // Organization AI access policy editor: tenant scope and role checks remain server-enforced.
+  (function installAccessPolicyManager() {
+    var screen = document.getElementById('screen-access');
+    var tablePanel = document.getElementById('live-screen-access');
+    if (!screen || !tablePanel) return;
+    var fa = function () { return document.documentElement.lang === 'fa' || document.documentElement.dir === 'rtl'; };
+    var tr = function (en, faText) { return fa() ? faText : en; };
+    var panel = el('section', 'card live-panel');
+    panel.id = 'access-policy-manager';
+    panel.setAttribute('aria-label', tr('AI access policy manager', 'مدیریت سیاست دسترسی هوش مصنوعی'));
+    panel.appendChild(el('h2', 'card__title', tr('Manage AI access policies', 'مدیریت سیاست‌های دسترسی هوش مصنوعی')));
+    panel.appendChild(el('p', 'live-note', tr(
+      'Policies govern automated visitors to this organization’s content. This does not change a user’s permission to search the public internet in chat.',
+      'این سیاست‌ها دسترسی عامل‌های خودکار به محتوای این سازمان را کنترل می‌کنند و مجوز جست‌وجوی اینترنت در گفت‌وگوی کاربران را تغییر نمی‌دهند.'
+    )));
+    panel.appendChild(el('p', 'live-note', tr(
+      'Only organization owners and admins can save or delete policies. The API enforces the role and tenant boundary on every write.',
+      'فقط مالک یا مدیر سازمان می‌تواند سیاست را ذخیره یا حذف کند. API نقش کاربر و مرز سازمان را در هر درخواست بررسی می‌کند.'
+    )));
+    var status = el('p', 'live-state callout'); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite'); panel.appendChild(status);
+
+    var policyLabel = el('label', 'field');
+    policyLabel.appendChild(el('span', 'field__label', tr('Existing policy to edit or delete', 'سیاست موجود برای ویرایش یا حذف')));
+    var policySelect = el('select'); policySelect.setAttribute('aria-label', tr('Choose an existing access policy', 'انتخاب سیاست دسترسی موجود'));
+    var newPolicyOption = el('option', null, tr('Create a new policy', 'ایجاد سیاست جدید')); newPolicyOption.value = ''; policySelect.appendChild(newPolicyOption);
+    policyLabel.appendChild(policySelect); panel.appendChild(policyLabel);
+
+    var form = el('form', 'live-connect'); form.noValidate = false;
+    var subjectTypeLabel = el('label', 'field');
+    subjectTypeLabel.appendChild(el('span', 'field__label', tr('Policy subject', 'موضوع سیاست')));
+    var subjectType = el('select'); subjectType.setAttribute('aria-label', tr('Policy subject type', 'نوع موضوع سیاست'));
+    [['actor', tr('Actor type', 'نوع عامل')], ['agent', tr('Specific AI agent', 'عامل هوش مصنوعی مشخص')]].forEach(function (item) {
+      var option = el('option', null, item[1]); option.value = item[0]; subjectType.appendChild(option);
+    });
+    subjectTypeLabel.appendChild(subjectType); form.appendChild(subjectTypeLabel);
+
+    var actorLabel = el('label', 'field');
+    actorLabel.appendChild(el('span', 'field__label', tr('Actor type', 'نوع عامل')));
+    var actorSelect = el('select'); actorSelect.required = true;
+    actorSelect.setAttribute('aria-label', tr('Actor type', 'نوع عامل'));
+    var actorValues = [
+      ['human', tr('Human', 'انسان')], ['search_crawler', tr('Search crawler', 'خزندهٔ موتور جست‌وجو')],
+      ['ai_crawler', tr('AI crawler', 'خزندهٔ هوش مصنوعی')], ['ai_user_agent', tr('AI user agent', 'عامل کاربری هوش مصنوعی')],
+      ['agent_tool', tr('Agent tool', 'ابزار عامل')], ['unknown', tr('Unknown', 'نامشخص')]
+    ];
+    actorValues.forEach(function (item) { var option = el('option', null, item[1]); option.value = item[0]; actorSelect.appendChild(option); });
+    actorLabel.appendChild(actorSelect); form.appendChild(actorLabel);
+
+    var agentLabel = el('label', 'field');
+    agentLabel.appendChild(el('span', 'field__label', tr('AI agent', 'عامل هوش مصنوعی')));
+    var agentSelect = el('select'); agentSelect.setAttribute('aria-label', tr('Choose a registered AI agent', 'انتخاب عامل ثبت‌شده'));
+    var agentPlaceholder = el('option', null, tr('Select an agent', 'یک عامل انتخاب کنید')); agentPlaceholder.value = ''; agentSelect.appendChild(agentPlaceholder);
+    agentLabel.appendChild(agentSelect); form.appendChild(agentLabel);
+
+    var purposeLabel = el('label', 'field');
+    purposeLabel.appendChild(el('span', 'field__label', tr('Purpose (optional)', 'هدف (اختیاری)')));
+    var purposeSelect = el('select'); purposeSelect.setAttribute('aria-label', tr('Purpose', 'هدف'));
+    var purposes = [
+      ['', tr('Any purpose', 'همهٔ هدف‌ها')], ['training', tr('Training', 'آموزش')],
+      ['search_indexing', tr('Search indexing', 'نمایه‌سازی جست‌وجو')], ['answering', tr('Answering', 'پاسخ‌گویی')],
+      ['agent_action', tr('Agent action', 'اقدام عامل')], ['preview', tr('Preview', 'پیش‌نمایش')],
+      ['unknown', tr('Unknown', 'نامشخص')]
+    ];
+    purposes.forEach(function (item) { var option = el('option', null, item[1]); option.value = item[0]; purposeSelect.appendChild(option); });
+    purposeLabel.appendChild(purposeSelect); form.appendChild(purposeLabel);
+
+    var tierLabel = el('label', 'field');
+    tierLabel.appendChild(el('span', 'field__label', tr('Decision', 'تصمیم')));
+    var tierSelect = el('select'); tierSelect.required = true; tierSelect.setAttribute('aria-label', tr('Access decision', 'تصمیم دسترسی'));
+    [
+      ['', tr('Choose a decision', 'یک تصمیم انتخاب کنید')], ['free', tr('Free', 'رایگان')],
+      ['paid', tr('Paid', 'پولی')], ['forbidden', tr('Forbidden', 'ممنوع')],
+      ['unset', tr('Not decided', 'تصمیم‌گیری‌نشده')]
+    ].forEach(function (item) { var option = el('option', null, item[1]); option.value = item[0]; tierSelect.appendChild(option); });
+    tierLabel.appendChild(tierSelect); form.appendChild(tierLabel);
+
+    var reasonLabel = el('label', 'field');
+    reasonLabel.appendChild(el('span', 'field__label', tr('Reason', 'دلیل')));
+    var reasonInput = el('textarea'); reasonInput.rows = 3; reasonInput.maxLength = 2000;
+    reasonInput.setAttribute('aria-label', tr('Reason for this policy', 'دلیل این سیاست'));
+    reasonLabel.appendChild(reasonInput); form.appendChild(reasonLabel);
+    var termsLabel = el('label', 'field');
+    termsLabel.appendChild(el('span', 'field__label', tr('Terms URL (optional)', 'نشانی شرایط (اختیاری)')));
+    var termsInput = el('input'); termsInput.type = 'url'; termsInput.maxLength = 2048; termsInput.dir = 'ltr';
+    termsInput.setAttribute('aria-label', tr('Terms URL', 'نشانی شرایط'));
+    termsLabel.appendChild(termsInput); form.appendChild(termsLabel);
+
+    var actions = el('div', 'btn-group');
+    var saveButton = el('button', 'btn btn--primary', tr('Save policy', 'ذخیرهٔ سیاست')); saveButton.type = 'submit';
+    var newButton = el('button', 'btn btn--quiet', tr('New policy', 'سیاست جدید')); newButton.type = 'button';
+    var deleteButton = el('button', 'btn btn--danger-ghost', tr('Delete selected policy', 'حذف سیاست انتخاب‌شده')); deleteButton.type = 'button'; deleteButton.disabled = true;
+    actions.appendChild(saveButton); actions.appendChild(newButton); actions.appendChild(deleteButton); form.appendChild(actions);
+    panel.appendChild(form);
+    tablePanel.insertAdjacentElement('afterend', panel);
+
+    var policies = [], agents = [], generation = 0;
+    function setStatus(message, error) {
+      status.className = 'live-state callout' + (error ? ' callout--danger' : '');
+      status.textContent = message || '';
+    }
+    function loadAll(endpoint, offset, collected) {
+      offset = offset || 0; collected = collected || [];
+      return api(endpoint + '?limit=200&offset=' + offset).then(function (page) {
+        var items = page.items || [], all = collected.concat(items);
+        if (items.length && all.length < Number(page.total || 0)) return loadAll(endpoint, all.length, all);
+        return all;
+      });
+    }
+    function syncSubject() {
+      var useAgent = subjectType.value === 'agent';
+      actorLabel.hidden = useAgent; actorSelect.required = !useAgent;
+      agentLabel.hidden = !useAgent; agentSelect.required = useAgent;
+    }
+    function renderPolicies() {
+      policySelect.textContent = ''; policySelect.appendChild(newPolicyOption);
+      policies.forEach(function (policy) {
+        var agent = policy.agent_id && agents.find(function (item) { return item.id === policy.agent_id; });
+        var subject = agent ? agent.display_name : (policy.agent_id || policy.actor_type || '—');
+        var option = el('option', null, subject + ' · ' + (policy.purpose || tr('any purpose', 'همهٔ هدف‌ها'))
+          + ' · ' + policy.tier + ' · ' + String(policy.id).slice(0, 8));
+        option.value = policy.id; option.title = String(policy.id); policySelect.appendChild(option);
+      });
+      deleteButton.disabled = !policySelect.value;
+    }
+    function resetEditor() {
+      form.reset(); policySelect.value = ''; subjectType.value = 'actor'; actorSelect.value = '';
+      purposeSelect.value = ''; tierSelect.value = ''; reasonInput.value = ''; termsInput.value = '';
+      syncSubject(); deleteButton.disabled = true;
+    }
+    function fillEditor(policy) {
+      subjectType.value = policy.agent_id ? 'agent' : 'actor';
+      if (policy.agent_id && !Array.prototype.some.call(agentSelect.options, function (option) { return option.value === policy.agent_id; })) {
+        var missingAgent = el('option', null, String(policy.agent_id)); missingAgent.value = policy.agent_id; agentSelect.appendChild(missingAgent);
+      }
+      agentSelect.value = policy.agent_id || '';
+      actorSelect.value = policy.actor_type || '';
+      purposeSelect.value = policy.purpose || '';
+      tierSelect.value = policy.tier || '';
+      reasonInput.value = policy.reason || '';
+      termsInput.value = policy.terms_url || '';
+      syncSubject();
+    }
+    function mutate(path, method, payload) {
+      if (!LIVE) return Promise.reject(new Error(tr('Connect to Cloud Core first.', 'ابتدا به Cloud Core متصل شوید.')));
+      var headers = { Authorization: 'Bearer ' + LIVE.token };
+      var options = { method: method, headers: headers, cache: 'no-store' };
+      if (payload) { headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(payload); }
+      return fetch(LIVE.base.replace(/\/+$/, '') + '/api/v1' + path, options).then(function (response) {
+        return response.text().then(function (raw) {
+          var body = {};
+          if (raw) { try { body = JSON.parse(raw); } catch (_) {} }
+          if (!response.ok) {
+            var detail = body.detail || body.message;
+            throw new Error(typeof detail === 'string' ? detail : (detail ? JSON.stringify(detail) : 'HTTP ' + response.status));
+          }
+          return body;
+        });
+      });
+    }
+    function refresh() {
+      var request = ++generation;
+      setStatus(tr('Loading agents and access policies…', 'در حال بارگذاری عامل‌ها و سیاست‌های دسترسی…'));
+      return Promise.all([loadAll('/telemetry/agents'), loadAll('/telemetry/access-policies')]).then(function (result) {
+        if (request !== generation) return;
+        agents = result[0]; policies = result[1];
+        agentSelect.textContent = ''; agentSelect.appendChild(agentPlaceholder);
+        agents.forEach(function (agent) {
+          var option = el('option', null, agent.display_name + (agent.vendor ? ' · ' + agent.vendor : '') + ' · ' + String(agent.id).slice(0, 8));
+          option.value = agent.id; agentSelect.appendChild(option);
+        });
+        renderPolicies();
+        deleteButton.disabled = !policySelect.value;
+        setStatus(tr('Loaded ', 'بارگذاری شد: ') + policies.length + tr(' policies and ', ' سیاست و ')
+          + agents.length + tr(' agents. Changes require an organization owner/admin account.', ' عامل. تغییرات به حساب مالک یا مدیر سازمان نیاز دارد.'));
+      }).catch(function (error) {
+        if (request === generation) setStatus(tr('Could not load access policies: ', 'بارگذاری سیاست‌ها ناموفق بود: ') + error.message, true);
+      });
+    }
+    function announceRefresh() {
+      document.dispatchEvent(new CustomEvent('aiol:refresh-screen', { detail: { id: 'screen-access' } }));
+    }
+    subjectType.addEventListener('change', syncSubject);
+    policySelect.addEventListener('change', function () {
+      var policy = policies.find(function (item) { return item.id === policySelect.value; });
+      deleteButton.disabled = !policy;
+      if (policy) fillEditor(policy);
+      else resetEditor();
+    });
+    newButton.addEventListener('click', resetEditor);
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      if (!LIVE) { setStatus(tr('Connect to Cloud Core first.', 'ابتدا به Cloud Core متصل شوید.'), true); return; }
+      var payload = {
+        agent_id: subjectType.value === 'agent' ? (agentSelect.value || null) : null,
+        actor_type: subjectType.value === 'actor' ? (actorSelect.value || null) : null,
+        purpose: purposeSelect.value || null,
+        tier: tierSelect.value,
+        reason: reasonInput.value.trim() || null,
+        terms_url: termsInput.value.trim() || null
+      };
+      saveButton.disabled = true; setStatus(tr('Saving access policy…', 'در حال ذخیرهٔ سیاست دسترسی…'));
+      mutate('/telemetry/access-policies', 'PUT', payload).then(function () {
+        resetEditor(); announceRefresh(); return refresh();
+      }).then(function () {
+        if (LIVE) setStatus(tr('Policy saved. Access decisions remain subject to server-side evaluation.', 'سیاست ذخیره شد. اعمال تصمیم همچنان در سمت سرور ارزیابی می‌شود.'));
+      }).catch(function (error) {
+        setStatus(tr('Policy was not saved: ', 'سیاست ذخیره نشد: ') + error.message, true);
+      }).then(function () { saveButton.disabled = false; });
+    });
+    deleteButton.addEventListener('click', function () {
+      var policy = policies.find(function (item) { return item.id === policySelect.value; });
+      if (!policy) { setStatus(tr('Choose a policy first.', 'ابتدا یک سیاست انتخاب کنید.'), true); return; }
+      var subject = policy.agent_id || policy.actor_type || '—';
+      var title = tr('Delete this AI access policy?', 'این سیاست دسترسی هوش مصنوعی حذف شود؟');
+      var message = tr('This removes the rule for ', 'این قانون برای ') + subject + ' · ' + (policy.purpose || tr('any purpose', 'همهٔ هدف‌ها'))
+        + '. Matching traffic will use the remaining policy-precedence rules.';
+      var run = function () {
+        deleteButton.disabled = true; setStatus(tr('Deleting policy…', 'در حال حذف سیاست…'));
+        mutate('/telemetry/access-policies/' + encodeURIComponent(policy.id), 'DELETE').then(function () {
+          resetEditor(); announceRefresh(); return refresh();
+        }).then(function () {
+          if (LIVE) setStatus(tr('Policy deleted. The remaining rules determine access.', 'سیاست حذف شد. دسترسی با قوانین باقی‌مانده تعیین می‌شود.'));
+        }).catch(function (error) {
+          setStatus(tr('Policy was not deleted: ', 'سیاست حذف نشد: ') + error.message, true);
+        });
+      };
+      if (typeof window.aiolConfirm === 'function') window.aiolConfirm(title, message, tr('Delete policy', 'حذف سیاست'), run);
+      else if (window.confirm(title + String.fromCharCode(10, 10) + message)) run();
+    });
+    syncSubject(); resetEditor();
+    document.addEventListener('aiol:live', refresh);
+    if (LIVE) refresh();
+  })();
+
   // Platform-admin workspace. All reads and writes go through the audited support API.
   (function installPlatformSupportWorkspace() {
     var usersPanel = document.getElementById('live-screen-admin-users');
