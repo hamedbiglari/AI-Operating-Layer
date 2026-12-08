@@ -228,6 +228,7 @@ def overview(_: User = PlatformAdmin, db: Session = Depends(get_db)) -> AdminOve
 @router.get("/billing/wallets")
 def list_platform_wallets(
     p: PaginationParams = Depends(),
+    legacy_offset: int = Query(default=0, ge=0),
     q: str | None = Query(default=None, max_length=200),
     actor: User = PlatformAdmin,
     db: Session = Depends(get_db),
@@ -308,7 +309,7 @@ def list_platform_wallets(
         })
     legacy_total = db.scalar(select(func.count()).select_from(legacy_stmt.subquery())) or 0
     legacy_rows = db.execute(
-        legacy_stmt.order_by(Organization.name.asc(), Wallet.id.asc()).limit(p.limit).offset(p.offset)
+        legacy_stmt.order_by(Organization.name.asc(), Wallet.id.asc()).limit(p.limit).offset(legacy_offset)
     ).all()
     legacy_wallets = []
     for wallet_id, org_id, org_name, slug, org_status, currency, available, reserved, usage_charge in legacy_rows:
@@ -331,7 +332,8 @@ def list_platform_wallets(
     )
     db.commit()
     return {"items": items, "total": total, "limit": p.limit, "offset": p.offset,
-            "legacy_wallets": legacy_wallets, "legacy_total": legacy_total, "as_of": as_of}
+            "legacy_wallets": legacy_wallets, "legacy_total": legacy_total,
+            "legacy_limit": p.limit, "legacy_offset": legacy_offset, "as_of": as_of}
 
 
 @router.get("/organizations", response_model=Page[AdminOrganization])
