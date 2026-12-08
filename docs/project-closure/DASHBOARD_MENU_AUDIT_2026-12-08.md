@@ -128,8 +128,11 @@ Static scanning covered the 319 button tags, menu destinations, explicit event d
 - [W3C Disclosure Navigation Example](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/examples/disclosure-navigation/)
 - [WCAG 2.2](https://www.w3.org/TR/WCAG22/)
 - [OWASP Application Security Verification Standard](https://owasp.org/projects/asvs)
+- [RFC 9110, section 9.2.2 — Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2)
+- [AWS Prescriptive Guidance — Transactional Outbox Pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
+- [RFC 8058 — One-Click Unsubscribe](https://www.rfc-editor.org/rfc/rfc8058.html)
 
-The navigation follows the disclosure pattern with ordinary links and buttons; it does not claim conformance based on source inspection alone. Server-side authorization is preserved because a hidden menu or client-side route guard cannot substitute for authorization checks on data endpoints.
+The navigation follows the disclosure pattern with ordinary links and buttons; it does not claim conformance based on source inspection alone. Server-side authorization is preserved because a hidden menu or client-side route guard cannot substitute for authorization checks on data endpoints. Email retry protection follows the idempotent-effect principle for repeated requests, and mail remains in the transactional outbox until a worker delivers it; one-click unsubscribe headers/routes are documented against RFC 8058. These are source/design references, not runtime conformance claims.
 
 ## Remaining work
 
