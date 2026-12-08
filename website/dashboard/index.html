@@ -10868,8 +10868,10 @@ function loginDestinationHash() {
         deleteButton.disabled = !policySelect.value;
         setStatus(tr('Loaded ', 'بارگذاری شد: ') + policies.length + tr(' policies and ', ' سیاست و ')
           + agents.length + tr(' agents. Changes require an organization owner/admin account.', ' عامل. تغییرات به حساب مالک یا مدیر سازمان نیاز دارد.'));
+        return true;
       }).catch(function (error) {
         if (request === generation) setStatus(tr('Could not load access policies: ', 'بارگذاری سیاست‌ها ناموفق بود: ') + error.message, true);
+        return false;
       });
     }
     function announceRefresh() {
@@ -10897,8 +10899,8 @@ function loginDestinationHash() {
       saveButton.disabled = true; setStatus(tr('Saving access policy…', 'در حال ذخیرهٔ سیاست دسترسی…'));
       mutate('/telemetry/access-policies', 'PUT', payload).then(function () {
         resetEditor(); announceRefresh(); return refresh();
-      }).then(function () {
-        if (LIVE) setStatus(tr('Policy saved. Access decisions remain subject to server-side evaluation.', 'سیاست ذخیره شد. اعمال تصمیم همچنان در سمت سرور ارزیابی می‌شود.'));
+      }).then(function (loaded) {
+        if (LIVE && loaded !== false) setStatus(tr('Policy saved. Access decisions remain subject to server-side evaluation.', 'سیاست ذخیره شد. اعمال تصمیم همچنان در سمت سرور ارزیابی می‌شود.'));
       }).catch(function (error) {
         setStatus(tr('Policy was not saved: ', 'سیاست ذخیره نشد: ') + error.message, true);
       }).then(function () { saveButton.disabled = false; });
@@ -10914,8 +10916,8 @@ function loginDestinationHash() {
         deleteButton.disabled = true; setStatus(tr('Deleting policy…', 'در حال حذف سیاست…'));
         mutate('/telemetry/access-policies/' + encodeURIComponent(policy.id), 'DELETE').then(function () {
           resetEditor(); announceRefresh(); return refresh();
-        }).then(function () {
-          if (LIVE) setStatus(tr('Policy deleted. The remaining rules determine access.', 'سیاست حذف شد. دسترسی با قوانین باقی‌مانده تعیین می‌شود.'));
+        }).then(function (loaded) {
+          if (LIVE && loaded !== false) setStatus(tr('Policy deleted. The remaining rules determine access.', 'سیاست حذف شد. دسترسی با قوانین باقی‌مانده تعیین می‌شود.'));
         }).catch(function (error) {
           setStatus(tr('Policy was not deleted: ', 'سیاست حذف نشد: ') + error.message, true);
         });
