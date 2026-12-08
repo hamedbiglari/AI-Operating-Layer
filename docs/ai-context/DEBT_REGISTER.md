@@ -334,3 +334,10 @@ No test suite or browser run was executed for these changes; the user deferred l
 | ID | Status | Open requirement |
 |---|---|---|
 | `DASHBOARD-ACCOUNT-LIFECYCLE` | LIVE API WIRING COMMITTED; RUNTIME VERIFICATION PENDING | The platform-admin user workspace now filters active/all/trash accounts and wires soft delete, restore, and permanent purge to existing admin routes. Server guards are authoritative; verify confirmation flows, permission errors, deletion conflicts, and trash refresh in an authenticated environment. The static user/trash/plan/block controls are previews only. Ad hoc user email, deletion-warning campaign, and plan grants remain open. |
+
+
+## 2026-12-08 — Live account campaign queue
+
+| ID | Status | Open requirement |
+|---|---|---|
+| `DASHBOARD-ACCOUNT-CAMPAIGN-QUEUE` | LIVE API WIRING COMMITTED; RUNTIME VERIFICATION PENDING | The live platform-admin account workspace queues existing welcome, profile-completion, and reactivation templates through the guarded email campaign endpoint and exposes language selection. The server checks state, enablement, consent, and eligibility. A queue acceptance is not delivery confirmation. One-off custom email and a dedicated account-deletion warning have no backend route and remain open. |
