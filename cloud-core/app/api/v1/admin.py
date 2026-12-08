@@ -171,7 +171,7 @@ class OverviewCount(BaseModel):
 
 class AdminOverview(BaseModel):
     organizations: OverviewCount
-    # users.active = distinct users with any audit-log entry in the last 30 days (there is no last-login column).
+    # users.active = non-deleted users with any audit-log entry in the last 30 days (there is no last-login column).
     users: OverviewCount
     # Background sync jobs that failed or were dead-lettered, and AI jobs that finished with failures, in 24 h.
     failed_sync_jobs_24h: int
@@ -217,9 +217,11 @@ def overview(response: Response, _: User = PlatformAdmin, db: Session = Depends(
             total=_count(db, select(Organization.id)),
             active=_count(db, select(Organization.id).where(Organization.status == OrganizationStatus.ACTIVE))),
         users=OverviewCount(
-            total=_count(db, select(User.id)),
-            active=_count(db, select(AuditLog.user_id).where(AuditLog.user_id.is_not(None),
-                                                            AuditLog.created_at >= month).distinct())),
+            total=_count(db, select(User.id).where(User.deleted_at.is_(None))),
+            active=_count(db, select(AuditLog.user_id)
+                          .join(User, User.id == AuditLog.user_id)
+                          .where(AuditLog.user_id.is_not(None), User.deleted_at.is_(None),
+                                 AuditLog.created_at >= month).distinct())),
         failed_sync_jobs_24h=_count(db, select(SyncJob.id).where(
             SyncJob.status.in_((SyncJobStatus.FAILED, SyncJobStatus.DEAD_LETTER)), SyncJob.updated_at >= day)),
         failed_ai_jobs_24h=_count(db, select(AIJob.id).where(
