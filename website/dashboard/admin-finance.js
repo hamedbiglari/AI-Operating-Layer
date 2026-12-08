@@ -113,6 +113,20 @@
   });
   filterWrap.appendChild(statusFilter);
   requestControls.appendChild(filterWrap);
+  var typeWrap = el('label', 'field');
+  typeWrap.appendChild(el('span', 'field__label', tr('Request type', 'نوع درخواست')));
+  var requestTypeFilter = el('select');
+  [
+    ['', tr('All request types', 'همهٔ انواع درخواست')],
+    ['top_up', tr('Top-up', 'شارژ')],
+    ['withdrawal', tr('Withdrawal', 'برداشت')],
+    ['renewal', tr('Monthly renewal', 'تمدید ماهانه')]
+  ].forEach(function (pair) {
+    var option = el('option', null, pair[1]); option.value = pair[0];
+    requestTypeFilter.appendChild(option);
+  });
+  typeWrap.appendChild(requestTypeFilter);
+  requestControls.appendChild(typeWrap);
   var requestSearch = field(tr('Search request, organization, or user', 'جست‌وجوی درخواست، سازمان یا کاربر'), 'search');
   requestControls.appendChild(requestSearch.wrap);
   var loadRequestsButton = button(tr('Load finance requests', 'بارگذاری درخواست‌های مالی'), 'btn btn--primary');
@@ -155,9 +169,13 @@
     row.appendChild(td);
     return td;
   }
-  function requestWallets(offset) {
+  var walletOffset = 0;
+  var legacyOffset = 0;
+  function requestWallets(offset, legacyPageOffset) {
+    walletOffset = Math.max(0, Number(offset) || 0);
+    if (legacyPageOffset !== undefined) legacyOffset = Math.max(0, Number(legacyPageOffset) || 0);
     var query = search.input.value.trim();
-    var path = '/admin/billing/wallets?limit=20&offset=' + (offset || 0);
+    var path = '/admin/billing/wallets?limit=20&offset=' + walletOffset + '&legacy_offset=' + legacyOffset;
     if (query) path += '&q=' + encodeURIComponent(query);
     state(walletStatus, tr('Loading user wallets…', 'در حال بارگذاری کیف پول کاربران…'));
     walletBody.textContent = '';
@@ -192,7 +210,9 @@
           t.body.appendChild(row);
         });
         walletBody.appendChild(t.wrap);
-        pager(walletBody, page, requestWallets, tr('users', 'کاربر'));
+        pager(walletBody, page, function (nextOffset) {
+          requestWallets(nextOffset, legacyOffset);
+        }, tr('users', 'کاربر'));
       }
       renderLegacy(page);
     }).catch(function (error) {
@@ -256,7 +276,7 @@
           allocationKey = '';
           state(statusLine, tr('Balance allocated and recorded in both ledgers.', 'مانده تخصیص یافت و در هر دو دفترکل ثبت شد.'));
           amount.input.value = '';
-          requestWallets(0);
+          requestWallets(0, 0);
         }).catch(function (error) {
           state(statusLine, tr('Allocation failed: ', 'تخصیص ناموفق بود: ') + error.message, true);
         }).then(function () { allocate.disabled = false; });
@@ -271,6 +291,14 @@
       card.appendChild(statusLine);
       block.appendChild(card);
     });
+    var legacyPage = {
+      items: records, total: Number(page.legacy_total || 0),
+      limit: Number(page.legacy_limit || page.limit || 20),
+      offset: Number(page.legacy_offset || 0)
+    };
+    pager(block, legacyPage, function (nextOffset) {
+      requestWallets(walletOffset, nextOffset);
+    }, tr('legacy wallets', 'کیف پول‌های قدیمی'));
     walletBody.appendChild(block);
   }
   function requestLedger(wallet) {
@@ -298,9 +326,11 @@
   }
   function requestFinance(offset) {
     var filter = statusFilter.value;
+    var requestType = requestTypeFilter.value;
     var query = requestSearch.input.value.trim();
     var path = '/admin/billing/finance-requests?limit=20&offset=' + (offset || 0);
     if (filter) path += '&status=' + encodeURIComponent(filter);
+    if (requestType) path += '&request_type=' + encodeURIComponent(requestType);
     if (query) path += '&q=' + encodeURIComponent(query);
     requestBody.textContent = '';
     state(requestStatus, tr('Loading finance requests…', 'در حال بارگذاری درخواست‌های مالی…'));
@@ -344,7 +374,7 @@
             }).then(function () {
               state(feedback, tr('Request reviewed and ledger updated.', 'درخواست بررسی و دفترکل به‌روزرسانی شد.'));
               requestFinance(0);
-              requestWallets(0);
+              requestWallets(0, 0);
             }).catch(function (error) {
               state(feedback, tr('Review failed: ', 'بررسی ناموفق بود: ') + error.message, true);
             }).then(function () { complete.disabled = reject.disabled = false; });
@@ -365,12 +395,13 @@
     });
   }
 
-  loadWalletsButton.addEventListener('click', function () { requestWallets(0); });
+  loadWalletsButton.addEventListener('click', function () { requestWallets(0, 0); });
   search.input.addEventListener('keydown', function (event) {
-    if (event.key === 'Enter') { event.preventDefault(); requestWallets(0); }
+    if (event.key === 'Enter') { event.preventDefault(); requestWallets(0, 0); }
   });
   loadRequestsButton.addEventListener('click', function () { requestFinance(0); });
   statusFilter.addEventListener('change', function () { requestFinance(0); });
+  requestTypeFilter.addEventListener('change', function () { requestFinance(0); });
   requestSearch.input.addEventListener('keydown', function (event) {
     if (event.key === 'Enter') { event.preventDefault(); requestFinance(0); }
   });
