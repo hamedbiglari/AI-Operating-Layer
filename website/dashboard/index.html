@@ -583,7 +583,7 @@ svg.icon[data-icon-size="default"] {
   padding: 1px 6px;
   text-transform: uppercase;
 }
-.app:has(.admin-screen.is-active) .admin-badge { display: inline-block; }
+.app.is-admin-context .admin-badge { display: inline-block; }
 
 .view-toggle__btn[aria-pressed="true"] { background: var(--surface-sunken); color: var(--primary); }
 tr.is-new-version, .card.is-new-version { animation: highlight-new 2s ease-out; }
@@ -1901,8 +1901,8 @@ th[data-no-sort] { text-align: start; }
    default (rather than adding it dynamically) means a non-admin build
    cannot accidentally expose it through a timing bug in whatever code
    would otherwise have to insert it. */
-.nav--admin-only { display: none; }
-.app:has(.admin-screen.is-active) .nav--admin-only { display: flex; }
+.nav--admin-group { display: none; }
+.app.is-platform-admin .nav--admin-group { display: block; }
 
 
 /* Centre a column whose cells hold a single control, so the header sits
@@ -3492,40 +3492,35 @@ button.card { color: inherit; font: inherit; }
             <span class="sidebar-profile__meta"><span class="identifier" title="toranjebin.ir">toranjebin.ir</span></span>
           </div>
         </div>
-        <nav class="nav nav--merchant" aria-label="Main">
-          <div class="nav__group" data-nav-group="dashboard"><div class="nav__group-row"><a href="#screen-dashboard" data-nav-target="screen-dashboard"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7v7H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 14h7v7H3z"/></svg><span>Dashboard</span></a><button type="button" class="nav__disclosure" aria-expanded="false" aria-controls="navsub-dashboard" aria-label="Toggle dashboard submenu"><svg class="icon nav__chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5 12 15.5 18 9.5"/></svg></button></div><div class="nav__sub" id="navsub-dashboard"><div class="nav__sub-inner">
-              <a href="#screen-analytics" data-nav-target="screen-analytics">Analytics &amp; demand</a>
-              <a href="#screen-traffic" data-nav-target="screen-traffic">Traffic &amp; content</a>
-              <a href="#screen-states" data-nav-target="screen-states">Edge states</a>
-            </div></div>
-          <div class="nav__group" data-nav-group="knowledge"><div class="nav__group-row"><a href="#screen-knowledge" data-nav-target="screen-knowledge"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path class="brand-lines" d="M12.00 8.80L12.00 3.60M15.04 11.01L17.90 10.08M13.88 14.59L16.47 18.15M10.12 14.59L8.83 16.37M8.96 11.01L5.34 9.84"/><circle class="brand-hub" cx="12" cy="12" r="2.6"/><circle class="brand-node" cx="12.00" cy="3.60" r="1.7"/><circle class="brand-node" cx="17.90" cy="10.08" r="1.35"/><circle class="brand-node" cx="16.47" cy="18.15" r="1.6"/><circle class="brand-node" cx="8.83" cy="16.37" r="1.2"/><circle class="brand-node" cx="5.34" cy="9.84" r="1.5"/></svg><span>Knowledge Objects</span></a><button type="button" class="nav__disclosure" aria-expanded="false" aria-controls="navsub-knowledge" aria-label="Toggle knowledge submenu"><svg class="icon nav__chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5 12 15.5 18 9.5"/></svg></button></div><div class="nav__sub" id="navsub-knowledge"><div class="nav__sub-inner">
-              <a href="#screen-research" data-nav-target="screen-research">Research</a>
-            </div></div>
-          <a href="#screen-products" data-nav-target="screen-products"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h16l-1.2 11.1A2 2 0 0 1 16.8 21H7.2a2 2 0 0 1-2-1.9zM8.5 8V6a3.5 3.5 0 0 1 7 0v2"/></svg><span>Products</span></a>
-          <a href="#screen-analytics" data-nav-target="screen-analytics"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Analytics</span></a>
-          <a href="#screen-visibility" data-nav-target="screen-visibility"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12v.01M3.5 12a8.5 8.5 0 1 1 17 0 8.5 8.5 0 0 1-17 0zM7.2 12a4.8 4.8 0 1 1 9.6 0 4.8 4.8 0 0 1-9.6 0zM12 3v2M12 19v2M3 12h2M19 12h2"/></svg><span>AI Visibility</span></a>
-          <a href="#screen-ai-executions" data-nav-target="screen-ai-executions"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" style="inline-size:var(--icon-size);block-size:var(--icon-size)" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h7M17 15l2 2 3-4"/></svg><span>AI executions</span></a>
-          <a href="#screen-ai-center" data-nav-target="screen-ai-center"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="inline-size:var(--icon-size);block-size:var(--icon-size)"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 10h4v4h-4z"/></svg><span>AI Center</span></a>
-          <a href="#screen-ai-catalog" data-nav-target="screen-ai-catalog"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="inline-size:var(--icon-size);block-size:var(--icon-size)"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg><span>AI Catalog</span></a>
-          <a href="#screen-memory" data-nav-target="screen-memory"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" data-icon-size="default"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></svg><span>Memory Center</span></a>
-          <a href="#screen-matrix" data-nav-target="screen-matrix"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" data-icon-size="default"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span>Categories &amp; matrix</span></a>
-          <a href="#screen-coverage" data-nav-target="screen-coverage"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" data-icon-size="default"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Coverage audit</span></a>
-          <a href="#screen-publications" data-nav-target="screen-publications"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" data-icon-size="default"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M10 13h6M10 17h4"/></svg><span>Publications &amp; citations</span></a>
-          <a href="#screen-site-blog" data-nav-target="screen-site-blog"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" data-icon-size="default"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg><span>Website: blog</span></a>
-          <a href="#screen-site-sections" data-nav-target="screen-site-sections"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" data-icon-size="default"><rect x="3" y="4" width="18" height="5" rx="1"/><rect x="3" y="11" width="18" height="4" rx="1"/><rect x="3" y="17" width="18" height="3" rx="1"/></svg><span>Website: page sections</span></a>
-          <a href="#screen-site-subscribers" data-nav-target="screen-site-subscribers"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" data-icon-size="default"><path d="M3 6h18v12H3z"/><path d="M3 7l9 6 9-6"/></svg><span>Website: subscribers</span></a>
-          <a href="#screen-access" data-nav-target="screen-access"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5.5c0 4.3 2.9 8.2 7 9.5 4.1-1.3 7-5.2 7-9.5V6l-7-3Z"/></svg><span>AI access</span></a>
-          <a href="#screen-chat-settings" data-nav-target="screen-chat-settings"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 8.6 8.6 0 0 1-3.9-.9L3 21l1.9-5.6A8.4 8.4 0 0 1 4 11.5a8.4 8.4 0 0 1 8.5-8.5A8.4 8.4 0 0 1 21 11.5Z"/></svg><span>Chat settings</span></a>
-          <a href="#screen-chat" data-nav-target="screen-chat"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v10H8l-4 4z"/><path d="M8.5 9h7M8.5 12h4.5" opacity=".6"/></svg><span>Command workspace</span></a>
-          <a href="#screen-inbox" data-nav-target="screen-inbox"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4H6.5A2.5 2.5 0 0 1 4 13.5v-8z"/></svg><span>Inbox</span><span class="nav__badge" id="nav-inbox-badge" hidden></span></a>
-          <a href="#screen-admin-billing" data-nav-target="screen-admin-billing"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18v12H3zM3 11h18M7 15h4"/></svg><span>Wallet &amp; billing</span></a>
-          <a href="#screen-statistics" data-nav-target="screen-statistics"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Statistics</span></a>
-          <a href="#screen-payment" data-nav-target="screen-payment"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg><span>Payment</span></a>
-          <a href="#screen-transactions" data-nav-target="screen-transactions"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg><span>Transactions</span></a>
-          <a href="#screen-admin-users" data-nav-target="screen-admin-users" class="nav--admin-only"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/><path d="M4 20c0-3.3 3.6-6 8-6s8 2.7 8 6"/></svg><span>Users</span></a>
-          <a href="#screen-operations" data-nav-target="screen-operations"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 14.5 7 17a3.5 3.5 0 0 1-5-5l2.5-2.5M14.5 9.5 17 7a3.5 3.5 0 0 1 5 5l-2.5 2.5M9 15l6-6"/></svg><span>Connection & logs</span></a>
-          <a href="#screen-admin-overview" data-nav-target="screen-admin-overview"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V9m5 10V5m5 14v-7m5 7V8"/></svg><span>Overview</span></a>
-          <a href="#screen-settings" data-nav-target="screen-settings"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9.6a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.14.6.6 1.07 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span></a>
+        <nav class="nav nav--merchant" aria-label="Main navigation" data-aiol-aria-en="Main navigation" data-aiol-aria-fa="منوی اصلی">
+          <div class="nav__group" data-nav-group="dashboard"><div class="nav__group-row"><a href="#screen-dashboard" data-nav-target="screen-dashboard"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h7v7H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 14h7v7H3z"/></svg><span data-aiol-en="Dashboard" data-aiol-fa="داشبورد">Dashboard</span></a> <button type="button" class="nav__disclosure" aria-expanded="false" aria-controls="navsub-dashboard" aria-label="Toggle Dashboard submenu" data-aiol-aria-en="Toggle Dashboard submenu" data-aiol-aria-fa="باز و بسته کردن زیرمنوی داشبورد"><svg class="icon nav__chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5 12 15.5 18 9.5"/></svg></button></div><div class="nav__sub" id="navsub-dashboard" aria-hidden="true" inert><div class="nav__sub-inner"><a href="#screen-analytics" data-nav-target="screen-analytics"><span data-aiol-en="Analytics &amp; demand" data-aiol-fa="تحلیل و تقاضا">Analytics &amp; demand</span></a>
+              <a href="#screen-traffic" data-nav-target="screen-traffic"><span data-aiol-en="Traffic &amp; content" data-aiol-fa="ترافیک و محتوا">Traffic &amp; content</span></a>
+              <a href="#screen-states" data-nav-target="screen-states"><span data-aiol-en="Edge states" data-aiol-fa="وضعیت‌های لبه">Edge states</span></a>
+              <a href="#screen-statistics" data-nav-target="screen-statistics"><span data-aiol-en="Statistics" data-aiol-fa="آمار">Statistics</span></a></div></div></div>
+          <div class="nav__group" data-nav-group="knowledge"><div class="nav__group-row"><a href="#screen-knowledge" data-nav-target="screen-knowledge"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path class="brand-lines" d="M12.00 8.80L12.00 3.60M15.04 11.01L17.90 10.08M13.88 14.59L16.47 18.15M10.12 14.59L8.83 16.37M8.96 11.01L5.34 9.84"/><circle class="brand-hub" cx="12" cy="12" r="2.6"/><circle class="brand-node" cx="12.00" cy="3.60" r="1.7"/><circle class="brand-node" cx="17.90" cy="10.08" r="1.35"/><circle class="brand-node" cx="16.47" cy="18.15" r="1.6"/><circle class="brand-node" cx="8.83" cy="16.37" r="1.2"/><circle class="brand-node" cx="5.34" cy="9.84" r="1.5"/></svg><span data-aiol-en="Knowledge Objects" data-aiol-fa="دانش‌ها">Knowledge Objects</span></a> <button type="button" class="nav__disclosure" aria-expanded="false" aria-controls="navsub-knowledge" aria-label="Toggle Knowledge Objects submenu" data-aiol-aria-en="Toggle Knowledge Objects submenu" data-aiol-aria-fa="باز و بسته کردن زیرمنوی دانش‌ها"><svg class="icon nav__chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5 12 15.5 18 9.5"/></svg></button></div><div class="nav__sub" id="navsub-knowledge" aria-hidden="true" inert><div class="nav__sub-inner"><a href="#screen-sources" data-nav-target="screen-sources"><span data-aiol-en="Sources" data-aiol-fa="منابع">Sources</span></a>
+              <a href="#screen-add" data-nav-target="screen-add"><span data-aiol-en="Add source" data-aiol-fa="افزودن منبع">Add source</span></a>
+              <a href="#screen-processing" data-nav-target="screen-processing"><span data-aiol-en="Processing" data-aiol-fa="پردازش">Processing</span></a>
+              <a href="#screen-research" data-nav-target="screen-research"><span data-aiol-en="Research" data-aiol-fa="پژوهش">Research</span></a>
+              <a href="#screen-gap" data-nav-target="screen-gap"><span data-aiol-en="Knowledge gaps" data-aiol-fa="شکاف‌های دانشی">Knowledge gaps</span></a>
+              <a href="#screen-matrix" data-nav-target="screen-matrix"><span data-aiol-en="Categories &amp; matrix" data-aiol-fa="دسته‌بندی و ماتریس">Categories &amp; matrix</span></a>
+              <a href="#screen-coverage" data-nav-target="screen-coverage"><span data-aiol-en="Coverage audit" data-aiol-fa="ممیزی پوشش">Coverage audit</span></a>
+              <a href="#screen-publications" data-nav-target="screen-publications"><span data-aiol-en="Publications &amp; citations" data-aiol-fa="انتشارات و ارجاع‌ها">Publications &amp; citations</span></a></div></div></div>
+          <div class="nav__group" data-nav-group="ai"><div class="nav__group-row"><a href="#screen-ai-center" data-nav-target="screen-ai-center"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="inline-size:var(--icon-size);block-size:var(--icon-size)"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 10h4v4h-4z"/></svg><span data-aiol-en="AI Center" data-aiol-fa="مرکز هوش مصنوعی">AI Center</span></a> <button type="button" class="nav__disclosure" aria-expanded="false" aria-controls="navsub-ai" aria-label="Toggle AI Center submenu" data-aiol-aria-en="Toggle AI Center submenu" data-aiol-aria-fa="باز و بسته کردن زیرمنوی مرکز هوش مصنوعی"><svg class="icon nav__chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5 12 15.5 18 9.5"/></svg></button></div><div class="nav__sub" id="navsub-ai" aria-hidden="true" inert><div class="nav__sub-inner"><a href="#screen-ai-executions" data-nav-target="screen-ai-executions"><span data-aiol-en="AI executions" data-aiol-fa="اجراهای هوش مصنوعی">AI executions</span></a>
+              <a href="#screen-visibility" data-nav-target="screen-visibility"><span data-aiol-en="AI visibility" data-aiol-fa="دیده‌شدن در هوش مصنوعی">AI visibility</span></a>
+              <a href="#screen-ai-catalog" data-nav-target="screen-ai-catalog"><span data-aiol-en="AI catalog" data-aiol-fa="فهرست هوش مصنوعی">AI catalog</span></a>
+              <a href="#screen-access" data-nav-target="screen-access"><span data-aiol-en="AI access" data-aiol-fa="دسترسی هوش مصنوعی">AI access</span></a>
+              <a href="#screen-memory" data-nav-target="screen-memory"><span data-aiol-en="Memory Center" data-aiol-fa="مرکز حافظه">Memory Center</span></a>
+              <a href="#screen-chat-settings" data-nav-target="screen-chat-settings"><span data-aiol-en="Chat settings" data-aiol-fa="تنظیمات چت">Chat settings</span></a>
+              <a href="#screen-chat" data-nav-target="screen-chat"><span data-aiol-en="Command workspace" data-aiol-fa="فضای گفتگو">Command workspace</span></a>
+              <a href="#screen-inbox" data-nav-target="screen-inbox"><span data-aiol-en="Inbox" data-aiol-fa="صندوق ورودی">Inbox</span></a>
+              <a href="#screen-operations" data-nav-target="screen-operations"><span data-aiol-en="Connections &amp; logs" data-aiol-fa="اتصال‌ها و گزارش‌ها">Connections &amp; logs</span></a></div></div></div>
+          <div class="nav__group" data-nav-group="website"><div class="nav__group-row"><a href="#screen-site-blog" data-nav-target="screen-site-blog"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" data-icon-size="default"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg><span data-aiol-en="Website: blog" data-aiol-fa="وب‌سایت: وبلاگ">Website: blog</span></a> <button type="button" class="nav__disclosure" aria-expanded="false" aria-controls="navsub-website" aria-label="Toggle Website: blog submenu" data-aiol-aria-en="Toggle Website: blog submenu" data-aiol-aria-fa="باز و بسته کردن زیرمنوی وب‌سایت: وبلاگ"><svg class="icon nav__chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5 12 15.5 18 9.5"/></svg></button></div><div class="nav__sub" id="navsub-website" aria-hidden="true" inert><div class="nav__sub-inner"><a href="#screen-site-sections" data-nav-target="screen-site-sections"><span data-aiol-en="Website: page sections" data-aiol-fa="وب‌سایت: بخش‌های صفحه">Website: page sections</span></a>
+              <a href="#screen-site-subscribers" data-nav-target="screen-site-subscribers"><span data-aiol-en="Website: subscribers" data-aiol-fa="وب‌سایت: مشترکان">Website: subscribers</span></a></div></div></div>
+          <div class="nav__group" data-nav-group="commerce"><div class="nav__group-row"><a href="#screen-products" data-nav-target="screen-products"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h16l-1.2 11.1A2 2 0 0 1 16.8 21H7.2a2 2 0 0 1-2-1.9zM8.5 8V6a3.5 3.5 0 0 1 7 0v2"/></svg><span data-aiol-en="Products" data-aiol-fa="محصولات">Products</span></a> <button type="button" class="nav__disclosure" aria-expanded="false" aria-controls="navsub-commerce" aria-label="Toggle Products submenu" data-aiol-aria-en="Toggle Products submenu" data-aiol-aria-fa="باز و بسته کردن زیرمنوی محصولات"><svg class="icon nav__chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5 12 15.5 18 9.5"/></svg></button></div><div class="nav__sub" id="navsub-commerce" aria-hidden="true" inert><div class="nav__sub-inner"><a href="#screen-payment" data-nav-target="screen-payment"><span data-aiol-en="Payment" data-aiol-fa="پرداخت">Payment</span></a>
+              <a href="#screen-transactions" data-nav-target="screen-transactions"><span data-aiol-en="Transactions" data-aiol-fa="تراکنش‌ها">Transactions</span></a></div></div></div>
+          <div class="nav__group nav--admin-group" data-nav-group="admin"><div class="nav__group-row"><a href="#screen-admin-overview" data-nav-target="screen-admin-overview"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V9m5 10V5m5 14v-7m5 7V8"/></svg><span data-aiol-en="Overview" data-aiol-fa="نمای کلی">Overview</span></a> <button type="button" class="nav__disclosure" aria-expanded="false" aria-controls="navsub-admin" aria-label="Toggle Overview submenu" data-aiol-aria-en="Toggle Overview submenu" data-aiol-aria-fa="باز و بسته کردن زیرمنوی نمای کلی"><svg class="icon nav__chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5 12 15.5 18 9.5"/></svg></button></div><div class="nav__sub" id="navsub-admin" aria-hidden="true" inert><div class="nav__sub-inner"><a href="#screen-admin-billing" data-nav-target="screen-admin-billing"><span data-aiol-en="Wallet &amp; billing" data-aiol-fa="کیف پول و صورتحساب">Wallet &amp; billing</span></a>
+              <a href="#screen-admin-users" data-nav-target="screen-admin-users"><span data-aiol-en="Users" data-aiol-fa="کاربران">Users</span></a></div></div></div>
+          <a href="#screen-settings" data-nav-target="screen-settings"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9.6a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.14.6.6 1.07 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span data-aiol-en="Settings" data-aiol-fa="تنظیمات">Settings</span></a>
         </nav>
         <a href="#" class="nav__logout" style="display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3);color:var(--text-muted)"><svg class="icon icon--mirror" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3"/><path d="M16 17l4-5-4-5M20 12H9"/></svg><span>Log out</span></a>
       </aside>
@@ -7549,7 +7544,41 @@ button.card { color: inherit; font: inherit; }
   var screens = Array.prototype.slice.call(document.querySelectorAll('.screen'));
   var navLinks = Array.prototype.slice.call(document.querySelectorAll('.nav a[data-nav-target]'));
 
+  function applyNavLanguage() {
+    var fa = root.lang === 'fa' || root.dir === 'rtl';
+    document.querySelectorAll('[data-aiol-en][data-aiol-fa]').forEach(function (node) {
+      node.textContent = fa ? node.getAttribute('data-aiol-fa') : node.getAttribute('data-aiol-en');
+    });
+    document.querySelectorAll('[data-aiol-aria-en][data-aiol-aria-fa]').forEach(function (node) {
+      node.setAttribute('aria-label', fa ? node.getAttribute('data-aiol-aria-fa') : node.getAttribute('data-aiol-aria-en'));
+    });
+    var nav = document.querySelector('.nav--merchant');
+    if (nav) nav.setAttribute('aria-label', fa ? 'منوی اصلی' : 'Main navigation');
+  }
+  function isAdminScreen(element) {
+    return !!(element && (element.classList.contains('admin-screen') || /^screen-admin-/.test(element.id)));
+  }
+  function setDisclosure(group, open) {
+    if (!group) return;
+    var button = group.querySelector('.nav__disclosure');
+    var panel = button && document.getElementById(button.getAttribute('aria-controls'));
+    group.classList.toggle('is-open', !!open);
+    if (button) button.setAttribute('aria-expanded', String(!!open));
+    if (panel) {
+      panel.inert = !open;
+      panel.setAttribute('aria-hidden', String(!open));
+    }
+  }
+  applyNavLanguage();
+
   function show(id) {
+    var requestedScreen = document.getElementById(id);
+    var restricted = isAdminScreen(requestedScreen);
+    if (restricted && window.AIOL_ADMIN_ACCESS_READY !== true) window.AIOL_PENDING_ADMIN_SCREEN = id;
+    if (restricted && (window.AIOL_ADMIN_ACCESS_READY !== true || window.AIOL_PLATFORM_ADMIN !== true)) {
+      id = 'screen-dashboard';
+      if (location.hash !== '#screen-dashboard') location.hash = '#screen-dashboard';
+    }
     // History stack for "Back to previous": every genuinely NEW screen is
     // pushed, so aiolGoBack() can return to wherever the user actually
     // came from — a fixed destination like "always the users list" was
@@ -7571,6 +7600,8 @@ button.card { color: inherit; font: inherit; }
     // hardcoded id list, so any future auth-only screen picks this up for
     // free just by carrying that class.
     var target = document.getElementById(id);
+    var appShell = document.querySelector('.app');
+    if (appShell) appShell.classList.toggle('is-admin-context', isAdminScreen(target) && window.AIOL_PLATFORM_ADMIN === true);
     var isAuth = !!(target && target.classList.contains('auth-screen'));
     var frameEl = document.getElementById('frame');
     if (frameEl) frameEl.classList.toggle('is-auth', isAuth);
@@ -7585,11 +7616,15 @@ button.card { color: inherit; font: inherit; }
     // entry (Knowledge Objects / AI Visibility), so this matches on the
     // screen id STARTING WITH the nav target, not an exact match, or
     // every sub-screen would show no active tab at all.
+    var owner = null;
     navLinks.forEach(function (a) {
-      var owns = id === a.dataset.navTarget || id.indexOf(a.dataset.navTarget + '-') === 0;
-      if (owns) a.setAttribute('aria-current', 'page');
+      var targetId = a.dataset.navTarget;
+      var owns = id === targetId || id.indexOf(targetId + '-') === 0 ||
+        (targetId === 'screen-admin-users' && /^screen-admin-user-/.test(id));
+      if (owns) { a.setAttribute('aria-current', 'page'); owner = a; }
       else a.removeAttribute('aria-current');
     });
+    if (owner && id !== owner.dataset.navTarget) setDisclosure(owner.closest('.nav__group'), true);
   }
 
   // ---- Back to previous — real history, not a fixed destination --------
@@ -7624,7 +7659,7 @@ button.card { color: inherit; font: inherit; }
   document.getElementById('pick-screen').addEventListener('change', function (e) { show(e.target.value); });
 
   document.getElementById('pick-all').addEventListener('click', function () {
-    screens.forEach(function (s) { s.classList.add('is-active'); });
+    screens.forEach(function (s) { s.classList.toggle('is-active', !isAdminScreen(s) || window.AIOL_PLATFORM_ADMIN === true); });
     navLinks.forEach(function (a) { a.removeAttribute('aria-current'); });
   });
 
@@ -7632,6 +7667,7 @@ button.card { color: inherit; font: inherit; }
     var fa = e.target.value === 'fa';
     root.lang = fa ? 'fa' : 'en';
     root.dir = fa ? 'rtl' : 'ltr';
+    applyNavLanguage();
   });
 
   // The shared appearance preference is applied in the document head.
@@ -7659,6 +7695,7 @@ button.card { color: inherit; font: inherit; }
       root.lang = next;
       root.dir = next === 'fa' ? 'rtl' : 'ltr';
       document.getElementById('pick-lang').value = next;
+      applyNavLanguage();
     });
   }
   var userMenuBtn = document.getElementById('user-menu-btn');
@@ -8721,12 +8758,26 @@ button.card { color: inherit; font: inherit; }
   // the link always navigates, the chevron always toggles, so there is
   // never a question of which a given click will do.
   document.querySelectorAll('.nav__disclosure').forEach(function (btn) {
+    var panel = document.getElementById(btn.getAttribute('aria-controls'));
+    if (panel) { panel.inert = true; panel.setAttribute('aria-hidden', 'true'); }
     btn.addEventListener('click', function (e) {
       e.preventDefault();
       var group = btn.closest('.nav__group');
-      var open = group.classList.toggle('is-open');
-      btn.setAttribute('aria-expanded', String(open));
+      var open = !group.classList.contains('is-open');
+      setDisclosure(group, open);
     });
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    var active = document.activeElement;
+    var group = Array.prototype.find.call(document.querySelectorAll('.nav__group.is-open'), function (candidate) {
+      var panel = candidate.querySelector('.nav__sub');
+      return panel && panel.contains(active);
+    });
+    if (!group) return;
+    var button = group.querySelector('.nav__disclosure');
+    setDisclosure(group, false);
+    if (button) button.focus();
   });
 
   // ---- Session indicator on the avatar (requirement 4) --------------------
