@@ -241,7 +241,7 @@
         var q = userQuery.input.value.trim();
         if (!q) { selected.textContent = tr('Enter a user email or ID.', 'ایمیل یا شناسهٔ کاربر را وارد کنید.'); return; }
         results.textContent = '';
-        api('/admin/users?q=' + encodeURIComponent(q) + '&limit=10&offset=0').then(function (users) {
+        api('/admin/users?q=' + encodeURIComponent(q) + '&organization_id=' + encodeURIComponent(legacy.organization_id) + '&status=active&limit=10&offset=0').then(function (users) {
           var matches = (users.items || []).filter(function (u) { return u.organization_id === legacy.organization_id; });
           if (!matches.length) { selected.textContent = tr('No active user in this organization matched.', 'کاربر فعالی در این سازمان پیدا نشد.'); return; }
           matches.forEach(function (u) {
