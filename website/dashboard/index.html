@@ -6459,14 +6459,16 @@ button.card { color: inherit; font: inherit; }
 
 <section class="screen admin-screen" id="screen-admin-overview" aria-labelledby="h-admin-overview">
   <div class="page-header">
-    <div><h1 id="h-admin-overview"><svg class="icon icon--heading" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V6a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 14 6v15M14 10h4.5A1.5 1.5 0 0 1 20 11.5V21M2.5 21h19M7 8h4M7 11.5h4M7 15h4M16.5 13.5h1M16.5 17h1"/></svg> Platform overview</h1><div class="callout page-intro" role="note"><span class="callout__icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8.2h.01"/></svg></span><div><p>Illustrative fixture — a real admin overview reads <code>DashboardHealth</code>/<code>DashboardBillingSummary</code> read models (<code>docs/billing/BILLING_ARCHITECTURE.md</code>), not this static data.</p></div></div></div>
+    <div><h1 id="h-admin-overview"><svg class="icon icon--heading" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V6a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 14 6v15M14 10h4.5A1.5 1.5 0 0 1 20 11.5V21M2.5 21h19M7 8h4M7 11.5h4M7 15h4M16.5 13.5h1M16.5 17h1"/></svg> Platform overview</h1><div class="callout page-intro" role="note"><span class="callout__icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8.2h.01"/></svg></span><div><p>Live platform metrics come from the platform-admin overview API. Counts are shown with their time windows; spend is omitted because this endpoint does not provide a verified spend total.</p></div></div></div>
   </div>
   <div class="stat-grid">
-    <div class="stat"><span class="stat__label"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V6a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 14 6v15M14 10h4.5A1.5 1.5 0 0 1 20 11.5V21M2.5 21h19M7 8h4M7 11.5h4M7 15h4M16.5 13.5h1M16.5 17h1"/></svg>Organizations</span><span class="stat__value">312</span></div>
-    <div class="stat"><span class="stat__label"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/><path d="M4 20c0-3.3 3.6-6 8-6s8 2.7 8 6"/></svg>Active users (30d)</span><span class="stat__value">1,204</span></div>
-    <div class="stat"><span class="stat__label"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM14.8 9.2 9.2 14.8M9.2 9.2l5.6 5.6"/></svg>Failed jobs (24h)</span><span class="stat__value">3</span></div>
-    <div class="stat"><span class="stat__label"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><circle cx="17" cy="13" r="1.3"/></svg>Platform AI spend (30d)</span><span class="stat__value">$2,840</span></div>
+    <div class="stat"><span class="stat__label"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V6a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 14 6v15M14 10h4.5A1.5 1.5 0 0 1 20 11.5V21M2.5 21h19M7 8h4M7 11.5h4M7 15h4M16.5 13.5h1M16.5 17h1"/></svg>Organizations (active / total)</span><span class="stat__value" id="admin-overview-organizations">— / —</span></div>
+    <div class="stat"><span class="stat__label"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/><path d="M4 20c0-3.3 3.6-6 8-6s8 2.7 8 6"/></svg>Users active in 30 days / total</span><span class="stat__value" id="admin-overview-users">— / —</span></div>
+    <div class="stat"><span class="stat__label"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM14.8 9.2 9.2 14.8M9.2 9.2l5.6 5.6"/></svg>Failed sync jobs (24h)</span><span class="stat__value" id="admin-overview-sync-failures">—</span></div>
+    <div class="stat"><span class="stat__label"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><circle cx="17" cy="13" r="1.3"/></svg>Failed AI jobs (24h)</span><span class="stat__value" id="admin-overview-ai-failures">—</span></div>
   </div>
+  <p id="admin-overview-status" class="live-note" role="status" aria-live="polite">Connect as a platform administrator to load current metrics.</p>
+  <p id="admin-overview-as-of" class="live-note"></p>
   <div class="callout" style="margin-top:var(--space-4)"><span class="callout__icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16.5v-5M12 8.2h.01"/></svg></span>
     <div><p>This surface is authorization-separated from the merchant dashboard by design — an ordinary user account has no route into anything under <code>screen-admin-*</code>, the same boundary the real backend must enforce server-side (never a frontend-only check).</p></div>
   </div>
@@ -9639,6 +9641,52 @@ button.card { color: inherit; font: inherit; }
   });
   refreshAdminAccess();
 
+  var adminOverviewRequest = 0;
+  function loadAdminOverview() {
+    var status = document.getElementById('admin-overview-status');
+    var asOf = document.getElementById('admin-overview-as-of');
+    var live = LIVE;
+    if (!status || !window.AIOL_PLATFORM_ADMIN || !live || !live.base || !live.token) return Promise.resolve();
+    var requestId = ++adminOverviewRequest;
+    status.textContent = document.documentElement.lang === 'fa'
+      ? 'در حال دریافت آمار زندهٔ مدیر اصلی…'
+      : 'Loading current platform metrics…';
+    var endpoint = live.base;
+    while (endpoint.charAt(endpoint.length - 1) === '/') endpoint = endpoint.slice(0, -1);
+    endpoint += '/api/v1/admin/overview';
+    return fetch(endpoint, { headers: { Authorization: 'Bearer ' + live.token }, cache: 'no-store' })
+      .then(function (response) {
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        return response.json();
+      }).then(function (data) {
+        if (requestId !== adminOverviewRequest) return;
+        var locale = document.documentElement.lang === 'fa' ? 'fa-IR' : 'en-US';
+        var number = function (value) {
+          var n = Number(value);
+          return Number.isFinite(n) ? new Intl.NumberFormat(locale).format(n) : '—';
+        };
+        document.getElementById('admin-overview-organizations').textContent =
+          number(data.organizations && data.organizations.active) + ' / ' + number(data.organizations && data.organizations.total);
+        document.getElementById('admin-overview-users').textContent =
+          number(data.users && data.users.active) + ' / ' + number(data.users && data.users.total);
+        document.getElementById('admin-overview-sync-failures').textContent = number(data.failed_sync_jobs_24h);
+        document.getElementById('admin-overview-ai-failures').textContent = number(data.failed_ai_jobs_24h);
+        status.textContent = document.documentElement.lang === 'fa'
+          ? 'آمار از API مدیر اصلی بارگذاری شد. کاربران فعال یعنی کاربرانی با فعالیت ثبت‌شده در ۳۰ روز اخیر.'
+          : 'Metrics loaded from the platform-admin API. Active users means users with recorded activity in the last 30 days.';
+        asOf.textContent = data.as_of
+          ? (document.documentElement.lang === 'fa' ? 'زمان به‌روزرسانی: ' : 'Updated: ') + new Date(data.as_of).toLocaleString(locale)
+          : '';
+      }).catch(function (error) {
+        if (requestId !== adminOverviewRequest) return;
+        status.textContent = (document.documentElement.lang === 'fa' ? 'بارگذاری آمار ناموفق بود: ' : 'Could not load platform metrics: ') + error.message;
+        if (asOf) asOf.textContent = '';
+      });
+  }
+  document.addEventListener('aiol:screenchange', function (event) {
+    if (event.detail && event.detail.id === 'screen-admin-overview') loadAdminOverview();
+  });
+
   function table(panel, cfg, st) {
     var body = panel.querySelector('.live-body'); body.textContent = '';
     var q = ['limit=20', 'offset=' + st.offset];
@@ -12515,8 +12563,7 @@ button.card { color: inherit; font: inherit; }
     'screen-product-taranjebin-grade-a': 'A design sample of one product. Real products and offers: Products screen (live).',
     'screen-product-saffron-negin-5g': 'A design sample of one product. Real products and offers: Products screen (live).',
     'screen-product-garlic-oil-30ml': 'A design sample of one product. Real products and offers: Products screen (live).',
-    'screen-states': 'A reference of empty, loading, error and dialog states — not data.',
-    'screen-transactions': 'Sample transactions. Real ledger entries: Payment screen (live wallet).'
+    'screen-states': 'A reference of empty, loading, error and dialog states — not data.'
   };
   ['u1', 'u2', 'u3', 'u4', 'u5'].forEach(function (u) { FIXTURE['screen-admin-user-' + u] = 'A design sample of one user. Real users of this organization: Users screen (live).'; });
   Object.keys(FIXTURE).forEach(function (id) {
