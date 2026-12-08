@@ -30,7 +30,9 @@ same screens.
 
 The harness contains both API-backed screens and representative fixtures. Its Inbox uses the authenticated support-ticket API for history, replies, attachments, channel links, and the platform-admin vacation assistant. Ticket history is ordered by its last-message timestamp. Ticket/message deletion and AI-chat conversation deletion require a platform-admin role; a user can close their ticket only after support replies.
 
-The corresponding support module is mirrored in `website/dashboard/index.html`. The two dashboard files are maintained separately and are not generated from one another; update both when changing shared support behavior. Source presence is not deployment or runtime verification.
+The corresponding support module is mirrored in `website/dashboard/index.html`. The two dashboard files are maintained separately and are not generated from one another; update both when changing shared support behavior. Source presence is not deployment or runtime verification. Both screen pickers include the full screen set. The website page-section editor has its own unique page input ID so it cannot collide with the command-workspace page selector.
+
+The platform billing screen reads per-user wallet balances from Cloud Core. Pre-migration wallets without an owner remain frozen. Platform administrators can allocate an explicitly approved amount to an active user in the same organization through the audited, idempotent API; the dashboard never reallocates a legacy balance automatically. The live owner wallet screen and the platform wallet directory are different views: an organization administrator's own balance is personal, while authorized finance-request review can cover organization members. These paths still require API/database and browser verification.
 
 ## Run
 

@@ -3723,7 +3723,7 @@ button.card { color: inherit; font: inherit; }
 <div class="harness-bar">
   <strong>UX prototype harness</strong>
   <label>Screen
-    <select id="pick-screen"><option value="screen-dashboard">Dashboard</option><option value="screen-sources">Sources</option><option value="screen-add">Add source</option><option value="screen-processing">Document processing</option><option value="screen-detail">Source detail</option><option value="screen-provenance">Provenance</option><option value="screen-knowledge">Knowledge</option><option value="screen-knowledge-detail">Knowledge detail</option><option value="screen-gap">Knowledge gap</option><option value="screen-visibility">AI Visibility</option><option value="screen-visibility-detail">Visibility detail</option><option value="screen-ai-executions">AI executions (live)</option><option value="screen-ai-center">AI Center (live)</option><option value="screen-ai-catalog">AI Catalog (live)</option><option value="screen-device-intel">Device Intelligence (live)</option><option value="screen-memory">Memory Center (live)</option><option value="screen-matrix">Categories &amp; matrix (live)</option><option value="screen-coverage">Coverage audit (live)</option><option value="screen-publications">Publications &amp; citations (live)</option><option value="screen-site-blog">Website: blog (live)</option><option value="screen-site-sections">Website: page sections (live)</option><option value="screen-site-subscribers">Website: subscribers (live)</option><option value="screen-ai-center">AI Center (live)</option><option value="screen-analytics">Analytics & demand</option><option value="screen-access">AI access</option><option value="screen-chat-settings">Chat settings (live)</option><option value="screen-operations">Connection & logs</option><option value="screen-states">Edge states</option><option value="screen-settings">Settings</option><option value="screen-chat">Command workspace (live)</option><option value="screen-products">Products</option><option value="screen-product-taranjebin-grade-a">ترنجبین درجه یک — ۱۰۰ گرم</option><option value="screen-product-saffron-negin-5g">زعفران نگین — ۵ گرم</option><option value="screen-product-garlic-oil-30ml">روغن سیر — ۳۰ میلی‌لیتر</option><option value="screen-admin-overview">Admin — overview</option><option value="screen-admin-orgs">Admin — organizations</option><option value="screen-admin-users">Admin — users</option><option value="screen-admin-billing">Admin — billing &amp; wallets</option><option value="screen-statistics">Statistics</option><option value="screen-payment">Payment</option><option value="screen-transactions">Transactions</option><option value="screen-traffic">Traffic &amp; content</option><option value="screen-research">Research</option><option value="screen-admin-user-detail">Admin — user detail</option><option value="screen-login">Login</option><option value="screen-signup">Sign up</option><option value="screen-login-code">Login — enter code</option></select>
+    <select id="pick-screen"><option value="screen-dashboard">Dashboard</option><option value="screen-sources">Sources</option><option value="screen-add">Add source</option><option value="screen-processing">Document processing</option><option value="screen-detail">Source detail</option><option value="screen-provenance">Provenance</option><option value="screen-knowledge">Knowledge</option><option value="screen-knowledge-detail">Knowledge detail</option><option value="screen-gap">Knowledge gap</option><option value="screen-visibility">AI Visibility</option><option value="screen-visibility-detail">Visibility detail</option><option value="screen-ai-executions">AI executions (live)</option><option value="screen-ai-catalog">AI Catalog (live)</option><option value="screen-device-intel">Device Intelligence (live)</option><option value="screen-memory">Memory Center (live)</option><option value="screen-matrix">Categories &amp; matrix (live)</option><option value="screen-coverage">Coverage audit (live)</option><option value="screen-publications">Publications &amp; citations (live)</option><option value="screen-site-blog">Website: blog (live)</option><option value="screen-site-sections">Website: page sections (live)</option><option value="screen-site-subscribers">Website: subscribers (live)</option><option value="screen-ai-center">AI Center (live)</option><option value="screen-analytics">Analytics & demand</option><option value="screen-access">AI access</option><option value="screen-chat-settings">Chat settings (live)</option><option value="screen-inbox">Support inbox (live)</option><option value="screen-operations">Connection & logs</option><option value="screen-states">Edge states</option><option value="screen-settings">Settings</option><option value="screen-chat">Command workspace (live)</option><option value="screen-products">Products</option><option value="screen-product-taranjebin-grade-a">ترنجبین درجه یک — ۱۰۰ گرم</option><option value="screen-product-saffron-negin-5g">زعفران نگین — ۵ گرم</option><option value="screen-product-garlic-oil-30ml">روغن سیر — ۳۰ میلی‌لیتر</option><option value="screen-admin-overview">Admin — overview</option><option value="screen-admin-orgs">Admin — organizations</option><option value="screen-admin-users">Admin — users</option><option value="screen-admin-billing">Admin — billing &amp; wallets</option><option value="screen-statistics">Statistics</option><option value="screen-payment">Payment</option><option value="screen-transactions">Transactions</option><option value="screen-traffic">Traffic &amp; content</option><option value="screen-research">Research</option><option value="screen-admin-user-detail">Admin — user detail</option><option value="screen-login">Login</option><option value="screen-signup">Sign up</option><option value="screen-login-code">Login — enter code</option></select>
   </label>
   <label>Language
     <select id="pick-lang"><option value="en">English (LTR)</option><option value="fa">فارسی (RTL)</option></select>
@@ -6938,7 +6938,7 @@ button.card { color: inherit; font: inherit; }
 <section class="screen admin-screen" id="screen-admin-billing" aria-labelledby="h-admin-billing">
   <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="#screen-admin-overview">Admin</a><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M6 9.5 12 15.5 18 9.5"/></svg><span>Billing &amp; wallets</span></nav>
   <h1 id="h-admin-billing">Billing &amp; wallets</h1>
-  <p style="color:var(--text-muted);max-width:66ch;margin-top:0">Read-only organization wallet balances. Amounts remain in their stored currency; no payment or manual-adjustment actions are available.</p>
+  <p style="color:var(--text-muted);max-width:66ch;margin-top:0">Live balances are personal to each user. Old organization balances remain frozen until a platform administrator records an explicit, audited allocation; the sample records below are illustrative.</p>
 
   <div class="stat-grid" style="margin-block:var(--space-4)" data-debt-hidden="V5-admin-billing">
     <div class="card"><dl class="stat"><dt>Held balance (all tenants)</dt><dd class="num">$12,480.00</dd></dl></div>
@@ -13628,42 +13628,235 @@ button.card { color: inherit; font: inherit; }
     }, 'Could not load the platform overview ({error}).');
   }
   function adminBillingScreen(panel) {
-    var LIMIT = 50, st = { offset: 0, q: '' };
-    function money(cents, currency) {
+    var LIMIT = 50, st = { q: '' }, userSt = { offset: 0 }, legacySt = { offset: 0 };
+    var allocationDrafts = Object.create(null);
+    function tr(en, fa) { return document.documentElement.lang === 'fa' ? fa : en; }
+    function setText(node, en, fa) { node.textContent = tr(en, fa); return node; }
+    function moneyText(cents, currency) {
       var locale = document.documentElement.lang === 'fa' ? 'fa-IR' : 'en-GB';
-      var formatted = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-        .format(Number(cents || 0) / 100);
-      return adminText(formatted + ' ' + currency);
+      var formatted;
+      try { formatted = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(cents || 0) / 100); }
+      catch (_) { formatted = (Number(cents || 0) / 100).toFixed(2); }
+      return formatted + ' ' + String(currency || '');
+    }
+    function money(cents, currency) { return adminText(moneyText(cents, currency)); }
+    function userStatus(value) { return visBadge(ADMIN_USER_STATUS, String(value || 'deactivated').toLowerCase()); }
+    function table(card, titleEn, titleFa, headers) {
+      setText(card.querySelector('h2'), titleEn, titleFa);
+      var wrap = card.appendChild(el('div', 'table-wrap'));
+      var tableEl = wrap.appendChild(el('table', 'table'));
+      setText(tableEl.appendChild(el('caption', 'visually-hidden')), titleEn, titleFa);
+      var head = tableEl.appendChild(el('thead')), row = head.appendChild(el('tr'));
+      headers.forEach(function (header) { setText(row.appendChild(el('th')), header[0], header[1]); row.lastElementChild.scope = 'col'; });
+      return { table: tableEl, rows: tableEl.appendChild(el('tbody')), headers: headers };
+    }
+    function emptyRow(tbody, count, en, fa) {
+      var row = tbody.appendChild(el('tr')), cell = row.appendChild(el('td'));
+      cell.colSpan = count; setText(cell, en, fa);
+    }
+    function queryPart() { return st.q ? '&q=' + encodeURIComponent(st.q) : ''; }
+    function pathFor(offset) {
+      return '/admin/billing/wallets?limit=' + LIMIT + '&offset=' + offset + queryPart();
+    }
+    function makeKey() {
+      if (window.crypto && typeof window.crypto.randomUUID === 'function') return 'dashboard-' + window.crypto.randomUUID();
+      return 'dashboard-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + '-' + Math.random().toString(36).slice(2);
+    }
+    function normalizeAmount(value) {
+      return String(value || '').trim()
+        .replace(/[۰-۹]/g, function (d) { return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)); })
+        .replace(/[٠-٩]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); })
+        .replace(/٫/g, '.');
+    }
+    function amountCents(value) {
+      var normalized = normalizeAmount(value);
+      if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
+      var parts = normalized.split('.'), whole = Number(parts[0]), fraction = Number(((parts[1] || '') + '00').slice(0, 2));
+      var cents = whole * 100 + fraction;
+      return Number.isSafeInteger(cents) && cents > 0 ? cents : null;
+    }
+    function allocationEditor(wallet) {
+      var walletId = String(wallet.wallet_id || '');
+      var draft = allocationDrafts[walletId] || (allocationDrafts[walletId] = {
+        query: '', userId: '', users: [], amount: '', note: '', feedback: '', signature: '', idempotencyKey: '', searchSeq: 0
+      });
+      var box = el('div', 'wallet-allocation');
+      var intro = box.appendChild(el('p', 'vis-note'));
+      setText(intro, 'Allocate only an explicitly approved part of this frozen legacy balance. The transfer is recorded in both wallets and the platform audit log.',
+        'فقط بخش صریحاً تأییدشده‌ای از ماندهٔ قدیمیِ مسدود را تخصیص دهید. انتقال در هر دو کیف‌پول و گزارش حسابرسی مدیر ثبت می‌شود.');
+      var userLabel = box.appendChild(el('label', 'field')), userCap = userLabel.appendChild(el('span', 'field__label'));
+      setText(userCap, 'Find an active user in this organization', 'جست‌وجوی کاربر فعال در این سازمان');
+      var userControls = userLabel.appendChild(el('span', 'btn-group'));
+      var userQuery = userControls.appendChild(el('input')); userQuery.type = 'search'; userQuery.autocomplete = 'off';
+      userQuery.value = draft.query; userQuery.setAttribute('aria-label', tr('Search active user', 'جست‌وجوی کاربر فعال'));
+      var findUser = userControls.appendChild(el('button', 'btn')); findUser.type = 'button';
+      setText(findUser, 'Find user', 'یافتن کاربر');
+      var userSelectLabel = box.appendChild(el('label', 'field')), selectCap = userSelectLabel.appendChild(el('span', 'field__label'));
+      setText(selectCap, 'Confirm recipient', 'تأیید دریافت‌کننده');
+      var userSelect = userSelectLabel.appendChild(el('select')); userSelect.required = true;
+      function fillUsers() {
+        userSelect.textContent = '';
+        var placeholder = userSelect.appendChild(el('option'));
+        placeholder.value = ''; setText(placeholder, 'Select an active user', 'یک کاربر فعال انتخاب کنید');
+        (draft.users || []).forEach(function (user) {
+          var option = userSelect.appendChild(el('option'));
+          option.value = String(user.id);
+          option.textContent = [user.name || user.email || String(user.id), user.email, String(user.id)].filter(Boolean).join(' · ');
+        });
+        userSelect.value = draft.userId || '';
+        userSelect.disabled = !(draft.users && draft.users.length);
+      }
+      fillUsers();
+      var amountLabel = box.appendChild(el('label', 'field')), amountCap = amountLabel.appendChild(el('span', 'field__label'));
+      setText(amountCap, 'Amount in ' + String(wallet.currency || ''), 'مبلغ به ' + String(wallet.currency || ''));
+      var amountInput = amountLabel.appendChild(el('input')); amountInput.type = 'text'; amountInput.inputMode = 'decimal';
+      amountInput.autocomplete = 'off'; amountInput.value = draft.amount; amountInput.required = true;
+      amountInput.setAttribute('aria-label', tr('Amount in ' + String(wallet.currency || ''), 'مبلغ به ' + String(wallet.currency || '')));
+      var noteLabel = box.appendChild(el('label', 'field')), noteCap = noteLabel.appendChild(el('span', 'field__label'));
+      setText(noteCap, 'Reason (8–1000 characters)', 'علت تخصیص (۸ تا ۱۰۰۰ نویسه)');
+      var noteInput = noteLabel.appendChild(el('textarea')); noteInput.maxLength = 1000; noteInput.value = draft.note; noteInput.required = true;
+      var submit = box.appendChild(el('button', 'btn btn--primary')); submit.type = 'submit';
+      setText(submit, 'Allocate to selected user', 'تخصیص به کاربر انتخاب‌شده');
+      var feedback = box.appendChild(el('p', 'live-state')); feedback.setAttribute('role', 'status'); feedback.setAttribute('aria-live', 'polite');
+      feedback.textContent = draft.feedback || '';
+      userQuery.addEventListener('input', function () {
+        if (userQuery.value !== draft.query) { draft.query = userQuery.value; draft.userId = ''; draft.users = []; draft.feedback = ''; feedback.textContent = ''; fillUsers(); }
+      });
+      userSelect.addEventListener('change', function () { draft.userId = userSelect.value; });
+      amountInput.addEventListener('input', function () { draft.amount = amountInput.value; });
+      noteInput.addEventListener('input', function () { draft.note = noteInput.value; });
+      findUser.addEventListener('click', function () {
+        var query = userQuery.value.trim(), seq = ++draft.searchSeq;
+        draft.query = query; draft.feedback = '';
+        if (query.length < 2) {
+          draft.feedback = tr('Enter at least two characters, an email, or a user ID.', 'حداقل دو نویسه، ایمیل یا شناسهٔ کاربر وارد کنید.');
+          feedback.textContent = draft.feedback; return;
+        }
+        findUser.disabled = true; feedback.textContent = tr('Searching active users…', 'در حال جست‌وجوی کاربران فعال…');
+        api('/admin/users?limit=200&offset=0&status=active&q=' + encodeURIComponent(query)).then(function (page) {
+          if (seq !== draft.searchSeq) return;
+          draft.users = (page.items || []).filter(function (user) {
+            return String(user.organization_id) === String(wallet.organization_id)
+              && String(user.status || '').toLowerCase() === 'active';
+          });
+          if (!draft.users.some(function (user) { return String(user.id) === String(draft.userId); })) draft.userId = '';
+          draft.feedback = draft.users.length
+            ? tr('Choose the exact active recipient from the list.', 'دریافت‌کنندهٔ فعال و دقیق را از فهرست انتخاب کنید.')
+            : tr('No active user in this organization matches the search.', 'کاربر فعالِ منطبق با جست‌وجو در این سازمان پیدا نشد.');
+          if (typeof panel.__visLoad === 'function') panel.__visLoad();
+        }).catch(function (error) {
+          if (seq !== draft.searchSeq) return;
+          draft.feedback = tr('User search failed: ', 'جست‌وجوی کاربر ناموفق بود: ') + error.message;
+          feedback.textContent = draft.feedback;
+        }).then(function () { if (seq === draft.searchSeq) findUser.disabled = false; });
+      });
+      var form = el('form', 'live-connect'); form.noValidate = true;
+      while (box.firstChild) form.appendChild(box.firstChild);
+      form.addEventListener('submit', function (event) {
+        event.preventDefault();
+        var userId = userSelect.value, recipient = (draft.users || []).find(function (user) { return String(user.id) === userId; });
+        var cents = amountCents(amountInput.value), note = noteInput.value.trim();
+        if (!recipient) draft.feedback = tr('Search for and select an active user in the same organization.', 'ابتدا کاربر فعالِ همین سازمان را جست‌وجو و انتخاب کنید.');
+        else if (cents === null) draft.feedback = tr('Enter a positive amount with no more than two decimal places.', 'مبلغ مثبت با حداکثر دو رقم اعشار وارد کنید.');
+        else if (cents > Number(wallet.available_cents || 0)) draft.feedback = tr('The amount exceeds the available legacy balance.', 'مبلغ از ماندهٔ قدیمیِ قابل‌تخصیص بیشتر است.');
+        else if (note.length < 8 || note.length > 1000) draft.feedback = tr('Add a reason between 8 and 1000 characters.', 'علتی بین ۸ تا ۱۰۰۰ نویسه وارد کنید.');
+        else {
+          var summary = tr(
+            'Allocate ' + moneyText(cents, wallet.currency) + ' to ' + (recipient.name || recipient.email || recipient.id) + '?',
+            'مبلغ ' + moneyText(cents, wallet.currency) + ' به ' + (recipient.name || recipient.email || recipient.id) + ' تخصیص داده شود؟'
+          );
+          if (!window.confirm(summary)) return;
+          var signature = JSON.stringify([userId, cents, note]);
+          if (draft.signature !== signature) { draft.signature = signature; draft.idempotencyKey = makeKey(); }
+          submit.disabled = true; draft.amount = amountInput.value; draft.note = note;
+          draft.feedback = tr('Recording the audited wallet transfer…', 'در حال ثبت انتقال حسابرسی‌شدهٔ کیف‌پول…');
+          feedback.textContent = draft.feedback;
+          api('/admin/billing/legacy-wallets/' + encodeURIComponent(walletId) + '/allocations', {
+            method: 'POST',
+            body: { user_id: userId, amount_cents: cents, idempotency_key: draft.idempotencyKey, note: note }
+          }).then(function (result) {
+            draft.amount = ''; draft.note = ''; draft.userId = ''; draft.users = []; draft.signature = ''; draft.idempotencyKey = '';
+            draft.feedback = tr('Allocation recorded. The source and user balances have been refreshed.', 'تخصیص ثبت شد. ماندهٔ مبدأ و کیف‌پول کاربر به‌روز شد.');
+            if (typeof panel.__visLoad === 'function') return panel.__visLoad();
+          }).catch(function (error) {
+            draft.feedback = tr('Allocation was not completed: ', 'تخصیص انجام نشد: ') + error.message;
+            feedback.textContent = draft.feedback;
+          }).then(function () { submit.disabled = false; });
+        }
+        feedback.textContent = draft.feedback;
+      });
+      return form;
+    }
+    function makePager(card, offsetState, reload) {
+      var pager = card.appendChild(el('div', 'live-pager')), summary = pager.appendChild(el('span'));
+      var previous = pager.appendChild(el('button', 'btn')), next = pager.appendChild(el('button', 'btn'));
+      previous.type = next.type = 'button'; setText(previous, 'Previous', 'قبلی'); setText(next, 'Next', 'بعدی');
+      previous.addEventListener('click', function () { offsetState.offset = Math.max(0, offsetState.offset - LIMIT); reload(); });
+      next.addEventListener('click', function () { offsetState.offset += LIMIT; reload(); });
+      return function (page) {
+        var startAt = page.total ? page.offset + 1 : 0, endAt = page.offset + page.items.length;
+        summary.textContent = tr('Showing ', 'نمایش ') + startAt + '–' + endAt + tr(' of ', ' از ') + page.total;
+        previous.disabled = page.offset <= 0; next.disabled = endAt >= page.total;
+      };
     }
     return visScreen(panel, 'screen-admin-billing', function (body) {
-      var p = {};
-      p.bar = adminSearch(body, 'admin-billing-q', 'Search by organization, slug, or ID', st, function () { panel.__visLoad(); });
-      p.card = visCard(body, 'Organization wallets');
-      p.note = p.card.appendChild(el('p', 'vis-note'));
-      p.rows = visTable(p.card, 'Platform wallet balances', [
-        ['Organization', 'organization_name'], ['Slug', 'slug'], ['Status', 'status', 'badge'],
-        ['Currency', 'currency'], ['Available', 'available_cents'], ['Reserved', 'reserved_cents'],
-        ['Consumed', 'consumed_cents'], ['Balance', 'balance_cents']
+      var p = {}, searchState = { q: '', offset: 0 };
+      p.bar = adminSearch(body, 'admin-billing-q', 'Search by organization, user, or ID', searchState, function () {
+        st.q = searchState.q; userSt.offset = 0; legacySt.offset = 0; panel.__visLoad();
+      });
+      p.userCard = visCard(body, 'Per-user wallets');
+      setText(p.userCard.querySelector('h2'), 'Per-user wallets', 'کیف‌پول‌های کاربران');
+      p.userNote = p.userCard.appendChild(el('p', 'vis-note'));
+      p.users = table(p.userCard, 'Per-user wallet balances', 'ماندهٔ کیف‌پول هر کاربر', [
+        ['User', 'کاربر'], ['User ID', 'شناسهٔ کاربر'], ['Email', 'ایمیل'], ['Organization', 'سازمان'],
+        ['Organization ID', 'شناسهٔ سازمان'], ['User status', 'وضعیت کاربر'], ['Currency', 'ارز'],
+        ['Available', 'قابل‌استفاده'], ['Reserved', 'رزروشده'], ['Consumed', 'مصرف‌شده'], ['Balance', 'مانده']
       ]);
-      p.pager = adminPager(p.card, st, LIMIT, function () { panel.__visLoad(); });
+      p.userPager = makePager(p.userCard, userSt, function () { panel.__visLoad(); });
+      p.legacyCard = visCard(body, 'Frozen legacy balances');
+      setText(p.legacyCard.querySelector('h2'), 'Frozen legacy balances', 'مانده‌های قدیمیِ مسدود');
+      p.legacyNote = p.legacyCard.appendChild(el('p', 'vis-note'));
+      p.legacy = table(p.legacyCard, 'Legacy balances and explicit allocations', 'مانده‌های قدیمی و تخصیص‌های صریح', [
+        ['Organization', 'سازمان'], ['Organization ID', 'شناسهٔ سازمان'], ['Legacy wallet ID', 'شناسهٔ کیف‌پول قدیمی'],
+        ['Currency', 'ارز'], ['Available', 'قابل‌تخصیص'], ['Reserved', 'رزروشده'],
+        ['Consumed', 'مصرف‌شده'], ['Balance', 'مانده'], ['Explicit allocation', 'تخصیص صریح']
+      ]);
+      p.legacyPager = makePager(p.legacyCard, legacySt, function () { panel.__visLoad(); });
       return p;
     }, platformOnly(function () {
-      return api('/admin/billing/wallets?limit=' + LIMIT + '&offset=' + st.offset + (st.q ? '&q=' + encodeURIComponent(st.q) : ''));
+      return Promise.all([
+        api(pathFor(userSt.offset)),
+        api(pathFor(legacySt.offset))
+      ]).then(function (pages) { return { userPage: pages[0], legacyPage: pages[1] }; });
     }), function (p, page, status) {
       if (page.notPlatform) { p.bar.hidden = true; p.redraw = null; notPlatform(p, status); return; }
       p.bar.hidden = false;
       p.redraw = function () {
-        p.rows.textContent = '';
-        AIOL_I18N.set(p.note, 'Currencies are kept separate; no cross-currency total is calculated.');
-        page.items.forEach(function (w) {
-          visRow(p.rows, [
-            adminText(w.organization_name), identifier(w.slug), visBadge(ADMIN_ORG_STATUS, w.status), identifier(w.currency),
-            money(w.available_cents, w.currency), money(w.reserved_cents, w.currency),
+        var users = page.userPage, legacy = page.legacyPage;
+        p.users.rows.textContent = ''; p.legacy.rows.textContent = '';
+        setText(p.userNote, 'Each listed balance belongs to one user. Currencies remain separate; no exchange-rate conversion is applied.',
+          'ماندهٔ هر ردیف متعلق به یک کاربر است. ارزها جدا نمایش داده می‌شوند و تبدیل نرخ ارز انجام نمی‌شود.');
+        setText(p.legacyNote, 'Pre-migration balances stay frozen until a platform administrator selects an active user in the same organization and records an explicit, audited allocation.',
+          'مانده‌های پیش از مهاجرت تا زمانی که مدیر اصلی کاربر فعالی از همان سازمان را انتخاب و تخصیص صریح و حسابرسی‌شده‌ای ثبت نکند، مسدود می‌مانند.');
+        (users.items || []).forEach(function (w) {
+          visRow(p.users.rows, [
+            adminText(w.user_name || '—'), identifier(w.user_id), adminText(w.email || '—'),
+            adminText(w.organization_name), identifier(w.organization_id), userStatus(w.user_status),
+            identifier(w.currency), money(w.available_cents, w.currency), money(w.reserved_cents, w.currency),
             money(w.consumed_cents, w.currency), money(w.balance_cents, w.currency)
           ]);
         });
-        if (!page.items.length) visRow(p.rows, [AIOL_I18N.set(visNA(), 'No organization wallets match.')]);
-        p.pager(page);
+        if (!(users.items || []).length) emptyRow(p.users.rows, p.users.headers.length, 'No user wallets match this search.', 'کیف‌پولی برای این جست‌وجو پیدا نشد.');
+        (legacy.legacy_wallets || []).forEach(function (w) {
+          var cells = [
+            adminText(w.organization_name), identifier(w.organization_id), identifier(w.wallet_id),
+            identifier(w.currency), money(w.available_cents, w.currency), money(w.reserved_cents, w.currency),
+            money(w.consumed_cents, w.currency), money(w.balance_cents, w.currency), allocationEditor(w)
+          ];
+          visRow(p.legacy.rows, cells);
+        });
+        if (!(legacy.legacy_wallets || []).length) emptyRow(p.legacy.rows, p.legacy.headers.length, 'No frozen legacy balances match this search.', 'ماندهٔ قدیمیِ مسدودی برای این جست‌وجو پیدا نشد.');
+        p.userPager(users); p.legacyPager(legacy);
       };
       p.redraw();
       if (!p.languageObserver) {
@@ -18591,12 +18784,13 @@ button.card { color: inherit; font: inherit; }
    emails, paths and inputs keep Latin script. */
 (function () {
   var FA = {
-    "Read-only organization wallet balances. Amounts remain in their stored currency; no payment or manual-adjustment actions are available.": "نمایش فقط‌خواندنی موجودی کیف‌پول سازمان‌ها؛ مبالغ با ارز ثبت‌شده نمایش داده می‌شوند و عملیات پرداخت یا تعدیل دستی فعال نیست.",
+    "Live balances are personal to each user. Old organization balances remain frozen until a platform administrator records an explicit, audited allocation; the sample records below are illustrative.": "مانده‌های زنده متعلق به هر کاربر است. مانده‌های قدیمی سازمانی تا ثبت تخصیص صریح و حسابرسی‌شده توسط مدیر اصلی مسدود می‌مانند؛ داده‌های نمونهٔ پایین صرفاً نمایشی‌اند.",
     "Platform wallets (AI Core)": "کیف‌پول‌های پلتفرم (AI Core)",
-    "Organization wallets": "کیف‌پول‌های سازمان‌ها",
+    "Per-user wallets": "کیف‌پول‌های کاربران",
+    "Frozen legacy balances": "مانده‌های قدیمیِ مسدود",
     "Search by organization, slug, or ID": "جست‌وجو با نام سازمان، نامک یا شناسه",
     "Currencies are kept separate; no cross-currency total is calculated.": "ارزها جداگانه نمایش داده می‌شوند و جمعی با تبدیل ارز محاسبه نمی‌شود.",
-    "No organization wallets match.": "کیف‌پولی برای این سازمان‌ها پیدا نشد.",
+    "No user wallets match this search.": "کیف‌پولی برای این جست‌وجو پیدا نشد.",
     "Text, PDF, Office, web, EPUB, CSV/JSON/XML and image files are supported. Images and scans are queued for OCR.": "قالب‌های متنی، PDF، اداری، وب، EPUB، CSV/JSON/XML و تصویری پشتیبانی می‌شوند. تصاویر و اسکن‌ها برای OCR در صف قرار می‌گیرند.",
     "Document language": "زبان سند",
     "Arabic": "عربی",

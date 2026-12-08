@@ -2,37 +2,37 @@
 
 ## Scope and evidence
 
-This pass reviewed the canonical product UI in `visual-harness/index.html`, the static/live dashboard snapshot in `website/dashboard/index.html`, and the Cloud Core chat and support route declarations. The two HTML files are separate, non-identical dashboard implementations; their existing build path is not a safe synchronization mechanism.
+This pass reviewed the canonical interface in `visual-harness/index.html`, the separately maintained site dashboard snapshot in `website/dashboard/index.html`, and the Cloud Core routes, wallet service/model, and migration contracts used by the dashboard. The files are distinct implementations and are not safely synchronized by the existing build path.
 
-The canonical harness has 47 screen sections and 32 navigation targets. All targets map to a screen, and the static HTML now has no duplicate IDs. The website snapshot has 52 screen sections. These are source-structure findings only; they do not prove that every button, API interaction, or role transition works in a browser.
+The canonical harness has 47 screen sections and 32 navigation targets. Every navigation target maps to a screen, and the static HTML has no duplicate IDs. The website snapshot has 52 screen sections. These are source-structure checks, not proof that every control works in a browser.
 
-## Changes in this pass
+## Changes committed
 
-- Replaced the canonical harness's fixture-only Inbox with the bilingual, live support workspace already present in the website snapshot. It uses authenticated Cloud Core routes for ticket history, replies, attachments, channel linking, and the platform-admin vacation assistant.
-- Kept the command workspace separate from support chat. The support panel is no longer moved into the command screen.
-- Changed polling so it refreshes the ticket list without rebuilding the open thread or unsent draft. New conversations open in their transcript after creation; the user can reopen older conversations and continue them.
-- Kept history ordered by the backend's `last_message_at DESC, id DESC` query, with localized timestamps, search, and pagination.
-- Made closed user conversations read-only in the composer. The close action stays disabled until the ticket is waiting on the user; Cloud Core enforces the same rule.
-- Kept ticket and message deletion behind the platform-admin-only UI path. The backend has no user ticket/message delete route; admin deletes require `require_platform_admin`. The chat conversation delete route has the same platform-admin requirement.
-- Removed the stale “no backend” fixture notice for Inbox, localized the Inbox heading and connection state, and added transcript/attachment styles using dashboard tokens.
-- Updated `visual-harness/README.md` to distinguish file preview from live API requirements and document the support behavior and separate snapshot maintenance.
-- Removed duplicate HTML ID `ws-msg` from the command workspace status node while keeping the website-sections status target intact.
-- Replaced hard-coded personal-looking fixture contacts and identifiers with reserved `example.test` contacts and synthetic identity values.
+- Replaced the canonical harness's fixture-only Inbox with the bilingual live support workspace and kept it separate from the command workspace. Ticket history remains ordered by last-message timestamp; reopening, continuing, closing after a reply, attachments, channel links, and the platform-admin vacation assistant use the existing support API.
+- Kept ticket/message deletion and AI-chat conversation deletion on platform-admin-only paths. Ordinary users have no delete route. User ticket closure is enabled only after a support reply, and closed tickets have a read-only composer.
+- Replaced the canonical billing directory's old organization-wallet display with separate per-user wallets and frozen legacy balances in both dashboard files.
+- Added explicit legacy allocation controls: an administrator searches active users, the UI restricts recipients to the source organization, requests an exact currency amount and reason, asks for confirmation, and posts an idempotency key. The server verifies ownership, active status, currency, available balance, and records paired ledger entries, notification, and audit data. No legacy balance moves automatically.
+- Added independent pagination for user wallets and legacy wallets; corrected personal-wallet versus organization-request wording in the site dashboard; retained Persian/English labels and Persian-digit amount entry.
+- Fixed the duplicate `ws-page` HTML ID in the website snapshot, which caused the page-section editor to read the command-workspace selector, and changed its references to a unique ID.
+- Added the Support inbox to each screen picker, removed the duplicate AI Center picker option, and verified that both pickers now contain each screen exactly once.
+- Corrected the earlier audit and project handoff that incorrectly described the wallet as organization-shared. Migration 0096 and the per-user wallet service already exist; legacy rows without an owner remain frozen until an explicit allocation.
+- Updated `visual-harness/README.md` and the debt register to explain the two dashboard snapshots and the verified source-level wallet model.
 
 ## Static validation performed
 
-- Parsed the modified support module with Node's JavaScript parser.
-- Checked source structure: 47 canonical screens, 32 navigation targets, no unresolved targets, no duplicate HTML IDs, and one live Inbox host in each dashboard file.
-- Compared support UI API paths with the existing `support.py` and `support_channels.py` routes. Confirmed the platform-admin deletion guards and user close-state guard in source.
+- Parsed the modified dashboard modules with the JavaScript parser.
+- Checked source structure: 47 canonical screens and 32 navigation targets in the canonical harness; 52 screens and 31 navigation targets in the website snapshot; no unresolved targets or duplicate static IDs; both screen pickers include every screen exactly once; and each dashboard has one live Inbox host.
+- Matched the allocation UI request fields and paths to the active-user directory and platform-admin allocation API in `admin.py`; checked the user-owned wallet lookup and migration 0096 contracts.
+- Confirmed the source does not add an ordinary-user ticket/message deletion route or relax existing platform-admin deletion guards.
 
 No project tests, CI jobs, migrations, database changes, or browser interactions were run. Runtime status remains unverified.
 
 ## Dashboard work still open
 
-- The wallet is still organization-shared in the current backend, while the owner selected a separate wallet for each user. The data migration and per-user finance workflow remain to be implemented and verified.
-- Cross-organization finance review and mutation are not complete; the platform wallet directory is read-only.
-- Password reset, admin email, plan grants, and credit/refund actions are not complete.
-- Some screens intentionally remain representative fixtures, and several workflows still need real API wiring or browser acceptance. A valid navigation target alone is not evidence that a control works.
+- Verify migration 0096 and user-wallet isolation against a disposable database, then check personal balance visibility, legacy allocations, concurrent retries, and permission failures in the browser/API suite.
+- The platform administrator can explicitly allocate frozen legacy credit. General cross-organization finance-request review, payouts, platform-wide credit/refund actions, and plan grants are still not exposed by this directory.
+- Password reset and administrator email workflows remain incomplete or unverified.
+- Several screens are representative fixtures or still lack end-to-end API wiring. A valid navigation target alone does not mean its controls work.
 - Email delivery, scheduled work, provider credentials/webhooks, migrations, and deployment configuration still need environment-level verification.
 
-Keep the feature status code-complete only where source contracts exist. Do not mark the dashboard operational until the deferred browser/API/database checks pass.
+Keep the status code-complete only where source contracts exist. Do not mark the dashboard operational until the deferred browser/API/database checks pass.
