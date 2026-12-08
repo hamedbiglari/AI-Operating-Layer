@@ -9,7 +9,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from string import Template
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import case, or_, select, update
