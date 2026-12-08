@@ -327,7 +327,7 @@ No test suite or browser run was executed for these changes; the user deferred l
 | `DASHBOARD-MENU-CONTROLS` | STATIC ROUTE/ACTION SCAN RECORDED; RUNTIME ACCEPTANCE OPEN | Mapped all 34 sidebar destinations to their source/API families and statically scanned 319 button tags. Verified delegated list/grid toggles; removed the unsupported destructive Traffic clear control and corrected preview-only success messages. Dynamic click behavior, failure paths, assistive-technology output, and deployment still need runtime verification. |
 | `DASHBOARD-PRIVATE-ROUTES` | CODE COMMITTED; RUNTIME VERIFICATION PENDING | Chat workspace, chat settings, and support Inbox menu/hash/picker routes now require a cookie-backed browser login. Direct hashes route to login and a pending private destination resumes after successful login/restore. Server authorization remains authoritative. |
 | `DASHBOARD-TRAFFIC-CLEAR` | NONFUNCTIONAL CONTROL REMOVED; API GAP DOCUMENTED | Cloud Core telemetry offers read APIs but no delete endpoint. The old dashboard button falsely promised permanent clearing via a WordPress-plugin method. Add a tenant-scoped purge capability only if the product requirement is approved; keep the screen read-only until then. |
-| `DASHBOARD-PREVIEW-ACTIONS` | FALSE SUCCESS TEXT CORRECTED; FIXTURE FLOWS REMAIN PREVIEW | Static u1–u5 admin profiles, inbox replies, sample email sends, and plan grants are preview interactions, not remote operations. The live support workspace separately queues an audited transactional account warning and an idempotent support message through the outbox. User plan grants still have no API/UI. |
+| `DASHBOARD-PREVIEW-ACTIONS` | FALSE SUCCESS TEXT CORRECTED; FIXTURE FLOWS REMAIN PREVIEW | Static u1–u5 admin profiles, inbox replies, sample email sends, and plan grants are preview interactions, not remote operations. The live support workspace separately queues an audited transactional account warning and an idempotent one-off admin email through the outbox. User plan grants still have no API/UI. |
 
 ## 2026-12-08 — Dashboard account lifecycle controls
 
@@ -371,8 +371,15 @@ No test suite or browser run was executed for these changes; the user deferred l
 | `DASHBOARD-AI-ACCESS-POLICY-CRUD` | LIVE API WIRING COMMITTED; RUNTIME VERIFICATION PENDING | The AI access screen now lists organization agents and offers tenant-scoped policy upsert/delete with confirmation and error reporting. Verify owner/admin authorization, cross-tenant denial, precedence changes, and refresh after mutation in an authenticated environment. No policy was changed during source work. |
 
 
-## 2026-12-08 — Transactional account warning and admin support email
+## 2026-12-08 — Transactional account warning and one-off admin email
 
 | ID | Status | Open requirement |
 |---|---|---|
-| `DASHBOARD-ADMIN-EMAIL-QUEUE` | API/UI CODE COMMITTED; MIGRATION AND RUNTIME VERIFICATION PENDING | The account-deletion warning uses a disabled-by-default transactional campaign that must be enabled and configured, is manually queued for active users, and is deduplicated to one per account per UTC day. A separate platform-admin-only support-message endpoint accepts bounded plain text, validates subject headers, uses UUID idempotency, escapes HTML, and records metadata-only audit events. Migration 0097 widens the campaign key constraint and has not been applied. Verify campaign authorization, duplicate/replay behavior, outbox dispatch, SMTP delivery, and account lifecycle interactions later. No email was sent. |
+| `DASHBOARD-ADMIN-EMAIL-QUEUE` | API/UI CODE COMMITTED; MIGRATION AND RUNTIME VERIFICATION PENDING | The account-deletion warning uses a disabled-by-default transactional campaign that must be enabled and configured, is manually queued for active users, and is deduplicated to one per account per UTC day. A separate platform-admin-only one-off admin email endpoint accepts bounded plain text, validates subject headers, uses UUID idempotency, escapes HTML, and records metadata-only audit events. Migration 0097 widens the campaign key constraint and has not been applied. Verify campaign authorization, duplicate/replay behavior, outbox dispatch, SMTP delivery, and account lifecycle interactions later. No email was sent. |
+
+
+## 2026-12-08 — Inbound email-to-ticket review
+
+| ID | Status | Open requirement |
+|---|---|---|
+| `SUPPORT-INBOUND-EMAIL-ROUTE` | ROUTE PRESENT; PROVIDER AND DELIVERY UNVERIFIED | `POST /support/inbound/email` requires the shared webhook secret, an exact ticket reply alias, the ticket owner's sender address, and a deduplicated Message-ID; accepted text becomes an audited ticket reply. Ticket notifications use the durable outbox. Configure an inbound provider/adapter to verify its signature, forward over HTTPS, and set `INBOUND_EMAIL_WEBHOOK_SECRET`; configure SMTP and workers for outbound replies. No provider, send, or receive was exercised. The one-off admin email is not linked to a ticket. |
