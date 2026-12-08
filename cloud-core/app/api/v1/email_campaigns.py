@@ -1,9 +1,9 @@
 """Bilingual lifecycle email administration, user consent, and RFC 8058 one-click unsubscribe."""
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from html import escape
-import logging
 from typing import Literal
 from uuid import UUID
 from urllib.parse import parse_qs
