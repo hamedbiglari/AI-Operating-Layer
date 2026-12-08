@@ -160,3 +160,9 @@ Reference for authorization defaults and per-request checks: [OWASP Authorizatio
 
 - After recording and committing a per-account campaign request, the API now invokes the durable email outbox dispatcher, matching the existing failed-email retry path. The endpoint still reports queue acceptance; delivery must be confirmed from outbox status.
 - No tests or delivery attempts were run.
+
+
+### Platform administrator grant controls — 2026-12-08
+
+- The API-backed user workspace now exposes the existing audited platform-admin grant and revoke routes. A confirmation explains the cross-organization privilege; the account is reloaded after a change, and deleted accounts cannot be changed through this UI. The server continues to block self-revocation.
+- No tests or authenticated browser/API acceptance were run.
