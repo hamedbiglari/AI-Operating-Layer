@@ -37,7 +37,7 @@ from app.models.user import User
 from app.schemas.common import Page, PaginationParams, SortParams, apply_sort
 from app.schemas.organization import OrganizationRead
 from app.schemas.user import UserRead
-from app.security.dependencies import is_platform_admin, require_platform_admin
+from app.security.dependencies import get_current_user, is_platform_admin, require_platform_admin
 from app.ingestion.storage import get_store
 from app.schemas.source import SourceArchive, SourceCreate, SourceRead, SourceUpdate
 from app.schemas.knowledge_gap import KnowledgeGapUpdate
@@ -56,6 +56,15 @@ class SupportConflictReviewIn(BaseModel):
 router = APIRouter(prefix="/admin", tags=["platform-admin"])
 PlatformAdmin = Depends(require_platform_admin)
 logger = logging.getLogger(__name__)
+
+
+@router.get("/access")
+def platform_admin_access(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, bool]:
+    """Return only the signed-in caller's platform-admin grant state for dashboard navigation."""
+    return {"is_platform_admin": is_platform_admin(db, current_user.id)}
 
 
 def _archive_deadline(now: datetime) -> datetime:
