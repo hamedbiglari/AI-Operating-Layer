@@ -11669,6 +11669,39 @@ function loginDestinationHash() {
           else if (window.confirm('Queue campaign email?' + String.fromCharCode(10, 10) + confirmText)) run();
         });
         detailBox.appendChild(emailSection);
+        var adminGrantSection = el('section', 'live-detail-section');
+        adminGrantSection.appendChild(el('h4', null, 'Platform administrator access'));
+        adminGrantSection.appendChild(el('p', 'live-note', 'Granting this role allows platform-wide access across organizations. Changes are audited; the server prevents an administrator from revoking their own access.'));
+        var revokeAdmin = !!user.is_platform_admin;
+        var adminGrantButton = el('button', revokeAdmin ? 'btn btn--danger-ghost' : 'btn btn--quiet',
+          revokeAdmin ? 'Revoke platform administrator' : 'Grant platform administrator');
+        adminGrantButton.type = 'button';
+        adminGrantButton.disabled = !!user.deleted_at;
+        var adminGrantStatus = el('p', 'live-note'); adminGrantStatus.setAttribute('role', 'status'); adminGrantStatus.setAttribute('aria-live', 'polite');
+        adminGrantStatus.textContent = user.deleted_at
+          ? 'Restore this account before changing platform administrator access.'
+          : 'Current grant: ' + (revokeAdmin ? 'active' : 'not granted') + '.';
+        adminGrantSection.appendChild(adminGrantButton); adminGrantSection.appendChild(adminGrantStatus);
+        adminGrantButton.addEventListener('click', function () {
+          var title = revokeAdmin ? 'Revoke platform administrator access?' : 'Grant platform administrator access?';
+          var message = revokeAdmin
+            ? 'This removes platform-wide administrator access. Another authorized administrator can grant it again.'
+            : 'This grants platform-wide administrator access across organizations and user workspaces. The change is recorded in the audit log.';
+          var run = function () {
+            adminGrantButton.disabled = true;
+            var request = revokeAdmin
+              ? api('/admin/grant/' + encodeURIComponent(userId), { method: 'DELETE' })
+              : api('/admin/grant', { method: 'POST', body: { user_id: userId } });
+            request.then(function () { openWorkspace(userId); })
+              .catch(function (error) {
+                adminGrantButton.disabled = !!user.deleted_at;
+                adminGrantStatus.textContent = 'Administrator access was not changed: ' + error.message;
+              });
+          };
+          if (typeof window.aiolConfirm === 'function') window.aiolConfirm(title, message, revokeAdmin ? 'Revoke access' : 'Grant access', run);
+          else if (window.confirm(title + String.fromCharCode(10, 10) + message)) run();
+        });
+        detailBox.appendChild(adminGrantSection);
         detailBox.appendChild(el('h4', null, 'Library structure'));
         detailBox.appendChild(kv([['Knowledge objects', counts.knowledge_objects], ['Sources', counts.sources],
           ['Documents', counts.documents], ['Claims', counts.claims], ['Evidence', counts.evidence],
