@@ -70,6 +70,58 @@ Known design/reference screens remain distinct from live data screens. Interface
 - Added independent pagination for legacy balances, clamped stale legacy offsets, a finance request-type filter, and organization/active-status filtering for legacy-allocation recipients.
 - Corrected stale project notes that said cross-organization finance request review was absent.
 
+## Expanded menu and action audit — source review
+
+A static source scan found 34 unique sidebar destinations and 319 button elements in the self-contained dashboard. The matrix below records the actual API-backed portions and identifies reference/preview surfaces; it does not claim runtime acceptance.
+
+| Menu destination | Source-level backing | Review result |
+|---|---|---|
+| Dashboard | /dashboard/summary | Live overview module; runtime pending |
+| Analytics & demand | /demand/* and /visibility/* | API-backed analytics and demand forms; external integrations still require credentials |
+| Traffic & content | /telemetry/page-views | Read-only live table; the unsupported clear action was removed |
+| Interface states | static interface-state reference | Reference surface; no account mutation |
+| Statistics | /telemetry/content-stats | Live API table |
+| Knowledge Objects | /knowledge | Live list/detail path; API exists |
+| Sources | /sources and /documents | Live source/document lists and admin account workspace; runtime pending |
+| Add source | /sources, /documents/upload, /documents/ingest-url | File and URL pathways have backend routes; deployment/storage behavior remains unverified |
+| Processing | /documents/conversions | Live queue with deep-link filters and status groups |
+| Research | /research/tasks, /research/projects, /research-planning and federated-research routes | API-backed task and research flows; each action still needs acceptance review |
+| Knowledge gaps | /knowledge-gaps and research gap routes | Live list/update API path |
+| Categories & matrix | /categories, /knowledge-sections, /section-propagations | API-backed authoring/coverage modules |
+| Coverage audit | /coverage-audits and /knowledge/{id}/coverage | API-backed audit flow |
+| Publications & citations | /publications | Live publication, sentence and citation-resolution routes |
+| AI Center | /ai-center/* and /agent-network/* | Provider, account, routing, job, agent, session and memory APIs are present |
+| AI executions | /ai-executions | Live execution history module; runtime pending |
+| AI visibility | /visibility/projects and /visibility/observations | Live project/observation tables |
+| AI catalog | /ai-center/providers, accounts, models and discovery | API-backed catalog/import flows |
+| AI access | /telemetry/access-policies | Live policy read path; mutation acceptance remains open |
+| Memory Center | /ai-center/memory, /memory/search and exports | API-backed memory view and export actions |
+| Chat settings | /chat/settings | Route and menu now require a cookie-backed browser login; API remains authenticated |
+| Command workspace | /workspace/commands | Route and menu now require a cookie-backed browser login; API remains authenticated |
+| Inbox | /support/tickets and /admin/support/tickets | Route now requires browser login; static reply preview no longer claims delivery |
+| Connections & logs | /installations and AI Center job/execution events | Live installation and operation data paths |
+| Website: blog | /website/posts | Live post CRUD/publish routes |
+| Website: page sections | /website/sections | Live section read/update routes |
+| Website: subscribers | /website/subscribers and export.csv | Live subscriber management/export routes |
+| Products | /products and related commerce routes | Live product/offer/evidence paths |
+| Payment | /billing/payments | Payment API exists; payment-provider and deployment configuration remain unverified |
+| Transactions | /billing/wallet/ledger | Live personal wallet ledger; static sample label removed |
+| Admin: overview | /admin/overview | Caller-scoped, role-gated metrics |
+| Admin: wallet & billing | /admin/billing/wallets, finance-requests and legacy allocations | Live review/allocation routes; external transfer still needs independent evidence |
+| Admin: users | /admin/users and /admin/support/users/{id}/* | Live account lookup, private workspace, backup, session and audit paths; runtime pending |
+| Settings | /users/me/preferences, /users/me/profile, /chat/settings and /admin/email/* | API-backed settings and campaign/outbox surfaces; one-off custom mail and plan grants remain open |
+
+### Controls corrected in this follow-up
+
+- Chat, chat settings and Inbox navigation now show a sign-in-required state before a cookie-backed browser session exists. The router and all-screens picker also block these screens, and a direct hash routes to login. The server continues to enforce authorization for API data.
+- Removed the Traffic & content Clear log button. The dashboard telemetry router exposes read endpoints but no delete operation; the old text incorrectly promised permanent deletion through a WordPress plugin method.
+- Reworded fixture save/reply/email/plan messages so local preview interactions do not claim that an account was changed or a message was sent. Custom-email preview keeps the draft in place.
+- Static detail screens with u1–u5 identifiers remain demo fixtures. Live account details are loaded through the platform-admin search panel. Live lifecycle campaigns are separate; ad hoc custom messages, deletion-warning campaign, and user plan grants are not implemented in this dashboard.
+
+### Static control scan
+
+Static scanning covered the 319 button tags, menu destinations, explicit event delegation, and backend route families. The list/grid controls are handled by the shared data-view listener; the traffic clear button was the unmatched destructive action. Runtime clicks, accessibility tree, API failures, provider delivery, and deployment behavior were not exercised.
+
 ## Standards used as design references
 
 - [W3C WAI-ARIA Disclosure Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/)
@@ -81,6 +133,9 @@ The navigation follows the disclosure pattern with ordinary links and buttons; i
 
 ## Remaining work
 
-- Finish the button-by-button review for all 34 destinations and their detail routes. The menu inventory and API module map are complete at source level, but not every nested action has been traced in this pass.
-- After tests are requested, verify menu keyboard operation, Persian/English changes, admin deep links, non-admin denial, overview error handling, finance pagination/filtering, and wallet request transitions in an authenticated browser/API environment.
+- Complete runtime and nested-action acceptance for the 34 destinations and their detail routes. Static source mapping is now recorded above; API wiring in source is not proof that deployment or click behavior works.
+- When the user later requests verification, check menu keyboard operation, Persian/English changes, browser-login gating, admin deep links, non-admin denial, overview errors, finance filters/pagination, wallet transitions, and the traffic read-only state in an authenticated browser/API environment.
 - Confirm deployment configuration, provider credentials, migrations, and external payment/payout handling separately. A reviewer-entered reference is not evidence that a transfer occurred.
+
+
+Reference for authorization defaults and per-request checks: [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).

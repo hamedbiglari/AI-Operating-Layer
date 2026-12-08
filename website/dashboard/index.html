@@ -2758,6 +2758,8 @@ tr.is-paged-out { display: none; }
 #frame.is-auth .app { display: none; }
 #frame.is-auth .auth-shell { display: block; }
 
+.nav__sub a[aria-disabled="true"] { opacity: .58; cursor: not-allowed; }
+.nav__auth-hint { margin-inline-start: auto; color: var(--text-muted); font-size: var(--text-xs); white-space: nowrap; }
 </style>
 <style>
 /* Support transcript and attachments share the dashboard's semantic tokens. */
@@ -3513,9 +3515,9 @@ button.card { color: inherit; font: inherit; }
               <a href="#screen-ai-catalog" data-nav-target="screen-ai-catalog"><span data-aiol-en="AI catalog" data-aiol-fa="فهرست هوش مصنوعی">AI catalog</span></a>
               <a href="#screen-access" data-nav-target="screen-access"><span data-aiol-en="AI access" data-aiol-fa="دسترسی هوش مصنوعی">AI access</span></a>
               <a href="#screen-memory" data-nav-target="screen-memory"><span data-aiol-en="Memory Center" data-aiol-fa="مرکز حافظه">Memory Center</span></a>
-              <a href="#screen-chat-settings" data-nav-target="screen-chat-settings"><span data-aiol-en="Chat settings" data-aiol-fa="تنظیمات چت">Chat settings</span></a>
-              <a href="#screen-chat" data-nav-target="screen-chat"><span data-aiol-en="Command workspace" data-aiol-fa="فضای گفتگو">Command workspace</span></a>
-              <a href="#screen-inbox" data-nav-target="screen-inbox"><span data-aiol-en="Inbox" data-aiol-fa="صندوق ورودی">Inbox</span></a>
+              <a href="#screen-chat-settings" data-nav-target="screen-chat-settings"><span data-aiol-en="Chat settings" data-aiol-fa="تنظیمات چت">Chat settings</span><span class="nav__auth-hint" data-aiol-en="Sign in required" data-aiol-fa="ورود لازم است" hidden>Sign in required</span></a>
+              <a href="#screen-chat" data-nav-target="screen-chat"><span data-aiol-en="Command workspace" data-aiol-fa="فضای گفتگو">Command workspace</span><span class="nav__auth-hint" data-aiol-en="Sign in required" data-aiol-fa="ورود لازم است" hidden>Sign in required</span></a>
+              <a href="#screen-inbox" data-nav-target="screen-inbox"><span data-aiol-en="Inbox" data-aiol-fa="صندوق ورودی">Inbox</span><span class="nav__auth-hint" data-aiol-en="Sign in required" data-aiol-fa="ورود لازم است" hidden>Sign in required</span></a>
               <a href="#screen-operations" data-nav-target="screen-operations"><span data-aiol-en="Connections &amp; logs" data-aiol-fa="اتصال‌ها و گزارش‌ها">Connections &amp; logs</span></a></div></div></div>
           <div class="nav__group" data-nav-group="website"><div class="nav__group-row"><a href="#screen-site-blog" data-nav-target="screen-site-blog"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" data-icon-size="default"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg><span data-aiol-en="Website: blog" data-aiol-fa="وب‌سایت: وبلاگ">Website: blog</span></a> <button type="button" class="nav__disclosure" aria-expanded="false" aria-controls="navsub-website" aria-label="Toggle Website: blog submenu" data-aiol-aria-en="Toggle Website: blog submenu" data-aiol-aria-fa="باز و بسته کردن زیرمنوی وب‌سایت: وبلاگ"><svg class="icon nav__chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5 12 15.5 18 9.5"/></svg></button></div><div class="nav__sub" id="navsub-website" aria-hidden="true" inert><div class="nav__sub-inner"><a href="#screen-site-sections" data-nav-target="screen-site-sections"><span data-aiol-en="Website: page sections" data-aiol-fa="وب‌سایت: بخش‌های صفحه">Website: page sections</span></a>
               <a href="#screen-site-subscribers" data-nav-target="screen-site-subscribers"><span data-aiol-en="Website: subscribers" data-aiol-fa="وب‌سایت: مشترکان">Website: subscribers</span></a></div></div></div>
@@ -5983,10 +5985,10 @@ button.card { color: inherit; font: inherit; }
       <div class="btn-group">
         <button type="button" class="btn btn--icon" aria-label="Table view" aria-pressed="true"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="5" width="3" height="3" rx="0.6"/><rect x="3" y="10.5" width="3" height="3" rx="0.6"/><rect x="3" y="16" width="3" height="3" rx="0.6"/><path d="M9 6.5h12M9 12h12M9 17.5h12"/></svg></button>
         <button type="button" class="btn btn--icon" aria-label="Card view" aria-pressed="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="3" width="8" height="8" rx="1.6"/><rect x="13" y="3" width="8" height="8" rx="1.6"/><rect x="3" y="13" width="8" height="8" rx="1.6"/><rect x="13" y="13" width="8" height="8" rx="1.6"/></svg></button>
-        <button type="button" class="btn btn--danger" id="traffic-clear">Clear log</button>
+        
       </div>
     </div>
-    <p style="color:var(--text-muted);font-size:var(--text-sm);margin-top:0">IPs are shown truncated (last octet masked). <strong>Clear log</strong> is real today (<code>AIOL_Actors::clear()</code>) and permanent — it empties the rolling log, not just this screen's view of it.</p>
+    <p style="color:var(--text-muted);font-size:var(--text-sm);margin-top:0">IPs are shown truncated (last octet masked). This dashboard view is read-only; the Cloud Core telemetry API does not expose a log-deletion operation. The WordPress actor log is a separate system.</p>
     <div style="overflow-x:auto">
     <table class="table sortable"><caption class="visually-hidden">Requests to your site</caption>
       <thead><tr><th scope="col">Time</th><th scope="col">Actor</th><th scope="col">Signature</th><th scope="col">Confidence</th><th scope="col">Country</th><th scope="col">IP</th><th scope="col">Page</th><th scope="col">Dwell</th></tr></thead>
@@ -7559,10 +7561,29 @@ button.card { color: inherit; font: inherit; }
     });
     var nav = document.querySelector('.nav--merchant');
     if (nav) nav.setAttribute('aria-label', fa ? 'منوی اصلی' : 'Main navigation');
+    updateLoginNavigation();
   }
   function isAdminScreen(element) {
     return !!(element && (element.classList.contains('admin-screen') || /^screen-admin-/.test(element.id)));
   }
+function isLoginRequiredScreen(id) {
+    return /^screen-chat(?:-|$)/.test(String(id || '')) || id === 'screen-inbox';
+  }
+  function hasBrowserLogin() {
+    var session = typeof window.AIOL_LIVE_STATE === 'function' ? window.AIOL_LIVE_STATE() : null;
+    return !!(session && session.browserSession === true && session.token);
+  }
+  function updateLoginNavigation() {
+    var locked = !hasBrowserLogin();
+    navLinks.forEach(function (link) {
+      if (!isLoginRequiredScreen(link.dataset.navTarget)) return;
+      if (locked) link.setAttribute('aria-disabled', 'true');
+      else link.removeAttribute('aria-disabled');
+      var hint = link.querySelector('.nav__auth-hint');
+      if (hint) hint.hidden = !locked;
+    });
+  }
+
   function setDisclosure(group, open) {
     if (!group) return;
     var button = group.querySelector('.nav__disclosure');
@@ -7576,7 +7597,16 @@ button.card { color: inherit; font: inherit; }
   }
   applyNavLanguage();
 
+  document.addEventListener('aiol:live', updateLoginNavigation);
+  updateLoginNavigation();
   function show(id, routeParams) {
+    if (isLoginRequiredScreen(id) && !hasBrowserLogin()) {
+      window.AIOL_PENDING_AUTH_SCREEN = id;
+      id = 'screen-login';
+      routeParams = null;
+      if (location.hash !== '#screen-login') location.hash = '#screen-login';
+    }
+
     var requestedScreen = document.getElementById(id);
     var restricted = isAdminScreen(requestedScreen);
     if (restricted && window.AIOL_ADMIN_ACCESS_READY !== true) window.AIOL_PENDING_ADMIN_SCREEN = id;
@@ -7668,7 +7698,12 @@ button.card { color: inherit; font: inherit; }
   document.getElementById('pick-screen').addEventListener('change', function (e) { show(e.target.value); });
 
   document.getElementById('pick-all').addEventListener('click', function () {
-    screens.forEach(function (s) { s.classList.toggle('is-active', !isAdminScreen(s) || window.AIOL_PLATFORM_ADMIN === true); });
+    var allowAdminScreens = window.AIOL_PLATFORM_ADMIN === true;
+    var allowPrivateScreens = hasBrowserLogin();
+    screens.forEach(function (s) {
+      s.classList.toggle('is-active', (!isAdminScreen(s) || allowAdminScreens) &&
+        (!isLoginRequiredScreen(s.id) || allowPrivateScreens));
+    });
     navLinks.forEach(function (a) { a.removeAttribute('aria-current'); });
     var appShell = document.querySelector('.app');
     if (appShell) appShell.classList.toggle('is-admin-context',
@@ -7983,7 +8018,7 @@ button.card { color: inherit; font: inherit; }
       clearTimeout(autoCloseTimer);
       autoCloseTimer = window.setTimeout(dismissToast, 2800);
     };
-    function showSavedToast(uid) { window.aiolToast('Your changes have been saved and are live right away.', uid); }
+    function showSavedToast(uid) { window.aiolToast('Preview only — changes were not saved to an account.', uid); }
     function dismissToast() {
       clearTimeout(autoCloseTimer);
       if (typeof toast.close === 'function' && toast.open) toast.close();
@@ -8237,8 +8272,8 @@ button.card { color: inherit; font: inherit; }
       var sendBtn = e.target.closest('[data-send-reply]');
       if (sendBtn) {
         var ta = document.getElementById('reply-' + sendBtn.getAttribute('data-send-reply'));
-        if (ta) ta.value = '';
-        if (typeof window.aiolToast === 'function') window.aiolToast('Reply sent.');
+        /* Keep the preview draft; no support API call is made by this fixture control. */
+        if (typeof window.aiolToast === 'function') window.aiolToast('Preview only — no reply was sent. The draft was kept.');
         return;
       }
       var unreadBtn = e.target.closest('[data-mark-unread]');
@@ -8262,7 +8297,9 @@ button.card { color: inherit; font: inherit; }
     refreshUnreadUI();
   })();
 
-  // ---- Contact user: template + custom email sends -----------------------
+// ---- Contact user preview controls -------------------------------------
+  // These five static profile pages are fixture data. Live campaign sending
+  // is available from Settings; these sample controls must not claim delivery.
   (function () {
     var TEMPLATES = {
       inactivity: 'Inactivity reminder',
@@ -8270,19 +8307,15 @@ button.card { color: inherit; font: inherit; }
     };
     document.querySelectorAll('[data-send-template]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        var kind = btn.getAttribute('data-send-template');
-        var label = TEMPLATES[kind] || 'Email';
-        if (typeof window.aiolToast === 'function') window.aiolToast(label + ' sent.');
+        var label = TEMPLATES[btn.getAttribute('data-send-template')] || 'Email';
+        if (typeof window.aiolToast === 'function') window.aiolToast('Preview only — ' + label + ' was not sent.');
       });
     });
     document.querySelectorAll('[data-send-custom]').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        var details = btn.closest('.contact-user__compose');
-        if (details) {
-          details.querySelectorAll('input, textarea').forEach(function (f) { f.value = ''; });
-          details.removeAttribute('open');
+        if (typeof window.aiolToast === 'function') {
+          window.aiolToast('Preview only — no email was sent. Your draft remains in this form.');
         }
-        if (typeof window.aiolToast === 'function') window.aiolToast('Email sent.');
       });
     });
   })();
@@ -8360,7 +8393,7 @@ button.card { color: inherit; font: inherit; }
         var val = select.value;
         if (!val) {
           if (note) { note.hidden = true; note.textContent = ''; }
-          if (typeof window.aiolToast === 'function') window.aiolToast('Complimentary upgrade cleared.');
+          if (typeof window.aiolToast === 'function') window.aiolToast('Preview only — no account plan was changed.');
           return;
         }
         var days = { week: 7, month: 30, year: 365 }[val];
@@ -8371,7 +8404,7 @@ button.card { color: inherit; font: inherit; }
           note.textContent = 'Complimentary Premium active until ' + untilStr + ' — reverts to the normal plan automatically.';
         }
         if (typeof window.aiolToast === 'function') {
-          window.aiolToast('Free Premium (' + DURATIONS[val] + ') granted.');
+          window.aiolToast('Preview only — no Premium entitlement was granted.');
         }
       });
     });
@@ -9512,6 +9545,13 @@ button.card { color: inherit; font: inherit; }
       return body;
     }); });
   }
+function loginDestinationHash() {
+    var pending = window.AIOL_PENDING_AUTH_SCREEN;
+    window.AIOL_PENDING_AUTH_SCREEN = null;
+    return typeof pending === 'string' && (/^screen-chat(?:-|$)/.test(pending) || pending === 'screen-inbox')
+      ? '#' + pending : '#screen-dashboard';
+  }
+
   function verifyLoginCode(code) {
     var base = configuredCoreBase();
     if (!SESSION.loginEmail || !SESSION.loginChallenge) return Promise.reject(new Error('Request a new sign-in code first.'));
@@ -9522,7 +9562,7 @@ button.card { color: inherit; font: inherit; }
       if (!r.ok) throw new Error(payload.detail || ('HTTP ' + r.status));
       SESSION.loginChallenge = '';
       setBrowserSession(base, payload, true);
-      location.hash = '#screen-dashboard';
+      location.hash = loginDestinationHash();
       return payload;
     }); });
   }
@@ -9551,7 +9591,7 @@ button.card { color: inherit; font: inherit; }
       if (!r.ok) throw new Error(payload.detail || ('HTTP ' + r.status));
       setBrowserSession(base, payload, true);
       SESSION.signupEmail = ''; SESSION.signupData = null;
-      location.hash = '#screen-dashboard';
+      location.hash = loginDestinationHash();
       return payload;
     }); });
   }
@@ -9586,7 +9626,7 @@ button.card { color: inherit; font: inherit; }
   if (restoreBase) {
     fetch(restoreBase + '/api/v1/auth/session/refresh', { method: 'POST', credentials: 'include', cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (payload) { if (payload) { setBrowserSession(restoreBase, payload, true); location.hash = '#screen-dashboard'; } })
+      .then(function (payload) { if (payload) { setBrowserSession(restoreBase, payload, true); location.hash = loginDestinationHash(); } })
       .catch(function () {});
   }
   window.AIOL_LIVE_CONNECT = connect;

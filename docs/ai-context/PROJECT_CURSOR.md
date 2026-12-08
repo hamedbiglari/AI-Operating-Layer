@@ -612,3 +612,10 @@ Restore rejects version pairs that never coexisted. Wallet payout completion che
 - Finance fixes include independent legacy-wallet pagination, clamping stale page offsets, request-type filtering, and server-side organization/active-user filtering for legacy-allocation recipients.
 - No tests, CI, browser sessions, migrations, or database operations were run. The full nested-button/action audit remains partial; the code and route wiring are not declared operational until the deferred verification is requested and completed.
 - Reference criteria: W3C WAI-ARIA disclosure navigation (https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/), WCAG 2.2 (https://www.w3.org/TR/WCAG22/), and OWASP ASVS (https://owasp.org/projects/asvs).
+
+### Dashboard menu and private-route audit follow-up — 2026-12-08 (Asia/Tehran)
+
+- Mapped each of the 34 sidebar targets to its UI/API family in docs/project-closure/DASHBOARD_MENU_AUDIT_2026-12-08.md and statically scanned 319 button tags. Live API route presence is recorded separately from runtime acceptance.
+- Chat, chat settings, and support Inbox now require a cookie-backed login in menu state, route resolution, and the all-screens picker. Successful login or session restore resumes a pending private deep link. Server authorization remains authoritative.
+- Removed the dead, destructive Traffic clear control because Cloud Core telemetry has no delete route. Changed fixture save/reply/email/plan messages to say that they are previews and do not change accounts or send messages; custom drafts are preserved.
+- No tests, CI, browser run, migrations, database operations, or external email/payment actions were run. Custom user email, deletion-warning campaign, plan grants, and a tenant-safe telemetry purge remain explicit gaps.
