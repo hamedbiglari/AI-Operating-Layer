@@ -341,3 +341,10 @@ No test suite or browser run was executed for these changes; the user deferred l
 | ID | Status | Open requirement |
 |---|---|---|
 | `DASHBOARD-ACCOUNT-CAMPAIGN-QUEUE` | LIVE API WIRING COMMITTED; RUNTIME VERIFICATION PENDING | The live platform-admin account workspace queues existing welcome, profile-completion, and reactivation templates through the guarded email campaign endpoint and exposes language selection. The server checks state, enablement, consent, and eligibility. A queue acceptance is not delivery confirmation. One-off custom email and a dedicated account-deletion warning have no backend route and remain open. |
+
+
+## 2026-12-08 — Manual campaign dispatch trigger
+
+| ID | Status | Open requirement |
+|---|---|---|
+| `EMAIL-MANUAL-QUEUE-DISPATCH` | CODE COMMITTED; RUNTIME VERIFICATION PENDING | Per-account campaign enqueue now kicks the existing durable outbox dispatcher after commit. Verify that accepted records progress to sent/failed when SMTP and workers are configured; no email was sent during source work. |
