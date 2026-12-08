@@ -681,3 +681,12 @@ Restore rejects version pairs that never coexisted. Wallet payout completion che
 - Source review confirmed the existing `POST /support/inbound/email` webhook. It checks the shared secret in constant time, validates `support+<ticket UUID>@<SUPPORT_EMAIL domain>`, requires the sender to match the ticket owner, deduplicates the provider Message-ID, appends the text to the ticket, and records an audit event.
 - Ticket email notifications/replies use the durable outbox and ticket-scoped Reply-To address. The new one-off admin email is not linked to a ticket; the UI now explains that distinction.
 - No inbound provider adapter, SMTP credentials, worker, actual send, or receipt was configured or exercised. Provider setup and real email delivery/receipt remain open. No tests or CI were run.
+
+
+### Email campaign source-review corrections — 2026-12-08 (Asia/Tehran)
+
+- Fixed an unreachable reactivation eligibility guard: the configured inactivity period is now checked independently after marketing consent, public URL, and coupon eligibility. Both manual and scheduled reactivation paths use the same check.
+- Manual campaign requests now share scheduled idempotency keys, preventing repeated clicks/retries from creating duplicate welcome, profile-completion, or same-period reactivation messages. Account warnings remain limited to one per user per UTC day; intentional separate administrator messages use the request-ID-protected route.
+- Campaign updates reject explicit nulls for required fields and blank localized message content before persistence. Campaign/support dispatch enqueue failures are logged without message content; the durable outbox and periodic sweep remain the retry path.
+- Source-only changes. No tests, CI, browser session, migration, SMTP send, or delivery check was run. Migration 0097 and provider/deployment runtime acceptance remain pending.
+- Next: continue the dashboard menu/action source audit. Keep plan grants preview-only until a real entitlement contract and enforcement path are defined; do not mark unsupported controls complete.
