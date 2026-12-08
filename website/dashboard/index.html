@@ -7576,7 +7576,7 @@ button.card { color: inherit; font: inherit; }
   }
   applyNavLanguage();
 
-  function show(id) {
+  function show(id, routeParams) {
     var requestedScreen = document.getElementById(id);
     var restricted = isAdminScreen(requestedScreen);
     if (restricted && window.AIOL_ADMIN_ACCESS_READY !== true) window.AIOL_PENDING_ADMIN_SCREEN = id;
@@ -7612,7 +7612,7 @@ button.card { color: inherit; font: inherit; }
     if (frameEl) frameEl.classList.toggle('is-auth', isAuth);
     // Let the session indicator (and anything else) react to navigation
     // without this function needing to know about them.
-    document.dispatchEvent(new CustomEvent('aiol:screenchange', { detail: { id: id, isAuth: isAuth } }));
+    document.dispatchEvent(new CustomEvent('aiol:screenchange', { detail: { id: id, isAuth: isAuth, query: routeParams || null } }));
     if (isAuth) return; // no dashboard nav state to update on an auth page
 
     // Highlight whichever top-level nav item owns this screen — a
@@ -7625,7 +7625,10 @@ button.card { color: inherit; font: inherit; }
     navLinks.forEach(function (a) {
       var targetId = a.dataset.navTarget;
       var owns = id === targetId || id.indexOf(targetId + '-') === 0 ||
-        (targetId === 'screen-admin-users' && /^screen-admin-user-/.test(id));
+        (targetId === 'screen-admin-users' && /^screen-admin-user-/.test(id)) ||
+        (targetId === 'screen-products' && /^screen-product-/.test(id)) ||
+        (targetId === 'screen-sources' && id === 'screen-detail') ||
+        (targetId === 'screen-knowledge' && id === 'screen-provenance');
       if (owns) { a.setAttribute('aria-current', 'page'); owner = a; }
       else a.removeAttribute('aria-current');
     });
@@ -7655,8 +7658,9 @@ button.card { color: inherit; font: inherit; }
   // cross-links) now works, because they all already point at real
   // section ids; they just needed something listening.
   function routeFromHash() {
-    var id = location.hash.replace(/^#/, '');
-    if (id && document.getElementById(id)) show(id);
+    var parts = location.hash.replace(/^#/, '').split('?');
+    var id = parts.shift();
+    if (id && document.getElementById(id)) show(id, new URLSearchParams(parts.join('?')));
   }
   window.addEventListener('hashchange', routeFromHash);
   if (location.hash) routeFromHash(); else show('screen-dashboard');
@@ -10610,6 +10614,32 @@ button.card { color: inherit; font: inherit; }
     panel.appendChild(note); panel.appendChild(connectForm(panel));
     var s = el('div', 'live-state callout'); s.setAttribute('role', 'status'); s.setAttribute('aria-live', 'polite'); s.hidden = true; panel.appendChild(s);
     var st = { offset: 0, search: '', filter: '' };
+    function applyRouteFilter(params) {
+      if (!cfg.filter || !params) return;
+      var filterName = cfg.filter[0];
+      var requested = params.get(filterName);
+      if (!requested && filterName !== 'status') requested = params.get('status');
+      if (!requested) return;
+      if (id === 'screen-processing') {
+        var processingAliases = {
+          processing: 'queued,processing,retrying', queued: 'queued,processing,retrying', retrying: 'queued,processing,retrying',
+          processed: 'processed,completed', completed: 'processed,completed',
+          partially_processed: 'partially_processed,needs_review', needs_review: 'partially_processed,needs_review'
+        };
+        requested = processingAliases[requested] || requested;
+      }
+      if (cfg.filter[1].indexOf(requested) < 0) return;
+      st.filter = requested;
+      st.offset = 0;
+      var filterControl = panel.querySelector('.live-toolbar select');
+      if (filterControl) filterControl.value = requested;
+      if (LIVE) table(panel, cfg, st);
+    }
+    var initialRoute = location.hash.replace(/^#/, '').split('?');
+    if (initialRoute.shift() === id) applyRouteFilter(new URLSearchParams(initialRoute.join('?')));
+    document.addEventListener('aiol:screenchange', function (event) {
+      if (event.detail && event.detail.id === id) applyRouteFilter(event.detail.query);
+    });
     if (cfg.search || cfg.filter) {
       var tbar = el('div', 'live-toolbar');
       if (cfg.search) { var sl = el('label', 'field'); sl.appendChild(el('span', 'field__label', 'Search'));
