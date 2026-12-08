@@ -348,3 +348,10 @@ No test suite or browser run was executed for these changes; the user deferred l
 | ID | Status | Open requirement |
 |---|---|---|
 | `EMAIL-MANUAL-QUEUE-DISPATCH` | CODE COMMITTED; RUNTIME VERIFICATION PENDING | Per-account campaign enqueue now kicks the existing durable outbox dispatcher after commit. Verify that accepted records progress to sent/failed when SMTP and workers are configured; no email was sent during source work. |
+
+
+## 2026-12-08 — Platform-admin grant controls
+
+| ID | Status | Open requirement |
+|---|---|---|
+| `DASHBOARD-PLATFORM-ADMIN-GRANT-UI` | LIVE API WIRING COMMITTED; RUNTIME VERIFICATION PENDING | The live admin user workspace now confirms and calls the existing platform-admin grant/revoke routes, reloads the account, and disables the grant control for trashed accounts. Verify role refresh, direct denial, and audit entries in an authenticated environment. |
