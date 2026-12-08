@@ -139,3 +139,11 @@ The navigation follows the disclosure pattern with ordinary links and buttons; i
 
 
 Reference for authorization defaults and per-request checks: [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+
+
+### Account lifecycle controls — 2026-12-08
+
+- The live platform-admin account search now filters active accounts, all accounts, and the deleted-account trash. Its result rows call the existing soft-delete, restore, and permanent-purge API routes; confirmation copy distinguishes reversible and irreversible actions, and API error details are shown to the operator.
+- Source review confirmed the backend guards against self-deletion and removal of the last active platform owner, and permanent purge is restricted to trashed accounts. Remaining wallet balance is detached from the deleted owner rather than spent. Runtime outcomes remain unverified.
+- The built-in user table, trash, plan, and block controls are explicitly marked as local previews; they do not represent real account changes. Live lifecycle actions are exposed in the API-backed support workspace.
+- Still open: browser/API acceptance; one-off custom email, deletion-warning campaigns, and user plan grants. No tests, CI, browser run, migrations, or external actions were run.
