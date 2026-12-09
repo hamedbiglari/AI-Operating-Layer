@@ -55,6 +55,8 @@ def create_job(db: Session, *, organization_id: UUID, job_key: str, goal: str, p
     if output_contract is not None and knowledge_object_id is None:
         raise ValueError("a job with an output contract must name the knowledge object its findings belong to")
     validate_dependencies(items)
+    if output_contract == "ktp_v1" and any(it.get("depends_on") for it in items):
+        raise ValueError("KTP source-extraction items must be independent")
     ai_center_service.get_or_404(db, AIRoutingPolicy, policy_id, organization_id)
     job = AIJob(organization_id=organization_id, job_key=job_key, goal=goal, stage=stage, policy_id=policy_id,
                 task_type=task_type, output_contract=output_contract,
@@ -132,6 +134,14 @@ def _next_item(db: Session, job: AIJob) -> AIJobItem | None:
     A pending item with a failed dependency can never run: it is failed with DEPENDENCY_FAILED, transitively,
     so the job ends `completed_with_failures` instead of waiting for ever. Because the graph is acyclic, while
     any item is pending at least one of them is runnable or gets failed here."""
+    # Claim extraction items are independent and can number in the thousands for
+    # a comprehensive source set. Fetch only the next row instead of reloading
+    # every status and pending prompt for each provider call.
+    if job.output_contract == "ktp_v1":
+        return db.scalars(select(AIJobItem).where(
+            AIJobItem.job_id == job.id,
+            AIJobItem.status == "pending",
+        ).order_by(AIJobItem.position).limit(1)).first()
     status = dict(db.execute(select(AIJobItem.item_key, AIJobItem.status).where(AIJobItem.job_id == job.id)).all())
     pending = db.execute(select(AIJobItem).where(AIJobItem.job_id == job.id, AIJobItem.status == "pending")
                          .order_by(AIJobItem.position)).scalars().all()
