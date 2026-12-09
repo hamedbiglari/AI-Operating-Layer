@@ -60,7 +60,10 @@ class KnowledgeShareIn(BaseModel):
 
 
 class KnowledgeUpdateIn(BaseModel):
-    document_ids: list[UUID] = Field(min_length=1, max_length=100)
+    # One search run can currently store up to 250 × 200 ranked results. Keep the
+    # update request aligned with that complete result set instead of truncating
+    # a user's explicit selection at 100 documents.
+    document_ids: list[UUID] = Field(min_length=1, max_length=50_000)
     policy_id: UUID
     max_output_tokens: int = Field(default=900, ge=200, le=4000)
 
@@ -451,12 +454,20 @@ def list_versions_for_knowledge_object(
 def list_sources_for_knowledge_update(
     object_id: UUID,
     pagination: PaginationParams = Depends(),
+    search_run_id: UUID | None = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
+    if search_run_id is not None:
+        run = knowledge_web_search_service.get_run(
+            db, run_id=search_run_id, organization_id=current_user.organization_id, user_id=current_user.id,
+        )
+        if run.knowledge_object_id != object_id:
+            raise HTTPException(status_code=404, detail="Search session not found")
     return knowledge_update_service.list_update_sources(
         db, organization_id=current_user.organization_id, user_id=current_user.id,
         knowledge_object_id=object_id, limit=pagination.limit, offset=pagination.offset,
+        search_run_id=search_run_id,
     )
 
 
