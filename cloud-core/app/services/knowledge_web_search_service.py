@@ -32,6 +32,7 @@ MAX_QUERIES_PER_RUN = 250
 MAX_QUERY_LENGTH = 600
 MAX_RESULTS_PER_QUERY = 200
 MAX_IMPORT_BATCH = 500
+_ID_QUERY_BATCH_SIZE = 5_000
 
 
 def normalize_query(value: str) -> str:
@@ -456,6 +457,7 @@ def list_results(
 def sync_import_status(db: Session, *, job_id: UUID) -> int:
     """Reflect a terminal URL-ingestion worker outcome in search history."""
     from app.models.sync_job import SyncJob
+    from app.models.document import Document
 
     job = db.get(SyncJob, job_id)
     if job is None:
@@ -467,10 +469,28 @@ def sync_import_status(db: Session, *, job_id: UUID) -> int:
         KnowledgeWebSearchResult.ingestion_job_id == job_id,
         KnowledgeWebSearchResult.import_status == "queued",
     )).all()
+    documents_by_source: dict[UUID, Document] = {}
+    source_ids = {row.source_id for row in rows if row.source_id is not None}
+    if job_status in ("succeeded", "completed") and source_ids:
+        documents = db.scalars(select(Document).where(
+            Document.organization_id == job.organization_id,
+            Document.source_id.in_(source_ids),
+        ).order_by(Document.created_at.desc(), Document.id)).all()
+        for document in documents:
+            documents_by_source.setdefault(document.source_id, document)
     for result in rows:
         if job_status in ("succeeded", "completed"):
-            result.import_status = "succeeded"
-            result.import_error = None
+            document = documents_by_source.get(result.source_id)
+            extraction_status = getattr(document.extraction_status, "value", document.extraction_status) if document else None
+            if document is None or not (document.content or "").strip() or extraction_status != "extracted":
+                result.import_status = "failed"
+                result.import_error = (
+                    "The source was fetched, but readable text was not extracted. Upload a clearer file, "
+                    "provide OCR text or an image, then retry the knowledge update."
+                )
+            else:
+                result.import_status = "succeeded"
+                result.import_error = None
         elif job_status in ("failed", "dead_letter", "cancelled", "rejected"):
             result.import_status = "failed" if job_status != "rejected" else "rejected"
             result.import_error = (job.error_message or "The source could not be ingested.")[:1000]
@@ -494,13 +514,29 @@ def mark_import_dispatch_failed(db: Session, *, run: KnowledgeWebSearchRun, resu
 
 def set_selection(
     db: Session, *, run: KnowledgeWebSearchRun, result_ids: list[UUID], selected: bool | None,
-    select_all: bool | None,
+    select_all: bool | None, select_top_n: int | None = None,
 ) -> dict:
+    if select_all is not None and select_top_n is not None:
+        raise HTTPException(status_code=422, detail="Choose one bulk selection mode")
     if select_all is not None:
         db.execute(update(KnowledgeWebSearchResult).where(
             KnowledgeWebSearchResult.organization_id == run.organization_id,
             KnowledgeWebSearchResult.run_id == run.id,
         ).values(selected=select_all))
+    if select_top_n is not None:
+        ranked = select(KnowledgeWebSearchResult.id).where(
+            KnowledgeWebSearchResult.organization_id == run.organization_id,
+            KnowledgeWebSearchResult.run_id == run.id,
+        ).order_by(KnowledgeWebSearchResult.position, KnowledgeWebSearchResult.id).limit(select_top_n).subquery()
+        db.execute(update(KnowledgeWebSearchResult).where(
+            KnowledgeWebSearchResult.organization_id == run.organization_id,
+            KnowledgeWebSearchResult.run_id == run.id,
+        ).values(selected=False))
+        db.execute(update(KnowledgeWebSearchResult).where(
+            KnowledgeWebSearchResult.organization_id == run.organization_id,
+            KnowledgeWebSearchResult.run_id == run.id,
+            KnowledgeWebSearchResult.id.in_(select(ranked.c.id)),
+        ).values(selected=True))
     if result_ids:
         rows = db.scalars(select(KnowledgeWebSearchResult).where(
             KnowledgeWebSearchResult.organization_id == run.organization_id,
@@ -527,11 +563,18 @@ def import_selected(
         KnowledgeWebSearchResult.organization_id == run.organization_id,
         KnowledgeWebSearchResult.run_id == run.id,
         KnowledgeWebSearchResult.selected.is_(True),
-        KnowledgeWebSearchResult.import_status.in_(("not_imported", "failed", "rejected")),
+        KnowledgeWebSearchResult.import_status.in_(("not_imported", "failed")),
     ).order_by(KnowledgeWebSearchResult.position, KnowledgeWebSearchResult.id)
       .limit(MAX_IMPORT_BATCH)).all()
     if not selected_rows:
-        return {"items": [], "queued_count": 0, "message": "No selected, importable results remain in this batch."}
+        rejected_count = db.scalar(select(func.count()).where(
+            KnowledgeWebSearchResult.organization_id == run.organization_id,
+            KnowledgeWebSearchResult.run_id == run.id,
+            KnowledgeWebSearchResult.selected.is_(True),
+            KnowledgeWebSearchResult.import_status == "rejected",
+        )) or 0
+        return {"items": [], "queued_count": 0, "attempted_count": 0, "remaining_count": 0,
+                "rejected_count": rejected_count, "message": "No selected, importable results remain."}
 
     existing_urls = [row.url for row in selected_rows]
     existing_sources = db.scalars(select(Source).where(
@@ -616,38 +659,64 @@ def import_selected(
         new_value={"queued_count": len(queued), "result_ids": [item["result_id"] for item in queued]},
     )
     db.commit()
-    return {"items": queued, "queued_count": len(queued), "batch_limit": MAX_IMPORT_BATCH}
+    remaining_count = db.scalar(select(func.count()).where(
+        KnowledgeWebSearchResult.organization_id == run.organization_id,
+        KnowledgeWebSearchResult.run_id == run.id,
+        KnowledgeWebSearchResult.selected.is_(True),
+        KnowledgeWebSearchResult.import_status.in_(("not_imported", "failed")),
+    )) or 0
+    rejected_count = db.scalar(select(func.count()).where(
+        KnowledgeWebSearchResult.organization_id == run.organization_id,
+        KnowledgeWebSearchResult.run_id == run.id,
+        KnowledgeWebSearchResult.selected.is_(True),
+        KnowledgeWebSearchResult.import_status == "rejected",
+    )) or 0
+    return {
+        "items": queued,
+        "queued_count": len(queued),
+        "attempted_count": len(selected_rows),
+        "remaining_count": remaining_count,
+        "rejected_count": rejected_count,
+        "batch_limit": MAX_IMPORT_BATCH,
+    }
 
 
 def link_runs_to_update(
     db: Session, *, organization_id: UUID, knowledge_object_id: UUID, document_ids: list[UUID], job_id: UUID,
 ) -> list[UUID]:
-    source_ids = db.scalars(select(Document.source_id).where(
-        Document.organization_id == organization_id,
-        Document.id.in_(document_ids),
-        Document.source_id.is_not(None),
-    )).all()
+    source_ids: set[UUID] = set()
+    for start in range(0, len(document_ids), _ID_QUERY_BATCH_SIZE):
+        source_ids.update(db.scalars(select(Document.source_id).where(
+            Document.organization_id == organization_id,
+            Document.id.in_(document_ids[start:start + _ID_QUERY_BATCH_SIZE]),
+            Document.source_id.is_not(None),
+        )).all())
     if not source_ids:
         return []
-    run_ids = db.scalars(
-        select(KnowledgeWebSearchRun.id).join(
-            KnowledgeWebSearchResult,
-            KnowledgeWebSearchResult.run_id == KnowledgeWebSearchRun.id,
-        ).where(
-            KnowledgeWebSearchRun.organization_id == organization_id,
-            KnowledgeWebSearchRun.knowledge_object_id == knowledge_object_id,
-            KnowledgeWebSearchResult.organization_id == organization_id,
-            KnowledgeWebSearchResult.source_id.in_(set(source_ids)),
-        ).distinct()
-    ).all()
+    run_ids: set[UUID] = set()
+    source_id_list = list(source_ids)
+    for start in range(0, len(source_id_list), _ID_QUERY_BATCH_SIZE):
+        run_ids.update(db.scalars(
+            select(KnowledgeWebSearchRun.id).join(
+                KnowledgeWebSearchResult,
+                KnowledgeWebSearchResult.run_id == KnowledgeWebSearchRun.id,
+            ).where(
+                KnowledgeWebSearchRun.organization_id == organization_id,
+                KnowledgeWebSearchRun.knowledge_object_id == knowledge_object_id,
+                KnowledgeWebSearchResult.organization_id == organization_id,
+                KnowledgeWebSearchResult.source_id.in_(source_id_list[start:start + _ID_QUERY_BATCH_SIZE]),
+            ).distinct()
+        ).all())
     if run_ids:
-        db.execute(update(KnowledgeWebSearchRun).where(
-            KnowledgeWebSearchRun.organization_id == organization_id,
-            KnowledgeWebSearchRun.knowledge_object_id == knowledge_object_id,
-            KnowledgeWebSearchRun.id.in_(run_ids),
-        ).values(knowledge_update_job_id=job_id, knowledge_update_status="queued"))
+        run_id_list = list(run_ids)
+        for start in range(0, len(run_id_list), _ID_QUERY_BATCH_SIZE):
+            db.execute(update(KnowledgeWebSearchRun).where(
+                KnowledgeWebSearchRun.organization_id == organization_id,
+                KnowledgeWebSearchRun.knowledge_object_id == knowledge_object_id,
+                KnowledgeWebSearchRun.id.in_(run_id_list[start:start + _ID_QUERY_BATCH_SIZE]),
+            ).values(knowledge_update_job_id=job_id, knowledge_update_status="queued"))
         db.commit()
-    return list(run_ids)
+    return sorted(run_ids, key=str)
 
 
 def finalize_linked_update(db: Session, *, organization_id: UUID, job_id: UUID, version_id: UUID | None) -> None:
