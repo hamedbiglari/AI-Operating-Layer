@@ -1,0 +1,575 @@
+(function () {
+  'use strict';
+
+  var active = null;
+  var shell = null;
+  var state = { run: null, offset: 0, selected: 0, gapId: '', knowledgeId: '', mode: 'saved_keywords' };
+  var observer = null;
+
+  function fa() { return (document.documentElement.lang || 'en').slice(0, 2) === 'fa' || document.documentElement.dir === 'rtl'; }
+  function tr(en, faText) { return fa() ? faText : en; }
+  function node(tag, cls, text) {
+    var value = document.createElement(tag);
+    if (cls) value.className = cls;
+    if (text !== undefined && text !== null) value.textContent = String(text);
+    return value;
+  }
+  function live() { return window.AIOL_LIVE_STATE && window.AIOL_LIVE_STATE(); }
+  function api(path, method, body, raw) {
+    var session = live();
+    if (!session) return Promise.reject(new Error(tr('Connect to Cloud Core first.', 'ابتدا به Cloud Core متصل شوید.')));
+    var headers = { Authorization: 'Bearer ' + session.token };
+    if (body && !raw) headers['Content-Type'] = 'application/json';
+    return fetch(String(session.base).replace(/\/+$/, '') + '/api/v1' + path, {
+      method: method || 'GET', headers: headers,
+      body: body ? (raw ? body : JSON.stringify(body)) : undefined
+    }).then(function (response) {
+      if (response.status === 204) return null;
+      return response.text().then(function (rawText) {
+        var payload = null;
+        try { payload = rawText ? JSON.parse(rawText) : null; } catch (_) {}
+        if (!response.ok) {
+          var detail = payload && (payload.detail || payload.message);
+          throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail || ('HTTP ' + response.status)));
+        }
+        return payload;
+      });
+    });
+  }
+  function button(label, primary) {
+    var value = node('button', primary ? 'btn btn--primary' : 'btn btn--quiet', label);
+    value.type = 'button';
+    return value;
+  }
+  function labelField(caption, input) {
+    var wrapper = node('label', 'field');
+    wrapper.appendChild(node('span', 'field__label', caption));
+    wrapper.appendChild(input);
+    return wrapper;
+  }
+  function makeSelect(caption, placeholder) {
+    var input = node('select');
+    var option = node('option', null, placeholder || tr('Choose…', 'انتخاب کنید…'));
+    option.value = '';
+    input.appendChild(option);
+    return { input: input, wrapper: labelField(caption, input) };
+  }
+  function appendOption(select, value, caption) {
+    var option = node('option', null, caption);
+    option.value = value;
+    select.appendChild(option);
+  }
+  function statusText(target, message, error) {
+    target.textContent = message || '';
+    target.classList.toggle('is-error', !!error);
+    target.setAttribute(error ? 'role' : 'aria-live', error ? 'alert' : 'polite');
+  }
+  function ensureStyle() {
+    if (document.getElementById('aiol-web-search-style')) return;
+    var style = node('style');
+    style.id = 'aiol-web-search-style';
+    style.textContent = [
+      '.aiol-ws{position:fixed;inset:0;z-index:100000;display:flex;flex-direction:column;background:var(--surface,#0b1020);color:var(--text,#edf1fa);font:500 14px/1.55 var(--font-sans,system-ui,sans-serif);overflow:auto}',
+      '.aiol-ws[hidden]{display:none}.aiol-ws *{box-sizing:border-box}.aiol-ws__top{position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;align-items:center;padding:14px clamp(16px,4vw,48px);border-bottom:1px solid var(--border,rgba(255,255,255,.12));background:color-mix(in srgb,var(--surface,#0b1020) 92%,transparent);backdrop-filter:blur(14px)}',
+      '.aiol-ws__brand{display:flex;align-items:center;gap:12px}.aiol-ws__mark{display:grid;place-items:center;width:38px;height:38px;border-radius:13px;background:linear-gradient(135deg,#7357f5,#18b6c9);color:#fff;font-weight:700}.aiol-ws__brand strong{display:block;font-size:15px}.aiol-ws__brand small{color:var(--text-muted,#9aa5b8)}.aiol-ws__main{width:min(1180px,100%);margin:0 auto;padding:clamp(18px,4vw,42px)}',
+      '.aiol-ws__heading{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;margin-bottom:22px}.aiol-ws__heading h1{font-size:clamp(24px,3vw,34px);margin:0 0 6px}.aiol-ws__heading p{max-width:720px;color:var(--text-muted,#9aa5b8);margin:0}.aiol-ws__tabs{display:flex;gap:8px;flex-wrap:wrap;margin:22px 0}.aiol-ws__tab[aria-selected=true]{background:var(--accent,#7357f5);color:#fff;border-color:transparent}.aiol-ws__panel{padding:clamp(16px,3vw,28px);border:1px solid var(--border,rgba(255,255,255,.12));border-radius:20px;background:var(--surface-raised,rgba(255,255,255,.035));box-shadow:0 18px 55px rgba(0,0,0,.16);margin-block:16px}.aiol-ws__toolbar{display:flex;gap:12px;align-items:end;flex-wrap:wrap}.aiol-ws__toolbar>.field{flex:1 1 180px}.aiol-ws__toolbar .field textarea{min-height:98px}.aiol-ws__notice{color:var(--text-muted,#9aa5b8);min-height:24px;margin:10px 0}.aiol-ws__notice.is-error{color:#ff8b8b}.aiol-ws__stats{display:flex;gap:8px;flex-wrap:wrap;margin-block:14px}.aiol-ws__pill{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--border,rgba(255,255,255,.12));border-radius:99px;padding:5px 10px;color:var(--text-muted,#9aa5b8);font-size:12px}.aiol-ws__pill--new{color:#76e1ae}.aiol-ws__pill--changed{color:#ffd27c}.aiol-ws__pill--saved{color:#93b6ff}.aiol-ws__result{display:grid;grid-template-columns:24px minmax(0,1fr);gap:12px;padding:18px 4px;border-top:1px solid var(--border,rgba(255,255,255,.1))}.aiol-ws__result h3{font-size:17px;margin:2px 0 4px}.aiol-ws__result a{color:#87a9ff;text-decoration:none}.aiol-ws__result a:hover{text-decoration:underline}.aiol-ws__url{color:#70cda7;font-size:12px;overflow-wrap:anywhere}.aiol-ws__snippet{color:var(--text-muted,#a5afbf);margin:8px 0}.aiol-ws__match{font-size:12px;color:var(--text-subtle,#8993a5)}.aiol-ws__pager{display:flex;justify-content:space-between;align-items:center;gap:10px;padding-top:14px}.aiol-ws__card{border:1px solid var(--border,rgba(255,255,255,.1));border-radius:14px;padding:14px;margin-block:10px}.aiol-ws__card p{margin:6px 0;color:var(--text-muted,#a5afbf)}.aiol-ws__credential{display:grid;grid-template-columns:minmax(220px,1fr) auto auto;gap:10px;align-items:end}.aiol-ws__manual{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.aiol-ws__manual>.aiol-ws__panel{margin:0}.aiol-ws__hidden{display:none!important}.aiol-ws__close{border-radius:50%;width:42px;height:42px;padding:0;font-size:20px}.aiol-ws__select-all{display:flex;gap:9px;align-items:center}.aiol-ws__empty{padding:24px;border:1px dashed var(--border,rgba(255,255,255,.16));border-radius:14px;text-align:center;color:var(--text-muted,#9aa5b8)}.aiol-ws__history{display:grid;gap:10px}.aiol-ws__history button{width:100%;text-align:start}.aiol-ws__file{display:block;border:1px dashed var(--border,rgba(255,255,255,.2));padding:14px;border-radius:12px;width:100%}.aiol-ws__summary{display:flex;justify-content:space-between;gap:10px;align-items:center}.aiol-ws__summary h2{margin:0}.aiol-ws__muted{color:var(--text-muted,#9aa5b8)}@media(max-width:720px){.aiol-ws__heading{display:block}.aiol-ws__manual{grid-template-columns:1fr}.aiol-ws__credential{grid-template-columns:1fr}.aiol-ws__toolbar>.field{flex-basis:100%}}'
+    ].join('\n');
+    document.head.appendChild(style);
+  }
+  function createShell() {
+    if (shell) return shell;
+    ensureStyle();
+    shell = node('div', 'aiol-ws');
+    shell.id = 'aiol-knowledge-web-search';
+    shell.hidden = true;
+    shell.setAttribute('role', 'dialog');
+    shell.setAttribute('aria-modal', 'true');
+    shell.setAttribute('aria-labelledby', 'aiol-ws-title');
+    var top = node('header', 'aiol-ws__top');
+    var brand = node('div', 'aiol-ws__brand');
+    brand.appendChild(node('span', 'aiol-ws__mark', 'A'));
+    var brandCopy = node('div');
+    brandCopy.appendChild(node('strong', null, tr('Knowledge source discovery', 'کشف منابع دانش')));
+    brandCopy.appendChild(node('small', null, tr('Search · compare · review · update', 'جست‌وجو · مقایسه · بازبینی · به‌روزرسانی')));
+    brand.appendChild(brandCopy);
+    var close = button('×'); close.classList.add('aiol-ws__close'); close.setAttribute('aria-label', tr('Close search workspace', 'بستن صفحه جست‌وجو'));
+    close.addEventListener('click', closeWorkspace);
+    top.appendChild(brand); top.appendChild(close); shell.appendChild(top);
+    var main = node('main', 'aiol-ws__main');
+    var heading = node('div', 'aiol-ws__heading');
+    var headingCopy = node('div');
+    headingCopy.appendChild(node('h1', null, tr('Search and update with traceable sources', 'جست‌وجو و به‌روزرسانی با منابع قابل‌ردیابی')));
+    headingCopy.appendChild(node('p', null, tr(
+      'Searches are saved with their terms and results. Compare new, changed, repeated, and already saved pages before choosing what to read into this knowledge.',
+      'عبارت‌ها و نتیجه‌های جست‌وجو ثبت می‌شوند. پیش از خواندن منابع در دانش، نتیجه‌های تازه، تغییرکرده، تکراری و ازقبل‌ذخیره‌شده را مقایسه و انتخاب کنید.'
+    )));
+    heading.appendChild(headingCopy); main.appendChild(heading);
+    var notice = node('p', 'aiol-ws__notice'); notice.setAttribute('role', 'status'); main.appendChild(notice);
+    var tabs = node('div', 'aiol-ws__tabs');
+    var tabSpecs = [
+      ['search', tr('Search results', 'نتایج جست‌وجو')],
+      ['manual', tr('Add URL or file', 'افزودن لینک یا فایل')],
+      ['analyze', tr('Analyze into knowledge', 'تحلیل در دانش')],
+      ['history', tr('Search history', 'سابقهٔ جست‌وجو')]
+    ];
+    var panels = {};
+    tabSpecs.forEach(function (spec) {
+      var tab = button(spec[1]); tab.classList.add('aiol-ws__tab'); tab.setAttribute('aria-selected', 'false');
+      tab.addEventListener('click', function () { showTab(spec[0]); });
+      tabs.appendChild(tab); panels[spec[0]] = { tab: tab, panel: node('section', 'aiol-ws__panel') };
+    });
+    main.appendChild(tabs);
+    shell.appendChild(main);
+    document.body.appendChild(shell);
+
+    buildSearchPanel(panels.search.panel, notice);
+    buildManualPanel(panels.manual.panel, notice);
+    buildAnalyzePanel(panels.analyze.panel, notice);
+    buildHistoryPanel(panels.history.panel, notice);
+    Object.keys(panels).forEach(function (key) { main.appendChild(panels[key].panel); });
+    active = { notice: notice, panels: panels };
+    showTab('search');
+    shell.addEventListener('click', function (event) { if (event.target === shell) closeWorkspace(); });
+    document.addEventListener('keydown', function (event) { if (!shell.hidden && event.key === 'Escape') closeWorkspace(); });
+    return shell;
+  }
+  function showTab(name) {
+    if (!active) return;
+    Object.keys(active.panels).forEach(function (key) {
+      var chosen = key === name;
+      active.panels[key].panel.hidden = !chosen;
+      active.panels[key].tab.setAttribute('aria-selected', chosen ? 'true' : 'false');
+    });
+    if (name === 'history') loadHistory();
+    if (name === 'analyze') loadCandidateDocuments();
+  }
+  function closeWorkspace() {
+    if (shell) shell.hidden = true;
+    document.body.style.overflow = '';
+  }
+  function openWorkspace(options) {
+    createShell();
+    options = options || {};
+    state.knowledgeId = options.knowledgeObjectId || state.knowledgeId || '';
+    state.gapId = options.gapId || '';
+    state.run = null; state.offset = 0; state.selected = 0;
+    shell.hidden = false;
+    document.body.style.overflow = 'hidden';
+    statusText(active.notice, tr('Loading your knowledge and search settings…', 'در حال بارگذاری دانش و تنظیمات جست‌وجو…'));
+    loadKnowledgeOptions().then(function () {
+      if (options.mode) searchMode.input.value = options.mode;
+      else searchMode.input.value = state.gapId ? 'gap_auto' : 'saved_keywords';
+      state.mode = searchMode.input.value;
+      return loadGaps();
+    }).then(function () { return loadProviderStatus(); })
+      .then(function () { renderMode(); statusText(active.notice, tr('Ready. Search history and source choices are scoped to this knowledge.', 'آماده است. سابقهٔ جست‌وجو و انتخاب منابع به همین دانش محدود است.')); })
+      .catch(function (error) { statusText(active.notice, error.message, true); });
+    showTab('search');
+  }
+  function buildSearchPanel(panel, notice) {
+    panel.appendChild(node('div', 'aiol-ws__summary'));
+    var intro = node('div'); intro.appendChild(node('h2', null, tr('Search the web', 'جست‌وجوی وب')));
+    intro.appendChild(node('p', 'aiol-ws__muted', tr('Knowledge refresh reruns saved keyword and long-tail queries. Gap searches can be generated from the selected gap or entered manually.', 'به‌روزرسانی دانش، کلیدواژه‌ها و عبارت‌های طولانی ذخیره‌شده را دوباره جست‌وجو می‌کند. جست‌وجوی شکاف از خود شکاف ساخته می‌شود یا می‌توانید عبارت را دستی وارد کنید.')));
+    panel.firstChild.appendChild(intro);
+    var row = node('div', 'aiol-ws__toolbar');
+    var knowledge = makeSelect(tr('Knowledge object', 'دانش'), tr('Choose knowledge', 'انتخاب دانش'));
+    knowledge.input.id = 'aiol-ws-knowledge';
+    var mode = makeSelect(tr('Search mode', 'نوع جست‌وجو'), '');
+    [['saved_keywords', tr('Refresh saved keywords and long-tail terms', 'به‌روزرسانی کلیدواژه‌ها و عبارت‌های طولانی')],
+      ['manual_update', tr('Manual query for a knowledge update', 'عبارت دستی برای به‌روزرسانی دانش')],
+      ['gap_auto', tr('Search a selected gap automatically', 'جست‌وجوی خودکار بر اساس شکاف')],
+      ['gap_manual', tr('Manual query for a selected gap', 'عبارت دستی برای شکاف انتخاب‌شده')]
+    ].forEach(function (item) { appendOption(mode.input, item[0], item[1]); });
+    mode.input.id = 'aiol-ws-mode';
+    var gap = makeSelect(tr('Knowledge gap', 'شکاف دانش'), tr('Choose an open gap', 'انتخاب شکاف باز'));
+    gap.input.id = 'aiol-ws-gap';
+    row.appendChild(knowledge.wrapper); row.appendChild(mode.wrapper); row.appendChild(gap.wrapper);
+    panel.appendChild(row);
+    var query = document.createElement('textarea'); query.rows = 3; query.dir = 'auto'; query.placeholder = tr('One query per line. Long-tail terms can be entered separately.', 'هر عبارت را در یک خط بنویسید. عبارت‌های طولانی را جداگانه وارد کنید.');
+    var queryField = labelField(tr('Search terms', 'عبارت‌های جست‌وجو'), query); queryField.classList.add('aiol-ws__manual-query'); panel.appendChild(queryField);
+    var optionsRow = node('div', 'aiol-ws__toolbar');
+    var depth = makeSelect(tr('Results per query', 'تعداد نتیجه برای هر عبارت'), '');
+    [20, 50, 100, 200].forEach(function (n) { appendOption(depth.input, String(n), String(n)); }); depth.input.value = '20';
+    var country = document.createElement('input'); country.value = 'US'; country.maxLength = 3; country.dir = 'ltr';
+    var lang = document.createElement('input'); lang.value = 'en'; lang.maxLength = 12; lang.dir = 'ltr';
+    optionsRow.appendChild(depth.wrapper); optionsRow.appendChild(labelField(tr('Country code', 'کد کشور'), country)); optionsRow.appendChild(labelField(tr('Search language', 'زبان جست‌وجو'), lang));
+    panel.appendChild(optionsRow);
+    var go = button(tr('Search sources', 'جست‌وجوی منابع'), true); go.id = 'aiol-ws-search-go'; panel.appendChild(go);
+    var provider = node('div', 'aiol-ws__card'); provider.id = 'aiol-ws-provider'; panel.appendChild(provider);
+    var stats = node('div', 'aiol-ws__stats'); panel.appendChild(stats);
+    var resultsHeader = node('div', 'aiol-ws__toolbar');
+    var selectAllWrap = node('label', 'aiol-ws__select-all'), selectAll = document.createElement('input'); selectAll.type = 'checkbox';
+    selectAllWrap.appendChild(selectAll); selectAllWrap.appendChild(node('span', null, tr('Select all results in this search', 'انتخاب همهٔ نتیجه‌های این جست‌وجو')));
+    var importButton = button(tr('Read selected sources', 'خواندن منابع انتخاب‌شده'), true); importButton.disabled = true;
+    resultsHeader.appendChild(selectAllWrap); resultsHeader.appendChild(importButton); panel.appendChild(resultsHeader);
+    var list = node('div'); panel.appendChild(list);
+    var pager = node('div', 'aiol-ws__pager'); panel.appendChild(pager);
+    searchKnowledge = knowledge.input; searchMode = mode.input; searchGap = gap.input; searchQueries = query; searchDepth = depth.input;
+    searchCountry = country; searchLanguage = lang; resultStats = stats; resultList = list; resultPager = pager;
+    selectionAll = selectAll; importSelected = importButton; searchStatus = notice;
+    searchMode.input.addEventListener('change', renderMode);
+    knowledge.input.addEventListener('change', function () { state.knowledgeId = knowledge.input.value; state.run = null; loadGaps().then(loadHistory); renderMode(); });
+    gap.input.addEventListener('change', function () { state.gapId = gap.input.value; });
+    go.addEventListener('click', startSearch);
+    selectAll.addEventListener('change', function () {
+      if (!state.run) return;
+      api('/knowledge-web-search/runs/' + encodeURIComponent(state.run.id) + '/selection', 'PATCH', { select_all: selectAll.checked })
+        .then(function (page) { state.selected = Number(page.selected_count) || 0; loadResults(); })
+        .catch(function (error) { statusText(searchStatus, error.message, true); });
+    });
+    importButton.addEventListener('click', importResults);
+  }
+  function renderMode() {
+    if (!searchMode) return;
+    state.mode = searchMode.value;
+    var isGap = state.mode === 'gap_auto' || state.mode === 'gap_manual';
+    searchGap.wrapper.classList.toggle('aiol-ws__hidden', !isGap);
+    searchQueries.parentNode.classList.toggle('aiol-ws__hidden', state.mode === 'saved_keywords' || state.mode === 'gap_auto');
+    if (isGap && !state.gapId && searchGap.input.value) state.gapId = searchGap.input.value;
+    if (state.mode === 'gap_auto' && state.gapId) searchGap.input.value = state.gapId;
+  }
+  function loadKnowledgeOptions() {
+    return api('/knowledge?limit=100&offset=0').then(function (page) {
+      searchKnowledge.textContent = '';
+      appendOption(searchKnowledge, '', tr('Choose knowledge', 'انتخاب دانش'));
+      (page.items || []).forEach(function (item) { appendOption(searchKnowledge, item.id, (item.canonical_name || item.title || item.id) + ' · v' + (item.version || 1)); });
+      if (state.knowledgeId && (page.items || []).some(function (item) { return item.id === state.knowledgeId; })) searchKnowledge.value = state.knowledgeId;
+      else if (!state.knowledgeId && page.items && page.items.length) { state.knowledgeId = page.items[0].id; searchKnowledge.value = state.knowledgeId; }
+      return page;
+    });
+  }
+  function loadGaps() {
+    if (!state.knowledgeId) return Promise.resolve();
+    return api('/knowledge/' + encodeURIComponent(state.knowledgeId) + '/gaps?limit=100&offset=0').then(function (page) {
+      searchGap.textContent = ''; appendOption(searchGap, '', tr('Choose an open gap', 'انتخاب شکاف باز'));
+      var gaps = (page.items || []).filter(function (item) { return ['open', 'in_progress'].indexOf(item.status) >= 0; });
+      gaps.forEach(function (item) { appendOption(searchGap, item.id, '[' + (item.priority || 'medium') + '] ' + item.description); });
+      if (state.gapId && gaps.some(function (item) { return item.id === state.gapId; })) searchGap.value = state.gapId;
+      else if (state.gapId) state.gapId = '';
+    });
+  }
+  function loadProviderStatus() {
+    var card = document.getElementById('aiol-ws-provider');
+    return api('/knowledge-web-search/provider').then(function (info) {
+      card.textContent = '';
+      var configured = node('p', null, info.configured
+        ? tr('Online search is configured. Credential ending ', 'جست‌وجوی آنلاین فعال است. پایان کلید: ') + '••••' + (info.credential_last4 || '••••')
+        : tr('Online search needs an administrator to configure the provider key.', 'برای فعال‌سازی جست‌وجوی آنلاین، مدیر باید کلید سرویس را تنظیم کند.'));
+      card.appendChild(configured);
+      if (info.can_configure) {
+        var key = document.createElement('input'); key.type = 'password'; key.autocomplete = 'new-password'; key.placeholder = tr('Brave Search API key', 'کلید API سرویس جست‌وجوی Brave'); key.dir = 'ltr';
+        var save = button(tr('Save key', 'ذخیرهٔ کلید'), true); var test = button(tr('Test connection', 'آزمون اتصال'));
+        var row = node('div', 'aiol-ws__credential'); row.appendChild(labelField(tr('Administrator provider setup', 'تنظیم سرویس توسط مدیر'), key)); row.appendChild(save); row.appendChild(test); card.appendChild(row);
+        save.addEventListener('click', function () {
+          if (!key.value.trim()) { statusText(searchStatus, tr('Enter the provider key.', 'کلید سرویس را وارد کنید.'), true); return; }
+          save.disabled = true;
+          api('/knowledge-web-search/provider/credential', 'PUT', { secret: key.value.trim() }).then(function () {
+            key.value = ''; statusText(searchStatus, tr('Provider key saved encrypted.', 'کلید سرویس به‌صورت رمزگذاری‌شده ذخیره شد.')); return loadProviderStatus();
+          }).catch(function (error) { statusText(searchStatus, error.message, true); }).then(function () { save.disabled = false; });
+        });
+        test.addEventListener('click', function () {
+          test.disabled = true; statusText(searchStatus, tr('Testing the search connection…', 'در حال آزمودن اتصال جست‌وجو…'));
+          api('/knowledge-web-search/provider/test', 'POST').then(function (result) {
+            if (result.status !== 'connected') throw new Error(result.message || result.reason || tr('Connection failed.', 'اتصال ناموفق بود.'));
+            statusText(searchStatus, tr('Connection is working.', 'اتصال برقرار است.'));
+          }).catch(function (error) { statusText(searchStatus, error.message, true); }).then(function () { test.disabled = false; });
+        });
+      }
+    });
+  }
+  function startSearch() {
+    var mode = searchMode.value;
+    var queries = (searchQueries.value || '').split(/[\n\r]+/).map(function (item) { return item.trim(); }).filter(Boolean);
+    if (!state.knowledgeId) { statusText(searchStatus, tr('Choose a knowledge object first.', 'ابتدا یک دانش را انتخاب کنید.'), true); return; }
+    if ((mode === 'gap_auto' || mode === 'gap_manual') && !searchGap.value) { statusText(searchStatus, tr('Choose an open knowledge gap first.', 'ابتدا شکاف باز را انتخاب کنید.'), true); return; }
+    if ((mode === 'manual_update' || mode === 'gap_manual') && !queries.length) { statusText(searchStatus, tr('Enter at least one search term.', 'حداقل یک عبارت جست‌وجو وارد کنید.'), true); return; }
+    var buttonEl = document.getElementById('aiol-ws-search-go');
+    buttonEl.disabled = true; statusText(searchStatus, tr('Searching saved and long-tail terms…', 'در حال جست‌وجوی کلیدواژه‌ها و عبارت‌های طولانی…'));
+    api('/knowledge-web-search/runs', 'POST', {
+      knowledge_object_id: state.knowledgeId,
+      gap_id: mode.indexOf('gap_') === 0 ? searchGap.value : null,
+      mode: mode,
+      queries: mode === 'saved_keywords' || mode === 'gap_auto' ? [] : queries,
+      depth: Number(searchDepth.value) || 20,
+      country: (searchCountry.value || 'US').trim().toUpperCase(),
+      search_lang: (searchLanguage.value || 'en').trim().toLowerCase()
+    }).then(function (run) {
+      state.run = run; state.offset = 0; state.selected = 0; selectionAll.checked = false;
+      resultList.textContent = ''; resultStats.textContent = '';
+      statusText(searchStatus, tr('Search queued. Results will appear here and stay in history.', 'جست‌وجو در صف قرار گرفت؛ نتیجه‌ها همین‌جا نمایش داده و در سابقه ذخیره می‌شوند.'));
+      pollRun();
+    }).catch(function (error) { statusText(searchStatus, error.message, true); })
+      .then(function () { buttonEl.disabled = false; });
+  }
+  function pollRun() {
+    var runId = state.run && state.run.id, tries = 0;
+    function poll() {
+      if (!runId || !shell || shell.hidden || !state.run || state.run.id !== runId) return;
+      api('/knowledge-web-search/runs/' + encodeURIComponent(runId)).then(function (run) {
+        state.run = run;
+        if (run.status === 'queued' || run.status === 'running') {
+          statusText(searchStatus, run.status === 'queued' ? tr('Waiting for a search worker…', 'در انتظار کارگر جست‌وجو…') : tr('Searching and comparing results…', 'در حال جست‌وجو و مقایسهٔ نتیجه‌ها…'));
+          if (tries++ < 120) window.setTimeout(poll, 1500);
+        } else {
+          statusText(searchStatus, run.status === 'failed'
+            ? (run.error_message || tr('Search failed.', 'جست‌وجو ناموفق بود.'))
+            : tr('Search finished. Review and select sources below.', 'جست‌وجو تمام شد؛ منابع را در ادامه بازبینی و انتخاب کنید.'), run.status === 'failed');
+        }
+        loadResults();
+      }).catch(function (error) { statusText(searchStatus, error.message, true); });
+    }
+    poll();
+  }
+  function loadResults() {
+    if (!state.run) return Promise.resolve();
+    return api('/knowledge-web-search/runs/' + encodeURIComponent(state.run.id) + '/results?limit=20&offset=' + state.offset).then(function (page) {
+      state.selected = Number(page.selected_count) || 0;
+      resultStats.textContent = '';
+      var counts = [
+        [tr('Total', 'کل'), state.run.result_count || 0, ''],
+        [tr('New', 'تازه'), state.run.new_result_count || 0, 'aiol-ws__pill--new'],
+        [tr('Seen before', 'دیده‌شدهٔ قبلی'), state.run.previously_seen_count || 0, ''],
+        [tr('Changed', 'تغییرکرده'), state.run.changed_result_count || 0, 'aiol-ws__pill--changed'],
+        [tr('Already saved', 'ازقبل‌ذخیره‌شده'), state.run.already_saved_count || 0, 'aiol-ws__pill--saved'],
+        [tr('Selected', 'انتخاب‌شده'), state.selected, '']
+      ];
+      counts.forEach(function (item) { resultStats.appendChild(node('span', 'aiol-ws__pill ' + item[2], item[0] + ': ' + item[1])); });
+      selectionAll.checked = !!page.total && state.selected === page.total;
+      importSelected.disabled = !state.selected;
+      resultList.textContent = '';
+      if (!page.items || !page.items.length) resultList.appendChild(node('div', 'aiol-ws__empty', tr('No results have been stored for this search yet.', 'هنوز نتیجه‌ای برای این جست‌وجو ثبت نشده است.')));
+      (page.items || []).forEach(function (item) {
+        var row = node('article', 'aiol-ws__result');
+        var check = document.createElement('input'); check.type = 'checkbox'; check.checked = !!item.selected; check.setAttribute('aria-label', tr('Select source', 'انتخاب منبع'));
+        check.addEventListener('change', function () {
+          check.disabled = true;
+          api('/knowledge-web-search/runs/' + encodeURIComponent(state.run.id) + '/selection', 'PATCH', { result_ids: [item.id], selected: check.checked })
+            .then(function () { return loadResults(); }).catch(function (error) { statusText(searchStatus, error.message, true); check.checked = !check.checked; })
+            .then(function () { check.disabled = false; });
+        });
+        row.appendChild(check);
+        var body = node('div');
+        var title = node('h3'); var anchor = node('a', null, item.title || item.url); anchor.href = item.url; anchor.target = '_blank'; anchor.rel = 'noopener noreferrer'; title.appendChild(anchor); body.appendChild(title);
+        body.appendChild(node('div', 'aiol-ws__url', item.domain || item.url));
+        var badge = compareBadge(item.comparison_state); body.appendChild(badge);
+        if (item.snippet) body.appendChild(node('p', 'aiol-ws__snippet', item.snippet));
+        if (item.matched_queries && item.matched_queries.length) body.appendChild(node('p', 'aiol-ws__match', tr('Matched by: ', 'عبارت‌های منطبق: ') + item.matched_queries.map(function (q) { return q.query; }).join(' · ')));
+        if (item.page_age) body.appendChild(node('small', 'aiol-ws__muted', tr('Page date: ', 'تاریخ صفحه: ') + item.page_age + ' · '));
+        if (item.import_status !== 'not_imported') body.appendChild(node('small', 'aiol-ws__muted', tr('Source read state: ', 'وضعیت خواندن منبع: ') + item.import_status + (item.import_error ? ' · ' + item.import_error : '')));
+        row.appendChild(body); resultList.appendChild(row);
+      });
+      renderPager(page);
+    });
+  }
+  function compareBadge(value) {
+    var labels = {
+      'new': tr('New result', 'نتیجهٔ تازه'),
+      'previously_seen': tr('Seen in prior search', 'در جست‌وجوی قبلی دیده‌شده'),
+      'changed': tr('Changed since prior search', 'از جست‌وجوی قبلی تغییرکرده'),
+      'already_saved': tr('Already in your sources', 'ازقبل در منابع شماست')
+    };
+    var cls = value === 'new' ? 'aiol-ws__pill--new' : value === 'changed' ? 'aiol-ws__pill--changed' : value === 'already_saved' ? 'aiol-ws__pill--saved' : '';
+    return node('span', 'aiol-ws__pill ' + cls, labels[value] || value);
+  }
+  function renderPager(page) {
+    resultPager.textContent = '';
+    var start = page.total ? page.offset + 1 : 0, end = Math.min(page.offset + (page.items || []).length, page.total || 0);
+    resultPager.appendChild(node('span', 'aiol-ws__muted', start + '–' + end + ' ' + tr('of', 'از') + ' ' + (page.total || 0)));
+    var controls = node('div');
+    var previous = button(tr('Previous', 'قبلی')), next = button(tr('Next', 'بعدی'));
+    previous.disabled = page.offset <= 0; next.disabled = end >= (page.total || 0);
+    previous.addEventListener('click', function () { state.offset = Math.max(0, state.offset - 20); loadResults(); });
+    next.addEventListener('click', function () { state.offset += 20; loadResults(); });
+    controls.appendChild(previous); controls.appendChild(next); resultPager.appendChild(controls);
+  }
+  function importResults() {
+    if (!state.run) return;
+    importSelected.disabled = true; statusText(searchStatus, tr('Queuing secure source reads…', 'در حال صف‌گذاری خواندن امن منابع…'));
+    api('/knowledge-web-search/runs/' + encodeURIComponent(state.run.id) + '/import', 'POST').then(function (result) {
+      if (result.dispatch_errors && result.dispatch_errors.length) statusText(searchStatus, tr('Some ingestion jobs could not be queued; their errors are shown on the affected results.', 'صف‌گذاری خواندن بعضی منابع ناموفق بود؛ خطای هر مورد در همان نتیجه نمایش داده می‌شود.'), true);
+      else statusText(searchStatus, (result.queued_count || 0) + ' ' + tr('source(s) queued for secure reading. When extraction finishes, use Analyze into knowledge.', ' منبع برای خواندن امن صف شد. پس از استخراج، از «تحلیل در دانش» استفاده کنید.'));
+      loadResults();
+      pollIngestion(result.items || []);
+    }).catch(function (error) { statusText(searchStatus, error.message, true); })
+      .then(function () { importSelected.disabled = !state.selected; });
+  }
+  function pollIngestion(items) {
+    if (!items.length) return;
+    var remaining = items.map(function (item) { return item.job_id; }).filter(Boolean), tries = 0;
+    function poll() {
+      if (!remaining.length || !shell || shell.hidden || tries++ > 30) { loadResults(); return; }
+      Promise.all(remaining.map(function (id) {
+        return api('/documents/ingestion-jobs/' + encodeURIComponent(id)).then(function (job) {
+          var status = String(job.status || '').toLowerCase();
+          if (['succeeded', 'failed', 'cancelled', 'rejected'].indexOf(status) >= 0) remaining = remaining.filter(function (candidate) { return candidate !== id; });
+        }).catch(function () { remaining = remaining.filter(function (candidate) { return candidate !== id; }); });
+      })).then(function () { loadResults(); if (remaining.length) window.setTimeout(poll, 2500); else loadCandidateDocuments(); });
+    }
+    window.setTimeout(poll, 1500);
+  }
+  function buildHistoryPanel(panel, notice) {
+    panel.appendChild(node('h2', null, tr('Search sessions for this knowledge', 'جلسه‌های جست‌وجوی این دانش')));
+    panel.appendChild(node('p', 'aiol-ws__muted', tr('Open a past session to compare its results and see what was selected, imported, or linked to a knowledge version.', 'جلسهٔ قبلی را باز کنید تا نتیجه‌ها، انتخاب‌ها، منابع واردشده و نسخهٔ دانش مرتبط را ببینید.')));
+    var list = node('div', 'aiol-ws__history'); panel.appendChild(list); historyList = list; historyStatus = notice;
+  }
+  function loadHistory() {
+    if (!historyList || !state.knowledgeId) return Promise.resolve();
+    historyList.textContent = ''; statusText(historyStatus, tr('Loading search history…', 'در حال بارگذاری سابقهٔ جست‌وجو…'));
+    var path = '/knowledge-web-search/runs?knowledge_object_id=' + encodeURIComponent(state.knowledgeId) + '&limit=50&offset=0';
+    if (state.gapId && state.mode.indexOf('gap_') === 0) path += '&gap_id=' + encodeURIComponent(state.gapId);
+    return api(path).then(function (page) {
+      if (!(page.items || []).length) historyList.appendChild(node('div', 'aiol-ws__empty', tr('No online searches have been saved yet.', 'هنوز جست‌وجوی آنلاینی ثبت نشده است.')));
+      (page.items || []).forEach(function (run) {
+        var card = node('article', 'aiol-ws__card'); var open = button((run.created_at || '') + ' · ' + run.mode + ' · ' + run.status);
+        open.addEventListener('click', function () { state.run = run; state.offset = 0; state.selected = 0; showTab('search'); loadResults(); });
+        card.appendChild(open);
+        var meta = tr('Results: ', 'نتیجه‌ها: ') + run.result_count + ' · ' + tr('New: ', 'تازه: ') + run.new_result_count
+          + ' · ' + tr('Changed: ', 'تغییرکرده: ') + (run.changed_result_count || 0)
+          + ' · ' + tr('Update: ', 'به‌روزرسانی: ') + (run.knowledge_update_status || '—');
+        if (run.knowledge_version_id) meta += ' · ' + tr('Version ID: ', 'شناسهٔ نسخه: ') + run.knowledge_version_id;
+        card.appendChild(node('p', null, meta));
+        card.appendChild(node('small', 'aiol-ws__muted', (run.queries || []).join(' · ')));
+        historyList.appendChild(card);
+      });
+      statusText(historyStatus, (page.total || 0) + ' ' + tr('search session(s) saved.', ' جلسهٔ جست‌وجو ذخیره شده است.'));
+    }).catch(function (error) { statusText(historyStatus, error.message, true); });
+  }
+  function buildManualPanel(panel, notice) {
+    panel.appendChild(node('h2', null, tr('Add a source directly', 'افزودن مستقیم منبع')));
+    panel.appendChild(node('p', 'aiol-ws__muted', tr('A URL is fetched by the existing guarded ingestion worker. Files of supported types go through the normal upload and extraction path.', 'لینک با کارگر امنِ خواندن منابع دریافت می‌شود. فایل‌های پشتیبانی‌شده نیز از مسیر معمول بارگذاری و استخراج عبور می‌کنند.')));
+    var grid = node('div', 'aiol-ws__manual');
+    var urlPanel = node('section', 'aiol-ws__panel'); urlPanel.appendChild(node('h3', null, tr('Website or PDF link', 'لینک سایت یا PDF')));
+    var url = document.createElement('input'); url.type = 'url'; url.required = true; url.dir = 'ltr'; url.placeholder = 'https://example.com/article';
+    var urlTitle = document.createElement('input'); urlTitle.type = 'text'; urlTitle.maxLength = 500; urlTitle.placeholder = tr('Source title (optional)', 'عنوان منبع (اختیاری)');
+    urlPanel.appendChild(labelField(tr('URL', 'نشانی اینترنتی'), url)); urlPanel.appendChild(labelField(tr('Title', 'عنوان'), urlTitle));
+    var addUrl = button(tr('Add and read URL', 'افزودن و خواندن لینک'), true); urlPanel.appendChild(addUrl);
+    addUrl.addEventListener('click', function () {
+      if (!state.knowledgeId || !url.value.trim()) { statusText(notice, tr('Choose a knowledge object and enter a URL.', 'دانش را انتخاب و نشانی اینترنتی را وارد کنید.'), true); return; }
+      addUrl.disabled = true;
+      var clean = url.value.trim();
+      var sourceType = /\.pdf(?:$|[?#])/i.test(clean) ? 'pdf' : 'website';
+      api('/sources', 'POST', { source_type: sourceType, title: (urlTitle.value.trim() || clean).slice(0, 500), url: clean, metadata: { knowledge_object_id: state.knowledgeId, added_from: 'knowledge_web_search_manual' } })
+        .then(function (source) {
+          return api('/documents/ingest-url', 'POST', { source_id: source.id, url: clean, title: urlTitle.value.trim() || null, language: fa() ? 'fa' : 'en', enable_ocr: true, ocr_languages: 'eng+fas', idempotency_key: 'manual-knowledge-url-' + randomId() });
+        }).then(function (job) { statusText(notice, tr('URL accepted for secure reading. Job: ', 'لینک برای خواندن امن پذیرفته شد. کار: ') + job.job_id); url.value = ''; urlTitle.value = ''; showTab('analyze'); loadCandidateDocuments(); })
+        .catch(function (error) { statusText(notice, error.message, true); }).then(function () { addUrl.disabled = false; });
+    });
+    var filePanel = node('section', 'aiol-ws__panel'); filePanel.appendChild(node('h3', null, tr('Upload a file', 'بارگذاری فایل')));
+    var file = document.createElement('input'); file.type = 'file'; file.required = true; file.className = 'aiol-ws__file';
+    var fileTitle = document.createElement('input'); fileTitle.type = 'text'; fileTitle.maxLength = 500; fileTitle.placeholder = tr('Source title (optional)', 'عنوان منبع (اختیاری)');
+    filePanel.appendChild(labelField(tr('File', 'فایل'), file)); filePanel.appendChild(labelField(tr('Title', 'عنوان'), fileTitle));
+    var addFile = button(tr('Upload and extract', 'بارگذاری و استخراج'), true); filePanel.appendChild(addFile);
+    addFile.addEventListener('click', function () {
+      if (!state.knowledgeId || !file.files || !file.files[0]) { statusText(notice, tr('Choose a knowledge object and a file.', 'دانش و فایل را انتخاب کنید.'), true); return; }
+      addFile.disabled = true;
+      var selectedFile = file.files[0]; var pdf = selectedFile.name.toLowerCase().endsWith('.pdf');
+      api('/sources', 'POST', { source_type: pdf ? 'pdf' : 'user_upload', title: (fileTitle.value.trim() || selectedFile.name).slice(0, 500), metadata: { knowledge_object_id: state.knowledgeId, added_from: 'knowledge_web_search_manual' } })
+        .then(function (source) {
+          var form = new FormData(); form.append('source_id', source.id); form.append('file', selectedFile); form.append('title', fileTitle.value.trim() || selectedFile.name);
+          form.append('language', fa() ? 'fa' : 'en'); form.append('ocr_languages', 'eng+fas'); form.append('enable_ocr', 'true'); form.append('idempotency_key', 'manual-knowledge-file-' + randomId());
+          return api('/documents/upload', 'POST', form, true);
+        }).then(function (job) { statusText(notice, tr('File accepted for extraction. Job: ', 'فایل برای استخراج پذیرفته شد. کار: ') + job.job_id); file.value = ''; fileTitle.value = ''; showTab('analyze'); loadCandidateDocuments(); })
+        .catch(function (error) { statusText(notice, error.message, true); }).then(function () { addFile.disabled = false; });
+    });
+    grid.appendChild(urlPanel); grid.appendChild(filePanel); panel.appendChild(grid);
+  }
+  function randomId() { return window.crypto && window.crypto.randomUUID ? window.crypto.randomUUID() : String(Date.now()) + '-' + Math.random().toString(16).slice(2); }
+  function buildAnalyzePanel(panel, notice) {
+    panel.appendChild(node('h2', null, tr('Read extracted sources into a new knowledge version', 'خواندن منابع استخراج‌شده در نسخهٔ جدید دانش')));
+    panel.appendChild(node('p', 'aiol-ws__muted', tr('Select newly extracted or changed documents. The existing knowledge update pipeline reconciles their evidence and records a point-in-time version; restore remains available from knowledge history.', 'اسناد تازه‌استخراج‌شده یا تغییرکرده را انتخاب کنید. مسیر فعلی به‌روزرسانی دانش شواهد را تطبیق می‌دهد و نسخهٔ تاریخ‌دار می‌سازد؛ بازیابی از سابقهٔ دانش در دسترس می‌ماند.')));
+    var refresh = button(tr('Refresh extracted documents', 'تازه‌سازی اسناد استخراج‌شده')); panel.appendChild(refresh);
+    var list = node('div'); panel.appendChild(list); candidateList = list;
+    var row = node('div', 'aiol-ws__toolbar');
+    var policy = makeSelect(tr('AI routing policy', 'سیاست مسیریابی هوش مصنوعی'), tr('Choose policy', 'انتخاب سیاست'));
+    var tokens = document.createElement('input'); tokens.type = 'number'; tokens.min = '200'; tokens.max = '4000'; tokens.step = '100'; tokens.value = '900';
+    row.appendChild(policy.wrapper); row.appendChild(labelField(tr('Max output tokens', 'حداکثر توکن خروجی'), tokens)); panel.appendChild(row);
+    var start = button(tr('Start knowledge update', 'شروع به‌روزرسانی دانش'), true); start.disabled = true; panel.appendChild(start);
+    candidateStatus = notice; candidatePolicy = policy.input; candidateTokens = tokens; candidateStart = start;
+    refresh.addEventListener('click', loadCandidateDocuments);
+    start.addEventListener('click', startKnowledgeUpdate);
+    loadPolicies();
+  }
+  function loadPolicies() {
+    if (!candidatePolicy) return Promise.resolve();
+    candidatePolicy.textContent = ''; appendOption(candidatePolicy, '', tr('Choose policy', 'انتخاب سیاست'));
+    return api('/ai-center/routing-policies?limit=100').then(function (page) {
+      (page.items || []).forEach(function (item) { appendOption(candidatePolicy, item.id, item.name + ' (' + item.mode + ')'); });
+      if (!(page.items || []).length) statusText(candidateStatus, tr('No AI routing policy is available for this account.', 'سیاست مسیریابی هوش مصنوعی برای این حساب موجود نیست.'), true);
+    }).catch(function (error) { statusText(candidateStatus, error.message, true); });
+  }
+  function loadCandidateDocuments() {
+    if (!candidateList || !state.knowledgeId) return Promise.resolve();
+    candidateList.textContent = ''; statusText(candidateStatus, tr('Loading newly extracted documents…', 'در حال بارگذاری اسناد تازه‌استخراج‌شده…'));
+    return api('/knowledge/' + encodeURIComponent(state.knowledgeId) + '/update-sources?limit=100&offset=0').then(function (page) {
+      if (!(page.items || []).length) candidateList.appendChild(node('div', 'aiol-ws__empty', tr('No new or changed extracted documents are ready yet. Wait for source reading to finish, then refresh this list.', 'هنوز سند استخراج‌شدهٔ تازه یا تغییرکرده‌ای آماده نیست. تا پایان خواندن منابع صبر کنید و سپس فهرست را تازه کنید.')));
+      (page.items || []).forEach(function (item) {
+        var card = node('label', 'aiol-ws__card'); var check = document.createElement('input'); check.type = 'checkbox'; check.value = item.document_id; check.className = 'aiol-ws__candidate';
+        card.appendChild(check); card.appendChild(node('strong', null, ' ' + (item.source_title || item.document_title || item.document_id)));
+        card.appendChild(node('p', null, tr('Extraction: ', 'استخراج: ') + item.extraction_status + ' · ' + (item.updated_at || '')));
+        candidateList.appendChild(card);
+      });
+      statusText(candidateStatus, (page.total || 0) + ' ' + tr('new or changed extracted document(s) available.', ' سند استخراج‌شدهٔ تازه یا تغییرکرده آماده است.'));
+      candidateStart.disabled = !(page.items || []).length;
+    }).catch(function (error) { statusText(candidateStatus, error.message, true); candidateStart.disabled = true; });
+  }
+  function startKnowledgeUpdate() {
+    var ids = Array.prototype.slice.call(candidateList.querySelectorAll('.aiol-ws__candidate:checked')).map(function (check) { return check.value; });
+    if (!ids.length || !candidatePolicy.value) { statusText(candidateStatus, tr('Select documents and an AI routing policy.', 'اسناد و سیاست مسیریابی هوش مصنوعی را انتخاب کنید.'), true); return; }
+    candidateStart.disabled = true; statusText(candidateStatus, tr('Starting the knowledge update…', 'در حال شروع به‌روزرسانی دانش…'));
+    api('/knowledge/' + encodeURIComponent(state.knowledgeId) + '/updates', 'POST', { document_ids: ids, policy_id: candidatePolicy.value, max_output_tokens: Number(candidateTokens.value) || 900 })
+      .then(function (job) {
+        statusText(candidateStatus, tr('Update job ', 'کار به‌روزرسانی ') + job.job_id + ' · ' + job.status + tr('. Search session is linked to this update.', ' · جلسهٔ جست‌وجو به این به‌روزرسانی پیوند خورده است.'));
+        if (state.run) pollKnowledgeVersion(state.run.id, 0);
+      }).catch(function (error) { statusText(candidateStatus, error.message, true); }).then(function () { candidateStart.disabled = false; });
+  }
+  function pollKnowledgeVersion(runId, attempt) {
+    if (attempt > 120 || !shell || shell.hidden) return;
+    api('/knowledge-web-search/runs/' + encodeURIComponent(runId)).then(function (run) {
+      state.run = run;
+      if (run.knowledge_update_status === 'completed_version') {
+        statusText(candidateStatus, tr('New knowledge version recorded: ', 'نسخهٔ جدید دانش ثبت شد: ') + run.knowledge_version_id);
+        loadHistory(); return;
+      }
+      if (run.knowledge_update_status === 'completed_no_change') {
+        statusText(candidateStatus, tr('Update completed without accepted content changes; no new version was created.', 'به‌روزرسانی بدون تغییر محتوای پذیرفته‌شده تمام شد؛ نسخهٔ جدیدی ساخته نشد.'));
+        loadHistory(); return;
+      }
+      if (run.knowledge_update_status === 'failed') { statusText(candidateStatus, tr('Knowledge update failed. Review the job history.', 'به‌روزرسانی دانش ناموفق بود؛ سابقهٔ کار را بررسی کنید.'), true); return; }
+      if (run.knowledge_update_status === 'paused') { statusText(candidateStatus, tr('Knowledge update is paused. Resume its AI job to continue.', 'به‌روزرسانی دانش متوقف شده است؛ کار هوش مصنوعی را برای ادامه از سر بگیرید.')); return; }
+      if (run.knowledge_update_status === 'blocked') { statusText(candidateStatus, tr('Knowledge update is blocked. Review its job details and routing policy.', 'به‌روزرسانی دانش مسدود شده است؛ جزئیات کار و سیاست مسیریابی را بررسی کنید.'), true); return; }
+      window.setTimeout(function () { pollKnowledgeVersion(runId, attempt + 1); }, 2500);
+    }).catch(function () { window.setTimeout(function () { pollKnowledgeVersion(runId, attempt + 1); }, 4000); });
+  }
+  function addLauncher(parent, label, options, key) {
+    if (!parent || parent.querySelector('[data-aiol-web-search-launch="' + key + '"]')) return;
+    var launch = button(label, true); launch.dataset.aiolWebSearchLaunch = key;
+    launch.addEventListener('click', function () { openWorkspace(options); });
+    parent.appendChild(launch);
+  }
+  function attachLaunchers() {
+    if (!window.AIOL_KNOWLEDGE_WEB_SEARCH) window.AIOL_KNOWLEDGE_WEB_SEARCH = { open: openWorkspace };
+    document.querySelectorAll('.kw-workspace[data-aiol-search-context="update"]').forEach(function (section) {
+      addLauncher(section, tr('Search web for new sources', 'جست‌وجوی وب برای منابع تازه'), { knowledgeObjectId: section.dataset.aiolKnowledgeId, mode: 'saved_keywords' }, 'update-' + section.dataset.aiolKnowledgeId);
+    });
+    document.querySelectorAll('[data-aiol-knowledge-gap-id]').forEach(function (card) {
+      var section = card.closest('.kw-workspace[data-aiol-search-context="gaps"]');
+      if (!section) return;
+      var actions = card.querySelector('.page-actions') || card;
+      addLauncher(actions, tr('Search online for this gap', 'جست‌وجوی آنلاین برای این شکاف'), {
+        knowledgeObjectId: section.dataset.aiolKnowledgeId, gapId: card.dataset.aiolKnowledgeGapId, mode: 'gap_auto'
+      }, 'gap-' + card.dataset.aiolKnowledgeGapId);
+    });
+    var gapScreen = document.getElementById('screen-gap');
+    if (gapScreen) addLauncher(gapScreen.querySelector('.page-header'), tr('Search online sources', 'جست‌وجوی منابع آنلاین'), {}, 'general-gap-screen');
+  }
+  function setup() {
+    attachLaunchers();
+    observer = new MutationObserver(attachLaunchers);
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+  var searchKnowledge, searchMode, searchGap, searchQueries, searchDepth, searchCountry, searchLanguage;
+  var resultStats, resultList, resultPager, selectionAll, importSelected, searchStatus;
+  var historyList, historyStatus, candidateList, candidateStatus, candidatePolicy, candidateTokens, candidateStart;
+  window.AIOL_KNOWLEDGE_WEB_SEARCH = { open: openWorkspace };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup); else setup();
+})();
