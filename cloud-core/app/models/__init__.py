@@ -50,6 +50,7 @@ from app.models.evidence import Evidence
 from app.models.installation import Installation, InstallationCredential
 from app.models.intent import Intent
 from app.models.knowledge_gap import KnowledgeGap
+from app.models.knowledge_web_search import KnowledgeWebSearchCredential, KnowledgeWebSearchResult, KnowledgeWebSearchRun
 from app.models.knowledge_schema import Category, KnowledgeSection, SectionDefinition, SectionPropagation
 from app.models.knowledge_object import KnowledgeObject
 from app.models.knowledge_version import KnowledgeVersion
@@ -133,6 +134,9 @@ __all__ = [
     "AuditLog",
     "AuthSession",
     "KnowledgeObject",
+    "KnowledgeWebSearchCredential",
+    "KnowledgeWebSearchRun",
+    "KnowledgeWebSearchResult",
     "Entity",
     "Claim",
     "Relationship",
