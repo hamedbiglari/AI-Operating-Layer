@@ -540,16 +540,18 @@
       window.setTimeout(function () { pollKnowledgeVersion(runId, attempt + 1); }, 2500);
     }).catch(function () { window.setTimeout(function () { pollKnowledgeVersion(runId, attempt + 1); }, 4000); });
   }
-  function addLauncher(parent, label, options, key) {
+  function addLauncher(parent, label, options, key, before) {
     if (!parent || parent.querySelector('[data-aiol-web-search-launch="' + key + '"]')) return;
     var launch = button(label, true); launch.dataset.aiolWebSearchLaunch = key;
     launch.addEventListener('click', function () { openWorkspace(options); });
-    parent.appendChild(launch);
+    if (before && before.parentNode === parent) parent.insertBefore(launch, before);
+    else parent.appendChild(launch);
   }
   function attachLaunchers() {
     if (!window.AIOL_KNOWLEDGE_WEB_SEARCH) window.AIOL_KNOWLEDGE_WEB_SEARCH = { open: openWorkspace };
     document.querySelectorAll('.kw-workspace[data-aiol-search-context="update"]').forEach(function (section) {
-      addLauncher(section, tr('Search web for new sources', 'جست‌وجوی وب برای منابع تازه'), { knowledgeObjectId: section.dataset.aiolKnowledgeId, mode: 'saved_keywords' }, 'update-' + section.dataset.aiolKnowledgeId);
+      var updateAction = section.querySelector('button.btn--primary');
+      addLauncher(section, tr('Search web for new sources', 'جست‌وجوی وب برای منابع تازه'), { knowledgeObjectId: section.dataset.aiolKnowledgeId, mode: 'saved_keywords' }, 'update-' + section.dataset.aiolKnowledgeId, updateAction);
     });
     document.querySelectorAll('[data-aiol-knowledge-gap-id]').forEach(function (card) {
       var section = card.closest('.kw-workspace[data-aiol-search-context="gaps"]');
