@@ -46,7 +46,7 @@ from app.security.dependencies import get_current_user, require_roles
 from app.services import entity_service, knowledge_gap_service, knowledge_service, knowledge_representation
 from app.services import claim_service, knowledge_overview_service, provenance_service
 from app.services import knowledge_graph_version_service, knowledge_restore_service
-from app.services import knowledge_sharing_service, knowledge_update_service
+from app.services import knowledge_sharing_service, knowledge_update_service, knowledge_web_search_service
 from app.services import knowledge_transfer_job_service
 from app.services.relationship_service import list_relationships_for_node
 
@@ -472,6 +472,10 @@ def create_knowledge_update(
         db, organization_id=current_user.organization_id, user_id=current_user.id,
         knowledge_object_id=object_id, document_ids=body.document_ids, policy_id=body.policy_id,
         max_output_tokens=body.max_output_tokens,
+    )
+    knowledge_web_search_service.link_runs_to_update(
+        db, organization_id=current_user.organization_id, knowledge_object_id=object_id,
+        document_ids=body.document_ids, job_id=job.id,
     )
     if created:
         from app.api.v1.ai_center import _run_in_background
