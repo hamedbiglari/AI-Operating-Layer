@@ -19,7 +19,7 @@ from app.models.knowledge_object import KnowledgeObject
 from app.models.knowledge_transfer import KnowledgeTransferRecord
 from app.models.knowledge_version import KnowledgeVersion
 from app.models.source import Source
-from app.services import knowledge_service, knowledge_update_tracking
+from app.services import knowledge_service, knowledge_update_tracking, knowledge_web_search_service
 from app.services.audit import record_audit_log
 
 
@@ -365,6 +365,9 @@ def finalize_source_update(db: Session, *, job: AIJob) -> KnowledgeVersion | Non
                     or outcome.get("evidence_created", 0) or outcome.get("links_created", 0)):
                 changed_outcomes.append(outcome)
     if not changed_outcomes:
+        knowledge_web_search_service.finalize_linked_update(
+            db, organization_id=job.organization_id, job_id=job.id, version_id=None,
+        )
         return None
 
     topic = db.scalar(select(KnowledgeObject).where(
@@ -372,6 +375,9 @@ def finalize_source_update(db: Session, *, job: AIJob) -> KnowledgeVersion | Non
         KnowledgeObject.organization_id == job.organization_id,
     ).with_for_update())
     if topic is None:
+        knowledge_web_search_service.finalize_linked_update(
+            db, organization_id=job.organization_id, job_id=job.id, version_id=None,
+        )
         return None
     already_recorded = db.scalar(select(KnowledgeVersion.id).where(
         KnowledgeVersion.organization_id == job.organization_id,
@@ -379,6 +385,9 @@ def finalize_source_update(db: Session, *, job: AIJob) -> KnowledgeVersion | Non
         KnowledgeVersion.snapshot["source_update"]["job_id"].as_string() == str(job.id),
     ).limit(1))
     if already_recorded is not None:
+        knowledge_web_search_service.finalize_linked_update(
+            db, organization_id=job.organization_id, job_id=job.id, version_id=already_recorded,
+        )
         return None
 
     job_items = db.execute(select(
@@ -460,4 +469,7 @@ def finalize_source_update(db: Session, *, job: AIJob) -> KnowledgeVersion | Non
         },
     )
     db.flush()
+    knowledge_web_search_service.finalize_linked_update(
+        db, organization_id=job.organization_id, job_id=job.id, version_id=version.id,
+    )
     return version
