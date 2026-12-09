@@ -283,9 +283,19 @@ def run_job(db: Session, job: AIJob, *, adapters: dict | None = None, pricing=No
             return _deleted_conversation_result(db, job)
         return {"status": job.status, "stop_reason": "LEASED_BY_ANOTHER_WORKER", "lease_owner": job.lease_owner,
                 **_counts(db, job)}
+    if job.output_contract == "ktp_v1":
+        from app.services.knowledge_web_search_service import mark_linked_update_processing
+
+        mark_linked_update_processing(db, organization_id=job.organization_id, job_id=job.id)
     try:
         result = _run_leased(db, job, owner, adapters=adapters, pricing=pricing,
                              restrict_to_accounts=restrict_to_accounts)
+        if job.output_contract == "ktp_v1":
+            state = getattr(job.status, "value", job.status)
+            if state in ("paused", "blocked", "failed"):
+                from app.services.knowledge_web_search_service import mark_linked_update_state
+
+                mark_linked_update_state(db, organization_id=job.organization_id, job_id=job.id, state=state)
     except BaseException as exc:
         db.rollback()   # never commit a crashed item's half-done work along with the release
         if job.chat_conversation_id is not None:
@@ -301,6 +311,11 @@ def run_job(db: Session, job: AIJob, *, adapters: dict | None = None, pricing=No
                      content={"status": "blocked", "stop_reason": "WORKER_ERROR", "error": type(exc).__name__,
                               "at": _now().isoformat()})
         _release_lease(db, job, owner)
+        if job.output_contract == "ktp_v1":
+            from app.services.knowledge_web_search_service import mark_linked_update_state
+
+            mark_linked_update_state(db, organization_id=job.organization_id, job_id=job.id, state="blocked")
+            db.commit()
         raise
     _release_lease(db, job, owner)
     return result
