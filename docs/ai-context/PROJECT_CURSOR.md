@@ -609,7 +609,7 @@ Restore rejects version pairs that never coexisted. Wallet payout completion che
 
 - The prepared web-search update requests up to 200 results per phrase and can add up to 20 related phrases through Brave Autosuggest. Search results are deduplicated by normalized URL, and ranking is deterministic by planned phrase order followed by provider rank.
 - The dashboard offers 100, 120, 1,000, custom top-N, and select-all controls; select-all is labeled with the current exact result count. The count is the unique URL results returned by this run.
-- Selected results go through guarded URL ingestion. Aggregate status counts cover pending, readable, failed, and rejected reads. After all selected reads reach a terminal state, all readable selected documents are preselected for one knowledge update; failed reads stay excluded and visible for review.
+- Selected results go through guarded URL ingestion. Aggregate status counts cover pending, readable, failed, and rejected reads. After all selected reads reach a terminal state, all readable selected documents are preselected on the knowledge-update screen; the user reviews the update policy and starts the update. Failed reads stay excluded and visible for review.
 - The next update reruns the saved keyword and long-tail phrases and uses the existing knowledge update/version workflow.
 - Limitation: Brave web search returns at most 20 results per page with offsets through 9 (200 per phrase). Autosuggest is best-effort and subscription-dependent. The returned total is not an exhaustive count of the web.
 - No project tests, migration, or browser checks were run in this environment, consistent with the owner's laptop-test plan. Runtime behavior remains unverified.

@@ -516,7 +516,7 @@
           ? tr('Queued ', 'صف شد: ') + queuedCount + tr(' source(s) for secure reading.', ' منبع برای خواندن امن.')
           : tr('No new read job was needed; selected sources may already be queued or completed.', 'کار خواندن تازه‌ای لازم نبود؛ منابع انتخاب‌شده احتمالاً در صف هستند یا خوانده شده‌اند.');
         if (rejectedCount) message += tr(' ', ' ') + rejectedCount + tr(' selected result(s) could not be read and are marked for review.', ' نتیجهٔ انتخاب‌شده قابل‌خواندن نبود و برای بازبینی مشخص شده است.');
-        message += tr(' Readable selected results will be carried into one knowledge update after extraction finishes.', 'نتیجه‌های خوانای انتخاب‌شده پس از پایان استخراج به یک به‌روزرسانی دانش منتقل می‌شوند.');
+        message += tr(' Readable selected results will be preselected on the knowledge-update screen after extraction; review the update policy there and start the update.', 'نتیجه‌های خوانای انتخاب‌شده پس از پایان استخراج به یک به‌روزرسانی دانش منتقل می‌شوند.');
         statusText(searchStatus, message);
       }
       loadResults();
