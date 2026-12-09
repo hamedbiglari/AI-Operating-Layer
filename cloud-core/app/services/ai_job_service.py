@@ -283,11 +283,11 @@ def run_job(db: Session, job: AIJob, *, adapters: dict | None = None, pricing=No
             return _deleted_conversation_result(db, job)
         return {"status": job.status, "stop_reason": "LEASED_BY_ANOTHER_WORKER", "lease_owner": job.lease_owner,
                 **_counts(db, job)}
-    if job.output_contract == "ktp_v1":
-        from app.services.knowledge_web_search_service import mark_linked_update_processing
-
-        mark_linked_update_processing(db, organization_id=job.organization_id, job_id=job.id)
     try:
+        if job.output_contract == "ktp_v1":
+            from app.services.knowledge_web_search_service import mark_linked_update_processing
+
+            mark_linked_update_processing(db, organization_id=job.organization_id, job_id=job.id)
         result = _run_leased(db, job, owner, adapters=adapters, pricing=pricing,
                              restrict_to_accounts=restrict_to_accounts)
         if job.output_contract == "ktp_v1":
