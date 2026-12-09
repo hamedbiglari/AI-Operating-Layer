@@ -23,6 +23,7 @@ from app.api.v1.health import router as health_router
 from app.api.v1.integrations import router as integrations_router
 from app.api.v1.knowledge import router as knowledge_router
 from app.api.v1.knowledge_gaps import router as knowledge_gaps_router
+from app.api.v1.knowledge_web_search import router as knowledge_web_search_router
 from app.api.v1.organizations import router as organizations_router
 from app.api.v1.queries import router as queries_router
 from app.api.v1.recommendations import router as recommendations_router
@@ -47,6 +48,7 @@ api_router.include_router(entities_router)
 api_router.include_router(claims_router)
 api_router.include_router(relationships_router)
 api_router.include_router(knowledge_gaps_router)
+api_router.include_router(knowledge_web_search_router)
 api_router.include_router(sources_router)
 # v4: registered first so its two-segment literal paths are matched before `/documents/{document_id}/...`
 api_router.include_router(document_intelligence_router)
