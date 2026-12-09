@@ -61,6 +61,8 @@ def ingest_document_job(self, job_id: str) -> dict:  # noqa: ANN001
         # Re-read the state the service recorded; RETRYING means it wants
         # another attempt, which only Celery can schedule.
         job = db.get(SyncJob, UUID(job_id))
+        from app.services import knowledge_web_search_service
+        knowledge_web_search_service.sync_import_status(db, job_id=UUID(job_id))
         if job is not None and job.status == SyncJobStatus.RETRYING:
             raise self.retry(exc=RuntimeError(job.error_message or "ingestion retry"))
         return result
@@ -518,3 +520,12 @@ def purge_expired_support_ticket_attachments(limit: int = 500) -> int:
         db.commit()
         return int(result.rowcount or 0)
 
+
+
+@celery_app.task(name="knowledge_web_search.execute_run")
+def execute_knowledge_web_search(run_id: str) -> dict:
+    """Run one durable, tenant-scoped online source discovery session."""
+    from app.services.knowledge_web_search_service import execute_run
+
+    with SessionLocal() as db:
+        return execute_run(db, run_id=UUID(run_id))
