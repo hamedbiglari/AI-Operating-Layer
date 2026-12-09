@@ -298,6 +298,13 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
                 normalized = normalize_url(item["url"])
                 if not normalized.startswith(("https://", "http://")):
                     continue
+                try:
+                    parsed_url = urlsplit(item["url"])
+                    if not parsed_url.hostname:
+                        continue
+                    _ = parsed_url.port
+                except ValueError:
+                    continue
                 digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
                 item_position = offset * 20 + int(item.get("position") or 0)
                 existing = gathered.get(digest)
