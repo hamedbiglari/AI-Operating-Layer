@@ -421,7 +421,11 @@
       if (!(page.items || []).length) historyList.appendChild(node('div', 'aiol-ws__empty', tr('No online searches have been saved yet.', 'هنوز جست‌وجوی آنلاینی ثبت نشده است.')));
       (page.items || []).forEach(function (run) {
         var card = node('article', 'aiol-ws__card'); var open = button((run.created_at || '') + ' · ' + run.mode + ' · ' + run.status);
-        open.addEventListener('click', function () { state.run = run; state.offset = 0; state.selected = 0; showTab('search'); loadResults(); });
+        open.addEventListener('click', function () {
+          state.run = run; state.offset = 0; state.selected = 0; state.gapId = run.gap_id || '';
+          state.mode = run.mode; searchMode.value = run.mode; searchGap.value = state.gapId; renderMode();
+          showTab('search'); loadResults();
+        });
         card.appendChild(open);
         var meta = tr('Results: ', 'نتیجه‌ها: ') + run.result_count + ' · ' + tr('New: ', 'تازه: ') + run.new_result_count
           + ' · ' + tr('Changed: ', 'تغییرکرده: ') + (run.changed_result_count || 0)
