@@ -31,6 +31,7 @@ from app.services.audit import record_audit_log
 MAX_QUERIES_PER_RUN = 250
 MAX_QUERY_LENGTH = 600
 MAX_RESULTS_PER_QUERY = 200
+MAX_QUERY_EXPANSIONS_PER_RUN = 20
 MAX_IMPORT_BATCH = 500
 _ID_QUERY_BATCH_SIZE = 5_000
 
@@ -186,6 +187,7 @@ def create_run(
     mode: str,
     supplied_queries: list[str],
     requested_depth: int,
+    query_expansion_limit: int,
     country: str,
     search_lang: str,
 ) -> KnowledgeWebSearchRun:
@@ -207,6 +209,7 @@ def create_run(
         status="queued",
         queries=queries,
         requested_depth=requested_depth,
+        query_expansion_limit=query_expansion_limit,
         country=country,
         search_lang=search_lang,
     )
@@ -219,7 +222,13 @@ def create_run(
         action="knowledge_web_search.started",
         resource_type="knowledge_web_search_run",
         resource_id=run.id,
-        new_value={"mode": mode, "query_count": len(queries), "depth": requested_depth, "provider": "brave"},
+        new_value={
+            "mode": mode,
+            "query_count": len(queries),
+            "depth": requested_depth,
+            "query_expansion_limit": query_expansion_limit,
+            "provider": "brave",
+        },
     )
     db.commit()
     db.refresh(run)
@@ -276,7 +285,60 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
     gathered: dict[str, dict] = {}
     errors: list[tuple[str, str]] = []
     stop_all = False
-    for query in run.queries or []:
+    seed_queries = list(run.queries or [])
+    queries = list(seed_queries)
+    expansion_budget = min(
+        int(run.query_expansion_limit or 0),
+        MAX_QUERY_EXPANSIONS_PER_RUN,
+        max(0, MAX_QUERIES_PER_RUN - len(queries)),
+    )
+    seen_queries = {normalize_query(query) for query in queries}
+    for index, seed_query in enumerate(seed_queries):
+        if expansion_budget <= 0:
+            break
+        if len(seed_query) > 400:
+            continue
+        remaining_seeds = len(seed_queries) - index
+        request_count = min(
+            MAX_QUERY_EXPANSIONS_PER_RUN,
+            max(1, (expansion_budget + remaining_seeds - 1) // remaining_seeds),
+        )
+        try:
+            suggestions = provider.suggest(
+                query=seed_query,
+                country=run.country,
+                search_lang=run.search_lang,
+                count=request_count,
+            )
+        except BraveSearchError as exc:
+            if exc.kind == "auth_failed":
+                errors.append(("auth_failed", "Search provider rejected the configured credential."))
+                stop_all = True
+            else:
+                errors.append((
+                    "query_expansion",
+                    "Related-query expansion was unavailable; original search phrases were retained and searched.",
+                ))
+            break
+        for suggestion in suggestions:
+            value = " ".join(str(suggestion).split()).strip()
+            if not value or len(value) > MAX_QUERY_LENGTH:
+                continue
+            key = normalize_query(value)
+            if key in seen_queries:
+                continue
+            queries.append(value)
+            seen_queries.add(key)
+            expansion_budget -= 1
+            if expansion_budget <= 0 or len(queries) >= MAX_QUERIES_PER_RUN:
+                break
+    run.queries = queries
+    db.commit()
+
+    truncated_queries = 0
+    for query_index, query in enumerate(queries):
+        if stop_all:
+            break
         offset = 0
         query_count = 0
         while query_count < run.requested_depth:
@@ -307,7 +369,8 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
                 except ValueError:
                     continue
                 digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
-                item_position = offset * 20 + int(item.get("position") or 0)
+                local_position = offset * 20 + int(item.get("position") or 0)
+                item_position = query_index * MAX_RESULTS_PER_QUERY + local_position
                 existing = gathered.get(digest)
                 query_info = {"query": query, "position": item_position}
                 if existing is None:
@@ -327,11 +390,21 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
                     if item.get("page_age") and not existing.get("page_age"):
                         existing["page_age"] = item["page_age"]
                 query_count += 1
-            if page_count == 0 or not page.more_results_available or offset >= 9:
+            if page_count == 0 or not page.more_results_available:
+                break
+            if offset >= 9:
+                if run.requested_depth >= MAX_RESULTS_PER_QUERY and query_count >= MAX_RESULTS_PER_QUERY:
+                    truncated_queries += 1
                 break
             offset += 1
         if stop_all:
             break
+
+    if truncated_queries:
+        errors.append((
+            "provider_result_limit",
+            f"{truncated_queries} search phrase(s) reached the provider's 200-result pagination limit.",
+        ))
 
     hashes = list(gathered.keys())
     prior_by_hash: dict[str, KnowledgeWebSearchResult] = {}
@@ -451,7 +524,26 @@ def list_results(
     )) or 0
     rows = db.scalars(base.order_by(KnowledgeWebSearchResult.position, KnowledgeWebSearchResult.id)
                       .limit(limit).offset(offset)).all()
-    return {"items": rows, "total": total, "selected_count": selected, "limit": limit, "offset": offset}
+    status_rows = db.execute(
+        select(KnowledgeWebSearchResult.import_status, func.count())
+        .where(
+            KnowledgeWebSearchResult.organization_id == run.organization_id,
+            KnowledgeWebSearchResult.run_id == run.id,
+            KnowledgeWebSearchResult.selected.is_(True),
+        )
+        .group_by(KnowledgeWebSearchResult.import_status)
+    ).all()
+    selected_import_counts = {str(import_status): int(count) for import_status, count in status_rows}
+    for import_status in ("not_imported", "queued", "succeeded", "failed", "rejected"):
+        selected_import_counts.setdefault(import_status, 0)
+    return {
+        "items": rows,
+        "total": total,
+        "selected_count": selected,
+        "selected_import_counts": selected_import_counts,
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 def sync_import_status(db: Session, *, job_id: UUID) -> int:

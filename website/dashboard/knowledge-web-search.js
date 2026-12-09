@@ -3,7 +3,7 @@
 
   var active = null;
   var shell = null;
-  var state = { run: null, offset: 0, selected: 0, gapId: '', knowledgeId: '', mode: 'saved_keywords', candidateOffset: 0, candidateTotal: 0, candidateSelectedIds: new Set() };
+  var state = { run: null, offset: 0, selected: 0, gapId: '', knowledgeId: '', mode: 'saved_keywords', candidateOffset: 0, candidateTotal: 0, candidateSelectedIds: new Set(), importSummary: null };
   var observer = null;
 
   function fa() { return (document.documentElement.lang || 'en').slice(0, 2) === 'fa' || document.documentElement.dir === 'rtl'; }
@@ -193,33 +193,47 @@
     var query = document.createElement('textarea'); query.rows = 3; query.dir = 'auto'; query.placeholder = tr('One query per line. Long-tail terms can be entered separately.', 'هر عبارت را در یک خط بنویسید. عبارت‌های طولانی را جداگانه وارد کنید.');
     var queryField = labelField(tr('Search terms', 'عبارت‌های جست‌وجو'), query); queryField.classList.add('aiol-ws__manual-query'); panel.appendChild(queryField);
     var optionsRow = node('div', 'aiol-ws__toolbar');
-    var depth = makeSelect(tr('Results per query', 'تعداد نتیجه برای هر عبارت'), '');
-    [20, 50, 100, 200].forEach(function (n) { appendOption(depth.input, String(n), String(n)); }); depth.input.value = '20';
+    var depth = makeSelect(tr('Maximum results per phrase', 'حداکثر نتیجه برای هر عبارت'), '');
+    [20, 50, 100, 200].forEach(function (n) { appendOption(depth.input, String(n), String(n)); }); depth.input.value = '200';
+    var expansionLimit = document.createElement('input'); expansionLimit.type = 'number'; expansionLimit.min = '0'; expansionLimit.max = '20'; expansionLimit.step = '1'; expansionLimit.value = '20'; expansionLimit.inputMode = 'numeric';
     var country = document.createElement('input'); country.value = 'US'; country.maxLength = 3; country.dir = 'ltr';
     var lang = document.createElement('input'); lang.value = 'en'; lang.maxLength = 12; lang.dir = 'ltr';
-    optionsRow.appendChild(depth.wrapper); optionsRow.appendChild(labelField(tr('Country code', 'کد کشور'), country)); optionsRow.appendChild(labelField(tr('Search language', 'زبان جست‌وجو'), lang));
+    optionsRow.appendChild(depth.wrapper);
+    optionsRow.appendChild(labelField(tr('Related phrases to add (0–20)', 'عبارت‌های مرتبط برای افزودن (۰ تا ۲۰)'), expansionLimit));
+    optionsRow.appendChild(labelField(tr('Country code', 'کد کشور'), country)); optionsRow.appendChild(labelField(tr('Search language', 'زبان جست‌وجو'), lang));
     panel.appendChild(optionsRow);
+    panel.appendChild(node('small', 'aiol-ws__muted', tr(
+      'Related phrases use Brave Autosuggest and may depend on the administrator’s subscription. The phrases actually searched are shown in the results.',
+      'عبارت‌های مرتبط از Brave Autosuggest می‌آیند و ممکن است به نوع اشتراک مدیر وابسته باشند. عبارت‌هایی که واقعاً جست‌وجو شده‌اند در نتیجه‌ها دیده می‌شوند.'
+    )));
     var go = button(tr('Search sources', 'جست‌وجوی منابع'), true); go.id = 'aiol-ws-search-go'; panel.appendChild(go);
     var provider = node('div', 'aiol-ws__card'); provider.id = 'aiol-ws-provider'; panel.appendChild(provider);
     var stats = node('div', 'aiol-ws__stats'); panel.appendChild(stats);
     panel.appendChild(node('p', 'aiol-ws__muted', tr(
-      'Total is the number of unique URLs after duplicate results across search phrases are merged. “Top N” follows the search provider’s rank order.',
-      'عدد «کل» تعداد نشانی‌های یکتا پس از ادغام نتیجه‌های تکراری بین عبارت‌های جست‌وجو است. «N نتیجهٔ اول» از رتبه‌بندی موتور جست‌وجو پیروی می‌کند.'
+      'The total is the number of unique URLs returned across all searched phrases. Brave returns up to 200 results per phrase; related-query expansion can broaden discovery, but this does not guarantee every page on the web was found. “Top N” follows the planned phrase order and provider rank within each phrase.',
+      'عدد کل، تعداد نشانی‌های یکتای برگشتی از همهٔ عبارت‌های جست‌وجوشده است. سرویس Brave برای هر عبارت حداکثر ۲۰۰ نتیجه می‌دهد؛ گسترش عبارت‌های مرتبط دامنهٔ جست‌وجو را بیشتر می‌کند، اما کامل‌بودن همهٔ صفحات وب را تضمین نمی‌کند. «N نتیجه» بر پایهٔ ترتیب عبارت‌های طرح و رتبهٔ سرویس در هر عبارت انتخاب می‌شود.'
     )));
     var resultsHeader = node('div', 'aiol-ws__toolbar');
     var selectAllWrap = node('label', 'aiol-ws__select-all'), selectAll = document.createElement('input'); selectAll.type = 'checkbox';
-    selectAllWrap.appendChild(selectAll); selectAllWrap.appendChild(node('span', null, tr('Select all results in this search', 'انتخاب همهٔ نتیجه‌های این جست‌وجو')));
+    var selectAllLabel = node('span', null, tr('Select all results', 'انتخاب همهٔ نتیجه‌ها'));
+    selectAllWrap.appendChild(selectAll); selectAllWrap.appendChild(selectAllLabel);
     var topCount = document.createElement('input'); topCount.type = 'number'; topCount.min = '1'; topCount.max = '50000'; topCount.step = '1'; topCount.value = '100'; topCount.inputMode = 'numeric';
-    var selectTop = button(tr('Select top N by search rank', 'انتخاب N نتیجهٔ اول بر پایهٔ رتبهٔ جست‌وجو'));
+    var selectTop = button(tr('Select this many', 'انتخاب همین تعداد'));
     var importButton = button(tr('Read selected sources', 'خواندن منابع انتخاب‌شده'), true); importButton.disabled = true;
     resultsHeader.appendChild(selectAllWrap);
-    resultsHeader.appendChild(labelField(tr('Number of ranked results', 'تعداد نتیجه‌های رتبه‌بندی‌شده'), topCount));
+    resultsHeader.appendChild(labelField(tr('Number to select', 'تعداد مورد انتخاب'), topCount));
+    [100, 120, 1000].forEach(function (count) {
+      var preset = button(String(count));
+      preset.setAttribute('aria-label', tr('Select first ', 'انتخاب ') + count + tr(' results', ' نتیجه'));
+      preset.addEventListener('click', function () { topCount.value = String(count); selectTop.click(); });
+      resultsHeader.appendChild(preset);
+    });
     resultsHeader.appendChild(selectTop); resultsHeader.appendChild(importButton); panel.appendChild(resultsHeader);
     var list = node('div'); panel.appendChild(list);
     var pager = node('div', 'aiol-ws__pager'); panel.appendChild(pager);
     searchKnowledge = knowledge.input; searchMode = mode.input; searchGap = gap.input; searchGapWrapper = gap.wrapper; searchQueries = query; searchDepth = depth.input;
-    searchCountry = country; searchLanguage = lang; resultStats = stats; resultList = list; resultPager = pager;
-    selectionAll = selectAll; importSelected = importButton; searchStatus = notice;
+    searchExpansionLimit = expansionLimit; searchCountry = country; searchLanguage = lang; resultStats = stats; resultList = list; resultPager = pager;
+    selectionAll = selectAll; selectionAllLabel = selectAllLabel; importSelected = importButton; searchStatus = notice;
     searchMode.addEventListener('change', renderMode);
     knowledge.input.addEventListener('change', function () {
       state.knowledgeId = knowledge.input.value; state.run = null; state.candidateSelectedIds.clear();
@@ -245,7 +259,7 @@
       api('/knowledge-web-search/runs/' + encodeURIComponent(state.run.id) + '/selection', 'PATCH', { select_top_n: count })
         .then(function (page) {
           state.selected = Number(page.selected_count) || 0;
-          statusText(searchStatus, tr('Selected ', 'انتخاب شد: ') + state.selected + tr(' result(s) in provider rank order.', ' نتیجه به‌ترتیب رتبهٔ موتور جست‌وجو.'));
+          statusText(searchStatus, tr('Selected ', 'انتخاب شد: ') + state.selected + tr(' result(s) by query-plan order and rank.', ' نتیجه بر پایهٔ ترتیب عبارت‌ها و رتبهٔ آن‌ها.'));
           return loadResults();
         }).catch(function (error) { statusText(searchStatus, error.message, true); })
         .then(function () { selectTop.disabled = false; });
@@ -316,6 +330,10 @@
     if (!state.knowledgeId) { statusText(searchStatus, tr('Choose a knowledge object first.', 'ابتدا یک دانش را انتخاب کنید.'), true); return; }
     if ((mode === 'gap_auto' || mode === 'gap_manual') && !searchGap.value) { statusText(searchStatus, tr('Choose an open knowledge gap first.', 'ابتدا شکاف باز را انتخاب کنید.'), true); return; }
     if ((mode === 'manual_update' || mode === 'gap_manual') && !queries.length) { statusText(searchStatus, tr('Enter at least one search term.', 'حداقل یک عبارت جست‌وجو وارد کنید.'), true); return; }
+    var expansionLimit = Number(searchExpansionLimit.value);
+    if (!Number.isInteger(expansionLimit) || expansionLimit < 0 || expansionLimit > 20) {
+      statusText(searchStatus, tr('Related-query expansion must be between 0 and 20.', 'گسترش عبارت‌های مرتبط باید بین ۰ تا ۲۰ باشد.'), true); return;
+    }
     var buttonEl = document.getElementById('aiol-ws-search-go');
     buttonEl.disabled = true; statusText(searchStatus, tr('Searching saved and long-tail terms…', 'در حال جست‌وجوی کلیدواژه‌ها و عبارت‌های طولانی…'));
     api('/knowledge-web-search/runs', 'POST', {
@@ -323,11 +341,12 @@
       gap_id: mode.indexOf('gap_') === 0 ? searchGap.value : null,
       mode: mode,
       queries: mode === 'saved_keywords' || mode === 'gap_auto' ? [] : queries,
-      depth: Number(searchDepth.value) || 20,
+      depth: Number(searchDepth.value) || 200,
+      query_expansion_limit: expansionLimit,
       country: (searchCountry.value || 'US').trim().toUpperCase(),
       search_lang: (searchLanguage.value || 'en').trim().toLowerCase()
     }).then(function (run) {
-      state.run = run; state.offset = 0; state.selected = 0; selectionAll.checked = false;
+      state.run = run; state.offset = 0; state.selected = 0; selectionAll.checked = false; state.importSummary = null;
       state.candidateSelectedIds.clear(); state.candidateUpdateQueued = false; state.candidateOffset = 0;
       resultList.textContent = ''; resultStats.textContent = '';
       statusText(searchStatus, tr('Search queued. Results will appear here and stay in history.', 'جست‌وجو در صف قرار گرفت؛ نتیجه‌ها همین‌جا نمایش داده و در سابقه ذخیره می‌شوند.'));
@@ -345,9 +364,13 @@
           statusText(searchStatus, run.status === 'queued' ? tr('Waiting for a search worker…', 'در انتظار کارگر جست‌وجو…') : tr('Searching and comparing results…', 'در حال جست‌وجو و مقایسهٔ نتیجه‌ها…'));
           if (tries++ < 120) window.setTimeout(poll, 1500);
         } else {
-          statusText(searchStatus, run.status === 'failed'
-            ? (run.error_message || tr('Search failed.', 'جست‌وجو ناموفق بود.'))
-            : tr('Search finished. Review and select sources below.', 'جست‌وجو تمام شد؛ منابع را در ادامه بازبینی و انتخاب کنید.'), run.status === 'failed');
+          if (run.status === 'failed') {
+            statusText(searchStatus, run.error_message || tr('Search failed.', 'جست‌وجو ناموفق بود.'), true);
+          } else if (run.status === 'partial') {
+            statusText(searchStatus, tr('Search returned results with a coverage warning: ', 'جست‌وجو با هشدار پوشش نتیجه داد: ') + (run.error_message || ''), true);
+          } else {
+            statusText(searchStatus, tr('Search finished. Review and select sources below.', 'جست‌وجو تمام شد؛ منابع را در ادامه بازبینی و انتخاب کنید.'));
+          }
         }
         loadResults();
       }).catch(function (error) { statusText(searchStatus, error.message, true); });
@@ -358,17 +381,30 @@
     if (!state.run) return Promise.resolve();
     return api('/knowledge-web-search/runs/' + encodeURIComponent(state.run.id) + '/results?limit=20&offset=' + state.offset).then(function (page) {
       state.selected = Number(page.selected_count) || 0;
+      state.importSummary = page.selected_import_counts || state.importSummary;
       resultStats.textContent = '';
+      var imports = state.importSummary || {};
       var counts = [
-        [tr('Total', 'کل'), state.run.result_count || 0, ''],
+        [tr('Unique results', 'نتیجهٔ یکتا'), page.total || 0, ''],
+        [tr('Search phrases', 'عبارت جست‌وجو'), (state.run.queries || []).length, ''],
         [tr('New', 'تازه'), state.run.new_result_count || 0, 'aiol-ws__pill--new'],
         [tr('Seen before', 'دیده‌شدهٔ قبلی'), state.run.previously_seen_count || 0, ''],
         [tr('Changed', 'تغییرکرده'), state.run.changed_result_count || 0, 'aiol-ws__pill--changed'],
         [tr('Already saved', 'ازقبل‌ذخیره‌شده'), state.run.already_saved_count || 0, 'aiol-ws__pill--saved'],
-        [tr('Selected', 'انتخاب‌شده'), state.selected, '']
+        [tr('Selected', 'انتخاب‌شده'), state.selected, ''],
+        [tr('Readable selected', 'خوانای انتخاب‌شده'), Number(imports.succeeded) || 0, ''],
+        [tr('Still reading', 'در حال خواندن'), (Number(imports.queued) || 0) + (Number(imports.not_imported) || 0), ''],
+        [tr('Needs review', 'نیازمند بازبینی'), (Number(imports.failed) || 0) + (Number(imports.rejected) || 0), '']
       ];
-      counts.forEach(function (item) { resultStats.appendChild(node('span', 'aiol-ws__pill ' + item[2], item[0] + ': ' + item[1])); });
+      counts.forEach(function (item) {
+        var value = new Intl.NumberFormat(fa() ? 'fa-IR' : 'en-US').format(Number(item[1]) || 0);
+        resultStats.appendChild(node('span', 'aiol-ws__pill ' + item[2], item[0] + ': ' + value));
+      });
       selectionAll.checked = !!page.total && state.selected === page.total;
+      if (selectionAllLabel) {
+        var totalLabel = new Intl.NumberFormat(fa() ? 'fa-IR' : 'en-US').format(Number(page.total) || 0);
+        selectionAllLabel.textContent = tr('Select all ', 'انتخاب همهٔ ') + totalLabel + tr(' results', ' نتیجه');
+      }
       importSelected.disabled = !state.selected;
       resultList.textContent = '';
       if (!page.items || !page.items.length) resultList.appendChild(node('div', 'aiol-ws__empty', tr('No results have been stored for this search yet.', 'هنوز نتیجه‌ای برای این جست‌وجو ثبت نشده است.')));
@@ -480,13 +516,43 @@
           ? tr('Queued ', 'صف شد: ') + queuedCount + tr(' source(s) for secure reading.', ' منبع برای خواندن امن.')
           : tr('No new read job was needed; selected sources may already be queued or completed.', 'کار خواندن تازه‌ای لازم نبود؛ منابع انتخاب‌شده احتمالاً در صف هستند یا خوانده شده‌اند.');
         if (rejectedCount) message += tr(' ', ' ') + rejectedCount + tr(' selected result(s) could not be read and are marked for review.', ' نتیجهٔ انتخاب‌شده قابل‌خواندن نبود و برای بازبینی مشخص شده است.');
-        message += tr(' Use Analyze into knowledge after extraction finishes.', ' پس از پایان استخراج، «تحلیل در دانش» را انتخاب کنید.');
+        message += tr(' Readable selected results will be carried into one knowledge update after extraction finishes.', 'نتیجه‌های خوانای انتخاب‌شده پس از پایان استخراج به یک به‌روزرسانی دانش منتقل می‌شوند.');
         statusText(searchStatus, message);
       }
       loadResults();
-      pollIngestion(allItems);
+      if (!outcome.stopped) pollSelectedImports(runId, 0);
+      else pollIngestion(allItems);
     }).catch(function (error) { statusText(searchStatus, error.message, true); })
       .then(function () { importSelected.disabled = !state.selected; });
+  }
+  function pollSelectedImports(runId, attempt) {
+    if (!state.run || state.run.id !== runId) return;
+    api('/knowledge-web-search/runs/' + encodeURIComponent(runId) + '/results?limit=1&offset=0').then(function (page) {
+      var counts = page.selected_import_counts || {};
+      state.importSummary = counts;
+      var pending = (Number(counts.not_imported) || 0) + (Number(counts.queued) || 0);
+      var ready = Number(counts.succeeded) || 0;
+      var review = (Number(counts.failed) || 0) + (Number(counts.rejected) || 0);
+      if (pending > 0) {
+        statusText(searchStatus, tr('Reading selected sources: ', 'در حال خواندن منابع انتخاب‌شده: ') + ready + tr(' ready, ', ' آماده، ') + pending + tr(' pending, ', ' در انتظار، ') + review + tr(' need review.', ' نیازمند بازبینی.'));
+        if (attempt < 120) window.setTimeout(function () { pollSelectedImports(runId, attempt + 1); }, 2500);
+        else statusText(searchStatus, tr('Some selected sources are still processing. Refresh the results later; completed reads remain selected.', 'خواندن بعضی منابع هنوز ادامه دارد. بعداً نتیجه‌ها را تازه کنید؛ خواندن‌های کامل‌شده انتخاب‌شده می‌مانند.'), true);
+        return;
+      }
+      loadResults();
+      showTab('analyze');
+      loadCandidateDocuments(false).then(function () {
+        if (state.candidateTotal > 0) {
+          return selectCandidateDocuments('all').then(function () {
+            statusText(searchStatus, tr('Extraction finished: ', 'استخراج تمام شد: ') + ready + tr(' selected source(s) are readable; ', ' منبع انتخاب‌شده خواناست؛ ') + review + tr(' need review.', ' نیازمند بازبینی.'));
+          });
+        }
+        statusText(candidateStatus, tr('Selected sources finished reading, but none produced a readable document. Review the result errors before updating knowledge.', 'خواندن منابع انتخاب‌شده تمام شد، اما هیچ‌کدام سند خوانا تولید نکردند. پیش از به‌روزرسانی دانش، خطاهای نتیجه‌ها را بررسی کنید.'), true);
+      });
+    }).catch(function (error) {
+      if (attempt < 120) window.setTimeout(function () { pollSelectedImports(runId, attempt + 1); }, 4000);
+      else statusText(searchStatus, error.message, true);
+    });
   }
   function pollIngestion(items) {
     if (!items.length) return;
@@ -613,6 +679,10 @@
   function syncCandidateSelection() {
     if (candidateSelectionLabel) {
       candidateSelectionLabel.textContent = state.candidateSelectedIds.size + ' ' + tr('selected from', 'انتخاب‌شده از') + ' ' + state.candidateTotal + ' ' + tr('ready documents.', 'سند آماده.');
+      if (state.run && state.importSummary) {
+        var review = (Number(state.importSummary.failed) || 0) + (Number(state.importSummary.rejected) || 0);
+        if (review) candidateSelectionLabel.textContent += ' · ' + review + tr(' selected result(s) need review and are excluded.', ' نتیجهٔ انتخاب‌شده نیازمند بازبینی است و وارد به‌روزرسانی نمی‌شود.');
+      }
     }
     if (candidateList) candidateList.querySelectorAll('.aiol-ws__candidate').forEach(function (check) {
       check.checked = state.candidateSelectedIds.has(check.value);
@@ -649,7 +719,7 @@
         if (state.candidateSelectedIds.size < target && offset < Number(page.total || 0) && (page.items || []).length) return collectPage();
       });
     }
-    collectPage().then(function () {
+    return collectPage().then(function () {
       state.candidateSelectionInProgress = false;
       syncCandidateSelection();
       if (candidateSelectTop) candidateSelectTop.disabled = false;
@@ -768,8 +838,8 @@
     observer = new MutationObserver(attachLaunchers);
     observer.observe(document.body, { childList: true, subtree: true });
   }
-  var searchKnowledge, searchMode, searchGap, searchGapWrapper, searchQueries, searchDepth, searchCountry, searchLanguage;
-  var resultStats, resultList, resultPager, selectionAll, importSelected, searchStatus;
+  var searchKnowledge, searchMode, searchGap, searchGapWrapper, searchQueries, searchDepth, searchExpansionLimit, searchCountry, searchLanguage;
+  var resultStats, resultList, resultPager, selectionAll, selectionAllLabel, importSelected, searchStatus;
   var historyList, historyStatus, candidateList, candidateMore, candidateSelectTop, candidateSelectAll, candidateSelectionLabel, candidateStatus, candidatePolicy, candidateTokens, candidateStart;
   window.AIOL_KNOWLEDGE_WEB_SEARCH = { open: openWorkspace };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup); else setup();

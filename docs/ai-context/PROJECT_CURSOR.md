@@ -603,3 +603,15 @@ Restore rejects version pairs that never coexisted. Wallet payout completion che
 - Static parsing passed for every inline JavaScript block in both dashboards. The canonical screen picker covers all 47 screens and the website picker covers all 52; no duplicate IDs, duplicate picker entries, or unresolved navigation targets remain. The website page-section editor's duplicate `ws-page` ID was corrected. No project tests, browser/API run, CI, migration, or database operation was performed.
 - Audit: `docs/project-closure/DASHBOARD_AUDIT_2026-12-08.md`. Runtime status remains unverified.
 - Next exact action after this code is committed: later, on the laptop, verify migration 0096 and test user isolation, same-organization allocation, authorization, idempotent replay, insufficient funds, currency mismatch, and refresh behavior. Do not call the dashboard operational until those checks pass.
+
+
+## Knowledge source discovery — implementation handoff (2026-12-09)
+
+- The prepared web-search update requests up to 200 results per phrase and can add up to 20 related phrases through Brave Autosuggest. Search results are deduplicated by normalized URL, and ranking is deterministic by planned phrase order followed by provider rank.
+- The dashboard offers 100, 120, 1,000, custom top-N, and select-all controls; select-all is labeled with the current exact result count. The count is the unique URL results returned by this run.
+- Selected results go through guarded URL ingestion. Aggregate status counts cover pending, readable, failed, and rejected reads. After all selected reads reach a terminal state, all readable selected documents are preselected for one knowledge update; failed reads stay excluded and visible for review.
+- The next update reruns the saved keyword and long-tail phrases and uses the existing knowledge update/version workflow.
+- Limitation: Brave web search returns at most 20 results per page with offsets through 9 (200 per phrase). Autosuggest is best-effort and subscription-dependent. The returned total is not an exhaustive count of the web.
+- No project tests, migration, or browser checks were run in this environment, consistent with the owner's laptop-test plan. Runtime behavior remains unverified.
+- Prepared files: cloud-core/app/integrations/web_search/brave.py, cloud-core/app/models/knowledge_web_search.py, cloud-core/app/api/v1/knowledge_web_search.py, cloud-core/app/services/knowledge_web_search_service.py, cloud-core/migrations/versions/0098_knowledge_web_search_expansion.py, website/dashboard/knowledge-web-search.js, and docs/ai-center/KEYWORD_KNOWLEDGE_PIPELINE.md.
+- Next exact action: run the migration and targeted knowledge-web-search backend/browser checks on the disposable laptop database, covering Autosuggest unavailable, 1,007 returned results, select-all, partial source-read failures, and one point-in-time knowledge version.

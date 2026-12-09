@@ -35,7 +35,8 @@ class SearchRunIn(BaseModel):
     gap_id: UUID | None = None
     mode: Literal["saved_keywords", "manual_update", "gap_auto", "gap_manual"]
     queries: list[str] = Field(default_factory=list, max_length=250)
-    depth: int = Field(default=20, ge=1, le=200)
+    depth: int = Field(default=200, ge=1, le=200)
+    query_expansion_limit: int = Field(default=20, ge=0, le=20)
     country: str = Field(default="US", min_length=2, max_length=3, pattern=r"^(?:[A-Za-z]{2}|ALL)$")
     search_lang: str = Field(default="en", min_length=2, max_length=12, pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z]{2})?$")
 
@@ -57,6 +58,8 @@ def _run_view(run: KnowledgeWebSearchRun) -> dict:
         "status": run.status,
         "queries": run.queries or [],
         "depth": run.requested_depth,
+        "query_expansion_limit": run.query_expansion_limit,
+        "query_count": len(run.queries or []),
         "country": run.country,
         "search_lang": run.search_lang,
         "result_count": run.result_count,
@@ -166,6 +169,7 @@ def create_search_run(body: SearchRunIn, user: User = Editor, db: Session = Depe
         mode=body.mode,
         supplied_queries=body.queries,
         requested_depth=body.depth,
+        query_expansion_limit=body.query_expansion_limit,
         country=body.country.upper(),
         search_lang=body.search_lang.lower(),
     )

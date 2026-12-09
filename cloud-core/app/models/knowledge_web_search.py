@@ -59,6 +59,10 @@ class KnowledgeWebSearchRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="ck_knowledge_web_search_runs_update_status",
         ),
         CheckConstraint("requested_depth BETWEEN 1 AND 200", name="ck_knowledge_web_search_runs_depth"),
+        CheckConstraint(
+            "query_expansion_limit BETWEEN 0 AND 20",
+            name="ck_knowledge_web_search_runs_expansion_limit",
+        ),
         Index("ix_knowledge_web_search_runs_knowledge_created", "organization_id", "knowledge_object_id", "created_at"),
         Index("ix_knowledge_web_search_runs_gap_created", "organization_id", "gap_id", "created_at"),
     )
@@ -80,6 +84,7 @@ class KnowledgeWebSearchRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued", server_default="queued", index=True)
     queries: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     requested_depth: Mapped[int] = mapped_column(Integer, nullable=False, default=20, server_default="20")
+    query_expansion_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=20, server_default="20")
     country: Mapped[str] = mapped_column(String(3), nullable=False, default="US", server_default="US")
     search_lang: Mapped[str] = mapped_column(String(12), nullable=False, default="en", server_default="en")
     result_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")

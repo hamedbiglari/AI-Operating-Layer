@@ -14,8 +14,11 @@ import httpx
 
 
 ENDPOINT = "https://api.search.brave.com/res/v1/web/search"
+SUGGEST_ENDPOINT = "https://api.search.brave.com/res/v1/suggest/search"
 MAX_PAGE_SIZE = 20
 MAX_OFFSET = 9
+MAX_SUGGESTION_COUNT = 20
+MAX_SUGGESTION_QUERY_LENGTH = 400
 
 
 class BraveSearchError(RuntimeError):
@@ -113,3 +116,75 @@ class BraveSearchProvider:
         query_data = payload.get("query") if isinstance(payload, dict) else None
         more = bool(query_data.get("more_results_available")) if isinstance(query_data, dict) else False
         return BraveSearchPage(items=items, more_results_available=more)
+
+    def suggest(
+        self,
+        *,
+        query: str,
+        country: str,
+        search_lang: str,
+        count: int,
+    ) -> list[str]:
+        """Return related query suggestions without replacing the user's seed."""
+        if not 1 <= count <= MAX_SUGGESTION_COUNT:
+            raise ValueError(f"count must be between 1 and {MAX_SUGGESTION_COUNT}")
+        if not query or len(query) > MAX_SUGGESTION_QUERY_LENGTH:
+            raise ValueError(f"query must contain 1 to {MAX_SUGGESTION_QUERY_LENGTH} characters")
+        params = {
+            "q": query,
+            "count": count,
+            "lang": (search_lang.split("-", 1)[0] or "en"),
+        }
+        if country.upper() != "ALL":
+            params["country"] = country.upper()
+        try:
+            response = httpx.get(
+                SUGGEST_ENDPOINT,
+                headers={"X-Subscription-Token": self._api_key, "Accept": "application/json"},
+                params=params,
+                timeout=self._timeout,
+                follow_redirects=False,
+            )
+        except httpx.TimeoutException:
+            raise BraveSearchError("Related query suggestions timed out", kind="timeout") from None
+        except httpx.HTTPError as exc:
+            raise BraveSearchError(
+                f"Related query suggestion request failed ({type(exc).__name__})",
+                kind="suggest_unavailable",
+            ) from None
+
+        if response.status_code == 401:
+            raise BraveSearchError("Search provider rejected the configured credential", kind="auth_failed")
+        if response.status_code == 403:
+            raise BraveSearchError(
+                "Related query suggestions are unavailable for this credential or plan",
+                kind="suggest_unavailable",
+            )
+        if response.status_code == 429:
+            raw_retry_after = response.headers.get("Retry-After")
+            retry_after = int(raw_retry_after) if raw_retry_after and raw_retry_after.isdigit() else None
+            raise BraveSearchError("Search provider rate limit reached", kind="rate_limited", retry_after=retry_after)
+        if response.status_code >= 500:
+            raise BraveSearchError("Search provider is temporarily unavailable", kind="unavailable")
+        if response.status_code >= 400:
+            raise BraveSearchError(
+                "Related query suggestions are unavailable for this credential or request",
+                kind="suggest_unavailable",
+            )
+
+        try:
+            payload = response.json()
+        except ValueError:
+            raise BraveSearchError("Search provider returned invalid suggestion JSON", kind="provider_error") from None
+        results = payload.get("results") if isinstance(payload, dict) else None
+        if not isinstance(results, list):
+            raise BraveSearchError("Search provider response did not contain suggestions", kind="provider_error")
+
+        suggestions: list[str] = []
+        for result in results:
+            if not isinstance(result, dict):
+                continue
+            value = result.get("query")
+            if isinstance(value, str) and value.strip():
+                suggestions.append(" ".join(value.split())[:600])
+        return suggestions

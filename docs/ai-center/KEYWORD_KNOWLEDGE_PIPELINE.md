@@ -34,3 +34,11 @@ pipeline (Phase 3/5) but are not yet explicitly traced back to the originating k
 ## Keywords ≠ SEO metadata
 Keywords feed research (→ source discovery → knowledge), not only search-engine optimisation.
 The system uses them to detect information gaps and drive content generation.
+
+## Comprehensive web discovery
+
+A knowledge web-search run searches the saved keyword and long-tail set, then can add up to 20 related phrases from Brave Autosuggest. Each phrase retrieves up to 200 results (Brave's pagination limit). The run merges duplicate URLs, reports the exact unique-result count, and lets a user choose any top-N count or every result returned by that run. That count describes the provider's indexed output; it does not certify that every page on the web was discovered.
+
+Selected URLs are read through the guarded ingestion path. Only successfully read documents pass to one knowledge update and its existing versioning workflow; failed reads remain visible for review. A later update reruns the saved phrases and adds newly discovered sources to the next knowledge version.
+
+Autosuggest can be unavailable for a credential or subscription plan. In that case, original user keywords still run and the session reports a coverage warning. The administrator should confirm the subscription includes Autosuggest before relying on query expansion.
