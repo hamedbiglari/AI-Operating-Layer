@@ -29,8 +29,9 @@ from app.services.knowledge_service import get_knowledge_object_or_404
 _PROMPT_VERSION = knowledge_update_tracking.EXTRACTION_PROMPT_VERSION
 _MAX_FRAGMENT_TOKENS = 650
 _MAX_ITEM_PROMPT_TOKENS = 2400
-_MAX_ITEMS = 1000
-_MAX_UPDATE_DOCUMENTS = 100
+_MAX_ITEMS = 100_000
+_MAX_UPDATE_DOCUMENTS = 50_000
+_DB_ID_BATCH_SIZE = 5_000
 _DEFAULT_OUTPUT_TOKENS = 900
 
 
@@ -117,6 +118,66 @@ def _segments(db: Session, *, document: Document, organization_id: UUID) -> tupl
                 "text": fragment,
             })
     return result, current.id if current is not None else None, current.output_hash if current is not None else None
+
+
+def _segments_for_documents(
+    db: Session, *, documents: list[Document], organization_id: UUID,
+) -> dict[UUID, tuple[list[dict], UUID | None, str | None]]:
+    """Load current conversions and extracted elements in bounded bulk queries."""
+    document_ids = [document.id for document in documents]
+    current_by_document: dict[UUID, DocumentConversion] = {}
+    for start in range(0, len(document_ids), _DB_ID_BATCH_SIZE):
+        rows = db.scalars(select(DocumentConversion).where(
+            DocumentConversion.organization_id == organization_id,
+            DocumentConversion.document_id.in_(document_ids[start:start + _DB_ID_BATCH_SIZE]),
+            DocumentConversion.is_current.is_(True),
+        )).all()
+        current_by_document.update({row.document_id: row for row in rows})
+
+    elements_by_conversion: dict[UUID, list[DocumentElement]] = {}
+    conversion_ids = [conversion.id for conversion in current_by_document.values()]
+    for start in range(0, len(conversion_ids), _DB_ID_BATCH_SIZE):
+        rows = db.scalars(select(DocumentElement).where(
+            DocumentElement.organization_id == organization_id,
+            DocumentElement.conversion_id.in_(conversion_ids[start:start + _DB_ID_BATCH_SIZE]),
+        ).order_by(DocumentElement.conversion_id, DocumentElement.reading_order, DocumentElement.id)).all()
+        for element in rows:
+            elements_by_conversion.setdefault(element.conversion_id, []).append(element)
+
+    result: dict[UUID, tuple[list[dict], UUID | None, str | None]] = {}
+    for document in documents:
+        current = current_by_document.get(document.id)
+        segments: list[dict] = []
+        if current is not None:
+            for element in elements_by_conversion.get(current.id, []):
+                text = element.text or element.normalized_text or ""
+                for fragment_index, fragment in enumerate(_split_text(text)):
+                    segments.append({
+                        "document_element_id": str(element.id),
+                        "page": element.page,
+                        "element_type": element.element_type,
+                        "method": element.method,
+                        "extraction_confidence": element.confidence,
+                        "fragment_index": fragment_index,
+                        "text": fragment,
+                    })
+        if not segments:
+            for fragment_index, fragment in enumerate(_split_text(document.content or "")):
+                segments.append({
+                    "document_element_id": None,
+                    "page": None,
+                    "element_type": "document_text",
+                    "method": "stored_document_text",
+                    "extraction_confidence": None,
+                    "fragment_index": fragment_index,
+                    "text": fragment,
+                })
+        result[document.id] = (
+            segments,
+            current.id if current is not None else None,
+            current.output_hash if current is not None else None,
+        )
+    return result
 
 
 def _entities_in_segments(entities: list[Entity], *, segments: list[dict]) -> list[dict]:
@@ -296,33 +357,40 @@ def create_knowledge_update_job(
     topic = get_knowledge_object_or_404(
         db, object_id=knowledge_object_id, organization_id=organization_id, user_id=user_id,
     )
-    documents = db.execute(select(Document).where(
-        Document.organization_id == organization_id,
-        Document.id.in_(document_ids),
-    ).order_by(Document.id)).scalars().all()
+    documents = []
+    for start in range(0, len(document_ids), _DB_ID_BATCH_SIZE):
+        documents.extend(db.scalars(select(Document).where(
+            Document.organization_id == organization_id,
+            Document.id.in_(document_ids[start:start + _DB_ID_BATCH_SIZE]),
+        )).all())
     if len(documents) != len(set(document_ids)):
         raise HTTPException(status_code=404, detail="One or more documents were not found")
+    documents.sort(key=lambda document: str(document.id))
 
     source_ids = {document.source_id for document in documents}
-    sources = db.execute(select(Source).where(
-        Source.organization_id == organization_id,
-        Source.id.in_(source_ids),
-    )).scalars().all()
+    sources = []
+    source_id_list = list(source_ids)
+    for start in range(0, len(source_id_list), _DB_ID_BATCH_SIZE):
+        sources.extend(db.scalars(select(Source).where(
+            Source.organization_id == organization_id,
+            Source.id.in_(source_id_list[start:start + _DB_ID_BATCH_SIZE]),
+        )).all())
     source_by_id = {source.id: source for source in sources}
     if len(source_by_id) != len(source_ids) or any(
         source_by_id[document.source_id].owner_user_id != user_id for document in documents
     ):
         raise HTTPException(status_code=404, detail="One or more documents were not found")
 
+    segments_by_document = _segments_for_documents(
+        db, documents=documents, organization_id=organization_id,
+    )
     prepared_documents = []
     fingerprints = []
     for document in documents:
         if not (document.content or "").strip():
             raise HTTPException(status_code=409, detail="Every selected document must have extracted text")
         source = source_by_id[document.source_id]
-        segments, conversion_id, conversion_output_hash = _segments(
-            db, document=document, organization_id=organization_id,
-        )
+        segments, conversion_id, conversion_output_hash = segments_by_document[document.id]
         input_fingerprint = knowledge_update_tracking.source_document_fingerprint(
             source_id=source.id, source_title=source.title,
             document_id=document.id, document_title=document.title,
