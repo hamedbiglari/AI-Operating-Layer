@@ -18,19 +18,22 @@ from app.models.document_artifact import DocumentConversion
 from app.models.knowledge_object import KnowledgeObject
 from app.models.knowledge_transfer import KnowledgeTransferRecord
 from app.models.knowledge_version import KnowledgeVersion
+from app.models.knowledge_web_search import KnowledgeWebSearchResult, KnowledgeWebSearchRun
 from app.models.source import Source
 from app.services import knowledge_service, knowledge_update_tracking, knowledge_web_search_service
 from app.services.audit import record_audit_log
 
+_DB_ID_BATCH_SIZE = 5_000
+
 
 def list_update_sources(
     db: Session, *, organization_id: UUID, user_id: UUID,
-    knowledge_object_id: UUID, limit: int, offset: int,
+    knowledge_object_id: UUID, limit: int, offset: int, search_run_id: UUID | None = None,
 ) -> dict:
     knowledge_service.get_knowledge_object_or_404(
         db, object_id=knowledge_object_id, organization_id=organization_id, user_id=user_id,
     )
-    rows = db.execute(select(
+    query = select(
         Document.id.label("document_id"),
         Document.title.label("document_title"),
         Document.extraction_status.label("extraction_status"),
@@ -54,12 +57,31 @@ def list_update_sources(
         Source.owner_user_id == user_id,
         Document.content.is_not(None),
         func.trim(Document.content) != "",
-    ).order_by(Document.created_at.desc(), Document.id)).all()
+    )
+    if search_run_id is not None:
+        selected_source_ids = select(KnowledgeWebSearchResult.source_id).join(
+            KnowledgeWebSearchRun,
+            and_(
+                KnowledgeWebSearchRun.id == KnowledgeWebSearchResult.run_id,
+                KnowledgeWebSearchRun.organization_id == KnowledgeWebSearchResult.organization_id,
+            ),
+        ).where(
+            KnowledgeWebSearchRun.organization_id == organization_id,
+            KnowledgeWebSearchRun.knowledge_object_id == knowledge_object_id,
+            KnowledgeWebSearchRun.id == search_run_id,
+            KnowledgeWebSearchResult.organization_id == organization_id,
+            KnowledgeWebSearchResult.selected.is_(True),
+            KnowledgeWebSearchResult.import_status == "succeeded",
+            KnowledgeWebSearchResult.source_id.is_not(None),
+        )
+        query = query.where(Document.source_id.in_(selected_source_ids))
+    rows = db.execute(query.order_by(Document.created_at.desc(), Document.id)).all()
     missing_hash_ids = [row.document_id for row in rows if not row.content_hash]
     content_by_id = {}
-    if missing_hash_ids:
-        content_by_id = dict(db.execute(select(Document.id, Document.content).where(
-            Document.organization_id == organization_id, Document.id.in_(missing_hash_ids),
+    for start in range(0, len(missing_hash_ids), _DB_ID_BATCH_SIZE):
+        content_by_id.update(db.execute(select(Document.id, Document.content).where(
+            Document.organization_id == organization_id,
+            Document.id.in_(missing_hash_ids[start:start + _DB_ID_BATCH_SIZE]),
         )).all())
     processed = knowledge_update_tracking.completed_document_fingerprints(
         db, organization_id=organization_id, knowledge_object_id=knowledge_object_id,
