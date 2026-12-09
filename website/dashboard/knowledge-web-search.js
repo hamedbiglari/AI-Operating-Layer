@@ -448,7 +448,7 @@
       addUrl.disabled = true;
       var clean = url.value.trim();
       var sourceType = /\.pdf(?:$|[?#])/i.test(clean) ? 'pdf' : 'website';
-      api('/sources', 'POST', { source_type: sourceType, title: (urlTitle.value.trim() || clean).slice(0, 500), url: clean, metadata: { knowledge_object_id: state.knowledgeId, added_from: 'knowledge_web_search_manual' } })
+      api('/sources', 'POST', { source_type: sourceType, title: (urlTitle.value.trim() || clean).slice(0, 500), url: clean, metadata: { knowledge_object_id: state.knowledgeId, gap_id: state.gapId || null, added_from: 'knowledge_web_search_manual' } })
         .then(function (source) {
           return api('/documents/ingest-url', 'POST', { source_id: source.id, url: clean, title: urlTitle.value.trim() || null, language: fa() ? 'fa' : 'en', enable_ocr: true, ocr_languages: 'eng+fas', idempotency_key: 'manual-knowledge-url-' + randomId() });
         }).then(function (job) { statusText(notice, tr('URL accepted for secure reading. Job: ', 'لینک برای خواندن امن پذیرفته شد. کار: ') + job.job_id); url.value = ''; urlTitle.value = ''; showTab('analyze'); loadCandidateDocuments(); })
@@ -463,7 +463,7 @@
       if (!state.knowledgeId || !file.files || !file.files[0]) { statusText(notice, tr('Choose a knowledge object and a file.', 'دانش و فایل را انتخاب کنید.'), true); return; }
       addFile.disabled = true;
       var selectedFile = file.files[0]; var pdf = selectedFile.name.toLowerCase().endsWith('.pdf');
-      api('/sources', 'POST', { source_type: pdf ? 'pdf' : 'user_upload', title: (fileTitle.value.trim() || selectedFile.name).slice(0, 500), metadata: { knowledge_object_id: state.knowledgeId, added_from: 'knowledge_web_search_manual' } })
+      api('/sources', 'POST', { source_type: pdf ? 'pdf' : 'user_upload', title: (fileTitle.value.trim() || selectedFile.name).slice(0, 500), metadata: { knowledge_object_id: state.knowledgeId, gap_id: state.gapId || null, added_from: 'knowledge_web_search_manual' } })
         .then(function (source) {
           var form = new FormData(); form.append('source_id', source.id); form.append('file', selectedFile); form.append('title', fileTitle.value.trim() || selectedFile.name);
           form.append('language', fa() ? 'fa' : 'en'); form.append('ocr_languages', 'eng+fas'); form.append('enable_ocr', 'true'); form.append('idempotency_key', 'manual-knowledge-file-' + randomId());
