@@ -157,9 +157,9 @@
     document.body.style.overflow = 'hidden';
     statusText(active.notice, tr('Loading your knowledge and search settings…', 'در حال بارگذاری دانش و تنظیمات جست‌وجو…'));
     loadKnowledgeOptions().then(function () {
-      if (options.mode) searchMode.input.value = options.mode;
-      else searchMode.input.value = state.gapId ? 'gap_auto' : 'saved_keywords';
-      state.mode = searchMode.input.value;
+      if (options.mode) searchMode.value = options.mode;
+      else searchMode.value = state.gapId ? 'gap_auto' : 'saved_keywords';
+      state.mode = searchMode.value;
       return loadGaps();
     }).then(function () { return loadProviderStatus(); })
       .then(function () { renderMode(); statusText(active.notice, tr('Ready. Search history and source choices are scoped to this knowledge.', 'آماده است. سابقهٔ جست‌وجو و انتخاب منابع به همین دانش محدود است.')); })
@@ -204,10 +204,10 @@
     resultsHeader.appendChild(selectAllWrap); resultsHeader.appendChild(importButton); panel.appendChild(resultsHeader);
     var list = node('div'); panel.appendChild(list);
     var pager = node('div', 'aiol-ws__pager'); panel.appendChild(pager);
-    searchKnowledge = knowledge.input; searchMode = mode.input; searchGap = gap.input; searchQueries = query; searchDepth = depth.input;
+    searchKnowledge = knowledge.input; searchMode = mode.input; searchGap = gap.input; searchGapWrapper = gap.wrapper; searchQueries = query; searchDepth = depth.input;
     searchCountry = country; searchLanguage = lang; resultStats = stats; resultList = list; resultPager = pager;
     selectionAll = selectAll; importSelected = importButton; searchStatus = notice;
-    searchMode.input.addEventListener('change', renderMode);
+    searchMode.addEventListener('change', renderMode);
     knowledge.input.addEventListener('change', function () { state.knowledgeId = knowledge.input.value; state.run = null; loadGaps().then(loadHistory); renderMode(); });
     gap.input.addEventListener('change', function () { state.gapId = gap.input.value; });
     go.addEventListener('click', startSearch);
@@ -223,10 +223,10 @@
     if (!searchMode) return;
     state.mode = searchMode.value;
     var isGap = state.mode === 'gap_auto' || state.mode === 'gap_manual';
-    searchGap.wrapper.classList.toggle('aiol-ws__hidden', !isGap);
+    searchGapWrapper.classList.toggle('aiol-ws__hidden', !isGap);
     searchQueries.parentNode.classList.toggle('aiol-ws__hidden', state.mode === 'saved_keywords' || state.mode === 'gap_auto');
-    if (isGap && !state.gapId && searchGap.input.value) state.gapId = searchGap.input.value;
-    if (state.mode === 'gap_auto' && state.gapId) searchGap.input.value = state.gapId;
+    if (isGap && !state.gapId && searchGap.value) state.gapId = searchGap.value;
+    if (state.mode === 'gap_auto' && state.gapId) searchGap.value = state.gapId;
   }
   function loadKnowledgeOptions() {
     return api('/knowledge?limit=100&offset=0').then(function (page) {
@@ -569,7 +569,7 @@
     observer = new MutationObserver(attachLaunchers);
     observer.observe(document.body, { childList: true, subtree: true });
   }
-  var searchKnowledge, searchMode, searchGap, searchQueries, searchDepth, searchCountry, searchLanguage;
+  var searchKnowledge, searchMode, searchGap, searchGapWrapper, searchQueries, searchDepth, searchCountry, searchLanguage;
   var resultStats, resultList, resultPager, selectionAll, importSelected, searchStatus;
   var historyList, historyStatus, candidateList, candidateStatus, candidatePolicy, candidateTokens, candidateStart;
   window.AIOL_KNOWLEDGE_WEB_SEARCH = { open: openWorkspace };
