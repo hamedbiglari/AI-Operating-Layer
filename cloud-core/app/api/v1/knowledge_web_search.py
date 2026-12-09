@@ -44,6 +44,7 @@ class ResultSelectionIn(BaseModel):
     result_ids: list[UUID] = Field(default_factory=list, max_length=500)
     selected: bool | None = None
     select_all: bool | None = None
+    select_top_n: int | None = Field(default=None, ge=1, le=50_000)
 
 
 def _run_view(run: KnowledgeWebSearchRun) -> dict:
@@ -226,10 +227,12 @@ def update_result_selection(
     db: Session = Depends(get_db),
 ) -> dict:
     run = svc.get_run(db, run_id=run_id, organization_id=user.organization_id, user_id=user.id)
-    if not body.result_ids and body.select_all is None:
-        raise HTTPException(status_code=422, detail="Choose results or set select_all")
+    selection_modes = sum((bool(body.result_ids), body.select_all is not None, body.select_top_n is not None))
+    if selection_modes != 1:
+        raise HTTPException(status_code=422, detail="Choose result IDs, select_all, or select_top_n")
     page = svc.set_selection(
-        db, run=run, result_ids=body.result_ids, selected=body.selected, select_all=body.select_all,
+        db, run=run, result_ids=body.result_ids, selected=body.selected,
+        select_all=body.select_all, select_top_n=body.select_top_n,
     )
     return {**page, "items": [_result_view(row) for row in page["items"]]}
 
