@@ -231,3 +231,12 @@ var language=document.documentElement.lang;
 new MutationObserver(function(){if(document.documentElement.lang!==language){language=document.documentElement.lang;mount();}})
  .observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
 })();
+;(function(){
+  function loadSearchWorkspace(){
+    if(document.getElementById('aiol-knowledge-web-search-script'))return;
+    var script=document.createElement('script');script.id='aiol-knowledge-web-search-script';
+    script.src='/dashboard/knowledge-web-search.js';script.defer=true;document.head.appendChild(script);
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',loadSearchWorkspace,{once:true});
+  else loadSearchWorkspace();
+})();
