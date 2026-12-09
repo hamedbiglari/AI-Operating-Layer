@@ -8,6 +8,7 @@
 
   function fa() { return (document.documentElement.lang || 'en').slice(0, 2) === 'fa' || document.documentElement.dir === 'rtl'; }
   function tr(en, faText) { return fa() ? faText : en; }
+  function formatCount(value) { return new Intl.NumberFormat(fa() ? 'fa-IR' : 'en-US').format(Number(value) || 0); }
   function node(tag, cls, text) {
     var value = document.createElement(tag);
     if (cls) value.className = cls;
@@ -192,6 +193,87 @@
     panel.appendChild(row);
     var query = document.createElement('textarea'); query.rows = 3; query.dir = 'auto'; query.placeholder = tr('One query per line. Long-tail terms can be entered separately.', 'هر عبارت را در یک خط بنویسید. عبارت‌های طولانی را جداگانه وارد کنید.');
     var queryField = labelField(tr('Search terms', 'عبارت‌های جست‌وجو'), query); queryField.classList.add('aiol-ws__manual-query'); panel.appendChild(queryField);
+    var importCard = node('section', 'aiol-ws__card');
+    importCard.appendChild(node('h3', null, tr('Import a keyword workbook', 'واردکردن فایل کلیدواژه‌ها')));
+    importCard.appendChild(node('p', 'aiol-ws__muted', tr(
+      'Upload up to 10 .xlsx, .csv, .json or .txt files. Excel workbooks support multiple sheets and separate keyword / long-tail columns. Each file supports up to 5,000 terms and 2 MB; one search run supports 5,000 distinct terms.',
+      'حداکثر ۱۰ فایل .xlsx یا .csv یا .json یا .txt بارگذاری کنید. اکسل از چند شیت و ستون‌های جداگانهٔ کلیدواژه و عبارت طولانی پشتیبانی می‌کند. هر فایل تا ۵۰۰۰ عبارت و ۲ مگابایت و هر نوبت جست‌وجو تا ۵۰۰۰ عبارت یکتا را می‌پذیرد.'
+    )));
+    var keywordFiles = document.createElement('input'); keywordFiles.type = 'file'; keywordFiles.multiple = true;
+    keywordFiles.accept = '.xlsx,.csv,.json,.txt';
+    var importStatus = node('p', 'aiol-ws__muted'); importStatus.setAttribute('aria-live', 'polite');
+    var importActions = node('div', 'aiol-ws__toolbar');
+    var templateButton = button(tr('Download Excel template', 'دریافت الگوی اکسل'));
+    var uploadKeywords = button(tr('Import selected files', 'واردکردن فایل‌های انتخاب‌شده'), true);
+    importActions.appendChild(templateButton); importActions.appendChild(uploadKeywords);
+    importCard.appendChild(labelField(tr('Keyword files', 'فایل‌های کلیدواژه'), keywordFiles));
+    importCard.appendChild(importActions); importCard.appendChild(importStatus); panel.appendChild(importCard);
+    templateButton.addEventListener('click', function () {
+      var session = live();
+      if (!state.knowledgeId) { statusText(importStatus, tr('Choose a knowledge object first.', 'ابتدا یک دانش را انتخاب کنید.'), true); return; }
+      if (!session) { statusText(importStatus, tr('Connect to Cloud Core first.', 'ابتدا به Cloud Core متصل شوید.'), true); return; }
+      templateButton.disabled = true;
+      fetch(String(session.base).replace(/\/+$/, '') + '/api/v1/knowledge/' + encodeURIComponent(state.knowledgeId) + '/keywords/import-template',
+        {headers: {Authorization: 'Bearer ' + session.token}})
+        .then(function (response) { if (!response.ok) throw new Error(tr('Could not download the template.', 'دریافت الگو ناموفق بود.')); return response.blob(); })
+        .then(function (blob) {
+          var url = URL.createObjectURL(blob), link = document.createElement('a');
+          link.href = url; link.download = 'aiol-keyword-import-template.xlsx';
+          document.body.appendChild(link); link.click(); link.remove();
+          window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+          statusText(importStatus, tr('Excel template downloaded.', 'الگوی اکسل دریافت شد.'));
+        }).catch(function (error) { statusText(importStatus, error.message, true); })
+        .then(function () { templateButton.disabled = false; });
+    });
+    uploadKeywords.addEventListener('click', function () {
+      var selected = Array.prototype.slice.call(keywordFiles.files || []);
+      if (!state.knowledgeId) { statusText(importStatus, tr('Choose a knowledge object first.', 'ابتدا یک دانش را انتخاب کنید.'), true); return; }
+      if (!selected.length) { statusText(importStatus, tr('Choose one or more files first.', 'ابتدا یک یا چند فایل انتخاب کنید.'), true); return; }
+      if (selected.length > 10) { statusText(importStatus, tr('Choose at most 10 files per upload.', 'در هر بار حداکثر ۱۰ فایل انتخاب کنید.'), true); return; }
+      var unsupported = selected.find(function (file) { return !/\.(xlsx|csv|json|txt)$/i.test(file.name); });
+      var oversized = selected.find(function (file) { return file.size > 2000000; });
+      if (unsupported || oversized) {
+        statusText(importStatus, unsupported
+          ? tr('Unsupported file: ', 'نوع فایل پشتیبانی نمی‌شود: ') + unsupported.name
+          : tr('Each file must be 2 MB or smaller: ', 'حجم هر فایل باید حداکثر ۲ مگابایت باشد: ') + oversized.name, true);
+        return;
+      }
+      uploadKeywords.disabled = true;
+      statusText(importStatus, tr('Uploading and checking files…', 'در حال بارگذاری و بررسی فایل‌ها…'));
+      var form = new FormData();
+      selected.forEach(function (file) { form.append('files', file, file.name); });
+      form.append('source', 'upload');
+      api('/knowledge/' + encodeURIComponent(state.knowledgeId) + '/keywords/import', 'POST', form, true).then(function (report) {
+        importStatus.textContent = '';
+        importStatus.appendChild(node('p', null, tr('Files: ', 'فایل‌ها: ') + formatCount(report.file_count) +
+          ' · ' + tr('Terms: ', 'عبارت‌ها: ') + formatCount(report.received) +
+          ' · ' + tr('Added: ', 'افزوده: ') + formatCount(report.inserted) +
+          ' · ' + tr('Duplicates: ', 'تکراری: ') + formatCount(report.duplicates) +
+          ' · ' + tr('Rejected: ', 'ردشده: ') + formatCount((report.rejected || []).length) +
+          ' · ' + tr('Failed files: ', 'فایل ناموفق: ') + formatCount(report.failed_files)));
+        var list = node('ul', 'aiol-ws__muted');
+        (report.files || []).forEach(function (item) {
+          var summary = item.filename + ': ' + (item.status === 'failed'
+            ? tr('failed — ', 'ناموفق — ') + (item.error || '')
+            : tr('added ', 'افزوده ') + formatCount(item.inserted) +
+              tr(', duplicates ', '، تکراری ') + formatCount(item.duplicates) +
+              tr(', rejected ', '، ردشده ') + formatCount((item.rejected || []).length));
+          list.appendChild(node('li', null, summary));
+        });
+        importStatus.appendChild(list);
+        if ((report.rejected || []).length) {
+          var details = node('details'); details.appendChild(node('summary', null, tr('Show rejected rows', 'نمایش ردیف‌های ردشده')));
+          var rejectedList = node('ul', 'aiol-ws__muted');
+          report.rejected.slice(0, 100).forEach(function (item) {
+            rejectedList.appendChild(node('li', null, (item.filename || '') + (item.sheet ? ' · ' + item.sheet : '') +
+              tr(' · row ', ' · ردیف ') + formatCount(item.row) + ': ' + item.reason));
+          });
+          details.appendChild(rejectedList); importStatus.appendChild(details);
+        }
+        if (report.inserted) statusText(searchStatus, tr('Keywords imported. Choose “Refresh saved keywords” and start search to review sources.', 'کلیدواژه‌ها وارد شدند. «به‌روزرسانی کلیدواژه‌های ذخیره‌شده» را انتخاب و جست‌وجو را شروع کنید تا منابع را ببینید.'));
+      }).catch(function (error) { statusText(importStatus, error.message, true); })
+        .then(function () { uploadKeywords.disabled = false; });
+    });
     var optionsRow = node('div', 'aiol-ws__toolbar');
     var depth = makeSelect(tr('Maximum results per phrase', 'حداکثر نتیجه برای هر عبارت'), '');
     [20, 50, 100, 200].forEach(function (n) { appendOption(depth.input, String(n), String(n)); }); depth.input.value = '200';
@@ -210,8 +292,8 @@
     var provider = node('div', 'aiol-ws__card'); provider.id = 'aiol-ws-provider'; panel.appendChild(provider);
     var stats = node('div', 'aiol-ws__stats'); panel.appendChild(stats);
     panel.appendChild(node('p', 'aiol-ws__muted', tr(
-      'The total is the number of unique URLs returned across all searched phrases. Brave returns up to 200 results per phrase; related-query expansion can broaden discovery, but this does not guarantee every page on the web was found. “Top N” follows the planned phrase order and provider rank within each phrase.',
-      'عدد کل، تعداد نشانی‌های یکتای برگشتی از همهٔ عبارت‌های جست‌وجوشده است. سرویس Brave برای هر عبارت حداکثر ۲۰۰ نتیجه می‌دهد؛ گسترش عبارت‌های مرتبط دامنهٔ جست‌وجو را بیشتر می‌کند، اما کامل‌بودن همهٔ صفحات وب را تضمین نمی‌کند. «N نتیجه» بر پایهٔ ترتیب عبارت‌های طرح و رتبهٔ سرویس در هر عبارت انتخاب می‌شود.'
+      'The total is unique URLs across Brave web results and four scholarly catalogs. Brave returns at most 200 results per phrase; catalogs return up to 20 each. Large lists automatically use a lower per-provider depth to keep runs bounded. This cannot guarantee every web page was found.',
+      'عدد کل، نشانی‌های یکتای برگشتی از Brave و چهار پایگاه علمی است. Brave برای هر عبارت حداکثر ۲۰۰ نتیجه و هر پایگاه حداکثر ۲۰ نتیجه می‌دهد. برای فهرست بزرگ، عمق هر منبع خودکار کاهش می‌یابد. یافتن همهٔ صفحات وب تضمین نمی‌شود.'
     )));
     var resultsHeader = node('div', 'aiol-ws__toolbar');
     var selectAllWrap = node('label', 'aiol-ws__select-all'), selectAll = document.createElement('input'); selectAll.type = 'checkbox';
@@ -300,8 +382,8 @@
     return api('/knowledge-web-search/provider').then(function (info) {
       card.textContent = '';
       var configured = node('p', null, info.configured
-        ? tr('Online search is configured. Credential ending ', 'جست‌وجوی آنلاین فعال است. پایان کلید: ') + '••••' + (info.credential_last4 || '••••')
-        : tr('Online search needs an administrator to configure the provider key.', 'برای فعال‌سازی جست‌وجوی آنلاین، مدیر باید کلید سرویس را تنظیم کند.'));
+        ? tr('Brave broad-web search is configured alongside Crossref, PubMed, Europe PMC and OpenAlex. Credential ending ', 'جست‌وجوی عمومی Brave در کنار Crossref، PubMed، Europe PMC و OpenAlex فعال است. پایان کلید: ') + '••••' + (info.credential_last4 || '••••')
+        : tr('Crossref, PubMed, Europe PMC and OpenAlex can be searched now. An administrator can add Brave for broader web results.', 'Crossref، PubMed، Europe PMC و OpenAlex اکنون قابل جست‌وجو هستند. مدیر می‌تواند برای نتیجه‌های عمومی‌تر وب، Brave را نیز تنظیم کند.'));
       card.appendChild(configured);
       if (info.can_configure) {
         var key = document.createElement('input'); key.type = 'password'; key.autocomplete = 'new-password'; key.placeholder = tr('Brave Search API key', 'کلید API سرویس جست‌وجوی Brave'); key.dir = 'ltr';
@@ -330,6 +412,7 @@
     if (!state.knowledgeId) { statusText(searchStatus, tr('Choose a knowledge object first.', 'ابتدا یک دانش را انتخاب کنید.'), true); return; }
     if ((mode === 'gap_auto' || mode === 'gap_manual') && !searchGap.value) { statusText(searchStatus, tr('Choose an open knowledge gap first.', 'ابتدا شکاف باز را انتخاب کنید.'), true); return; }
     if ((mode === 'manual_update' || mode === 'gap_manual') && !queries.length) { statusText(searchStatus, tr('Enter at least one search term.', 'حداقل یک عبارت جست‌وجو وارد کنید.'), true); return; }
+    if (queries.length > 5000) { statusText(searchStatus, tr('A run supports at most 5,000 distinct terms.', 'هر نوبت حداکثر ۵۰۰۰ عبارت یکتا دارد.'), true); return; }
     var expansionLimit = Number(searchExpansionLimit.value);
     if (!Number.isInteger(expansionLimit) || expansionLimit < 0 || expansionLimit > 20) {
       statusText(searchStatus, tr('Related-query expansion must be between 0 and 20.', 'گسترش عبارت‌های مرتبط باید بین ۰ تا ۲۰ باشد.'), true); return;
@@ -355,14 +438,21 @@
       .then(function () { buttonEl.disabled = false; });
   }
   function pollRun() {
-    var runId = state.run && state.run.id, tries = 0;
+    var runId = state.run && state.run.id, tries = 0, previousProgress = -1;
     function poll() {
       if (!runId || !shell || shell.hidden || !state.run || state.run.id !== runId) return;
       api('/knowledge-web-search/runs/' + encodeURIComponent(runId)).then(function (run) {
         state.run = run;
         if (run.status === 'queued' || run.status === 'running') {
-          statusText(searchStatus, run.status === 'queued' ? tr('Waiting for a search worker…', 'در انتظار کارگر جست‌وجو…') : tr('Searching and comparing results…', 'در حال جست‌وجو و مقایسهٔ نتیجه‌ها…'));
-          if (tries++ < 120) window.setTimeout(poll, 1500);
+          var progress = formatCount(run.processed_query_count || 0) + ' / ' + formatCount(run.query_count || (run.queries || []).length);
+          statusText(searchStatus, run.status === 'queued'
+            ? tr('Search queued · phrases processed: ', 'جست‌وجو در صف · عبارت‌های پردازش‌شده: ') + progress
+            : tr('Searching sources · phrases processed: ', 'در حال جست‌وجوی منابع · عبارت‌های پردازش‌شده: ') + progress);
+          if (Number(run.processed_query_count) !== previousProgress || tries % 12 === 0) {
+            previousProgress = Number(run.processed_query_count) || 0;
+            loadResults();
+          }
+          if (tries++ < 3600) window.setTimeout(poll, 5000);
         } else {
           if (run.status === 'failed') {
             statusText(searchStatus, run.error_message || tr('Search failed.', 'جست‌وجو ناموفق بود.'), true);
@@ -371,8 +461,8 @@
           } else {
             statusText(searchStatus, tr('Search finished. Review and select sources below.', 'جست‌وجو تمام شد؛ منابع را در ادامه بازبینی و انتخاب کنید.'));
           }
+          loadResults();
         }
-        loadResults();
       }).catch(function (error) { statusText(searchStatus, error.message, true); });
     }
     poll();
@@ -386,7 +476,9 @@
       var imports = state.importSummary || {};
       var counts = [
         [tr('Unique results', 'نتیجهٔ یکتا'), page.total || 0, ''],
-        [tr('Search phrases', 'عبارت جست‌وجو'), (state.run.queries || []).length, ''],
+        [tr('Search phrases', 'عبارت جست‌وجو'), state.run.query_count || (state.run.queries || []).length, ''],
+        [tr('Processed', 'پردازش‌شده'), state.run.processed_query_count || 0, ''],
+        [tr('Provider depth', 'عمق هر منبع'), state.run.effective_depth || state.run.depth || 0, ''],
         [tr('New', 'تازه'), state.run.new_result_count || 0, 'aiol-ws__pill--new'],
         [tr('Seen before', 'دیده‌شدهٔ قبلی'), state.run.previously_seen_count || 0, ''],
         [tr('Changed', 'تغییرکرده'), state.run.changed_result_count || 0, 'aiol-ws__pill--changed'],
@@ -400,6 +492,14 @@
         var value = new Intl.NumberFormat(fa() ? 'fa-IR' : 'en-US').format(Number(item[1]) || 0);
         resultStats.appendChild(node('span', 'aiol-ws__pill ' + item[2], item[0] + ': ' + value));
       });
+      var providers = state.run.provider_statuses || {};
+      var names = {brave: 'Brave Web', crossref: 'Crossref', pubmed: 'PubMed', europepmc: 'Europe PMC', openalex: 'OpenAlex'};
+      var summary = Object.keys(providers).map(function (name) {
+        var provider = providers[name] || {};
+        return (names[name] || name) + ': ' + (provider.status || 'pending') +
+          ' (' + formatCount(provider.results_received) + ')';
+      }).join(' · ');
+      if (summary) resultStats.appendChild(node('small', 'aiol-ws__muted', summary));
       selectionAll.checked = !!page.total && state.selected === page.total;
       if (selectionAllLabel) {
         var totalLabel = new Intl.NumberFormat(fa() ? 'fa-IR' : 'en-US').format(Number(page.total) || 0);
@@ -429,8 +529,22 @@
           'ضریب هم‌پوشانی واژگانی سورنسن–دایس با عبارت منطبق است؛ احتمال یا امتیاز معنایی ارتباط نیست.'
         );
         body.appendChild(matchBadge);
+        (item.source_providers || []).forEach(function (sourceProvider) {
+          var labels = {brave: 'Brave Web', crossref: 'Crossref', pubmed: 'PubMed', europepmc: 'Europe PMC', openalex: 'OpenAlex'};
+          body.appendChild(node('span', 'aiol-ws__pill', labels[sourceProvider] || sourceProvider));
+        });
         if (item.snippet) body.appendChild(node('p', 'aiol-ws__snippet', item.snippet));
         if (item.matched_queries && item.matched_queries.length) body.appendChild(node('p', 'aiol-ws__match', tr('Matched by: ', 'عبارت‌های منطبق: ') + item.matched_queries.map(function (q) { return q.query; }).join(' · ')));
+        if (item.previous_result && item.comparison_state === 'changed') {
+          var previous = node('details', 'aiol-ws__previous');
+          previous.appendChild(node('summary', null, tr('Previous result and link', 'نتیجه و پیوند قبلی')));
+          var prior = item.previous_result, priorAnchor = node('a', null, prior.title || prior.url || tr('Previous title unavailable', 'عنوان قبلی ثبت نشده است'));
+          if (prior.url) { priorAnchor.href = prior.url; priorAnchor.target = '_blank'; priorAnchor.rel = 'noopener noreferrer'; }
+          previous.appendChild(priorAnchor);
+          if (prior.url) previous.appendChild(node('div', 'aiol-ws__url', prior.url));
+          if (prior.snippet) previous.appendChild(node('p', 'aiol-ws__snippet', prior.snippet));
+          body.appendChild(previous);
+        }
         if (item.page_age) body.appendChild(node('small', 'aiol-ws__muted', tr('Page date: ', 'تاریخ صفحه: ') + item.page_age + ' · '));
         if (item.import_status !== 'not_imported') body.appendChild(node('small', 'aiol-ws__muted', tr('Source read state: ', 'وضعیت خواندن منبع: ') + item.import_status + (item.import_error ? ' · ' + item.import_error : '')));
         row.appendChild(body); resultList.appendChild(row);

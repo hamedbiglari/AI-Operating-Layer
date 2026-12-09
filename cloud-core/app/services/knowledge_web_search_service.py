@@ -12,6 +12,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.integrations.web_search.brave import BraveSearchError, BraveSearchProvider
+from app.integrations.research.scholarly import ProviderUnavailable, ScholarlyRecord, knowledge_search_providers
 from app.models.ai_center import KnowledgeKeyword
 from app.models.document import Document
 from app.models.enums import SourceAccessStatus, SourceRightsStatus
@@ -28,10 +29,15 @@ from app.services import url_ingestion_service
 from app.services.audit import record_audit_log
 
 
-MAX_QUERIES_PER_RUN = 250
+MAX_SEED_QUERIES_PER_RUN = 5_000
+MAX_QUERY_EXPANSIONS_PER_RUN = 20
+MAX_QUERIES_PER_RUN = MAX_SEED_QUERIES_PER_RUN + MAX_QUERY_EXPANSIONS_PER_RUN
 MAX_QUERY_LENGTH = 600
 MAX_RESULTS_PER_QUERY = 200
-MAX_QUERY_EXPANSIONS_PER_RUN = 20
+SEARCH_CHUNK_SIZE = 5
+SEARCH_LEASE_MINUTES = 45
+MAX_TOTAL_CANDIDATES_PER_RUN = 50_000
+MAX_SCHOLAR_RESULTS_PER_QUERY = 20
 MAX_IMPORT_BATCH = 500
 _ID_QUERY_BATCH_SIZE = 5_000
 
@@ -172,8 +178,8 @@ def _queries_for_run(
             seen.add(key)
     if not queries:
         raise HTTPException(status_code=422, detail="Enter at least one search query")
-    if len(queries) > MAX_QUERIES_PER_RUN:
-        raise HTTPException(status_code=422, detail=f"A search run may contain at most {MAX_QUERIES_PER_RUN} distinct queries")
+    if len(queries) > MAX_SEED_QUERIES_PER_RUN:
+        raise HTTPException(status_code=422, detail=f"A search run may contain at most {MAX_SEED_QUERIES_PER_RUN} distinct source terms")
     return queries
 
 
@@ -191,11 +197,6 @@ def create_run(
     country: str,
     search_lang: str,
 ) -> KnowledgeWebSearchRun:
-    configured = db.execute(select(KnowledgeWebSearchCredential.id).where(
-        KnowledgeWebSearchCredential.organization_id == organization_id,
-    )).scalar_one_or_none()
-    if configured is None:
-        raise HTTPException(status_code=503, detail="Online source search is not configured by an administrator")
     queries = _queries_for_run(
         db, mode=mode, knowledge=knowledge, gap=gap, supplied=supplied_queries,
     )
@@ -205,7 +206,7 @@ def create_run(
         knowledge_object_id=knowledge.id,
         gap_id=gap.id if gap else None,
         mode=mode,
-        provider="brave",
+        provider="federated",
         status="queued",
         queries=queries,
         requested_depth=requested_depth,
@@ -227,7 +228,8 @@ def create_run(
             "query_count": len(queries),
             "depth": requested_depth,
             "query_expansion_limit": query_expansion_limit,
-            "provider": "brave",
+            "provider": "federated",
+            "provider_set": ["brave", "crossref", "pubmed", "europepmc", "openalex"],
         },
     )
     db.commit()
@@ -258,7 +260,45 @@ def _decrypt_provider_key(db: Session, organization_id: UUID) -> str:
         raise HTTPException(status_code=503, detail="The stored search credential cannot be decrypted with the configured server key") from None
 
 
+def _provider_bucket(statuses: dict, name: str) -> dict:
+    return dict(statuses.get(name) or {
+        "status": "pending", "queries_searched": 0, "results_received": 0,
+        "failures": 0, "last_error": None,
+    })
+
+
+def _safe_scholarly_url(record: ScholarlyRecord) -> str | None:
+    if record.doi:
+        return f"https://doi.org/{record.doi}"
+    if record.pmid:
+        return f"https://pubmed.ncbi.nlm.nih.gov/{record.pmid}/"
+    if record.pmcid:
+        return f"https://europepmc.org/articles/{record.pmcid}"
+    candidate = record.landing_url or (record.oa_urls[0] if record.oa_urls else None)
+    if not candidate:
+        return None
+    try:
+        parts = urlsplit(candidate)
+        if parts.scheme not in ("https", "http") or not parts.hostname:
+            return None
+        _ = parts.port
+    except ValueError:
+        return None
+    return candidate
+
+
+def _effective_result_depth(query_count: int, requested_depth: int) -> int:
+    depth = max(1, min(int(requested_depth), MAX_RESULTS_PER_QUERY))
+    while query_count and depth > 1:
+        if (depth + 4 * min(depth, MAX_SCHOLAR_RESULTS_PER_QUERY)) * query_count <= MAX_TOTAL_CANDIDATES_PER_RUN:
+            break
+        depth -= 1
+    return depth
+
+
 def execute_run(db: Session, *, run_id: UUID) -> dict:
+    """Execute one resumable search chunk and persist all provider/result progress."""
+    now = datetime.now(timezone.utc)
     run = db.execute(select(KnowledgeWebSearchRun).where(
         KnowledgeWebSearchRun.id == run_id,
     ).with_for_update()).scalar_one_or_none()
@@ -267,225 +307,267 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
     if run.status not in ("queued", "running"):
         return {"status": "skipped", "reason": "search session already completed"}
     if run.status == "running" and run.started_at is not None:
-        return {"status": "skipped", "reason": "search session already has a worker"}
-
-    run.status = "running"
-    run.started_at = datetime.now(timezone.utc)
+        if (now - run.started_at).total_seconds() < SEARCH_LEASE_MINUTES * 60:
+            return {"status": "skipped", "reason": "search session has an active worker"}
+    run.status, run.started_at = "running", now
     db.commit()
+
+    queries = list(run.queries or [])
+    statuses = {key: dict(value) for key, value in (run.provider_statuses or {}).items()}
+    warnings = []
+    brave = None
     try:
-        provider = BraveSearchProvider(_decrypt_provider_key(db, run.organization_id))
-    except HTTPException as exc:
-        run.status = "failed"
-        run.error_kind = "credential_unavailable"
-        run.error_message = str(exc.detail)[:1000]
-        run.completed_at = datetime.now(timezone.utc)
-        db.commit()
-        return {"status": "failed", "reason": run.error_kind}
+        brave = BraveSearchProvider(_decrypt_provider_key(db, run.organization_id))
+        bucket = _provider_bucket(statuses, "brave")
+        if bucket["status"] in ("pending", "not_configured", "unavailable"):
+            bucket["status"] = "ready"
+        statuses["brave"] = bucket
+    except (HTTPException, ValueError) as exc:
+        bucket = _provider_bucket(statuses, "brave")
+        bucket["status"] = "not_configured"
+        bucket["last_error"] = str(getattr(exc, "detail", exc))[:300]
+        statuses["brave"] = bucket
+        warnings.append("Brave web search is not configured; scholarly catalogs remain available.")
 
-    gathered: dict[str, dict] = {}
-    errors: list[tuple[str, str]] = []
-    stop_all = False
-    seed_queries = list(run.queries or [])
-    queries = list(seed_queries)
-    expansion_budget = min(
-        int(run.query_expansion_limit or 0),
-        MAX_QUERY_EXPANSIONS_PER_RUN,
-        max(0, MAX_QUERIES_PER_RUN - len(queries)),
-    )
-    seen_queries = {normalize_query(query) for query in queries}
-    for index, seed_query in enumerate(seed_queries):
-        if expansion_budget <= 0:
-            break
-        if len(seed_query) > 400:
-            continue
-        remaining_seeds = len(seed_queries) - index
-        request_count = min(
-            MAX_QUERY_EXPANSIONS_PER_RUN,
-            max(1, (expansion_budget + remaining_seeds - 1) // remaining_seeds),
-        )
-        try:
-            suggestions = provider.suggest(
-                query=seed_query,
-                country=run.country,
-                search_lang=run.search_lang,
-                count=request_count,
-            )
-        except BraveSearchError as exc:
-            if exc.kind == "auth_failed":
-                errors.append(("auth_failed", "Search provider rejected the configured credential."))
-                stop_all = True
-            else:
-                errors.append((
-                    "query_expansion",
-                    "Related-query expansion was unavailable; original search phrases were retained and searched.",
-                ))
-            break
-        for suggestion in suggestions:
-            value = " ".join(str(suggestion).split()).strip()
-            if not value or len(value) > MAX_QUERY_LENGTH:
-                continue
-            key = normalize_query(value)
-            if key in seen_queries:
-                continue
-            queries.append(value)
-            seen_queries.add(key)
-            expansion_budget -= 1
-            if expansion_budget <= 0 or len(queries) >= MAX_QUERIES_PER_RUN:
-                break
-    run.queries = queries
-    db.commit()
-
-    truncated_queries = 0
-    for query_index, query in enumerate(queries):
-        if stop_all:
-            break
-        offset = 0
-        query_count = 0
-        while query_count < run.requested_depth:
-            page_size = min(20, run.requested_depth - query_count)
-            try:
-                page = provider.search(
-                    query=query,
-                    country=run.country,
-                    search_lang=run.search_lang,
-                    count=page_size,
-                    offset=offset,
-                )
-            except BraveSearchError as exc:
-                errors.append((exc.kind, str(exc)))
-                if exc.kind in ("auth_failed", "rate_limited"):
-                    stop_all = True
-                break
-            page_count = len(page.items)
-            for item in page.items:
-                normalized = normalize_url(item["url"])
-                if not normalized.startswith(("https://", "http://")):
+    if not run.expansion_completed:
+        budget = min(int(run.query_expansion_limit or 0), MAX_QUERY_EXPANSIONS_PER_RUN,
+                     max(0, MAX_QUERIES_PER_RUN - len(queries)))
+        seen = {normalize_query(query) for query in queries}
+        if brave and budget:
+            for index, seed in enumerate(queries):
+                if budget <= 0:
+                    break
+                if len(seed) > 400:
                     continue
+                remaining = len(queries) - index
+                count = min(MAX_QUERY_EXPANSIONS_PER_RUN, max(1, (budget + remaining - 1) // remaining))
                 try:
-                    parsed_url = urlsplit(item["url"])
-                    if not parsed_url.hostname:
+                    suggestions = brave.suggest(query=seed, country=run.country,
+                                                search_lang=run.search_lang, count=count)
+                except BraveSearchError as exc:
+                    bucket = _provider_bucket(statuses, "brave")
+                    bucket["failures"] += 1
+                    bucket["last_error"] = str(exc)[:300]
+                    if exc.kind == "auth_failed":
+                        bucket["status"], brave = "unavailable", None
+                    statuses["brave"] = bucket
+                    warnings.append("Related-query expansion failed; original terms were retained.")
+                    break
+                for suggestion in suggestions:
+                    value = " ".join(str(suggestion).split()).strip()
+                    if not value or len(value) > MAX_QUERY_LENGTH or normalize_query(value) in seen:
                         continue
-                    _ = parsed_url.port
-                except ValueError:
+                    queries.append(value)
+                    seen.add(normalize_query(value))
+                    budget -= 1
+                    if budget <= 0:
+                        break
+        run.queries, run.expansion_completed = queries, True
+        db.commit()
+
+    providers = knowledge_search_providers()
+    for provider in providers:
+        bucket = _provider_bucket(statuses, provider.name)
+        if bucket["status"] == "pending":
+            bucket["status"] = "ready"
+        statuses[provider.name] = bucket
+    effective_depth = _effective_result_depth(len(queries), run.requested_depth)
+    run.effective_depth = effective_depth
+    if effective_depth < run.requested_depth:
+        warnings.append(f"Per-provider depth was bounded to {effective_depth} for this large run.")
+
+    start = min(int(run.processed_query_count or 0), len(queries))
+    stop = min(start + SEARCH_CHUNK_SIZE, len(queries))
+    gathered = {}
+
+    def add_candidate(url, title, snippet, age, query, provider, position, query_index):
+        normalized = normalize_url(url)
+        if not normalized.startswith(("https://", "http://")):
+            return
+        try:
+            parsed = urlsplit(normalized)
+            if not parsed.hostname:
+                return
+            _ = parsed.port
+        except ValueError:
+            return
+        digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+        rank = query_index * 100_000 + position
+        match = {"query": query, "position": rank, "provider": provider}
+        current = gathered.get(digest)
+        if current is None:
+            gathered[digest] = {
+                "url": url, "normalized_url": normalized, "url_hash": digest,
+                "title": (title or "")[:1000], "snippet": snippet or "", "page_age": age,
+                "position": rank, "matched_queries": [match],
+            }
+        else:
+            if not any(x.get("query") == query and x.get("provider") == provider for x in current["matched_queries"]):
+                current["matched_queries"].append(match)
+            current["position"] = min(current["position"], rank)
+            current["page_age"] = current.get("page_age") or age
+            current["snippet"] = current.get("snippet") or snippet or ""
+            current["title"] = current.get("title") or (title or "")[:1000]
+
+    for query_index in range(start, stop):
+        query = queries[query_index]
+        if brave:
+            offset, count = 0, 0
+            while count < effective_depth:
+                page_size = min(20, effective_depth - count)
+                try:
+                    page = brave.search(query=query, country=run.country, search_lang=run.search_lang,
+                                        count=page_size, offset=offset)
+                except BraveSearchError as exc:
+                    bucket = _provider_bucket(statuses, "brave")
+                    bucket["failures"] += 1
+                    bucket["last_error"] = str(exc)[:300]
+                    if exc.kind in ("auth_failed", "rate_limited"):
+                        bucket["status"] = "unavailable" if exc.kind == "auth_failed" else "rate_limited"
+                        brave = None
+                    statuses["brave"] = bucket
+                    warnings.append("Brave web search failed for one or more phrases.")
+                    break
+                bucket = _provider_bucket(statuses, "brave")
+                bucket["queries_searched"] += int(offset == 0)
+                bucket["results_received"] += len(page.items)
+                statuses["brave"] = bucket
+                for item in page.items:
+                    add_candidate(item.get("url") or "", item.get("title"),
+                        item.get("snippet") or item.get("description"), item.get("page_age"),
+                        query, "brave", int(item.get("position") or 0) + offset * 20, query_index)
+                    count += 1
+                if not page.items or not page.more_results_available or offset >= 9:
+                    break
+                offset += 1
+
+        for provider_index, provider in enumerate(providers, start=1):
+            try:
+                records = provider.search(query, limit=min(effective_depth, MAX_SCHOLAR_RESULTS_PER_QUERY))
+            except ProviderUnavailable as exc:
+                bucket = _provider_bucket(statuses, provider.name)
+                bucket["failures"] += 1
+                bucket["last_error"] = str(exc)[:300]
+                bucket["status"] = "unavailable"
+                statuses[provider.name] = bucket
+                warnings.append(f"{provider.name} search failed for one or more phrases.")
+                continue
+            bucket = _provider_bucket(statuses, provider.name)
+            bucket["queries_searched"] += 1
+            bucket["results_received"] += len(records)
+            bucket["status"] = "partial" if bucket["failures"] else "searched"
+            statuses[provider.name] = bucket
+            for record_index, record in enumerate(records, 1):
+                url = _safe_scholarly_url(record)
+                if not url:
                     continue
-                digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
-                local_position = offset * 20 + int(item.get("position") or 0)
-                item_position = query_index * MAX_RESULTS_PER_QUERY + local_position
-                existing = gathered.get(digest)
-                query_info = {"query": query, "position": item_position}
-                if existing is None:
-                    gathered[digest] = {
-                        **item,
-                        "url": item["url"],
-                        "normalized_url": normalized,
-                        "url_hash": digest,
-                        "position": item_position,
-                        "matched_queries": [query_info],
-                    }
-                else:
-                    if query not in [q["query"] for q in existing["matched_queries"]]:
-                        existing["matched_queries"].append(query_info)
-                    if item_position < existing["position"]:
-                        existing["position"] = item_position
-                    if item.get("page_age") and not existing.get("page_age"):
-                        existing["page_age"] = item["page_age"]
-                query_count += 1
-            if page_count == 0 or not page.more_results_available:
-                break
-            if offset >= 9:
-                if run.requested_depth >= MAX_RESULTS_PER_QUERY and query_count >= MAX_RESULTS_PER_QUERY:
-                    truncated_queries += 1
-                break
-            offset += 1
-        if stop_all:
-            break
+                snippet = record.abstract or " · ".join(x for x in (record.journal, record.year, record.publisher) if x)
+                add_candidate(url, record.title, snippet, record.year, query, provider.name,
+                              provider_index * 10_000 + record_index, query_index)
 
-    if truncated_queries:
-        errors.append((
-            "provider_result_limit",
-            f"{truncated_queries} search phrase(s) reached the provider's 200-result pagination limit.",
-        ))
-
-    hashes = list(gathered.keys())
-    prior_by_hash: dict[str, KnowledgeWebSearchResult] = {}
+    hashes = list(gathered)
+    previous_by_hash = {}
     if hashes:
-        prior_rows = db.execute(
+        previous_rows = db.execute(
             select(KnowledgeWebSearchResult, KnowledgeWebSearchRun.created_at)
             .join(KnowledgeWebSearchRun, KnowledgeWebSearchRun.id == KnowledgeWebSearchResult.run_id)
-            .where(
-                KnowledgeWebSearchResult.organization_id == run.organization_id,
-                KnowledgeWebSearchRun.knowledge_object_id == run.knowledge_object_id,
-                KnowledgeWebSearchRun.id != run.id,
-                KnowledgeWebSearchResult.url_hash.in_(hashes),
-            )
+            .where(KnowledgeWebSearchResult.organization_id == run.organization_id,
+                   KnowledgeWebSearchRun.knowledge_object_id == run.knowledge_object_id,
+                   KnowledgeWebSearchRun.id != run.id,
+                   KnowledgeWebSearchResult.url_hash.in_(hashes))
             .order_by(KnowledgeWebSearchRun.created_at.desc(), KnowledgeWebSearchResult.created_at.desc())
         ).all()
-        for previous, _created_at in prior_rows:
-            prior_by_hash.setdefault(previous.url_hash, previous)
-
+        for old, _ in previous_rows:
+            previous_by_hash.setdefault(old.url_hash, old)
+    saved_by_hash = {}
     urls = [row["url"] for row in gathered.values()]
-    saved_by_hash: dict[str, Source] = {}
     if urls:
-        sources = db.scalars(select(Source).where(
-            Source.organization_id == run.organization_id,
-            Source.owner_user_id == run.owner_user_id,
+        for source in db.scalars(select(Source).where(
+            Source.organization_id == run.organization_id, Source.owner_user_id == run.owner_user_id,
             Source.url.in_(urls),
-        )).all()
-        for source in sources:
+        )).all():
             if source.url:
                 saved_by_hash.setdefault(url_hash(source.url), source)
-
-    new_count = seen_count = changed_count = saved_count = 0
-    for item in sorted(gathered.values(), key=lambda value: (value["position"], value["url_hash"])):
-        previous = prior_by_hash.get(item["url_hash"])
+    current_by_hash = {}
+    if hashes:
+        rows = db.scalars(select(KnowledgeWebSearchResult).where(
+            KnowledgeWebSearchResult.organization_id == run.organization_id,
+            KnowledgeWebSearchResult.run_id == run.id,
+            KnowledgeWebSearchResult.url_hash.in_(hashes),
+        )).all()
+        current_by_hash = {row.url_hash: row for row in rows}
+    for item in sorted(gathered.values(), key=lambda x: (x["position"], x["url_hash"])):
+        current = current_by_hash.get(item["url_hash"])
+        if current:
+            merged = list(current.matched_queries or [])
+            seen = {(x.get("query"), x.get("provider")) for x in merged}
+            merged.extend(x for x in item["matched_queries"] if (x.get("query"), x.get("provider")) not in seen)
+            current.matched_queries = merged
+            current.position = min(current.position, item["position"])
+            current.title = current.title or item["title"]
+            current.snippet = current.snippet or item["snippet"]
+            continue
+        previous = previous_by_hash.get(item["url_hash"])
         saved = saved_by_hash.get(item["url_hash"])
-        changed = bool(previous) and (
-            (previous.title or "") != (item.get("title") or "")
-            or (previous.snippet or "") != (item.get("snippet") or "")
-        )
-        if changed:
-            comparison = "changed"
-            changed_count += 1
-        elif saved:
-            comparison = "already_saved"
-            saved_count += 1
-        elif previous:
-            comparison = "previously_seen"
-            seen_count += 1
-        else:
-            comparison = "new"
-            new_count += 1
+        changed = bool(previous) and ((previous.title or "") != item["title"] or (previous.snippet or "") != item["snippet"])
+        comparison = "changed" if changed else "already_saved" if saved else "previously_seen" if previous else "new"
+        old_snapshot = None
+        if previous:
+            old_snapshot = {"url": previous.url, "title": previous.title, "snippet": previous.snippet,
+                "found_at": previous.created_at.isoformat() if previous.created_at else None}
         parsed = urlsplit(item["url"])
         db.add(KnowledgeWebSearchResult(
-            organization_id=run.organization_id,
-            run_id=run.id,
-            url=item["url"],
-            normalized_url=item["normalized_url"],
-            url_hash=item["url_hash"],
-            domain=(parsed.hostname or "").lower()[:255] or None,
-            title=item.get("title") or "",
-            snippet=item.get("snippet") or "",
-            page_age=item.get("page_age"),
-            position=item["position"],
-            matched_queries=item["matched_queries"],
-            comparison_state=comparison,
-            source_id=saved.id if saved else None,
+            organization_id=run.organization_id, run_id=run.id,
+            url=item["url"], normalized_url=item["normalized_url"], url_hash=item["url_hash"],
+            domain=(parsed.hostname or "").lower()[:255] or None, title=item["title"], snippet=item["snippet"],
+            page_age=item["page_age"], position=item["position"], matched_queries=item["matched_queries"],
+            comparison_state=comparison, previous_result=old_snapshot, source_id=saved.id if saved else None,
         ))
 
-    run.result_count = len(gathered)
-    run.new_result_count = new_count
-    run.previously_seen_count = seen_count
-    run.changed_result_count = changed_count
-    run.already_saved_count = saved_count
-    run.completed_at = datetime.now(timezone.utc)
-    if errors:
-        run.error_kind = errors[0][0]
-        run.error_message = "; ".join(dict.fromkeys(message for _, message in errors))[:2000]
-        run.status = "partial" if gathered else "failed"
+    run.processed_query_count, run.provider_statuses = stop, statuses
+    counts = db.execute(select(KnowledgeWebSearchResult.comparison_state, func.count()).where(
+        KnowledgeWebSearchResult.organization_id == run.organization_id,
+        KnowledgeWebSearchResult.run_id == run.id,
+    ).group_by(KnowledgeWebSearchResult.comparison_state)).all()
+    by_state = {str(state): int(count) for state, count in counts}
+    run.result_count = sum(by_state.values())
+    run.new_result_count = by_state.get("new", 0)
+    run.previously_seen_count = by_state.get("previously_seen", 0)
+    run.changed_result_count = by_state.get("changed", 0)
+    run.already_saved_count = by_state.get("already_saved", 0)
+    if stop < len(queries):
+        run.status, run.started_at, run.completed_at = "queued", None, None
+        if warnings:
+            run.error_kind = "coverage_warning"
+            run.error_message = "; ".join(dict.fromkeys([run.error_message or "", *warnings])).strip("; ")[:2000]
+        db.commit()
+        return {"status": "queued", "processed_query_count": stop, "query_count": len(queries)}
+    for bucket in statuses.values():
+        if bucket.get("status") == "ready":
+            bucket["status"] = "partial" if bucket.get("failures") else "searched"
+        elif bucket.get("failures") and bucket.get("queries_searched"):
+            bucket["status"] = "partial"
+    run.provider_statuses = statuses
+    failed = any(bucket.get("status") in ("unavailable", "rate_limited", "not_configured", "partial")
+                 or bucket.get("failures") for bucket in statuses.values())
+    messages = list(dict.fromkeys(warnings))
+    if statuses.get("brave", {}).get("status") == "not_configured":
+        messages.append("Brave web search was not configured; scholarly catalogs were still searched.")
+    messages = list(dict.fromkeys(messages))
+    run.started_at, run.completed_at = None, datetime.now(timezone.utc)
+    if failed or messages:
+        run.error_kind = "provider_or_coverage_warning"
+        run.error_message = "; ".join(messages)[:2000]
+        run.status = "partial" if run.result_count else "failed"
+    elif not any(int(bucket.get("queries_searched") or 0) for bucket in statuses.values()):
+        run.error_kind, run.error_message, run.status = "provider_unavailable", "No provider completed any query.", "failed"
     else:
-        run.status = "completed"
+        run.error_kind, run.error_message, run.status = None, None, "completed"
     db.commit()
-    return {"status": run.status, "result_count": run.result_count, "errors": len(errors)}
+    return {"status": run.status, "result_count": run.result_count,
+            "processed_query_count": stop, "query_count": len(queries), "providers": statuses}
+
+
 
 
 def get_run(db: Session, *, run_id: UUID, organization_id: UUID, user_id: UUID) -> KnowledgeWebSearchRun:

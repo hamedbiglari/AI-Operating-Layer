@@ -63,6 +63,8 @@ class KnowledgeWebSearchRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "query_expansion_limit BETWEEN 0 AND 20",
             name="ck_knowledge_web_search_runs_expansion_limit",
         ),
+        CheckConstraint("effective_depth IS NULL OR effective_depth BETWEEN 1 AND 200",
+                        name="ck_knowledge_web_search_runs_effective_depth"),
         Index("ix_knowledge_web_search_runs_knowledge_created", "organization_id", "knowledge_object_id", "created_at"),
         Index("ix_knowledge_web_search_runs_gap_created", "organization_id", "gap_id", "created_at"),
     )
@@ -80,11 +82,15 @@ class KnowledgeWebSearchRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         UUID(as_uuid=True), ForeignKey("knowledge_gaps.id", ondelete="SET NULL"), nullable=True, index=True,
     )
     mode: Mapped[str] = mapped_column(String(30), nullable=False)
-    provider: Mapped[str] = mapped_column(String(40), nullable=False, default="brave", server_default="brave")
+    provider: Mapped[str] = mapped_column(String(40), nullable=False, default="federated", server_default="federated")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued", server_default="queued", index=True)
     queries: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     requested_depth: Mapped[int] = mapped_column(Integer, nullable=False, default=20, server_default="20")
     query_expansion_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=20, server_default="20")
+    processed_query_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    effective_depth: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    provider_statuses: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    expansion_completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     country: Mapped[str] = mapped_column(String(3), nullable=False, default="US", server_default="US")
     search_lang: Mapped[str] = mapped_column(String(12), nullable=False, default="en", server_default="en")
     result_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
@@ -145,6 +151,7 @@ class KnowledgeWebSearchResult(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     page_age: Mapped[str | None] = mapped_column(String(120), nullable=True)
     position: Mapped[int] = mapped_column(Integer, nullable=False)
     matched_queries: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    previous_result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     comparison_state: Mapped[str] = mapped_column(String(20), nullable=False, default="new", server_default="new")
     selected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     import_status: Mapped[str] = mapped_column(String(20), nullable=False, default="not_imported", server_default="not_imported")

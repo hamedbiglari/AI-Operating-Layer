@@ -29,6 +29,10 @@ celery_app.conf.update(
     # Periodic jobs. They require a `celery beat` process
     # alongside the worker (see docs/phase17/PHASE17_EXCEPTION_REGISTER.md).
     beat_schedule={
+        "knowledge-web-search-recover-stalled": {
+            "task": "knowledge_web_search.requeue_stalled",
+            "schedule": 60.0,
+        },
         "audit-logs-purge-archive": {
             "task": "audit_logs.purge_archive",
             "schedule": 3600.0,

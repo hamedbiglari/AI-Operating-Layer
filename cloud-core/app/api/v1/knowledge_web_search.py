@@ -34,7 +34,7 @@ class SearchRunIn(BaseModel):
     knowledge_object_id: UUID
     gap_id: UUID | None = None
     mode: Literal["saved_keywords", "manual_update", "gap_auto", "gap_manual"]
-    queries: list[str] = Field(default_factory=list, max_length=250)
+    queries: list[str] = Field(default_factory=list, max_length=5000)
     depth: int = Field(default=200, ge=1, le=200)
     query_expansion_limit: int = Field(default=20, ge=0, le=20)
     country: str = Field(default="US", min_length=2, max_length=3, pattern=r"^(?:[A-Za-z]{2}|ALL)$")
@@ -60,6 +60,9 @@ def _run_view(run: KnowledgeWebSearchRun) -> dict:
         "depth": run.requested_depth,
         "query_expansion_limit": run.query_expansion_limit,
         "query_count": len(run.queries or []),
+        "processed_query_count": run.processed_query_count,
+        "effective_depth": run.effective_depth,
+        "provider_statuses": run.provider_statuses or {},
         "country": run.country,
         "search_lang": run.search_lang,
         "result_count": run.result_count,
@@ -88,6 +91,8 @@ def _result_view(result) -> dict:
         "page_age": result.page_age,
         "position": result.position,
         "matched_queries": result.matched_queries or [],
+        "source_providers": sorted({str(x.get("provider")) for x in (result.matched_queries or []) if x.get("provider")}),
+        "previous_result": result.previous_result,
         "comparison_state": result.comparison_state,
         "selected": result.selected,
         "import_status": result.import_status,

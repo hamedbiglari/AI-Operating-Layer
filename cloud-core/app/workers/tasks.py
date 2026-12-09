@@ -524,8 +524,27 @@ def purge_expired_support_ticket_attachments(limit: int = 500) -> int:
 
 @celery_app.task(name="knowledge_web_search.execute_run")
 def execute_knowledge_web_search(run_id: str) -> dict:
-    """Run one durable, tenant-scoped online source discovery session."""
+    """Run one durable search chunk, then queue the next chunk."""
     from app.services.knowledge_web_search_service import execute_run
-
     with SessionLocal() as db:
-        return execute_run(db, run_id=UUID(run_id))
+        result = execute_run(db, run_id=UUID(run_id))
+    if result.get("status") == "queued":
+        execute_knowledge_web_search.apply_async(args=(run_id,), countdown=2)
+    return result
+
+
+@celery_app.task(name="knowledge_web_search.requeue_stalled")
+def requeue_stalled_knowledge_web_searches() -> dict:
+    """Reclaim queued runs and workers whose 45-minute lease expired."""
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import or_, select
+    from app.models.knowledge_web_search import KnowledgeWebSearchRun
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=45)
+    with SessionLocal() as db:
+        ids = db.scalars(select(KnowledgeWebSearchRun.id).where(or_(
+            KnowledgeWebSearchRun.status == "queued",
+            (KnowledgeWebSearchRun.status == "running") & (KnowledgeWebSearchRun.started_at < cutoff),
+        )).order_by(KnowledgeWebSearchRun.created_at).limit(100)).all()
+    for run_id in ids:
+        execute_knowledge_web_search.apply_async(args=(str(run_id),), countdown=1)
+    return {"queued": len(ids)}

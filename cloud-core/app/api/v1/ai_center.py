@@ -862,6 +862,18 @@ def list_keywords(knowledge_object_id: UUID, p: PaginationParams = Depends(), so
     return Page[KeywordOut](items=items, total=total, limit=p.limit, offset=p.offset)
 
 
+@kw_router.get("/{knowledge_object_id}/keywords/import-template")
+def download_keyword_import_template(
+    knowledge_object_id: UUID,
+    user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
+    db: Session = Depends(get_db),
+) -> Response:
+    keyword_service._ko(db, user.organization_id, knowledge_object_id)
+    return Response(content=keyword_service.build_import_template(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="aiol-keyword-import-template.xlsx"'})
+
+
 @kw_router.post("/{knowledge_object_id}/keywords", status_code=201)
 def add_keywords(knowledge_object_id: UUID, body: list[KeywordIn], user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
                  db: Session = Depends(get_db)) -> dict:
@@ -870,11 +882,53 @@ def add_keywords(knowledge_object_id: UUID, body: list[KeywordIn], user: User = 
 
 
 @kw_router.post("/{knowledge_object_id}/keywords/import", status_code=201)
-async def import_keywords(knowledge_object_id: UUID, file: UploadFile = File(...), source: str = Form("upload"),
-                          user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)), db: Session = Depends(get_db)) -> dict:
-    data = await file.read(keyword_service.MAX_IMPORT_BYTES + 1)
-    rows = keyword_service.rows_from_upload(file.filename or "", data)
-    return keyword_service.import_rows(db, organization_id=user.organization_id, ko_id=knowledge_object_id, rows=rows, source=source[:120])
+async def import_keywords(
+    knowledge_object_id: UUID,
+    file: UploadFile | None = File(default=None),
+    files: list[UploadFile] | None = File(default=None),
+    source: str = Form("upload"),
+    user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    keyword_service._ko(db, user.organization_id, knowledge_object_id)
+    uploads = list(files or [])
+    if file is not None:
+        uploads.insert(0, file)
+    if not uploads:
+        raise HTTPException(status_code=422, detail="Select at least one keyword file")
+    if len(uploads) > 10:
+        raise HTTPException(status_code=422, detail="Upload at most 10 files per request")
+    reports, rejected = [], []
+    received = inserted = duplicates = 0
+    for upload in uploads:
+        filename = (upload.filename or "upload").strip()[:240]
+        try:
+            data = await upload.read(keyword_service.MAX_IMPORT_BYTES + 1)
+            rows = keyword_service.rows_from_upload(filename, data)
+            if not rows:
+                raise HTTPException(status_code=422, detail="No keyword rows found")
+            report = keyword_service.import_rows(db, organization_id=user.organization_id,
+                ko_id=knowledge_object_id, rows=rows,
+                source=(source if source != "upload" else filename)[:120])
+            report["filename"] = filename
+            report["status"] = "imported" if not report["rejected"] else "imported_with_rejections"
+            reports.append(report)
+            received += report["received"]
+            inserted += report["inserted"]
+            duplicates += report["duplicates"]
+            rejected.extend({**item, "filename": filename} for item in report["rejected"])
+        except HTTPException as exc:
+            reports.append({"filename": filename, "status": "failed", "received": 0,
+                "inserted": 0, "duplicates": 0, "rejected": [], "error": str(exc.detail)})
+        finally:
+            await upload.close()
+    return {"batch": next((item.get("batch") for item in reports if item.get("batch")), None),
+        "batches": [item["batch"] for item in reports if item.get("batch")],
+        "file_count": len(reports), "files": reports, "received": received,
+        "inserted": inserted, "duplicates": duplicates, "rejected": rejected,
+        "failed_files": sum(1 for item in reports if item["status"] == "failed")}
+
+
 
 
 class SearchSourcesIn(BaseModel):

@@ -20,7 +20,8 @@ from app.core.config import settings
 CROSSREF = "https://api.crossref.org"
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 EUROPEPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest"
-ALLOWED_HOSTS = {"api.crossref.org", "eutils.ncbi.nlm.nih.gov", "www.ebi.ac.uk"}
+OPENALEX = "https://api.openalex.org"
+ALLOWED_HOSTS = {"api.crossref.org", "eutils.ncbi.nlm.nih.gov", "www.ebi.ac.uk", "api.openalex.org"}
 TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 
 
@@ -160,6 +161,40 @@ class EuropePMCProvider(_Base):
                 year=str(it.get("pubYear")) if it.get("pubYear") else None, oa_urls=oa, open_access=oa_flag,
                 license=it.get("license")))
         return out
+
+
+
+class OpenAlexProvider(_Base):
+    """OpenAlex works metadata and landing links."""
+
+    name = "openalex"
+
+    def search(self, query: str, limit: int = 20) -> list[ScholarlyRecord]:
+        params = {"search": query, "per-page": max(1, min(int(limit), 200)),
+                  "select": "id,doi,title,publication_year,primary_location,open_access"}
+        if settings.RESEARCH_CONTACT_EMAIL:
+            params["mailto"] = settings.RESEARCH_CONTACT_EMAIL
+        with self._client() as client:
+            data = self._get(client, f"{OPENALEX}/works", params)
+        output = []
+        for item in data.get("results") or []:
+            doi = norm_doi(item.get("doi"))
+            location = item.get("primary_location") or {}
+            source = location.get("source") or {}
+            oa = item.get("open_access") or {}
+            output.append(ScholarlyRecord(
+                provider=self.name, external_id=item.get("id"), title=clean(item.get("title")),
+                doi=doi, journal=source.get("display_name"),
+                year=str(item.get("publication_year")) if item.get("publication_year") else None,
+                landing_url=location.get("landing_page_url") or (f"https://doi.org/{doi}" if doi else item.get("id")),
+                oa_urls=[oa["oa_url"]] if oa.get("oa_url") else [],
+                open_access=oa.get("is_oa"),
+            ))
+        return output
+
+
+def knowledge_search_providers(transport: httpx.BaseTransport | None = None) -> list:
+    return [CrossrefProvider(transport), PubMedProvider(transport), EuropePMCProvider(transport), OpenAlexProvider(transport)]
 
 
 class NotConfiguredWebProvider:
