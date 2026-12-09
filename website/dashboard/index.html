@@ -9622,7 +9622,7 @@ button.card { color: inherit; font: inherit; }
   function knowledgeGapsWorkspace(box, koId, initialPage) {
     var fa = document.documentElement.lang === 'fa' || document.documentElement.dir === 'rtl';
     var tr = function (en, faText) { return fa ? faText : en; };
-    var sec = el('section', 'kw-workspace'); sec.style.marginBlockStart = 'var(--space-4)';
+    var sec = el('section', 'kw-workspace'); sec.dataset.aiolKnowledgeId = koId; sec.dataset.aiolSearchContext = 'gaps'; sec.style.marginBlockStart = 'var(--space-4)';
     sec.appendChild(el('h4', null, tr('Knowledge gaps', 'شکاف‌های دانش')));
     sec.appendChild(el('p', 'aic-hint', tr(
       'New gaps belong to this Knowledge Object owner. Conflict-linked gaps follow conflict review.',
@@ -9686,7 +9686,7 @@ button.card { color: inherit; font: inherit; }
       list.textContent = '';
       if (!items.length) list.appendChild(el('p', 'profile-missing', tr('No gaps recorded yet.', 'هنوز شکافی ثبت نشده است.')));
       items.forEach(function (gap) {
-        var card = el('article', 'card live-detail'); card.appendChild(el('h5', null, gap.description));
+        var card = el('article', 'card live-detail'); card.dataset.aiolKnowledgeGapId = gap.id; card.appendChild(el('h5', null, gap.description));
         card.appendChild(el('p', 'aic-hint', tr('Status: ', 'وضعیت: ') + gap.status
           + tr(' · Priority: ', ' · اولویت: ') + gap.priority
           + tr(' · Action: ', ' · اقدام: ') + (gap.recommended_action || '—')));
@@ -9806,7 +9806,7 @@ button.card { color: inherit; font: inherit; }
   function sourceUpdateWorkspace(box, koId) {
     var fa = document.documentElement.lang === 'fa' || document.documentElement.dir === 'rtl';
     var tr = function (en, faText) { return fa ? faText : en; };
-    var sec = el('section', 'kw-workspace'); sec.style.marginBlockStart = 'var(--space-4)';
+    var sec = el('section', 'kw-workspace'); sec.dataset.aiolKnowledgeId = koId; sec.dataset.aiolSearchContext = 'update'; sec.style.marginBlockStart = 'var(--space-4)';
     sec.appendChild(el('h4', null, 'Update knowledge from new or changed sources'));
     sec.appendChild(el('p', 'aic-hint', 'Only documents with extracted text that are new or changed are listed. A source must be selected and a routing policy must be available.'));
     var sourceStatus = el('p', 'aic-hint'); sourceStatus.setAttribute('role', 'status'); sec.appendChild(sourceStatus);
