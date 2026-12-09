@@ -12,6 +12,8 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.integrations.web_search.brave import BraveSearchError, BraveSearchProvider
+from app.integrations.web_search.serpapi import SerpApiError, SerpApiSearchProvider
+from app.integrations.research.scholarly import ProviderUnavailable, knowledge_search_providers
 from app.models.enums import ADMIN_ROLES, KNOWLEDGE_EDITOR_ROLES
 from app.models.knowledge_web_search import KnowledgeWebSearchRun
 from app.models.user import User
@@ -28,6 +30,7 @@ Editor = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES))
 
 class CredentialIn(BaseModel):
     secret: str = Field(min_length=8, max_length=4096)
+    provider: Literal["brave", "serpapi", "core"] = "brave"
 
 
 class SearchRunIn(BaseModel):
@@ -39,6 +42,9 @@ class SearchRunIn(BaseModel):
     query_expansion_limit: int = Field(default=20, ge=0, le=20)
     country: str = Field(default="US", min_length=2, max_length=3, pattern=r"^(?:[A-Za-z]{2}|ALL)$")
     search_lang: str = Field(default="en", min_length=2, max_length=12, pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z]{2})?$")
+    selected_providers: list[str] = Field(
+        default_factory=lambda: list(svc.DEFAULT_PROVIDER_SELECTION), min_length=1, max_length=20,
+    )
 
 
 class ResultSelectionIn(BaseModel):
@@ -55,6 +61,7 @@ def _run_view(run: KnowledgeWebSearchRun) -> dict:
         "gap_id": str(run.gap_id) if run.gap_id else None,
         "mode": run.mode,
         "provider": run.provider,
+        "selected_providers": run.selected_providers or [],
         "status": run.status,
         "queries": run.queries or [],
         "depth": run.requested_depth,
@@ -112,24 +119,50 @@ def provider_status(user: User = Depends(get_current_user), db: Session = Depend
 @router.put("/provider/credential")
 def set_provider_credential(body: CredentialIn, user: User = Admin, db: Session = Depends(get_db)) -> dict:
     return svc.save_credential(
-        db, organization_id=user.organization_id, actor_user_id=user.id, secret=body.secret,
+        db, organization_id=user.organization_id, actor_user_id=user.id,
+        secret=body.secret, provider=body.provider,
     )
 
 
 @router.delete("/provider/credential", status_code=status.HTTP_204_NO_CONTENT)
-def delete_provider_credential(user: User = Admin, db: Session = Depends(get_db)) -> None:
-    svc.delete_credential(db, organization_id=user.organization_id, actor_user_id=user.id)
+def delete_provider_credential(
+    provider: Literal["brave", "serpapi", "core"] = Query(default="brave"),
+    user: User = Admin, db: Session = Depends(get_db),
+) -> None:
+    svc.delete_credential(db, organization_id=user.organization_id,
+                          actor_user_id=user.id, provider=provider)
 
 
 @router.post("/provider/test")
-def test_provider_credential(user: User = Admin, db: Session = Depends(get_db)) -> dict:
-    key = svc._decrypt_provider_key(db, user.organization_id)
-    try:
-        page = BraveSearchProvider(key).search(
-            query="AIOL search connection check", country="US", search_lang="en", count=1, offset=0,
-        )
-    except BraveSearchError as exc:
-        return {"status": "failed", "reason": exc.kind, "message": str(exc)}
+def test_provider_credential(
+    provider: Literal["brave", "serpapi", "core"] = Query(default="brave"),
+    user: User = Admin, db: Session = Depends(get_db),
+) -> dict:
+    key = svc._decrypt_provider_key(db, user.organization_id, provider)
+    if provider == "brave":
+        try:
+            page = BraveSearchProvider(key).search(
+                query="AIOL search connection check", country="US",
+                search_lang="en", count=1, offset=0,
+            )
+        except BraveSearchError as exc:
+            return {"status": "failed", "reason": exc.kind, "message": str(exc)}
+        sample_count = len(page.items)
+    elif provider == "serpapi":
+        try:
+            page = SerpApiSearchProvider(key).search(
+                query="AIOL search connection check", engine="google",
+                country="US", search_lang="en", count=1, offset=0,
+            )
+        except SerpApiError as exc:
+            return {"status": "failed", "reason": exc.kind, "message": str(exc)}
+        sample_count = len(page.items)
+    else:
+        core = next(p for p in knowledge_search_providers(api_keys={"core": key}) if p.name == "core")
+        try:
+            sample_count = len(core.search("AIOL search connection check", limit=1))
+        except ProviderUnavailable as exc:
+            return {"status": "failed", "reason": "provider_error", "message": str(exc)}
     record_audit_log(
         db,
         organization_id=user.organization_id,
@@ -137,10 +170,10 @@ def test_provider_credential(user: User = Admin, db: Session = Depends(get_db)) 
         action="knowledge_web_search.credential_tested",
         resource_type="knowledge_web_search_credential",
         resource_id=None,
-        new_value={"provider": "brave", "result_count": len(page.items)},
+        new_value={"provider": provider, "result_count": sample_count},
     )
     db.commit()
-    return {"status": "connected", "sample_result_count": len(page.items)}
+    return {"status": "connected", "sample_result_count": sample_count, "provider": provider}
 
 
 @router.post("/runs", status_code=status.HTTP_202_ACCEPTED)
@@ -177,6 +210,7 @@ def create_search_run(body: SearchRunIn, user: User = Editor, db: Session = Depe
         query_expansion_limit=body.query_expansion_limit,
         country=body.country.upper(),
         search_lang=body.search_lang.lower(),
+        selected_providers=body.selected_providers,
     )
     from app.workers.tasks import execute_knowledge_web_search
     try:

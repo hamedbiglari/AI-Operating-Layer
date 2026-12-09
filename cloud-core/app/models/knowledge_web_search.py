@@ -26,7 +26,7 @@ class KnowledgeWebSearchCredential(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     __tablename__ = "knowledge_web_search_credentials"
     __table_args__ = (
-        UniqueConstraint("organization_id", name="uq_knowledge_web_search_credentials_org"),
+        UniqueConstraint("organization_id", "provider", name="uq_knowledge_web_search_credentials_org_provider"),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -85,6 +85,7 @@ class KnowledgeWebSearchRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     provider: Mapped[str] = mapped_column(String(40), nullable=False, default="federated", server_default="federated")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued", server_default="queued", index=True)
     queries: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    selected_providers: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     requested_depth: Mapped[int] = mapped_column(Integer, nullable=False, default=20, server_default="20")
     query_expansion_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=20, server_default="20")
     processed_query_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")

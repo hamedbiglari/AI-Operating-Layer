@@ -5,6 +5,7 @@
   var shell = null;
   var state = { run: null, offset: 0, selected: 0, gapId: '', knowledgeId: '', mode: 'saved_keywords', candidateOffset: 0, candidateTotal: 0, candidateSelectedIds: new Set(), importSummary: null };
   var observer = null;
+  var selectedProviderChecks = {};
 
   function fa() { return (document.documentElement.lang || 'en').slice(0, 2) === 'fa' || document.documentElement.dir === 'rtl'; }
   function tr(en, faText) { return fa() ? faText : en; }
@@ -73,7 +74,7 @@
       '.aiol-ws{position:fixed;inset:0;z-index:100000;display:flex;flex-direction:column;background:var(--surface,#0b1020);color:var(--text,#edf1fa);font:500 14px/1.55 var(--font-sans,system-ui,sans-serif);overflow:auto}',
       '.aiol-ws[hidden]{display:none}.aiol-ws *{box-sizing:border-box}.aiol-ws__top{position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;align-items:center;padding:14px clamp(16px,4vw,48px);border-bottom:1px solid var(--border,rgba(255,255,255,.12));background:color-mix(in srgb,var(--surface,#0b1020) 92%,transparent);backdrop-filter:blur(14px)}',
       '.aiol-ws__brand{display:flex;align-items:center;gap:12px}.aiol-ws__mark{display:grid;place-items:center;width:38px;height:38px;border-radius:13px;background:linear-gradient(135deg,#7357f5,#18b6c9);color:#fff;font-weight:700}.aiol-ws__brand strong{display:block;font-size:15px}.aiol-ws__brand small{color:var(--text-muted,#9aa5b8)}.aiol-ws__main{width:min(1180px,100%);margin:0 auto;padding:clamp(18px,4vw,42px)}',
-      '.aiol-ws__heading{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;margin-bottom:22px}.aiol-ws__heading h1{font-size:clamp(24px,3vw,34px);margin:0 0 6px}.aiol-ws__heading p{max-width:720px;color:var(--text-muted,#9aa5b8);margin:0}.aiol-ws__tabs{display:flex;gap:8px;flex-wrap:wrap;margin:22px 0}.aiol-ws__tab[aria-selected=true]{background:var(--accent,#7357f5);color:#fff;border-color:transparent}.aiol-ws__panel{padding:clamp(16px,3vw,28px);border:1px solid var(--border,rgba(255,255,255,.12));border-radius:20px;background:var(--surface-raised,rgba(255,255,255,.035));box-shadow:0 18px 55px rgba(0,0,0,.16);margin-block:16px}.aiol-ws__toolbar{display:flex;gap:12px;align-items:end;flex-wrap:wrap}.aiol-ws__toolbar>.field{flex:1 1 180px}.aiol-ws__toolbar .field textarea{min-height:98px}.aiol-ws__notice{color:var(--text-muted,#9aa5b8);min-height:24px;margin:10px 0}.aiol-ws__notice.is-error{color:#ff8b8b}.aiol-ws__stats{display:flex;gap:8px;flex-wrap:wrap;margin-block:14px}.aiol-ws__pill{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--border,rgba(255,255,255,.12));border-radius:99px;padding:5px 10px;color:var(--text-muted,#9aa5b8);font-size:12px}.aiol-ws__pill--new{color:#76e1ae}.aiol-ws__pill--changed{color:#ffd27c}.aiol-ws__pill--saved{color:#93b6ff}.aiol-ws__result{display:grid;grid-template-columns:24px minmax(0,1fr);gap:12px;padding:18px 4px;border-top:1px solid var(--border,rgba(255,255,255,.1))}.aiol-ws__result h3{font-size:17px;margin:2px 0 4px}.aiol-ws__result a{color:#87a9ff;text-decoration:none}.aiol-ws__result a:hover{text-decoration:underline}.aiol-ws__url{color:#70cda7;font-size:12px;overflow-wrap:anywhere}.aiol-ws__snippet{color:var(--text-muted,#a5afbf);margin:8px 0}.aiol-ws__match{font-size:12px;color:var(--text-subtle,#8993a5)}.aiol-ws__pager{display:flex;justify-content:space-between;align-items:center;gap:10px;padding-top:14px}.aiol-ws__card{border:1px solid var(--border,rgba(255,255,255,.1));border-radius:14px;padding:14px;margin-block:10px}.aiol-ws__card p{margin:6px 0;color:var(--text-muted,#a5afbf)}.aiol-ws__credential{display:grid;grid-template-columns:minmax(220px,1fr) auto auto;gap:10px;align-items:end}.aiol-ws__manual{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.aiol-ws__manual>.aiol-ws__panel{margin:0}.aiol-ws__hidden{display:none!important}.aiol-ws__close{border-radius:50%;width:42px;height:42px;padding:0;font-size:20px}.aiol-ws__select-all{display:flex;gap:9px;align-items:center}.aiol-ws__empty{padding:24px;border:1px dashed var(--border,rgba(255,255,255,.16));border-radius:14px;text-align:center;color:var(--text-muted,#9aa5b8)}.aiol-ws__history{display:grid;gap:10px}.aiol-ws__history button{width:100%;text-align:start}.aiol-ws__file{display:block;border:1px dashed var(--border,rgba(255,255,255,.2));padding:14px;border-radius:12px;width:100%}.aiol-ws__summary{display:flex;justify-content:space-between;gap:10px;align-items:center}.aiol-ws__summary h2{margin:0}.aiol-ws__muted{color:var(--text-muted,#9aa5b8)}@media(max-width:720px){.aiol-ws__heading{display:block}.aiol-ws__manual{grid-template-columns:1fr}.aiol-ws__credential{grid-template-columns:1fr}.aiol-ws__toolbar>.field{flex-basis:100%}}'
+      '.aiol-ws__heading{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;margin-bottom:22px}.aiol-ws__heading h1{font-size:clamp(24px,3vw,34px);margin:0 0 6px}.aiol-ws__heading p{max-width:720px;color:var(--text-muted,#9aa5b8);margin:0}.aiol-ws__tabs{display:flex;gap:8px;flex-wrap:wrap;margin:22px 0}.aiol-ws__tab[aria-selected=true]{background:var(--accent,#7357f5);color:#fff;border-color:transparent}.aiol-ws__panel{padding:clamp(16px,3vw,28px);border:1px solid var(--border,rgba(255,255,255,.12));border-radius:20px;background:var(--surface-raised,rgba(255,255,255,.035));box-shadow:0 18px 55px rgba(0,0,0,.16);margin-block:16px}.aiol-ws__toolbar{display:flex;gap:12px;align-items:end;flex-wrap:wrap}.aiol-ws__toolbar>.field{flex:1 1 180px}.aiol-ws__toolbar .field textarea{min-height:98px}.aiol-ws__notice{color:var(--text-muted,#9aa5b8);min-height:24px;margin:10px 0}.aiol-ws__notice.is-error{color:#ff8b8b}.aiol-ws__stats{display:flex;gap:8px;flex-wrap:wrap;margin-block:14px}.aiol-ws__pill{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--border,rgba(255,255,255,.12));border-radius:99px;padding:5px 10px;color:var(--text-muted,#9aa5b8);font-size:12px}.aiol-ws__pill--new{color:#76e1ae}.aiol-ws__pill--changed{color:#ffd27c}.aiol-ws__pill--saved{color:#93b6ff}.aiol-ws__result{display:grid;grid-template-columns:24px minmax(0,1fr);gap:12px;padding:18px 4px;border-top:1px solid var(--border,rgba(255,255,255,.1))}.aiol-ws__result h3{font-size:17px;margin:2px 0 4px}.aiol-ws__result a{color:#87a9ff;text-decoration:none}.aiol-ws__result a:hover{text-decoration:underline}.aiol-ws__url{color:#70cda7;font-size:12px;overflow-wrap:anywhere}.aiol-ws__snippet{color:var(--text-muted,#a5afbf);margin:8px 0}.aiol-ws__match{font-size:12px;color:var(--text-subtle,#8993a5)}.aiol-ws__pager{display:flex;justify-content:space-between;align-items:center;gap:10px;padding-top:14px}.aiol-ws__card{border:1px solid var(--border,rgba(255,255,255,.1));border-radius:14px;padding:14px;margin-block:10px}.aiol-ws__card p{margin:6px 0;color:var(--text-muted,#a5afbf)}.aiol-ws__credential{display:grid;grid-template-columns:minmax(180px,1fr) minmax(220px,1fr) auto auto;gap:10px;align-items:end}.aiol-ws__provider-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.aiol-ws__provider-option{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--border,rgba(255,255,255,.1));border-radius:10px;padding:9px}.aiol-ws__provider-option input{margin-top:4px}.aiol-ws__manual{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.aiol-ws__manual>.aiol-ws__panel{margin:0}.aiol-ws__hidden{display:none!important}.aiol-ws__close{border-radius:50%;width:42px;height:42px;padding:0;font-size:20px}.aiol-ws__select-all{display:flex;gap:9px;align-items:center}.aiol-ws__empty{padding:24px;border:1px dashed var(--border,rgba(255,255,255,.16));border-radius:14px;text-align:center;color:var(--text-muted,#9aa5b8)}.aiol-ws__history{display:grid;gap:10px}.aiol-ws__history button{width:100%;text-align:start}.aiol-ws__file{display:block;border:1px dashed var(--border,rgba(255,255,255,.2));padding:14px;border-radius:12px;width:100%}.aiol-ws__summary{display:flex;justify-content:space-between;gap:10px;align-items:center}.aiol-ws__summary h2{margin:0}.aiol-ws__muted{color:var(--text-muted,#9aa5b8)}@media(max-width:720px){.aiol-ws__heading{display:block}.aiol-ws__manual,.aiol-ws__provider-grid{grid-template-columns:1fr}.aiol-ws__credential{grid-template-columns:1fr}.aiol-ws__toolbar>.field{flex-basis:100%}}'
     ].join('\n');
     document.head.appendChild(style);
   }
@@ -284,6 +285,66 @@
     optionsRow.appendChild(labelField(tr('Related phrases to add (0–20)', 'عبارت‌های مرتبط برای افزودن (۰ تا ۲۰)'), expansionLimit));
     optionsRow.appendChild(labelField(tr('Country code', 'کد کشور'), country)); optionsRow.appendChild(labelField(tr('Search language', 'زبان جست‌وجو'), lang));
     panel.appendChild(optionsRow);
+    var providerCard = node('section', 'aiol-ws__card');
+    providerCard.appendChild(node('h3', null, tr('Choose sources for this search', 'منابع این جست‌وجو را انتخاب کنید')));
+    providerCard.appendChild(node('p', 'aiol-ws__muted', tr(
+      'Every selected source is queried for each phrase. SerpApi is a paid third-party service; Google, Bing, Yahoo, Google Scholar and the other SerpApi engines each create separate billable searches. Pagination may add more requests.',
+      'هر منبع انتخاب‌شده برای تک‌تک عبارت‌ها جست‌وجو می‌شود. SerpApi سرویس شخص ثالثِ پولی است؛ Google، Bing، Yahoo، Google Scholar و سایر موتورهای آن هرکدام درخواست جداگانه و قابل‌محاسبه ایجاد می‌کنند. صفحه‌بندی ممکن است درخواست‌ها را بیشتر کند.'
+    )));
+    var providerGrid = node('div', 'aiol-ws__provider-grid');
+    var providerSpecs = [
+      ['brave', 'Brave Web', 'وب‌عمومی'],
+      ['google', 'Google via SerpApi', 'Google از مسیر SerpApi'],
+      ['bing', 'Bing via SerpApi', 'Bing از مسیر SerpApi'],
+      ['yahoo', 'Yahoo via SerpApi', 'Yahoo از مسیر SerpApi'],
+      ['duckduckgo', 'DuckDuckGo via SerpApi', 'DuckDuckGo از مسیر SerpApi'],
+      ['yandex', 'Yandex via SerpApi', 'Yandex از مسیر SerpApi'],
+      ['baidu', 'Baidu via SerpApi', 'Baidu از مسیر SerpApi'],
+      ['google_scholar', 'Google Scholar via SerpApi', 'Google Scholar از مسیر SerpApi'],
+      ['crossref', 'Crossref', 'Crossref'],
+      ['pubmed', 'PubMed', 'PubMed'],
+      ['europepmc', 'Europe PMC', 'Europe PMC'],
+      ['openalex', 'OpenAlex', 'OpenAlex'],
+      ['semantic_scholar', 'Semantic Scholar', 'Semantic Scholar'],
+      ['arxiv', 'arXiv', 'arXiv'],
+      ['openaire', 'OpenAIRE Graph', 'OpenAIRE Graph'],
+      ['doaj', 'DOAJ', 'DOAJ'],
+      ['core', 'CORE', 'CORE']
+    ];
+    selectedProviderChecks = {};
+    var sourceEstimate = node('small', 'aiol-ws__muted');
+    function refreshSourceEstimate() {
+      var chosen = Object.keys(selectedProviderChecks).filter(function (id) { return selectedProviderChecks[id].checked; });
+      var serps = chosen.filter(function (id) { return ['google', 'bing', 'yahoo', 'duckduckgo', 'yandex', 'baidu', 'google_scholar'].indexOf(id) >= 0; });
+      var termCount = (mode.input.value === 'manual_update' || mode.input.value === 'gap_manual')
+        ? Math.max(1, (query.value || '').split(/[\n\r]+/).filter(function (value) { return value.trim(); }).length + Number(expansionLimit.value || 0))
+        : 5000 + Number(expansionLimit.value || 0);
+      var perTermRequests = serps.reduce(function (total, id) {
+        var pageSize = id === 'baidu' ? 50 : (id === 'google_scholar' ? 20 : 10);
+        var cap = 100;
+        var depthValue = Math.min(Number(depth.input.value) || 200, cap);
+        return total + Math.ceil(depthValue / pageSize);
+      }, 0);
+      var estimate = perTermRequests * termCount;
+      sourceEstimate.textContent = tr(
+        'Selected sources: ' + chosen.length + ' · SerpApi request upper bound: about ' + estimate.toLocaleString() + ' for this phrase limit, including pagination. The 50,000-result cap may stop the run sooner; check your SerpApi plan before a large search.',
+        'منابع انتخاب‌شده: ' + chosen.length + ' · سقف برآورد درخواست SerpApi برای این تعداد عبارت، همراه با صفحه‌بندی: حدود ' + estimate.toLocaleString() + '. سقف ۵۰٬۰۰۰ نتیجه ممکن است اجرا را زودتر متوقف کند؛ پیش از جست‌وجوی بزرگ، طرح سرویس را بررسی کنید.'
+      );
+    }
+    providerSpecs.forEach(function (spec) {
+      var label = node('label', 'aiol-ws__provider-option');
+      var checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.value = spec[0]; checkbox.checked = true;
+      checkbox.addEventListener('change', refreshSourceEstimate);
+      selectedProviderChecks[spec[0]] = checkbox;
+      label.appendChild(checkbox);
+      label.appendChild(node('span', null, tr(spec[1], spec[2])));
+      providerGrid.appendChild(label);
+    });
+    providerCard.appendChild(providerGrid); providerCard.appendChild(sourceEstimate); panel.appendChild(providerCard);
+    mode.input.addEventListener('change', refreshSourceEstimate);
+    query.addEventListener('input', refreshSourceEstimate);
+    expansionLimit.addEventListener('input', refreshSourceEstimate);
+    refreshSourceEstimate();
     panel.appendChild(node('small', 'aiol-ws__muted', tr(
       'Related phrases use Brave Autosuggest and may depend on the administrator’s subscription. The phrases actually searched are shown in the results.',
       'عبارت‌های مرتبط از Brave Autosuggest می‌آیند و ممکن است به نوع اشتراک مدیر وابسته باشند. عبارت‌هایی که واقعاً جست‌وجو شده‌اند در نتیجه‌ها دیده می‌شوند.'
@@ -292,8 +353,8 @@
     var provider = node('div', 'aiol-ws__card'); provider.id = 'aiol-ws-provider'; panel.appendChild(provider);
     var stats = node('div', 'aiol-ws__stats'); panel.appendChild(stats);
     panel.appendChild(node('p', 'aiol-ws__muted', tr(
-      'The total is unique URLs across Brave web results and four scholarly catalogs. Brave returns at most 200 results per phrase; catalogs return up to 20 each. Large lists automatically use a lower per-provider depth to keep runs bounded. This cannot guarantee every web page was found.',
-      'عدد کل، نشانی‌های یکتای برگشتی از Brave و چهار پایگاه علمی است. Brave برای هر عبارت حداکثر ۲۰۰ نتیجه و هر پایگاه حداکثر ۲۰ نتیجه می‌دهد. برای فهرست بزرگ، عمق هر منبع خودکار کاهش می‌یابد. یافتن همهٔ صفحات وب تضمین نمی‌شود.'
+      'Results are deduplicated by URL across the selected search engines and scientific indexes. Large runs lower provider depth and stop at a 50,000 unique-result budget. Search indexes are incomplete snapshots, so this cannot prove every relevant online source was found.',
+      'نتیجه‌ها بر اساس نشانی در میان موتورهای انتخاب‌شده و پایگاه‌های علمی تکرارزدایی می‌شوند. در جست‌وجوی بزرگ، عمق هر منبع کاهش می‌یابد و سقف ۵۰٬۰۰۰ نتیجهٔ یکتا اعمال می‌شود. نمایه‌های جست‌وجو کامل نیستند؛ بنابراین یافتن همهٔ منابع مرتبط تضمین نمی‌شود.'
     )));
     var resultsHeader = node('div', 'aiol-ws__toolbar');
     var selectAllWrap = node('label', 'aiol-ws__select-all'), selectAll = document.createElement('input'); selectAll.type = 'checkbox';
@@ -381,24 +442,46 @@
     var card = document.getElementById('aiol-ws-provider');
     return api('/knowledge-web-search/provider').then(function (info) {
       card.textContent = '';
-      var configured = node('p', null, info.configured
-        ? tr('Brave broad-web search is configured alongside Crossref, PubMed, Europe PMC and OpenAlex. Credential ending ', 'جست‌وجوی عمومی Brave در کنار Crossref، PubMed، Europe PMC و OpenAlex فعال است. پایان کلید: ') + '••••' + (info.credential_last4 || '••••')
-        : tr('Crossref, PubMed, Europe PMC and OpenAlex can be searched now. An administrator can add Brave for broader web results.', 'Crossref، PubMed، Europe PMC و OpenAlex اکنون قابل جست‌وجو هستند. مدیر می‌تواند برای نتیجه‌های عمومی‌تر وب، Brave را نیز تنظیم کند.'));
-      card.appendChild(configured);
+      var providerNames = {
+        brave: 'Brave Search', serpapi: 'SerpApi (Google / Bing / Yahoo / others)', core: 'CORE API'
+      };
+      var statusList = node('div', 'aiol-ws__stats');
+      (info.providers || [{provider: 'brave', configured: info.configured, credential_last4: info.credential_last4}]).forEach(function (entry) {
+        var label = providerNames[entry.provider] || entry.provider;
+        var stateText = entry.configured
+          ? tr('configured', 'تنظیم‌شده') + (info.can_configure && entry.credential_last4 ? ' · ••••' + entry.credential_last4 : '')
+          : tr('not configured', 'تنظیم‌نشده');
+        statusList.appendChild(node('span', 'aiol-ws__pill', label + ': ' + stateText));
+      });
+      card.appendChild(statusList);
+      card.appendChild(node('p', 'aiol-ws__muted', tr(
+        'Google, Bing and Yahoo results are fetched through SerpApi, a third-party paid provider, not through official raw-result APIs. Crossref, PubMed, Europe PMC, OpenAlex, Semantic Scholar, arXiv, OpenAIRE Graph and DOAJ use their scholarly interfaces directly; CORE needs an administrator API key.',
+        'نتایج Google، Bing و Yahoo از طریق SerpApi، یک ارائه‌دهندهٔ شخص ثالثِ پولی، دریافت می‌شوند و API رسمیِ نتایج خام نیستند. Crossref، PubMed، Europe PMC، OpenAlex، Semantic Scholar، arXiv، OpenAIRE Graph و DOAJ مستقیماً از رابط علمی خود استفاده می‌کنند؛ CORE به کلید API مدیر نیاز دارد.'
+      )));
       if (info.can_configure) {
-        var key = document.createElement('input'); key.type = 'password'; key.autocomplete = 'new-password'; key.placeholder = tr('Brave Search API key', 'کلید API سرویس جست‌وجوی Brave'); key.dir = 'ltr';
+        var provider = document.createElement('select');
+        [['brave', 'Brave Search'], ['serpapi', 'SerpApi'], ['core', 'CORE API']].forEach(function (item) {
+          appendOption(provider, item[0], item[1]);
+        });
+        var key = document.createElement('input'); key.type = 'password'; key.autocomplete = 'new-password';
+        key.placeholder = tr('Provider API key', 'کلید API سرویس'); key.dir = 'ltr';
         var save = button(tr('Save key', 'ذخیرهٔ کلید'), true); var test = button(tr('Test connection', 'آزمون اتصال'));
-        var row = node('div', 'aiol-ws__credential'); row.appendChild(labelField(tr('Administrator provider setup', 'تنظیم سرویس توسط مدیر'), key)); row.appendChild(save); row.appendChild(test); card.appendChild(row);
+        var row = node('div', 'aiol-ws__credential');
+        row.appendChild(labelField(tr('Administrator provider setup', 'تنظیم سرویس توسط مدیر'), provider));
+        row.appendChild(labelField(tr('Encrypted API key', 'کلید API رمزگذاری‌شده'), key));
+        row.appendChild(save); row.appendChild(test); card.appendChild(row);
         save.addEventListener('click', function () {
           if (!key.value.trim()) { statusText(searchStatus, tr('Enter the provider key.', 'کلید سرویس را وارد کنید.'), true); return; }
           save.disabled = true;
-          api('/knowledge-web-search/provider/credential', 'PUT', { secret: key.value.trim() }).then(function () {
+          api('/knowledge-web-search/provider/credential', 'PUT', {
+            provider: provider.value, secret: key.value.trim()
+          }).then(function () {
             key.value = ''; statusText(searchStatus, tr('Provider key saved encrypted.', 'کلید سرویس به‌صورت رمزگذاری‌شده ذخیره شد.')); return loadProviderStatus();
           }).catch(function (error) { statusText(searchStatus, error.message, true); }).then(function () { save.disabled = false; });
         });
         test.addEventListener('click', function () {
           test.disabled = true; statusText(searchStatus, tr('Testing the search connection…', 'در حال آزمودن اتصال جست‌وجو…'));
-          api('/knowledge-web-search/provider/test', 'POST').then(function (result) {
+          api('/knowledge-web-search/provider/test?provider=' + encodeURIComponent(provider.value), 'POST').then(function (result) {
             if (result.status !== 'connected') throw new Error(result.message || result.reason || tr('Connection failed.', 'اتصال ناموفق بود.'));
             statusText(searchStatus, tr('Connection is working.', 'اتصال برقرار است.'));
           }).catch(function (error) { statusText(searchStatus, error.message, true); }).then(function () { test.disabled = false; });
@@ -413,6 +496,8 @@
     if ((mode === 'gap_auto' || mode === 'gap_manual') && !searchGap.value) { statusText(searchStatus, tr('Choose an open knowledge gap first.', 'ابتدا شکاف باز را انتخاب کنید.'), true); return; }
     if ((mode === 'manual_update' || mode === 'gap_manual') && !queries.length) { statusText(searchStatus, tr('Enter at least one search term.', 'حداقل یک عبارت جست‌وجو وارد کنید.'), true); return; }
     if (queries.length > 5000) { statusText(searchStatus, tr('A run supports at most 5,000 distinct terms.', 'هر نوبت حداکثر ۵۰۰۰ عبارت یکتا دارد.'), true); return; }
+    var selectedProviders = Object.keys(selectedProviderChecks).filter(function (id) { return selectedProviderChecks[id].checked; });
+    if (!selectedProviders.length) { statusText(searchStatus, tr('Choose at least one source.', 'حداقل یک منبع انتخاب کنید.'), true); return; }
     var expansionLimit = Number(searchExpansionLimit.value);
     if (!Number.isInteger(expansionLimit) || expansionLimit < 0 || expansionLimit > 20) {
       statusText(searchStatus, tr('Related-query expansion must be between 0 and 20.', 'گسترش عبارت‌های مرتبط باید بین ۰ تا ۲۰ باشد.'), true); return;
@@ -427,7 +512,8 @@
       depth: Number(searchDepth.value) || 200,
       query_expansion_limit: expansionLimit,
       country: (searchCountry.value || 'US').trim().toUpperCase(),
-      search_lang: (searchLanguage.value || 'en').trim().toLowerCase()
+      search_lang: (searchLanguage.value || 'en').trim().toLowerCase(),
+      selected_providers: selectedProviders
     }).then(function (run) {
       state.run = run; state.offset = 0; state.selected = 0; selectionAll.checked = false; state.importSummary = null;
       state.candidateSelectedIds.clear(); state.candidateUpdateQueued = false; state.candidateOffset = 0;
@@ -493,7 +579,15 @@
         resultStats.appendChild(node('span', 'aiol-ws__pill ' + item[2], item[0] + ': ' + value));
       });
       var providers = state.run.provider_statuses || {};
-      var names = {brave: 'Brave Web', crossref: 'Crossref', pubmed: 'PubMed', europepmc: 'Europe PMC', openalex: 'OpenAlex'};
+      var names = {
+        brave: 'Brave Web', google: 'Google · SerpApi', bing: 'Bing · SerpApi',
+        yahoo: 'Yahoo · SerpApi', duckduckgo: 'DuckDuckGo · SerpApi',
+        yandex: 'Yandex · SerpApi', baidu: 'Baidu · SerpApi',
+        google_scholar: 'Google Scholar · SerpApi',
+        crossref: 'Crossref', pubmed: 'PubMed', europepmc: 'Europe PMC',
+        openalex: 'OpenAlex', semantic_scholar: 'Semantic Scholar',
+        arxiv: 'arXiv', openaire: 'OpenAIRE Graph', doaj: 'DOAJ', core: 'CORE'
+      };
       var summary = Object.keys(providers).map(function (name) {
         var provider = providers[name] || {};
         return (names[name] || name) + ': ' + (provider.status || 'pending') +
@@ -530,7 +624,15 @@
         );
         body.appendChild(matchBadge);
         (item.source_providers || []).forEach(function (sourceProvider) {
-          var labels = {brave: 'Brave Web', crossref: 'Crossref', pubmed: 'PubMed', europepmc: 'Europe PMC', openalex: 'OpenAlex'};
+          var labels = {
+            brave: 'Brave Web', google: 'Google · SerpApi', bing: 'Bing · SerpApi',
+            yahoo: 'Yahoo · SerpApi', duckduckgo: 'DuckDuckGo · SerpApi',
+            yandex: 'Yandex · SerpApi', baidu: 'Baidu · SerpApi',
+            google_scholar: 'Google Scholar · SerpApi',
+            crossref: 'Crossref', pubmed: 'PubMed', europepmc: 'Europe PMC',
+            openalex: 'OpenAlex', semantic_scholar: 'Semantic Scholar',
+            arxiv: 'arXiv', openaire: 'OpenAIRE Graph', doaj: 'DOAJ', core: 'CORE'
+          };
           body.appendChild(node('span', 'aiol-ws__pill', labels[sourceProvider] || sourceProvider));
         });
         if (item.snippet) body.appendChild(node('p', 'aiol-ws__snippet', item.snippet));

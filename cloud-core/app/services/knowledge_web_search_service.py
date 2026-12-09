@@ -12,6 +12,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.integrations.web_search.brave import BraveSearchError, BraveSearchProvider
+from app.integrations.web_search.serpapi import ENGINE_IDS as SERPAPI_ENGINES, SerpApiError, SerpApiSearchProvider
 from app.integrations.research.scholarly import ProviderUnavailable, ScholarlyRecord, knowledge_search_providers
 from app.models.ai_center import KnowledgeKeyword
 from app.models.document import Document
@@ -37,7 +38,16 @@ MAX_RESULTS_PER_QUERY = 200
 SEARCH_CHUNK_SIZE = 5
 SEARCH_LEASE_MINUTES = 45
 MAX_TOTAL_CANDIDATES_PER_RUN = 50_000
-MAX_SCHOLAR_RESULTS_PER_QUERY = 20
+MAX_SCHOLAR_RESULTS_PER_QUERY = 100
+WEB_PROVIDER_IDS = {"brave", *SERPAPI_ENGINES}
+SCHOLARLY_PROVIDER_IDS = {"crossref", "pubmed", "europepmc", "openalex", "semantic_scholar", "arxiv", "openaire", "doaj", "core"}
+PROVIDER_IDS = WEB_PROVIDER_IDS | SCHOLARLY_PROVIDER_IDS
+CREDENTIAL_PROVIDER_IDS = {"brave", "serpapi", "core"}
+LEGACY_PROVIDER_SELECTION = ["brave", "crossref", "pubmed", "europepmc", "openalex"]
+DEFAULT_PROVIDER_SELECTION = [
+    "brave", "google", "bing", "yahoo", "duckduckgo", "yandex", "baidu", "google_scholar",
+    "crossref", "pubmed", "europepmc", "openalex", "semantic_scholar", "arxiv", "openaire", "doaj", "core",
+]
 MAX_IMPORT_BATCH = 500
 _ID_QUERY_BATCH_SIZE = 5_000
 
@@ -69,21 +79,35 @@ def url_hash(value: str) -> str:
 
 
 def credential_status(db: Session, *, organization_id: UUID, can_configure: bool) -> dict:
-    credential = db.execute(select(KnowledgeWebSearchCredential).where(
+    rows = db.scalars(select(KnowledgeWebSearchCredential).where(
         KnowledgeWebSearchCredential.organization_id == organization_id,
-    )).scalar_one_or_none()
+    )).all()
+    by_provider = {row.provider: row for row in rows}
+    providers = []
+    for name in sorted(CREDENTIAL_PROVIDER_IDS):
+        row = by_provider.get(name)
+        providers.append({
+            "provider": name,
+            "configured": bool(row and row.credential_ciphertext),
+            "credential_last4": row.credential_last4 if row and can_configure else None,
+            "updated_at": row.updated_at if row else None,
+        })
+    brave = by_provider.get("brave")
     return {
         "provider": "brave",
-        "configured": bool(credential and credential.credential_ciphertext),
-        "credential_last4": credential.credential_last4 if credential else None,
-        "updated_at": credential.updated_at if credential else None,
+        "configured": bool(brave and brave.credential_ciphertext),
+        "credential_last4": brave.credential_last4 if brave and can_configure else None,
+        "updated_at": brave.updated_at if brave else None,
         "can_configure": can_configure,
+        "providers": providers,
     }
 
 
 def save_credential(
-    db: Session, *, organization_id: UUID, actor_user_id: UUID, secret: str,
+    db: Session, *, organization_id: UUID, actor_user_id: UUID, secret: str, provider: str = "brave",
 ) -> dict:
+    if provider not in CREDENTIAL_PROVIDER_IDS:
+        raise HTTPException(status_code=422, detail="Unsupported search credential provider")
     try:
         encrypted = credential_crypto.encrypt(secret)
     except credential_crypto.CredentialKeyMissing:
@@ -93,48 +117,46 @@ def save_credential(
         ) from None
     row = db.execute(select(KnowledgeWebSearchCredential).where(
         KnowledgeWebSearchCredential.organization_id == organization_id,
+        KnowledgeWebSearchCredential.provider == provider,
     )).scalar_one_or_none()
     if row is None:
         row = KnowledgeWebSearchCredential(
-            organization_id=organization_id,
-            provider="brave",
+            organization_id=organization_id, provider=provider,
             credential_ciphertext=encrypted,
             credential_last4=secret[-4:] if len(secret) >= 4 else None,
             configured_by_user_id=actor_user_id,
         )
         db.add(row)
     else:
-        row.provider = "brave"
         row.credential_ciphertext = encrypted
         row.credential_last4 = secret[-4:] if len(secret) >= 4 else None
         row.configured_by_user_id = actor_user_id
     record_audit_log(
-        db,
-        organization_id=organization_id,
-        user_id=actor_user_id,
+        db, organization_id=organization_id, user_id=actor_user_id,
         action="knowledge_web_search.credential_updated",
-        resource_type="knowledge_web_search_credential",
-        resource_id=row.id,
-        new_value={"provider": "brave", "credential_last4": row.credential_last4},
+        resource_type="knowledge_web_search_credential", resource_id=row.id,
+        new_value={"provider": provider, "credential_last4": row.credential_last4},
     )
     db.commit()
     db.refresh(row)
     return credential_status(db, organization_id=organization_id, can_configure=True)
 
 
-def delete_credential(db: Session, *, organization_id: UUID, actor_user_id: UUID) -> None:
+def delete_credential(
+    db: Session, *, organization_id: UUID, actor_user_id: UUID, provider: str = "brave",
+) -> None:
+    if provider not in CREDENTIAL_PROVIDER_IDS:
+        raise HTTPException(status_code=422, detail="Unsupported search credential provider")
     row = db.execute(select(KnowledgeWebSearchCredential).where(
         KnowledgeWebSearchCredential.organization_id == organization_id,
+        KnowledgeWebSearchCredential.provider == provider,
     )).scalar_one_or_none()
     if row is None:
         return
     record_audit_log(
-        db,
-        organization_id=organization_id,
-        user_id=actor_user_id,
+        db, organization_id=organization_id, user_id=actor_user_id,
         action="knowledge_web_search.credential_deleted",
-        resource_type="knowledge_web_search_credential",
-        resource_id=row.id,
+        resource_type="knowledge_web_search_credential", resource_id=row.id,
         old_value={"provider": row.provider, "credential_last4": row.credential_last4},
     )
     db.delete(row)
@@ -196,10 +218,17 @@ def create_run(
     query_expansion_limit: int,
     country: str,
     search_lang: str,
+    selected_providers: list[str] | None = None,
 ) -> KnowledgeWebSearchRun:
     queries = _queries_for_run(
         db, mode=mode, knowledge=knowledge, gap=gap, supplied=supplied_queries,
     )
+    selected = list(dict.fromkeys(selected_providers if selected_providers is not None else LEGACY_PROVIDER_SELECTION))
+    invalid = sorted(set(selected) - PROVIDER_IDS)
+    if invalid:
+        raise HTTPException(status_code=422, detail="Unsupported search provider: " + ", ".join(invalid))
+    if not selected:
+        raise HTTPException(status_code=422, detail="Select at least one search provider")
     run = KnowledgeWebSearchRun(
         organization_id=organization_id,
         owner_user_id=owner_user_id,
@@ -209,6 +238,7 @@ def create_run(
         provider="federated",
         status="queued",
         queries=queries,
+        selected_providers=selected,
         requested_depth=requested_depth,
         query_expansion_limit=query_expansion_limit,
         country=country,
@@ -229,7 +259,7 @@ def create_run(
             "depth": requested_depth,
             "query_expansion_limit": query_expansion_limit,
             "provider": "federated",
-            "provider_set": ["brave", "crossref", "pubmed", "europepmc", "openalex"],
+            "provider_set": selected,
         },
     )
     db.commit()
@@ -248,12 +278,17 @@ def _run_or_404(db: Session, *, run_id: UUID, organization_id: UUID, user_id: UU
     return row
 
 
-def _decrypt_provider_key(db: Session, organization_id: UUID) -> str:
+def _decrypt_provider_key(
+    db: Session, organization_id: UUID, provider: str = "brave", required: bool = True,
+) -> str | None:
     credential = db.execute(select(KnowledgeWebSearchCredential).where(
         KnowledgeWebSearchCredential.organization_id == organization_id,
+        KnowledgeWebSearchCredential.provider == provider,
     )).scalar_one_or_none()
     if credential is None:
-        raise HTTPException(status_code=503, detail="Online source search is not configured by an administrator")
+        if required:
+            raise HTTPException(status_code=503, detail=f"{provider} search is not configured by an administrator")
+        return None
     try:
         return credential_crypto.decrypt(credential.credential_ciphertext)
     except credential_crypto.CredentialKeyMissing:
@@ -287,10 +322,14 @@ def _safe_scholarly_url(record: ScholarlyRecord) -> str | None:
     return candidate
 
 
-def _effective_result_depth(query_count: int, requested_depth: int) -> int:
+def _effective_result_depth(
+    query_count: int, requested_depth: int, web_provider_count: int, scholarly_provider_count: int,
+) -> int:
     depth = max(1, min(int(requested_depth), MAX_RESULTS_PER_QUERY))
     while query_count and depth > 1:
-        if (depth + 4 * min(depth, MAX_SCHOLAR_RESULTS_PER_QUERY)) * query_count <= MAX_TOTAL_CANDIDATES_PER_RUN:
+        estimated = (web_provider_count * depth
+                     + scholarly_provider_count * min(depth, MAX_SCHOLAR_RESULTS_PER_QUERY)) * query_count
+        if estimated <= MAX_TOTAL_CANDIDATES_PER_RUN:
             break
         depth -= 1
     return depth
@@ -313,26 +352,77 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
     db.commit()
 
     queries = list(run.queries or [])
+    selected = list(dict.fromkeys(run.selected_providers or LEGACY_PROVIDER_SELECTION))
+    selected = [name for name in selected if name in PROVIDER_IDS]
     statuses = {key: dict(value) for key, value in (run.provider_statuses or {}).items()}
     warnings = []
     brave = None
-    try:
-        brave = BraveSearchProvider(_decrypt_provider_key(db, run.organization_id))
-        bucket = _provider_bucket(statuses, "brave")
-        if bucket["status"] in ("pending", "not_configured", "unavailable"):
-            bucket["status"] = "ready"
-        statuses["brave"] = bucket
-    except (HTTPException, ValueError) as exc:
-        bucket = _provider_bucket(statuses, "brave")
-        bucket["status"] = "not_configured"
-        bucket["last_error"] = str(getattr(exc, "detail", exc))[:300]
-        statuses["brave"] = bucket
-        warnings.append("Brave web search is not configured; scholarly catalogs remain available.")
+    serpapi = None
+    core_key = None
+
+    if "brave" in selected:
+        try:
+            brave = BraveSearchProvider(_decrypt_provider_key(db, run.organization_id, "brave"))
+            bucket = _provider_bucket(statuses, "brave")
+            if bucket["status"] in ("pending", "not_configured", "unavailable"):
+                bucket["status"] = "ready"
+            statuses["brave"] = bucket
+        except (HTTPException, ValueError) as exc:
+            bucket = _provider_bucket(statuses, "brave")
+            bucket["status"] = "not_configured"
+            bucket["last_error"] = str(getattr(exc, "detail", exc))[:300]
+            statuses["brave"] = bucket
+            warnings.append("Brave web search is selected but has no administrator credential.")
+
+    serp_engines = [name for name in selected if name in SERPAPI_ENGINES]
+    if serp_engines:
+        try:
+            serp_key = _decrypt_provider_key(db, run.organization_id, "serpapi")
+            serpapi = SerpApiSearchProvider(serp_key)
+            for name in serp_engines:
+                bucket = _provider_bucket(statuses, name)
+                if bucket["status"] in ("pending", "not_configured", "unavailable"):
+                    bucket["status"] = "ready"
+                statuses[name] = bucket
+        except (HTTPException, ValueError) as exc:
+            for name in serp_engines:
+                bucket = _provider_bucket(statuses, name)
+                bucket["status"] = "not_configured"
+                bucket["last_error"] = str(getattr(exc, "detail", exc))[:300]
+                statuses[name] = bucket
+            warnings.append("SerpApi engines are selected but have no administrator credential.")
+
+    if "core" in selected:
+        try:
+            core_key = _decrypt_provider_key(db, run.organization_id, "core")
+        except (HTTPException, ValueError) as exc:
+            bucket = _provider_bucket(statuses, "core")
+            bucket["status"] = "not_configured"
+            bucket["last_error"] = str(getattr(exc, "detail", exc))[:300]
+            statuses["core"] = bucket
+            warnings.append("CORE is selected but has no administrator API key.")
+
+    all_providers = {provider.name: provider for provider in knowledge_search_providers(api_keys={"core": core_key})}
+    providers = []
+    for name in selected:
+        if name not in SCHOLARLY_PROVIDER_IDS:
+            continue
+        if name == "core" and not core_key:
+            continue
+        provider = all_providers.get(name)
+        if provider is not None:
+            providers.append(provider)
+            bucket = _provider_bucket(statuses, name)
+            if bucket["status"] in ("pending", "not_configured", "unavailable"):
+                bucket["status"] = "ready"
+            statuses[name] = bucket
 
     if not run.expansion_completed:
         budget = min(int(run.query_expansion_limit or 0), MAX_QUERY_EXPANSIONS_PER_RUN,
                      max(0, MAX_QUERIES_PER_RUN - len(queries)))
         seen = {normalize_query(query) for query in queries}
+        if budget and "brave" in selected and not brave:
+            warnings.append("Related-query expansion was skipped because Brave Autosuggest is unavailable.")
         if brave and budget:
             for index, seed in enumerate(queries):
                 if budget <= 0:
@@ -365,13 +455,13 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
         run.queries, run.expansion_completed = queries, True
         db.commit()
 
-    providers = knowledge_search_providers()
-    for provider in providers:
-        bucket = _provider_bucket(statuses, provider.name)
-        if bucket["status"] == "pending":
-            bucket["status"] = "ready"
-        statuses[provider.name] = bucket
-    effective_depth = _effective_result_depth(len(queries), run.requested_depth)
+    effective_depth = _effective_result_depth(
+        len(queries), run.requested_depth,
+        (1 if brave else 0) + (len(serp_engines) if serpapi else 0),
+        len(providers),
+    )
+    if serpapi and any(effective_depth > serpapi.result_limit(engine) for engine in serp_engines):
+        warnings.append("One or more SerpApi engines are capped at 100 results per phrase.")
     run.effective_depth = effective_depth
     if effective_depth < run.requested_depth:
         warnings.append(f"Per-provider depth was bounded to {effective_depth} for this large run.")
@@ -379,8 +469,11 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
     start = min(int(run.processed_query_count or 0), len(queries))
     stop = min(start + SEARCH_CHUNK_SIZE, len(queries))
     gathered = {}
+    coverage_limit_hit = False
+    processed_stop = start
 
     def add_candidate(url, title, snippet, age, query, provider, position, query_index):
+        nonlocal coverage_limit_hit
         normalized = normalize_url(url)
         if not normalized.startswith(("https://", "http://")):
             return
@@ -392,6 +485,9 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
         except ValueError:
             return
         digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+        if digest not in gathered and int(run.result_count or 0) + len(gathered) >= MAX_TOTAL_CANDIDATES_PER_RUN:
+            coverage_limit_hit = True
+            return
         rank = query_index * 100_000 + position
         match = {"query": query, "position": rank, "provider": provider}
         current = gathered.get(digest)
@@ -410,6 +506,9 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
             current["title"] = current.get("title") or (title or "")[:1000]
 
     for query_index in range(start, stop):
+        if coverage_limit_hit or int(run.result_count or 0) + len(gathered) >= MAX_TOTAL_CANDIDATES_PER_RUN:
+            coverage_limit_hit = True
+            break
         query = queries[query_index]
         if brave:
             offset, count = 0, 0
@@ -441,7 +540,46 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
                     break
                 offset += 1
 
+        for engine_index, engine in enumerate(serp_engines, start=1):
+            if not serpapi or coverage_limit_hit:
+                break
+            count, offset = 0, 0
+            engine_limit = min(effective_depth, serpapi.result_limit(engine))
+            while count < engine_limit and not coverage_limit_hit:
+                page_size = min(serpapi.page_size(engine), engine_limit - count)
+                try:
+                    page = serpapi.search(
+                        query=query, engine=engine, country=run.country,
+                        search_lang=run.search_lang, count=page_size, offset=offset,
+                    )
+                except SerpApiError as exc:
+                    bucket = _provider_bucket(statuses, engine)
+                    bucket["failures"] += 1
+                    bucket["last_error"] = str(exc)[:300]
+                    bucket["status"] = "rate_limited" if exc.kind == "rate_limited" else "unavailable"
+                    statuses[engine] = bucket
+                    warnings.append(f"{engine} search failed for one or more phrases.")
+                    break
+                bucket = _provider_bucket(statuses, engine)
+                bucket["queries_searched"] += int(offset == 0)
+                bucket["results_received"] += len(page.items)
+                statuses[engine] = bucket
+                for item in page.items:
+                    add_candidate(
+                        item.get("url") or "", item.get("title"), item.get("snippet"),
+                        item.get("page_age"), query, engine,
+                        engine_index * 10_000 + int(item.get("position") or 0) + offset, query_index,
+                    )
+                    count += 1
+                    if coverage_limit_hit:
+                        break
+                if not page.items or not page.more_results_available or offset >= 190:
+                    break
+                offset += len(page.items)
+
         for provider_index, provider in enumerate(providers, start=1):
+            if coverage_limit_hit:
+                break
             try:
                 records = provider.search(query, limit=min(effective_depth, MAX_SCHOLAR_RESULTS_PER_QUERY))
             except ProviderUnavailable as exc:
@@ -458,12 +596,20 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
             bucket["status"] = "partial" if bucket["failures"] else "searched"
             statuses[provider.name] = bucket
             for record_index, record in enumerate(records, 1):
+                if coverage_limit_hit:
+                    break
                 url = _safe_scholarly_url(record)
                 if not url:
                     continue
                 snippet = record.abstract or " · ".join(x for x in (record.journal, record.year, record.publisher) if x)
                 add_candidate(url, record.title, snippet, record.year, query, provider.name,
                               provider_index * 10_000 + record_index, query_index)
+        processed_stop = query_index + 1
+        if coverage_limit_hit:
+            break
+    stop = processed_stop
+    if coverage_limit_hit:
+        warnings.append(f"Run stopped at the {MAX_TOTAL_CANDIDATES_PER_RUN:,}-result safety limit; unprocessed phrases remain.")
 
     hashes = list(gathered)
     previous_by_hash = {}
@@ -535,11 +681,12 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
     run.previously_seen_count = by_state.get("previously_seen", 0)
     run.changed_result_count = by_state.get("changed", 0)
     run.already_saved_count = by_state.get("already_saved", 0)
-    if stop < len(queries):
+    if stop < len(queries) and not coverage_limit_hit:
         run.status, run.started_at, run.completed_at = "queued", None, None
         if warnings:
+            prior_messages = [part.strip() for part in (run.error_message or "").split(";") if part.strip()]
             run.error_kind = "coverage_warning"
-            run.error_message = "; ".join(dict.fromkeys([run.error_message or "", *warnings])).strip("; ")[:2000]
+            run.error_message = "; ".join(dict.fromkeys([*prior_messages, *warnings]))[:2000]
         db.commit()
         return {"status": "queued", "processed_query_count": stop, "query_count": len(queries)}
     for bucket in statuses.values():
@@ -550,12 +697,17 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
     run.provider_statuses = statuses
     failed = any(bucket.get("status") in ("unavailable", "rate_limited", "not_configured", "partial")
                  or bucket.get("failures") for bucket in statuses.values())
-    messages = list(dict.fromkeys(warnings))
+    prior_messages = [part.strip() for part in (run.error_message or "").split(";") if part.strip()]
+    messages = list(dict.fromkeys([*prior_messages, *warnings]))
     if statuses.get("brave", {}).get("status") == "not_configured":
-        messages.append("Brave web search was not configured; scholarly catalogs were still searched.")
+        messages.append("Brave web search was not configured; the other selected sources were still attempted.")
     messages = list(dict.fromkeys(messages))
     run.started_at, run.completed_at = None, datetime.now(timezone.utc)
-    if failed or messages:
+    if coverage_limit_hit:
+        run.error_kind = "result_budget_reached"
+        run.error_message = "; ".join(messages)[:2000]
+        run.status = "partial" if run.result_count else "failed"
+    elif failed or messages:
         run.error_kind = "provider_or_coverage_warning"
         run.error_message = "; ".join(messages)[:2000]
         run.status = "partial" if run.result_count else "failed"

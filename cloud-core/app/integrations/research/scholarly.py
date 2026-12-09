@@ -11,7 +11,11 @@ from __future__ import annotations
 
 import html
 import re
+import time
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
+from threading import Lock
+from urllib.parse import quote
 
 import httpx
 
@@ -21,7 +25,14 @@ CROSSREF = "https://api.crossref.org"
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 EUROPEPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 OPENALEX = "https://api.openalex.org"
-ALLOWED_HOSTS = {"api.crossref.org", "eutils.ncbi.nlm.nih.gov", "www.ebi.ac.uk", "api.openalex.org"}
+SEMANTIC_SCHOLAR = "https://api.semanticscholar.org/graph/v1"
+ARXIV = "https://export.arxiv.org/api"
+OPENAIRE = "https://api.openaire.eu/graph/v3"
+CORE = "https://api.core.ac.uk/v3"
+DOAJ = "https://doaj.org/api/v4"
+ALLOWED_HOSTS = {"api.crossref.org", "eutils.ncbi.nlm.nih.gov", "www.ebi.ac.uk", "api.openalex.org", "api.semanticscholar.org", "export.arxiv.org", "api.openaire.eu", "api.core.ac.uk", "doaj.org"}
+_ARXIV_LOCK = Lock()
+_ARXIV_LAST_REQUEST = 0.0
 TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 
 
@@ -48,7 +59,11 @@ class ProviderUnavailable(RuntimeError):
 
 
 def clean(text: str | None) -> str | None:
-    if not text:
+    if isinstance(text, dict):
+        text = text.get("value") or text.get("text") or text.get("content")
+    elif isinstance(text, list):
+        text = " ".join(str(item) for item in text if item)
+    if not text or not isinstance(text, str):
         return None
     t = html.unescape(re.sub(r"<[^>]+>", " ", text))
     return re.sub(r"\s+", " ", t).strip() or None
@@ -76,6 +91,18 @@ class _Base:
     def _client(self) -> httpx.Client:
         ua = f"AI-Operating-Layer/1.0 (mailto:{settings.RESEARCH_CONTACT_EMAIL})" if settings.RESEARCH_CONTACT_EMAIL else "AI-Operating-Layer/1.0"
         return httpx.Client(timeout=TIMEOUT, transport=self._transport, headers={"User-Agent": ua}, follow_redirects=False)
+
+    def _get_text(self, client: httpx.Client, url: str, params: dict) -> str:
+        host = httpx.URL(url).host
+        if host not in ALLOWED_HOSTS:
+            raise ProviderUnavailable(f"host not allowed: {host}")
+        try:
+            response = client.get(url, params=params)
+        except httpx.HTTPError as exc:
+            raise ProviderUnavailable(f"{type(exc).__name__}") from None
+        if response.status_code != 200:
+            raise ProviderUnavailable(f"HTTP {response.status_code}")
+        return response.text
 
     def _get(self, client: httpx.Client, url: str, params: dict) -> dict:
         host = httpx.URL(url).host
@@ -193,8 +220,184 @@ class OpenAlexProvider(_Base):
         return output
 
 
-def knowledge_search_providers(transport: httpx.BaseTransport | None = None) -> list:
-    return [CrossrefProvider(transport), PubMedProvider(transport), EuropePMCProvider(transport), OpenAlexProvider(transport)]
+
+class SemanticScholarProvider(_Base):
+    """Semantic Scholar Academic Graph paper search."""
+
+    name = "semantic_scholar"
+
+    def search(self, query: str, limit: int = 20) -> list[ScholarlyRecord]:
+        fields = "paperId,title,year,externalIds,url,abstract,journal"
+        with self._client() as client:
+            data = self._get(client, f"{SEMANTIC_SCHOLAR}/paper/search", {
+                "query": query, "limit": max(1, min(int(limit), 100)), "fields": fields,
+            })
+        records = []
+        for item in data.get("data") or []:
+            ext = item.get("externalIds") or {}
+            journal = item.get("journal") or {}
+            records.append(ScholarlyRecord(
+                provider=self.name, external_id=item.get("paperId"),
+                title=clean(item.get("title")), doi=norm_doi(ext.get("DOI")),
+                abstract=clean(item.get("abstract")), journal=clean(journal.get("name")),
+                year=str(item.get("year")) if item.get("year") else None,
+                landing_url=item.get("url"),
+            ))
+        return records
+
+
+class ArxivProvider(_Base):
+    """arXiv Atom API; requests are serialized with the API's three-second courtesy interval."""
+
+    name = "arxiv"
+    ATOM = "{http://www.w3.org/2005/Atom}"
+    ARXIV_NS = "{http://arxiv.org/schemas/atom}"
+
+    def search(self, query: str, limit: int = 20) -> list[ScholarlyRecord]:
+        global _ARXIV_LAST_REQUEST
+        with _ARXIV_LOCK:
+            wait = 3.0 - (time.monotonic() - _ARXIV_LAST_REQUEST)
+            if wait > 0:
+                time.sleep(wait)
+            with self._client() as client:
+                xml_text = self._get_text(client, f"{ARXIV}/query", {
+                    "search_query": f"all:{query}", "start": 0,
+                    "max_results": max(1, min(int(limit), 100)),
+                })
+            _ARXIV_LAST_REQUEST = time.monotonic()
+        try:
+            root = ET.fromstring(xml_text)
+        except ET.ParseError:
+            raise ProviderUnavailable("invalid Atom response") from None
+        records = []
+        for entry in root.findall(f"{self.ATOM}entry"):
+            title = entry.findtext(f"{self.ATOM}title")
+            abstract = entry.findtext(f"{self.ATOM}summary")
+            landing = entry.findtext(f"{self.ATOM}id")
+            published = entry.findtext(f"{self.ATOM}published") or ""
+            doi = entry.findtext(f"{self.ARXIV_NS}doi")
+            records.append(ScholarlyRecord(
+                provider=self.name, external_id=landing, title=clean(title),
+                doi=norm_doi(doi), abstract=clean(abstract),
+                year=published[:4] or None, landing_url=landing,
+            ))
+        return records
+
+
+class OpenAIREProvider(_Base):
+    """OpenAIRE Graph v3 research-product search."""
+
+    name = "openaire"
+
+    @staticmethod
+    def _title(value):
+        if isinstance(value, dict):
+            return value.get("value") or value.get("title")
+        if isinstance(value, list):
+            return OpenAIREProvider._title(value[0]) if value else None
+        return value
+
+    def search(self, query: str, limit: int = 20) -> list[ScholarlyRecord]:
+        with self._client() as client:
+            data = self._get(client, f"{OPENAIRE}/research-products", {
+                "search": query, "type": "publication",
+                "page": 1, "pageSize": max(1, min(int(limit), 100)),
+            })
+        records = []
+        for item in data.get("results") or []:
+            pids = item.get("pids") or item.get("pid") or []
+            if isinstance(pids, dict):
+                pids = [pids]
+            doi = None
+            for pid in pids:
+                if isinstance(pid, dict) and str(pid.get("scheme") or pid.get("type") or "").lower() == "doi":
+                    doi = pid.get("value") or pid.get("id")
+                    break
+            raw_id = item.get("id")
+            landing = item.get("url") or item.get("landingPage")
+            if not landing and raw_id:
+                landing = f"{OPENAIRE}/research-products/{quote(str(raw_id), safe='')}"
+            year = item.get("publicationYear") or item.get("year")
+            records.append(ScholarlyRecord(
+                provider=self.name, external_id=str(raw_id) if raw_id else None,
+                title=clean(self._title(item.get("mainTitle") or item.get("title"))),
+                doi=norm_doi(doi), abstract=clean(item.get("description") or item.get("abstract")),
+                publisher=clean(item.get("publisher")), year=str(year) if year else None,
+                landing_url=landing,
+            ))
+        return records
+
+
+class CoreProvider(_Base):
+    """CORE API v3 works search; an organization API key is required."""
+
+    name = "core"
+
+    def __init__(self, api_key: str | None = None, transport: httpx.BaseTransport | None = None) -> None:
+        super().__init__(transport)
+        self.api_key = api_key
+
+    def search(self, query: str, limit: int = 20) -> list[ScholarlyRecord]:
+        if not self.api_key:
+            raise ProviderUnavailable("CORE API key is not configured")
+        with self._client() as client:
+            client.headers["Authorization"] = f"Bearer {self.api_key}"
+            data = self._get(client, f"{CORE}/search/works/", {
+                "q": query, "limit": max(1, min(int(limit), 100)),
+            })
+        records = []
+        for item in data.get("results") or []:
+            raw_id = item.get("id")
+            landing = item.get("url") or (f"https://core.ac.uk/works/{raw_id}" if raw_id else None)
+            fulltext = item.get("downloadUrl")
+            records.append(ScholarlyRecord(
+                provider=self.name, external_id=str(raw_id) if raw_id else None,
+                title=clean(item.get("title")), doi=norm_doi(item.get("doi")),
+                abstract=clean(item.get("abstract")), publisher=clean(item.get("publisher")),
+                year=str(item.get("yearPublished")) if item.get("yearPublished") else None,
+                landing_url=landing, oa_urls=[fulltext] if fulltext else [],
+                open_access=True if fulltext else None,
+            ))
+        return records
+
+
+class DoajProvider(_Base):
+    """DOAJ v4 article metadata search."""
+
+    name = "doaj"
+
+    def search(self, query: str, limit: int = 20) -> list[ScholarlyRecord]:
+        endpoint = f"{DOAJ}/search/articles/{quote(query, safe='')}"
+        with self._client() as client:
+            data = self._get(client, endpoint, {
+                "page": 1, "pageSize": max(1, min(int(limit), 100)),
+            })
+        records = []
+        for item in data.get("results") or []:
+            bib = item.get("bibjson") or {}
+            doi = next((identifier.get("id") for identifier in bib.get("identifier") or []
+                        if str(identifier.get("type") or "").lower() == "doi"), None)
+            links = [link.get("url") for link in bib.get("link") or [] if link.get("url")]
+            raw_id = item.get("id")
+            records.append(ScholarlyRecord(
+                provider=self.name, external_id=str(raw_id) if raw_id else None,
+                title=clean(bib.get("title")), doi=norm_doi(doi),
+                abstract=clean(bib.get("abstract")),
+                journal=clean((bib.get("journal") or {}).get("title")),
+                year=str(bib.get("year")) if bib.get("year") else None,
+                landing_url=f"https://doaj.org/article/{quote(str(raw_id), safe='')}" if raw_id else (links[0] if links else None),
+                oa_urls=links, open_access=True,
+            ))
+        return records
+
+
+def knowledge_search_providers(transport: httpx.BaseTransport | None = None, api_keys: dict | None = None) -> list:
+    api_keys = api_keys or {}
+    return [
+        CrossrefProvider(transport), PubMedProvider(transport), EuropePMCProvider(transport), OpenAlexProvider(transport),
+        SemanticScholarProvider(transport), ArxivProvider(transport), OpenAIREProvider(transport),
+        DoajProvider(transport), CoreProvider(api_keys.get("core"), transport),
+    ]
 
 
 class NotConfiguredWebProvider:

@@ -37,8 +37,14 @@ The system uses them to detect information gaps and drive content generation.
 
 ## Comprehensive web discovery
 
-A knowledge web-search run searches the saved keyword and long-tail set, then can add up to 20 related phrases from Brave Autosuggest. Each phrase retrieves up to 200 results (Brave's pagination limit). The run merges duplicate URLs, reports the exact unique-result count, and lets a user choose any top-N count or every result returned by that run. That count describes the provider's indexed output; it does not certify that every page on the web was discovered.
+A federated run saves its exact selected provider IDs with the search terms, result snapshots, per-provider status, and query/result counters. It searches selected providers for each phrase, merges duplicate URLs across providers, and retains the provider and matching phrase for every result. A 50,000 unique-result budget and provider-specific page caps keep a run bounded. The interface estimates SerpApi requests before submission; Google, Bing, Yahoo, DuckDuckGo, Yandex, Baidu, and Google Scholar are separate SerpApi engines and each request may be billable.
+
+The scientific catalog set includes Crossref, PubMed, Europe PMC, OpenAlex, Semantic Scholar, arXiv, OpenAIRE Graph v3, DOAJ, and CORE. CORE requires an administrator API key. General web search includes Brave's direct API and the SerpApi engines. Search results are metadata and snippets; a result is not treated as read full text until a user selects it and the guarded ingestion path succeeds.
+
+Google's Custom Search JSON API is closed to new customers and existing customers must transition by January 1, 2027. Microsoft's Bing Search APIs were retired on August 11, 2025. Yahoo Japan's official developer web-search API was discontinued in 2013. Therefore, Google/Bing/Yahoo result collection is explicitly labeled as a third-party SerpApi integration, not as an official search-engine API. The SerpApi administrator key is encrypted at rest and only administrators can configure it.
 
 Selected URLs are read through the guarded ingestion path. Successfully read documents are preselected on the knowledge-update screen; the user reviews the update policy and starts the update. Failed reads remain visible for review and are excluded. A later update reruns the saved phrases and adds newly discovered sources to the next knowledge version.
 
-Autosuggest can be unavailable for a credential or subscription plan. In that case, original user keywords still run and the session reports a coverage warning. The administrator should confirm the subscription includes Autosuggest before relying on query expansion.
+Search indexes, APIs, and provider result caps are incomplete snapshots. The exact returned count describes providers that actually ran; it cannot prove that every online source was found. The session shows configured, unavailable, rate-limited, and not-configured providers so a partial search cannot appear complete.
+
+Provider list and connection requirements: [Federated Search Provider Catalog](KEYWORD_SEARCH_PROVIDER_CATALOG.md).
