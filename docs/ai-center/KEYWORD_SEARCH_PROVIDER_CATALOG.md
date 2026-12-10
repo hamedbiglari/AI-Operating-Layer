@@ -13,10 +13,14 @@ This catalog documents the provider groups available to AIOL keyword discovery. 
 | [Semantic Scholar](https://api.semanticscholar.org/api-docs/) | Papers, abstracts when available, author and citation graph metadata | Academic Graph API |
 | [arXiv](https://info.arxiv.org/help/api/index.html) | Preprints in covered fields | Atom API; requests are serialized with a courtesy interval |
 | [OpenAIRE Graph v3](https://graph.openaire.eu/docs/apis/graph-api/) | Publications, datasets, software, and other research products | Current Graph API |
+| [ClinicalTrials.gov](https://clinicaltrials.gov/data-api/api) | Public clinical study registry records | API v2 |
+| [ERIC](https://eric.ed.gov/?faq-searching_api=) | Education research, reports, and related grey literature | Public metadata API |
+| [DataCite](https://support.datacite.org/docs/rest-api) | Research output DOI metadata, including datasets and software | Public REST API, no authentication |
+| [Zenodo](https://developers.zenodo.org/) | Published research outputs, datasets, and software records | Public records API; anonymous page size is capped |
 | [DOAJ](https://doaj.org/api/docs) | Article metadata from open-access journals | Article search API |
 | [CORE](https://core.ac.uk/services/api) | Open-access works and repository metadata | Direct API; administrator key required |
 
-Scopus, Web of Science, IEEE Xplore, ACM Digital Library, and publisher platforms remain recommended institutional sources when the customer has an eligible subscription and API entitlement. They are not represented as connected until an authorized API integration is configured. CORE and subscription sources can have rate or usage charges; administrators should confirm each provider's terms.
+ClinicalTrials.gov adds trial registry records; it is not a substitute for trial publications or evidence appraisal. ERIC adds education literature and grey literature. DataCite and Zenodo broaden discovery to research outputs, data, and software, with overlap against OpenAIRE and other registries. Scopus, Web of Science, IEEE Xplore, ACM Digital Library, and publisher platforms remain recommended institutional sources when the customer has an eligible subscription and API entitlement. They are not represented as connected until an authorized API integration is configured. CORE and subscription sources can have rate or usage charges; administrators should confirm each provider's terms.
 
 ## General web search engines
 

@@ -30,7 +30,11 @@ ARXIV = "https://export.arxiv.org/api"
 OPENAIRE = "https://api.openaire.eu/graph/v3"
 CORE = "https://api.core.ac.uk/v3"
 DOAJ = "https://doaj.org/api/v4"
-ALLOWED_HOSTS = {"api.crossref.org", "eutils.ncbi.nlm.nih.gov", "www.ebi.ac.uk", "api.openalex.org", "api.semanticscholar.org", "export.arxiv.org", "api.openaire.eu", "api.core.ac.uk", "doaj.org"}
+CLINICAL_TRIALS = "https://clinicaltrials.gov/api/v2"
+ERIC = "https://api.ies.ed.gov/eric/"
+DATACITE = "https://api.datacite.org"
+ZENODO = "https://zenodo.org/api"
+ALLOWED_HOSTS = {"api.crossref.org", "eutils.ncbi.nlm.nih.gov", "www.ebi.ac.uk", "api.openalex.org", "api.semanticscholar.org", "export.arxiv.org", "api.openaire.eu", "api.core.ac.uk", "doaj.org", "clinicaltrials.gov", "api.ies.ed.gov", "api.datacite.org", "zenodo.org"}
 _ARXIV_LOCK = Lock()
 _ARXIV_LAST_REQUEST = 0.0
 TIMEOUT = httpx.Timeout(15.0, connect=5.0)
@@ -391,12 +395,158 @@ class DoajProvider(_Base):
         return records
 
 
+class ClinicalTrialsProvider(_Base):
+    """ClinicalTrials.gov API v2 registry search; returns study metadata, not publications."""
+
+    name = "clinicaltrials"
+
+    def search(self, query: str, limit: int = 20) -> list[ScholarlyRecord]:
+        with self._client() as client:
+            data = self._get(client, f"{CLINICAL_TRIALS}/studies", {
+                "query.term": plain_text_query(query),
+                "pageSize": max(1, min(int(limit), 100)),
+                "format": "json",
+            })
+        records = []
+        for study in data.get("studies") or []:
+            protocol = study.get("protocolSection") or {}
+            identification = protocol.get("identificationModule") or {}
+            description = protocol.get("descriptionModule") or {}
+            status = protocol.get("statusModule") or {}
+            sponsor = protocol.get("sponsorCollaboratorsModule") or {}
+            lead = sponsor.get("leadSponsor") or {}
+            nct_id = identification.get("nctId")
+            if not nct_id:
+                continue
+            first_posted = (status.get("studyFirstPostDateStruct") or {}).get("date")
+            records.append(ScholarlyRecord(
+                provider=self.name, external_id=str(nct_id),
+                title=clean(identification.get("briefTitle") or identification.get("officialTitle")),
+                abstract=clean(description.get("briefSummary")),
+                publisher=clean(lead.get("name")), journal="ClinicalTrials.gov",
+                year=str(first_posted)[:4] if first_posted else None,
+                landing_url=f"https://clinicaltrials.gov/study/{quote(str(nct_id), safe='')}",
+            ))
+        return records
+
+
+class EricProvider(_Base):
+    """ERIC education research metadata API."""
+
+    name = "eric"
+
+    def search(self, query: str, limit: int = 20) -> list[ScholarlyRecord]:
+        value = plain_text_query(query).replace("\\", "\\\\").replace('"', '\\"')
+        eric_query = f'title:"{value}" OR description:"{value}"'
+        with self._client() as client:
+            data = self._get(client, ERIC, {
+                "search": eric_query, "format": "json", "start": 0,
+                "rows": max(20, min(int(limit), 200)),
+                "fields": "id,title,author,description,source,publicationdate,peerreviewed,fulltext",
+            })
+        response = data.get("response") or {}
+        items = response.get("docs") or data.get("results") or data.get("records") or []
+        records = []
+        for item in items[:max(1, min(int(limit), 200))]:
+            raw_id = item.get("id")
+            if not raw_id:
+                continue
+            pubdate = item.get("publicationdate") or item.get("pubdate") or item.get("publicationDate")
+            fulltext = item.get("fulltext")
+            has_fulltext = fulltext is True or str(fulltext).strip().lower() in {"1", "true", "yes"}
+            records.append(ScholarlyRecord(
+                provider=self.name, external_id=str(raw_id),
+                title=clean(item.get("title")), abstract=clean(item.get("description")),
+                publisher=clean(item.get("publisher")), journal=clean(item.get("source")),
+                year=str(pubdate)[:4] if pubdate else None,
+                landing_url=f"https://eric.ed.gov/?id={quote(str(raw_id), safe='')}",
+                open_access=True if has_fulltext else None,
+            ))
+        return records
+
+
+class DataCiteProvider(_Base):
+    """DataCite public API search for registered research-output DOI metadata."""
+
+    name = "datacite"
+
+    def search(self, query: str, limit: int = 20) -> list[ScholarlyRecord]:
+        with self._client() as client:
+            data = self._get(client, f"{DATACITE}/dois", {
+                "query": plain_text_query(query), "page[size]": max(1, min(int(limit), 100)),
+            })
+        records = []
+        for item in data.get("data") or []:
+            attributes = item.get("attributes") or {}
+            titles = attributes.get("titles") or []
+            title = next((part.get("title") for part in titles if isinstance(part, dict) and part.get("title")), None)
+            descriptions = attributes.get("descriptions") or []
+            abstract = next((part.get("description") for part in descriptions
+                             if isinstance(part, dict) and str(part.get("descriptionType") or "").lower() == "abstract"), None)
+            rights = attributes.get("rightsList") or []
+            right = rights[0] if rights and isinstance(rights[0], dict) else {}
+            doi = norm_doi(item.get("id") or attributes.get("doi"))
+            landing = attributes.get("url") or (f"https://doi.org/{doi}" if doi else None)
+            publisher = attributes.get("publisher")
+            if isinstance(publisher, dict):
+                publisher = publisher.get("name")
+            records.append(ScholarlyRecord(
+                provider=self.name, external_id=doi or str(item.get("id") or ""),
+                title=clean(title), doi=doi, abstract=clean(abstract),
+                publisher=clean(publisher),
+                year=str(attributes.get("publicationYear")) if attributes.get("publicationYear") else None,
+                landing_url=landing,
+                license=clean(right.get("rightsUri") or right.get("rightsIdentifier") or right.get("rights")),
+            ))
+        return records
+
+
+class ZenodoProvider(_Base):
+    """Zenodo public search for published research outputs and repository records."""
+
+    name = "zenodo"
+
+    def search(self, query: str, limit: int = 20) -> list[ScholarlyRecord]:
+        with self._client() as client:
+            data = self._get(client, f"{ZENODO}/records", {
+                "q": plain_text_query(query), "size": max(1, min(int(limit), 25)),
+                "page": 1, "sort": "bestmatch",
+            })
+        hits = (data.get("hits") or {}).get("hits") or []
+        records = []
+        for item in hits:
+            metadata = item.get("metadata") or {}
+            raw_id = item.get("id")
+            doi = norm_doi(metadata.get("doi"))
+            landing = (item.get("links") or {}).get("html") or (
+                f"https://zenodo.org/records/{quote(str(raw_id), safe='')}" if raw_id else None
+            )
+            access = str(metadata.get("access_right") or "").lower()
+            license_info = metadata.get("license") or {}
+            license_value = license_info.get("id") if isinstance(license_info, dict) else license_info
+            publication_date = metadata.get("publication_date")
+            records.append(ScholarlyRecord(
+                provider=self.name, external_id=str(raw_id) if raw_id else doi,
+                title=clean(metadata.get("title")), doi=doi,
+                abstract=clean(metadata.get("description")),
+                publisher=clean(metadata.get("publisher")),
+                journal=clean(metadata.get("journal_title")),
+                year=str(publication_date)[:4] if publication_date else None,
+                landing_url=landing,
+                open_access=True if access == "open" else (False if access in {"restricted", "closed", "embargoed"} else None),
+                license=clean(license_value),
+            ))
+        return records
+
+
 def knowledge_search_providers(transport: httpx.BaseTransport | None = None, api_keys: dict | None = None) -> list:
     api_keys = api_keys or {}
     return [
         CrossrefProvider(transport), PubMedProvider(transport), EuropePMCProvider(transport), OpenAlexProvider(transport),
         SemanticScholarProvider(transport), ArxivProvider(transport), OpenAIREProvider(transport),
         DoajProvider(transport), CoreProvider(api_keys.get("core"), transport),
+        ClinicalTrialsProvider(transport), EricProvider(transport),
+        DataCiteProvider(transport), ZenodoProvider(transport),
     ]
 
 

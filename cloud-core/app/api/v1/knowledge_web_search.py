@@ -43,7 +43,7 @@ class SearchRunIn(BaseModel):
     country: str = Field(default="US", min_length=2, max_length=3, pattern=r"^(?:[A-Za-z]{2}|ALL)$")
     search_lang: str = Field(default="en", min_length=2, max_length=12, pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z]{2})?$")
     selected_providers: list[str] = Field(
-        default_factory=lambda: list(svc.DEFAULT_PROVIDER_SELECTION), min_length=1, max_length=20,
+        default_factory=lambda: list(svc.DEFAULT_PROVIDER_SELECTION), min_length=1, max_length=24,
     )
 
 

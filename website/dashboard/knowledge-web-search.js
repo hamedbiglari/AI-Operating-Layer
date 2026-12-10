@@ -309,6 +309,10 @@
       ['arxiv', 'arXiv', 'arXiv'],
       ['openaire', 'OpenAIRE Graph', 'OpenAIRE Graph'],
       ['doaj', 'DOAJ', 'DOAJ'],
+      ['clinicaltrials', 'ClinicalTrials.gov', 'ClinicalTrials.gov'],
+      ['eric', 'ERIC Education', 'ERIC (آموزش)'],
+      ['datacite', 'DataCite', 'DataCite'],
+      ['zenodo', 'Zenodo', 'Zenodo'],
       ['core', 'CORE', 'CORE']
     ];
     selectedProviderChecks = {};
@@ -326,9 +330,10 @@
         return total + Math.ceil(depthValue / pageSize);
       }, 0);
       var estimate = perTermRequests * termCount;
+      var baseRequests = chosen.length * termCount;
       sourceEstimate.textContent = tr(
-        'Selected sources: ' + chosen.length + ' · SerpApi request upper bound: about ' + estimate.toLocaleString() + ' for this phrase limit, including pagination. The 50,000-result cap may stop the run sooner; check your SerpApi plan before a large search.',
-        'منابع انتخاب‌شده: ' + chosen.length + ' · سقف برآورد درخواست SerpApi برای این تعداد عبارت، همراه با صفحه‌بندی: حدود ' + estimate.toLocaleString() + '. سقف ۵۰٬۰۰۰ نتیجه ممکن است اجرا را زودتر متوقف کند؛ پیش از جست‌وجوی بزرگ، طرح سرویس را بررسی کنید.'
+        'Selected sources: ' + chosen.length + ' · Base provider requests before pagination/retries: about ' + baseRequests.toLocaleString() + ' · SerpApi billable-request upper bound with pagination: about ' + estimate.toLocaleString() + '. The 50,000-result cap may stop the run sooner; check your SerpApi plan before a large search.',
+        'منابع انتخاب‌شده: ' + chosen.length + ' · درخواست پایهٔ ارائه‌دهندگان پیش از صفحه‌بندی و تلاش مجدد: حدود ' + baseRequests.toLocaleString() + ' · سقف برآورد درخواست‌های پولی SerpApi با صفحه‌بندی: حدود ' + estimate.toLocaleString() + '. سقف ۵۰٬۰۰۰ نتیجه ممکن است اجرا را زودتر متوقف کند؛ پیش از جست‌وجوی بزرگ، طرح سرویس را بررسی کنید.'
       );
     }
     providerSpecs.forEach(function (spec) {
@@ -455,8 +460,8 @@
       });
       card.appendChild(statusList);
       card.appendChild(node('p', 'aiol-ws__muted', tr(
-        'Google, Bing and Yahoo results are fetched through SerpApi, a third-party paid provider, not through official raw-result APIs. Crossref, PubMed, Europe PMC, OpenAlex, Semantic Scholar, arXiv, OpenAIRE Graph and DOAJ use their scholarly interfaces directly; CORE needs an administrator API key.',
-        'نتایج Google، Bing و Yahoo از طریق SerpApi، یک ارائه‌دهندهٔ شخص ثالثِ پولی، دریافت می‌شوند و API رسمیِ نتایج خام نیستند. Crossref، PubMed، Europe PMC، OpenAlex، Semantic Scholar، arXiv، OpenAIRE Graph و DOAJ مستقیماً از رابط علمی خود استفاده می‌کنند؛ CORE به کلید API مدیر نیاز دارد.'
+        'Google, Bing and Yahoo results are fetched through SerpApi, a third-party paid provider, not through official raw-result APIs. Crossref, PubMed, Europe PMC, OpenAlex, Semantic Scholar, arXiv, OpenAIRE Graph, DOAJ, ClinicalTrials.gov, ERIC, DataCite and Zenodo use their scholarly interfaces directly; CORE needs an administrator API key.',
+        'نتایج Google، Bing و Yahoo از طریق SerpApi، یک ارائه‌دهندهٔ شخص ثالثِ پولی، دریافت می‌شوند و API رسمیِ نتایج خام نیستند. Crossref، PubMed، Europe PMC، OpenAlex، Semantic Scholar، arXiv، OpenAIRE Graph، DOAJ، ClinicalTrials.gov، ERIC، DataCite و Zenodo مستقیماً از رابط علمی خود استفاده می‌کنند؛ CORE به کلید API مدیر نیاز دارد.'
       )));
       if (info.can_configure) {
         var provider = document.createElement('select');
@@ -586,7 +591,9 @@
         google_scholar: 'Google Scholar · SerpApi',
         crossref: 'Crossref', pubmed: 'PubMed', europepmc: 'Europe PMC',
         openalex: 'OpenAlex', semantic_scholar: 'Semantic Scholar',
-        arxiv: 'arXiv', openaire: 'OpenAIRE Graph', doaj: 'DOAJ', core: 'CORE'
+        arxiv: 'arXiv', openaire: 'OpenAIRE Graph', doaj: 'DOAJ',
+        clinicaltrials: 'ClinicalTrials.gov', eric: 'ERIC Education',
+        datacite: 'DataCite', zenodo: 'Zenodo', core: 'CORE'
       };
       var summary = Object.keys(providers).map(function (name) {
         var provider = providers[name] || {};
@@ -631,7 +638,9 @@
             google_scholar: 'Google Scholar · SerpApi',
             crossref: 'Crossref', pubmed: 'PubMed', europepmc: 'Europe PMC',
             openalex: 'OpenAlex', semantic_scholar: 'Semantic Scholar',
-            arxiv: 'arXiv', openaire: 'OpenAIRE Graph', doaj: 'DOAJ', core: 'CORE'
+            arxiv: 'arXiv', openaire: 'OpenAIRE Graph', doaj: 'DOAJ',
+            clinicaltrials: 'ClinicalTrials.gov', eric: 'ERIC Education',
+            datacite: 'DataCite', zenodo: 'Zenodo', core: 'CORE'
           };
           body.appendChild(node('span', 'aiol-ws__pill', labels[sourceProvider] || sourceProvider));
         });
