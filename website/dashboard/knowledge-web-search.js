@@ -600,7 +600,8 @@
         openalex: 'OpenAlex', semantic_scholar: 'Semantic Scholar',
         arxiv: 'arXiv', openaire: 'OpenAIRE Graph', doaj: 'DOAJ',
         clinicaltrials: 'ClinicalTrials.gov', eric: 'ERIC Education',
-        datacite: 'DataCite', zenodo: 'Zenodo', core: 'CORE'
+        datacite: 'DataCite', zenodo: 'Zenodo', core: 'CORE',
+        scopus: 'Scopus', wos_starter: 'Web of Science Starter', ieee_xplore: 'IEEE Xplore'
       };
       var summary = Object.keys(providers).map(function (name) {
         var provider = providers[name] || {};
