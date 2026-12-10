@@ -30,7 +30,7 @@ Editor = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES))
 
 class CredentialIn(BaseModel):
     secret: str = Field(min_length=8, max_length=4096)
-    provider: Literal["brave", "serpapi", "core", "scopus", "wos_starter", "ieee_xplore"] = "brave"
+    provider: Literal["brave", "serpapi", "core", "scopus", "wos_starter", "ieee_xplore", "sciencedirect", "springer_nature", "wiley_nexus"] = "brave"
 
 
 class SearchRunIn(BaseModel):
@@ -43,7 +43,7 @@ class SearchRunIn(BaseModel):
     country: str = Field(default="US", min_length=2, max_length=3, pattern=r"^(?:[A-Za-z]{2}|ALL)$")
     search_lang: str = Field(default="en", min_length=2, max_length=12, pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z]{2})?$")
     selected_providers: list[str] = Field(
-        default_factory=lambda: list(svc.DEFAULT_PROVIDER_SELECTION), min_length=1, max_length=24,
+        default_factory=lambda: list(svc.DEFAULT_PROVIDER_SELECTION), min_length=1, max_length=28,
     )
 
 
@@ -126,7 +126,7 @@ def set_provider_credential(body: CredentialIn, user: User = Admin, db: Session 
 
 @router.delete("/provider/credential", status_code=status.HTTP_204_NO_CONTENT)
 def delete_provider_credential(
-    provider: Literal["brave", "serpapi", "core", "scopus", "wos_starter", "ieee_xplore"] = Query(default="brave"),
+    provider: Literal["brave", "serpapi", "core", "scopus", "wos_starter", "ieee_xplore", "sciencedirect", "springer_nature", "wiley_nexus"] = Query(default="brave"),
     user: User = Admin, db: Session = Depends(get_db),
 ) -> None:
     svc.delete_credential(db, organization_id=user.organization_id,
@@ -135,7 +135,7 @@ def delete_provider_credential(
 
 @router.post("/provider/test")
 def test_provider_credential(
-    provider_id: Literal["brave", "serpapi", "core", "scopus", "wos_starter", "ieee_xplore"] = Query(default="brave", alias="provider"),
+    provider_id: Literal["brave", "serpapi", "core", "scopus", "wos_starter", "ieee_xplore", "sciencedirect", "springer_nature", "wiley_nexus"] = Query(default="brave", alias="provider"),
     user: User = Admin, db: Session = Depends(get_db),
 ) -> dict:
     key = svc._decrypt_provider_key(db, user.organization_id, provider_id)

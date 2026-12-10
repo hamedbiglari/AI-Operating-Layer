@@ -313,10 +313,14 @@
       ['eric', 'ERIC Education', 'ERIC (آموزش)'],
       ['datacite', 'DataCite', 'DataCite'],
       ['zenodo', 'Zenodo', 'Zenodo'],
-      ['core', 'CORE', 'CORE'],
+      ['core', 'CORE (API key)', 'CORE (کلید API)', false],
       ['scopus', 'Scopus (API key)', 'Scopus (کلید API)', false],
       ['wos_starter', 'Web of Science Starter (API key)', 'Web of Science Starter (کلید API)', false],
-      ['ieee_xplore', 'IEEE Xplore (API key)', 'IEEE Xplore (کلید API)', false]
+      ['ieee_xplore', 'IEEE Xplore (API key)', 'IEEE Xplore (کلید API)', false],
+      ['sciencedirect', 'ScienceDirect (Elsevier API key)', 'ScienceDirect (کلید API Elsevier)', false],
+      ['springer_nature', 'Springer Nature Metadata API (API key)', 'Springer Nature Metadata API (کلید API)', false],
+      ['wiley_sru', 'Wiley Online Library (SRU)', 'Wiley Online Library (SRU)'],
+      ['wiley_nexus', 'Wiley Nexus (API key)', 'Wiley Nexus (کلید API)', false]
     ];
     selectedProviderChecks = {};
     var sourceEstimate = node('small', 'aiol-ws__muted');
@@ -452,7 +456,9 @@
       card.textContent = '';
       var providerNames = {
         brave: 'Brave Search', serpapi: 'SerpApi (Google / Bing / Yahoo / others)', core: 'CORE API',
-        scopus: 'Scopus', wos_starter: 'Web of Science Starter', ieee_xplore: 'IEEE Xplore'
+        scopus: 'Scopus / Elsevier', wos_starter: 'Web of Science Starter', ieee_xplore: 'IEEE Xplore',
+        sciencedirect: 'ScienceDirect', springer_nature: 'Springer Nature Metadata API',
+        wiley_nexus: 'Wiley Nexus'
       };
       var statusList = node('div', 'aiol-ws__stats');
       (info.providers || [{provider: 'brave', configured: info.configured, credential_last4: info.credential_last4}]).forEach(function (entry) {
@@ -464,14 +470,16 @@
       });
       card.appendChild(statusList);
       card.appendChild(node('p', 'aiol-ws__muted', tr(
-        'Google, Bing and Yahoo are returned by the paid SerpApi integration, not official raw-result APIs. Crossref, PubMed, Europe PMC, OpenAlex, Semantic Scholar, arXiv, OpenAIRE Graph, DOAJ, ClinicalTrials.gov, ERIC, DataCite and Zenodo use direct scholarly interfaces. CORE, Scopus, Web of Science Starter and IEEE Xplore require administrator-managed API keys; subscription entitlements and quotas apply. Only search metadata is returned; full text is not fetched.',
-        'نتایج Google، Bing و Yahoo از مسیر سرویس پولی SerpApi می‌آیند و API رسمی نتایج خام نیستند. Crossref، PubMed، Europe PMC، OpenAlex، Semantic Scholar، arXiv، OpenAIRE Graph، DOAJ، ClinicalTrials.gov، ERIC، DataCite و Zenodo از رابط‌های علمی مستقیم استفاده می‌کنند. CORE، Scopus، Web of Science Starter و IEEE Xplore به کلید API تحت مدیریت مدیر نیاز دارند و سهمیه و سطح دسترسی اشتراک اعمال می‌شود. فقط فرادادهٔ جست‌وجو دریافت می‌شود و متن کامل واکشی نمی‌شود.'
+        'Google, Bing and Yahoo are returned by the paid SerpApi integration, not official raw-result APIs. Crossref, PubMed, Europe PMC, OpenAlex, Semantic Scholar, arXiv, OpenAIRE Graph, DOAJ, ClinicalTrials.gov, ERIC, DataCite, Zenodo, and Wiley SRU use direct search interfaces. CORE, Scopus, ScienceDirect, Web of Science Starter, IEEE Xplore, Springer Nature, and Wiley Nexus require administrator-managed API keys; product entitlements, terms, and quotas apply. These connectors return metadata and, for Wiley Nexus, short provider passages; full text is not fetched.',
+        'نتایج Google، Bing و Yahoo از مسیر سرویس پولی SerpApi می‌آیند و API رسمی نتایج خام نیستند. Crossref، PubMed، Europe PMC، OpenAlex، Semantic Scholar، arXiv، OpenAIRE Graph، DOAJ، ClinicalTrials.gov، ERIC، DataCite، Zenodo و Wiley SRU از رابط‌های جست‌وجوی مستقیم استفاده می‌کنند. CORE، Scopus، ScienceDirect، Web of Science Starter، IEEE Xplore، Springer Nature و Wiley Nexus به کلیدهای API تحت مدیریت مدیر نیاز دارند و سطح دسترسی محصول، شرایط استفاده و سهمیه اعمال می‌شود. این اتصال‌ها فراداده و در Wiley Nexus گزیده‌های کوتاهِ ارائه‌شده توسط سرویس را می‌دهند؛ متن کامل واکشی نمی‌شود.'
       )));
       if (info.can_configure) {
         var provider = document.createElement('select');
         [
           ['brave', 'Brave Search'], ['serpapi', 'SerpApi'], ['core', 'CORE API'],
-          ['scopus', 'Scopus'], ['wos_starter', 'Web of Science Starter'], ['ieee_xplore', 'IEEE Xplore']
+          ['scopus', 'Scopus / Elsevier'], ['wos_starter', 'Web of Science Starter'], ['ieee_xplore', 'IEEE Xplore'],
+          ['sciencedirect', 'ScienceDirect / Elsevier'], ['springer_nature', 'Springer Nature Metadata API'],
+          ['wiley_nexus', 'Wiley Nexus']
         ].forEach(function (item) {
           appendOption(provider, item[0], item[1]);
         });
@@ -601,7 +609,9 @@
         arxiv: 'arXiv', openaire: 'OpenAIRE Graph', doaj: 'DOAJ',
         clinicaltrials: 'ClinicalTrials.gov', eric: 'ERIC Education',
         datacite: 'DataCite', zenodo: 'Zenodo', core: 'CORE',
-        scopus: 'Scopus', wos_starter: 'Web of Science Starter', ieee_xplore: 'IEEE Xplore'
+        scopus: 'Scopus / Elsevier', wos_starter: 'Web of Science Starter', ieee_xplore: 'IEEE Xplore',
+        sciencedirect: 'ScienceDirect', springer_nature: 'Springer Nature Metadata API',
+        wiley_sru: 'Wiley SRU', wiley_nexus: 'Wiley Nexus'
       };
       var summary = Object.keys(providers).map(function (name) {
         var provider = providers[name] || {};
@@ -649,7 +659,9 @@
             arxiv: 'arXiv', openaire: 'OpenAIRE Graph', doaj: 'DOAJ',
             clinicaltrials: 'ClinicalTrials.gov', eric: 'ERIC Education',
             datacite: 'DataCite', zenodo: 'Zenodo', core: 'CORE',
-            scopus: 'Scopus', wos_starter: 'Web of Science Starter', ieee_xplore: 'IEEE Xplore'
+            scopus: 'Scopus / Elsevier', wos_starter: 'Web of Science Starter', ieee_xplore: 'IEEE Xplore',
+            sciencedirect: 'ScienceDirect', springer_nature: 'Springer Nature Metadata API',
+            wiley_sru: 'Wiley SRU', wiley_nexus: 'Wiley Nexus'
           };
           body.appendChild(node('span', 'aiol-ws__pill', labels[sourceProvider] || sourceProvider));
         });

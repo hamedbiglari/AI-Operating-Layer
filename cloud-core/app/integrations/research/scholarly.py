@@ -37,7 +37,11 @@ ZENODO = "https://zenodo.org/api"
 SCOPUS = "https://api.elsevier.com/content/search/scopus"
 WOS_STARTER = "https://api.clarivate.com/apis/wos-starter/v1"
 IEEE_XPLORE = "https://ieeexploreapi.ieee.org/api/v1/search/articles"
-ALLOWED_HOSTS = {"api.crossref.org", "eutils.ncbi.nlm.nih.gov", "www.ebi.ac.uk", "api.openalex.org", "api.semanticscholar.org", "export.arxiv.org", "api.openaire.eu", "api.core.ac.uk", "doaj.org", "clinicaltrials.gov", "api.ies.ed.gov", "api.datacite.org", "zenodo.org", "api.elsevier.com", "api.clarivate.com", "ieeexploreapi.ieee.org"}
+SCIENCEDIRECT = "https://api.elsevier.com/content/search/sciencedirect"
+SPRINGER_NATURE = "https://api.springernature.com/meta/v2/json"
+WILEY_SRU = "https://onlinelibrary.wiley.com/action/sru"
+WILEY_NEXUS_SEARCH = "https://nexus.wiley.com/api/search_publications"
+ALLOWED_HOSTS = {"api.crossref.org", "eutils.ncbi.nlm.nih.gov", "www.ebi.ac.uk", "api.openalex.org", "api.semanticscholar.org", "export.arxiv.org", "api.openaire.eu", "api.core.ac.uk", "doaj.org", "clinicaltrials.gov", "api.ies.ed.gov", "api.datacite.org", "zenodo.org", "api.elsevier.com", "api.clarivate.com", "ieeexploreapi.ieee.org", "api.springernature.com", "onlinelibrary.wiley.com", "nexus.wiley.com"}
 _ARXIV_LOCK = Lock()
 _ARXIV_LAST_REQUEST = 0.0
 TIMEOUT = httpx.Timeout(15.0, connect=5.0)
@@ -123,6 +127,21 @@ class _Base:
             raise ProviderUnavailable(f"HTTP {r.status_code}")
         try:
             return r.json()
+        except ValueError:
+            raise ProviderUnavailable("invalid JSON") from None
+
+    def _request_json(self, client: httpx.Client, method: str, url: str, payload: dict) -> dict:
+        host = httpx.URL(url).host
+        if host not in ALLOWED_HOSTS:
+            raise ProviderUnavailable(f"host not allowed: {host}")
+        try:
+            response = client.request(method, url, json=payload)
+        except httpx.HTTPError as exc:
+            raise ProviderUnavailable(f"{type(exc).__name__}") from None
+        if response.status_code != 200:
+            raise ProviderUnavailable(f"HTTP {response.status_code}")
+        try:
+            return response.json()
         except ValueError:
             raise ProviderUnavailable("invalid JSON") from None
 
@@ -675,6 +694,181 @@ class IeeeXploreProvider(_Base):
             ))
         return records
 
+class ScienceDirectProvider(_Base):
+    """Elsevier ScienceDirect Search API v2; verified entitlement and quota apply."""
+
+    name = "sciencedirect"
+
+    def __init__(self, api_key: str | None = None, transport: httpx.BaseTransport | None = None) -> None:
+        super().__init__(transport)
+        self.api_key = api_key
+
+    def search(self, query: str, limit: int = 20) -> list[ScholarlyRecord]:
+        if not self.api_key:
+            raise ProviderUnavailable("ScienceDirect API key is not configured")
+        with self._client() as client:
+            client.headers.update({
+                "X-ELS-APIKey": self.api_key,
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+            })
+            data = self._request_json(client, "PUT", SCIENCEDIRECT, {
+                "qs": plain_text_query(query)[:250],
+                "display": {"offset": 0, "show": 25, "sortBy": "relevance"},
+            })
+        records = []
+        for item in data.get("results") or []:
+            doi = norm_doi(item.get("doi"))
+            publication_date = item.get("publicationDate")
+            access = item.get("openAccess")
+            records.append(ScholarlyRecord(
+                provider=self.name,
+                external_id=str(item.get("pii") or doi or item.get("uri") or ""),
+                title=clean(item.get("title")),
+                doi=doi,
+                journal=clean(item.get("sourceTitle")),
+                year=str(publication_date)[:4] if publication_date else None,
+                landing_url=item.get("uri"),
+                open_access=access if isinstance(access, bool) else None,
+            ))
+        return records
+
+
+class SpringerNatureProvider(_Base):
+    """Springer Nature Meta API; API key and applicable terms apply."""
+
+    name = "springer_nature"
+
+    def __init__(self, api_key: str | None = None, transport: httpx.BaseTransport | None = None) -> None:
+        super().__init__(transport)
+        self.api_key = api_key
+
+    def search(self, query: str, limit: int = 20) -> list[ScholarlyRecord]:
+        if not self.api_key:
+            raise ProviderUnavailable("Springer Nature API key is not configured")
+        with self._client() as client:
+            data = self._get(client, SPRINGER_NATURE, {
+                "api_key": self.api_key,
+                "q": f"keyword:{plain_text_query(query)}",
+                "s": 1,
+                "p": max(1, min(int(limit), 25)),
+            })
+        records = []
+        for item in data.get("records") or []:
+            doi = norm_doi(item.get("doi"))
+            publication_date = item.get("publicationDate") or item.get("publicationYear")
+            raw_url = item.get("url")
+            if isinstance(raw_url, list):
+                first_url = raw_url[0] if raw_url else None
+                raw_url = (first_url.get("value") or first_url.get("url")) if isinstance(first_url, dict) else first_url
+            open_access = item.get("openaccess")
+            records.append(ScholarlyRecord(
+                provider=self.name,
+                external_id=doi or str(item.get("identifier") or raw_url or ""),
+                title=clean(item.get("title")),
+                doi=doi,
+                abstract=clean(item.get("abstract")),
+                journal=clean(item.get("publicationName") or item.get("journalTitle")),
+                publisher=clean(item.get("publisher")),
+                year=str(publication_date)[:4] if publication_date else None,
+                landing_url=raw_url,
+                open_access=True if open_access is True or str(open_access or "").lower() == "true" else None,
+            ))
+        return records
+
+
+class WileyFederatedSearchProvider(_Base):
+    """Wiley Online Library SRU discovery API; returns at most 20 metadata records."""
+
+    name = "wiley_sru"
+
+    def search(self, query: str, limit: int = 20) -> list[ScholarlyRecord]:
+        text_query = plain_text_query(query).replace("\\", "\\\\").replace('"', '\\"')
+        with self._client() as client:
+            client.headers.update({"Accept": "application/xml"})
+            body = self._get_text(client, WILEY_SRU, {
+                "operation": "searchRetrieve",
+                "version": "2.0",
+                "query": f'cql.anywhere="{text_query}"',
+                "maximumRecords": max(1, min(int(limit), 20)),
+                "startRecord": 1,
+                "facetLimit": 0,
+            })
+        try:
+            root = ET.fromstring(body)
+        except ET.ParseError:
+            raise ProviderUnavailable("invalid XML") from None
+        records = []
+        for record_data in root.iter():
+            if record_data.tag.rsplit("}", 1)[-1].lower() != "recorddata":
+                continue
+            values: dict[str, list[str]] = {}
+            for field in record_data.iter():
+                name = field.tag.rsplit("}", 1)[-1].lower()
+                value = clean(field.text)
+                if value:
+                    values.setdefault(name, []).append(value)
+            identifier = next(iter(values.get("identifier") or []), None)
+            doi = norm_doi(identifier) if identifier and (
+                identifier.lower().startswith(("10.", "doi:", "https://doi.org/", "http://doi.org/"))
+            ) else None
+            landing = next(iter(values.get("url") or []), None)
+            if not landing and doi:
+                landing = f"https://doi.org/{doi}"
+            publication_date = next(iter(values.get("date") or []), None)
+            records.append(ScholarlyRecord(
+                provider=self.name,
+                external_id=doi or landing or str(len(records) + 1),
+                title=next(iter(values.get("title") or []), None),
+                doi=doi,
+                abstract=next(iter(values.get("description") or []), None),
+                journal=next(iter(values.get("ispartof") or []), None),
+                year=str(publication_date)[:4] if publication_date else None,
+                landing_url=landing,
+            ))
+        return records
+
+
+class WileyNexusProvider(_Base):
+    """Wiley Nexus publication search; key entitlements and rate limits apply."""
+
+    name = "wiley_nexus"
+
+    def __init__(self, api_key: str | None = None, transport: httpx.BaseTransport | None = None) -> None:
+        super().__init__(transport)
+        self.api_key = api_key
+
+    def search(self, query: str, limit: int = 20) -> list[ScholarlyRecord]:
+        if not self.api_key:
+            raise ProviderUnavailable("Wiley Nexus API key is not configured")
+        with self._client() as client:
+            client.headers.update({"X-Api-Key": self.api_key, "Accept": "application/json"})
+            data = self._request_json(client, "POST", WILEY_NEXUS_SEARCH, {
+                "query": str(query or "")[:2000],
+                "max_results": max(1, min(int(limit), 25)),
+            })
+        records = []
+        for item in data.get("results") or []:
+            metadata = item.get("metadata") or {}
+            identifier = metadata.get("identifier")
+            passage = clean(item.get("text"))
+            doi = norm_doi(identifier) if identifier and (
+                str(identifier).lower().startswith(("10.", "doi:", "https://doi.org/", "http://doi.org/"))
+            ) else None
+            landing = item.get("wol_link") or (f"https://doi.org/{doi}" if doi else None)
+            publication_date = metadata.get("publication_date") or metadata.get("publication_year")
+            records.append(ScholarlyRecord(
+                provider=self.name,
+                external_id=doi or str(identifier or landing or ""),
+                title=clean(metadata.get("title")),
+                doi=doi,
+                abstract=passage[:1000] if passage else None,
+                journal=clean(metadata.get("publication_name")),
+                year=str(publication_date)[:4] if publication_date else None,
+                landing_url=landing,
+            ))
+        return records
+
 
 def knowledge_search_providers(transport: httpx.BaseTransport | None = None, api_keys: dict | None = None) -> list:
     api_keys = api_keys or {}
@@ -687,6 +881,9 @@ def knowledge_search_providers(transport: httpx.BaseTransport | None = None, api
         ScopusProvider(api_keys.get("scopus"), transport),
         WebOfScienceStarterProvider(api_keys.get("wos_starter"), transport),
         IeeeXploreProvider(api_keys.get("ieee_xplore"), transport),
+        ScienceDirectProvider(api_keys.get("sciencedirect"), transport),
+        SpringerNatureProvider(api_keys.get("springer_nature"), transport),
+        WileyFederatedSearchProvider(transport), WileyNexusProvider(api_keys.get("wiley_nexus"), transport),
     ]
 
 

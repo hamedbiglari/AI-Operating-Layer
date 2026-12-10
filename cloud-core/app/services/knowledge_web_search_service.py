@@ -40,14 +40,14 @@ SEARCH_LEASE_MINUTES = 45
 MAX_TOTAL_CANDIDATES_PER_RUN = 50_000
 MAX_SCHOLAR_RESULTS_PER_QUERY = 100
 WEB_PROVIDER_IDS = {"brave", *SERPAPI_ENGINES}
-SCHOLARLY_PROVIDER_IDS = {"crossref", "pubmed", "europepmc", "openalex", "semantic_scholar", "arxiv", "openaire", "doaj", "core", "clinicaltrials", "eric", "datacite", "zenodo", "scopus", "wos_starter", "ieee_xplore"}
+SCHOLARLY_PROVIDER_IDS = {"crossref", "pubmed", "europepmc", "openalex", "semantic_scholar", "arxiv", "openaire", "doaj", "core", "clinicaltrials", "eric", "datacite", "zenodo", "scopus", "wos_starter", "ieee_xplore", "sciencedirect", "springer_nature", "wiley_sru", "wiley_nexus"}
 PROVIDER_IDS = WEB_PROVIDER_IDS | SCHOLARLY_PROVIDER_IDS
-CREDENTIAL_PROVIDER_IDS = {"brave", "serpapi", "core", "scopus", "wos_starter", "ieee_xplore"}
+CREDENTIAL_PROVIDER_IDS = {"brave", "serpapi", "core", "scopus", "wos_starter", "ieee_xplore", "sciencedirect", "springer_nature", "wiley_nexus"}
 LEGACY_PROVIDER_SELECTION = ["brave", "crossref", "pubmed", "europepmc", "openalex"]
 DEFAULT_PROVIDER_SELECTION = [
     "brave", "google", "bing", "yahoo", "duckduckgo", "yandex", "baidu", "google_scholar",
-    "crossref", "pubmed", "europepmc", "openalex", "semantic_scholar", "arxiv", "openaire", "doaj", "core",
-    "clinicaltrials", "eric", "datacite", "zenodo",
+    "crossref", "pubmed", "europepmc", "openalex", "semantic_scholar", "arxiv", "openaire", "doaj",
+    "clinicaltrials", "eric", "datacite", "zenodo", "wiley_sru",
 ]
 MAX_IMPORT_BATCH = 500
 _ID_QUERY_BATCH_SIZE = 5_000
@@ -361,7 +361,8 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
     serpapi = None
     keyed_scholarly_providers = {
         "core": "CORE", "scopus": "Scopus", "wos_starter": "Web of Science Starter",
-        "ieee_xplore": "IEEE Xplore",
+        "ieee_xplore": "IEEE Xplore", "sciencedirect": "ScienceDirect",
+        "springer_nature": "Springer Nature Metadata API", "wiley_nexus": "Wiley Nexus",
     }
     provider_api_keys = {}
 
