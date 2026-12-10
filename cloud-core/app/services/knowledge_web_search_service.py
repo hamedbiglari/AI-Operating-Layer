@@ -12,6 +12,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.integrations.web_search.brave import BraveSearchError, BraveSearchProvider
+from app.integrations.web_search.deepseek import DeepSeekSearchError, DeepSeekSearchProvider
 from app.integrations.web_search.serpapi import ENGINE_IDS as SERPAPI_ENGINES, SerpApiError, SerpApiSearchProvider
 from app.integrations.research.scholarly import ProviderUnavailable, ScholarlyRecord, knowledge_search_providers
 from app.models.ai_center import KnowledgeKeyword
@@ -39,10 +40,11 @@ SEARCH_CHUNK_SIZE = 5
 SEARCH_LEASE_MINUTES = 45
 MAX_TOTAL_CANDIDATES_PER_RUN = 50_000
 MAX_SCHOLAR_RESULTS_PER_QUERY = 100
-WEB_PROVIDER_IDS = {"brave", *SERPAPI_ENGINES}
+MAX_DEEPSEEK_RESULTS_PER_QUERY = 50
+WEB_PROVIDER_IDS = {"brave", *SERPAPI_ENGINES, "deepseek"}
 SCHOLARLY_PROVIDER_IDS = {"crossref", "pubmed", "europepmc", "openalex", "semantic_scholar", "arxiv", "openaire", "doaj", "core", "clinicaltrials", "eric", "datacite", "zenodo", "scopus", "wos_starter", "ieee_xplore", "sciencedirect", "springer_nature", "wiley_sru", "wiley_nexus"}
 PROVIDER_IDS = WEB_PROVIDER_IDS | SCHOLARLY_PROVIDER_IDS
-CREDENTIAL_PROVIDER_IDS = {"brave", "serpapi", "core", "scopus", "wos_starter", "ieee_xplore", "sciencedirect", "springer_nature", "wiley_nexus"}
+CREDENTIAL_PROVIDER_IDS = {"brave", "serpapi", "deepseek", "core", "scopus", "wos_starter", "ieee_xplore", "sciencedirect", "springer_nature", "wiley_nexus"}
 LEGACY_PROVIDER_SELECTION = ["brave", "crossref", "pubmed", "europepmc", "openalex"]
 DEFAULT_PROVIDER_SELECTION = [
     "brave", "google", "bing", "yahoo", "duckduckgo", "yandex", "baidu", "google_scholar",
@@ -325,11 +327,15 @@ def _safe_scholarly_url(record: ScholarlyRecord) -> str | None:
 
 def _effective_result_depth(
     query_count: int, requested_depth: int, web_provider_count: int, scholarly_provider_count: int,
+    deepseek_provider_count: int = 0,
 ) -> int:
     depth = max(1, min(int(requested_depth), MAX_RESULTS_PER_QUERY))
     while query_count and depth > 1:
-        estimated = (web_provider_count * depth
-                     + scholarly_provider_count * min(depth, MAX_SCHOLAR_RESULTS_PER_QUERY)) * query_count
+        estimated = (
+            web_provider_count * depth
+            + scholarly_provider_count * min(depth, MAX_SCHOLAR_RESULTS_PER_QUERY)
+            + deepseek_provider_count * min(depth, MAX_DEEPSEEK_RESULTS_PER_QUERY)
+        ) * query_count
         if estimated <= MAX_TOTAL_CANDIDATES_PER_RUN:
             break
         depth -= 1
@@ -359,6 +365,7 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
     warnings = []
     brave = None
     serpapi = None
+    deepseek = None
     keyed_scholarly_providers = {
         "core": "CORE", "scopus": "Scopus", "wos_starter": "Web of Science Starter",
         "ieee_xplore": "IEEE Xplore", "sciencedirect": "ScienceDirect",
@@ -397,6 +404,22 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
                 bucket["last_error"] = str(getattr(exc, "detail", exc))[:300]
                 statuses[name] = bucket
             warnings.append("SerpApi engines are selected but have no administrator credential.")
+
+    if "deepseek" in selected:
+        try:
+            deepseek = DeepSeekSearchProvider(
+                _decrypt_provider_key(db, run.organization_id, "deepseek"),
+            )
+            bucket = _provider_bucket(statuses, "deepseek")
+            if bucket["status"] in ("pending", "not_configured", "unavailable"):
+                bucket["status"] = "ready"
+            statuses["deepseek"] = bucket
+        except (HTTPException, ValueError) as exc:
+            bucket = _provider_bucket(statuses, "deepseek")
+            bucket["status"] = "not_configured"
+            bucket["last_error"] = str(getattr(exc, "detail", exc))[:300]
+            statuses["deepseek"] = bucket
+            warnings.append("DeepSeek Search is selected but has no administrator API credential.")
 
     for provider_name, display_name in keyed_scholarly_providers.items():
         if provider_name not in selected:
@@ -472,7 +495,10 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
         len(queries), run.requested_depth,
         (1 if brave else 0) + (len(serp_engines) if serpapi else 0),
         len(providers),
+        1 if deepseek else 0,
     )
+    if deepseek and effective_depth > MAX_DEEPSEEK_RESULTS_PER_QUERY:
+        warnings.append("DeepSeek Search is capped at 50 results per phrase.")
     if serpapi and any(effective_depth > serpapi.result_limit(engine) for engine in serp_engines):
         warnings.append("One or more SerpApi engines are capped at 100 results per phrase.")
     run.effective_depth = effective_depth
@@ -589,6 +615,40 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
                 if not page.items or not page.more_results_available or offset >= 190:
                     break
                 offset += len(page.items)
+
+        if deepseek:
+            bucket = _provider_bucket(statuses, "deepseek")
+            if len(query) > 128:
+                bucket["failures"] += 1
+                bucket["status"] = "partial"
+                bucket["last_error"] = "Search API query limit is 128 characters; this phrase was skipped."
+                statuses["deepseek"] = bucket
+                warnings.append("DeepSeek Search skipped phrases longer than its 128-character API limit.")
+            else:
+                try:
+                    page = deepseek.search(
+                        query=query, search_lang=run.search_lang,
+                        count=min(effective_depth, MAX_DEEPSEEK_RESULTS_PER_QUERY),
+                    )
+                except DeepSeekSearchError as exc:
+                    bucket["failures"] += 1
+                    bucket["last_error"] = str(exc)[:300]
+                    bucket["status"] = "rate_limited" if exc.kind == "rate_limited" else "unavailable"
+                    statuses["deepseek"] = bucket
+                    warnings.append("DeepSeek Search failed for one or more phrases.")
+                    if exc.kind in ("auth_failed", "insufficient_balance", "rate_limited"):
+                        deepseek = None
+                else:
+                    bucket["queries_searched"] += 1
+                    bucket["results_received"] += len(page.items)
+                    bucket["status"] = "partial" if bucket["failures"] else "searched"
+                    statuses["deepseek"] = bucket
+                    for item in page.items:
+                        add_candidate(
+                            item.get("url") or "", item.get("title"), item.get("snippet"),
+                            item.get("page_age"), query, "deepseek",
+                            int(item.get("position") or 0), query_index,
+                        )
 
         for provider_index, provider in enumerate(providers, start=1):
             if coverage_limit_hit:

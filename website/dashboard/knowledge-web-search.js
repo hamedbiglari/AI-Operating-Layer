@@ -294,6 +294,7 @@
     var providerGrid = node('div', 'aiol-ws__provider-grid');
     var providerSpecs = [
       ['brave', 'Brave Web', 'وب‌عمومی'],
+      ['deepseek', 'DeepSeek Search API (admin key; global results)', 'DeepSeek Search API (کلید مدیر؛ نتایج جهانی)', false],
       ['google', 'Google via SerpApi', 'Google از مسیر SerpApi'],
       ['bing', 'Bing via SerpApi', 'Bing از مسیر SerpApi'],
       ['yahoo', 'Yahoo via SerpApi', 'Yahoo از مسیر SerpApi'],
@@ -339,8 +340,8 @@
       var estimate = perTermRequests * termCount;
       var baseRequests = chosen.length * termCount;
       sourceEstimate.textContent = tr(
-        'Selected sources: ' + chosen.length + ' · Base provider requests before pagination/retries: about ' + baseRequests.toLocaleString() + ' · SerpApi billable-request upper bound with pagination: about ' + estimate.toLocaleString() + '. The 50,000-result cap may stop the run sooner; check your SerpApi plan before a large search.',
-        'منابع انتخاب‌شده: ' + chosen.length + ' · درخواست پایهٔ ارائه‌دهندگان پیش از صفحه‌بندی و تلاش مجدد: حدود ' + baseRequests.toLocaleString() + ' · سقف برآورد درخواست‌های پولی SerpApi با صفحه‌بندی: حدود ' + estimate.toLocaleString() + '. سقف ۵۰٬۰۰۰ نتیجه ممکن است اجرا را زودتر متوقف کند؛ پیش از جست‌وجوی بزرگ، طرح سرویس را بررسی کنید.'
+        'Selected sources: ' + chosen.length + ' · Base provider requests before pagination/retries: about ' + baseRequests.toLocaleString() + ' · SerpApi billable-request upper bound with pagination: about ' + estimate.toLocaleString() + '. The 50,000-result cap may stop the run sooner; check quotas and billing for every selected provider, including SerpApi and DeepSeek.',
+        'منابع انتخاب‌شده: ' + chosen.length + ' · درخواست پایهٔ ارائه‌دهندگان پیش از صفحه‌بندی و تلاش مجدد: حدود ' + baseRequests.toLocaleString() + ' · سقف برآورد درخواست‌های پولی SerpApi با صفحه‌بندی: حدود ' + estimate.toLocaleString() + '. سقف ۵۰٬۰۰۰ نتیجه ممکن است اجرا را زودتر متوقف کند؛ سهمیه و هزینهٔ همهٔ سرویس‌های انتخاب‌شده، از جمله SerpApi و DeepSeek، را پیش از جست‌وجوی بزرگ بررسی کنید.'
       );
     }
     providerSpecs.forEach(function (spec) {
@@ -365,8 +366,8 @@
     var provider = node('div', 'aiol-ws__card'); provider.id = 'aiol-ws-provider'; panel.appendChild(provider);
     var stats = node('div', 'aiol-ws__stats'); panel.appendChild(stats);
     panel.appendChild(node('p', 'aiol-ws__muted', tr(
-      'Results are deduplicated by URL across the selected search engines and scientific indexes. Large runs lower provider depth and stop at a 50,000 unique-result budget. Search indexes are incomplete snapshots, so this cannot prove every relevant online source was found.',
-      'نتیجه‌ها بر اساس نشانی در میان موتورهای انتخاب‌شده و پایگاه‌های علمی تکرارزدایی می‌شوند. در جست‌وجوی بزرگ، عمق هر منبع کاهش می‌یابد و سقف ۵۰٬۰۰۰ نتیجهٔ یکتا اعمال می‌شود. نمایه‌های جست‌وجو کامل نیستند؛ بنابراین یافتن همهٔ منابع مرتبط تضمین نمی‌شود.'
+      'Results are deduplicated by URL across the selected search engines and scientific indexes. Large runs lower provider depth and stop at a 50,000 unique-result budget. DeepSeek Search is a separate first-party API, accepts up to 50 results per phrase, and does not apply the selected country filter. Search indexes are incomplete snapshots, so this cannot prove every relevant online source was found.',
+      'نتیجه‌ها بر اساس نشانی در میان موتورهای انتخاب‌شده و پایگاه‌های علمی تکرارزدایی می‌شوند. در جست‌وجوی بزرگ، عمق هر منبع کاهش می‌یابد و سقف ۵۰٬۰۰۰ نتیجهٔ یکتا اعمال می‌شود. DeepSeek Search یک API مستقیم و جداگانه است، برای هر عبارت حداکثر ۵۰ نتیجه می‌دهد و فیلتر کشور انتخاب‌شده را اعمال نمی‌کند. نمایه‌های جست‌وجو کامل نیستند؛ بنابراین یافتن همهٔ منابع مرتبط تضمین نمی‌شود.'
     )));
     var resultsHeader = node('div', 'aiol-ws__toolbar');
     var selectAllWrap = node('label', 'aiol-ws__select-all'), selectAll = document.createElement('input'); selectAll.type = 'checkbox';
@@ -455,7 +456,7 @@
     return api('/knowledge-web-search/provider').then(function (info) {
       card.textContent = '';
       var providerNames = {
-        brave: 'Brave Search', serpapi: 'SerpApi (Google / Bing / Yahoo / others)', core: 'CORE API',
+        brave: 'Brave Search', serpapi: 'SerpApi (Google / Bing / Yahoo / others)', deepseek: 'DeepSeek Search API', core: 'CORE API',
         scopus: 'Scopus / Elsevier', wos_starter: 'Web of Science Starter', ieee_xplore: 'IEEE Xplore',
         sciencedirect: 'ScienceDirect', springer_nature: 'Springer Nature Metadata API',
         wiley_nexus: 'Wiley Nexus'
@@ -470,13 +471,13 @@
       });
       card.appendChild(statusList);
       card.appendChild(node('p', 'aiol-ws__muted', tr(
-        'Google, Bing and Yahoo are returned by the paid SerpApi integration, not official raw-result APIs. Crossref, PubMed, Europe PMC, OpenAlex, Semantic Scholar, arXiv, OpenAIRE Graph, DOAJ, ClinicalTrials.gov, ERIC, DataCite, Zenodo, and Wiley SRU use direct search interfaces. CORE, Scopus, ScienceDirect, Web of Science Starter, IEEE Xplore, Springer Nature, and Wiley Nexus require administrator-managed API keys; product entitlements, terms, and quotas apply. These connectors return metadata and, for Wiley Nexus, short provider passages; full text is not fetched.',
-        'نتایج Google، Bing و Yahoo از مسیر سرویس پولی SerpApi می‌آیند و API رسمی نتایج خام نیستند. Crossref، PubMed، Europe PMC، OpenAlex، Semantic Scholar، arXiv، OpenAIRE Graph، DOAJ، ClinicalTrials.gov، ERIC، DataCite، Zenodo و Wiley SRU از رابط‌های جست‌وجوی مستقیم استفاده می‌کنند. CORE، Scopus، ScienceDirect، Web of Science Starter، IEEE Xplore، Springer Nature و Wiley Nexus به کلیدهای API تحت مدیریت مدیر نیاز دارند و سطح دسترسی محصول، شرایط استفاده و سهمیه اعمال می‌شود. این اتصال‌ها فراداده و در Wiley Nexus گزیده‌های کوتاهِ ارائه‌شده توسط سرویس را می‌دهند؛ متن کامل واکشی نمی‌شود.'
+        'Google, Bing and Yahoo use the paid third-party SerpApi integration, not official raw-result APIs. DeepSeek Search uses the official API and an administrator-managed key; it returns metadata and short snippets, is capped at 50 results per phrase, and does not apply a country filter. Crossref, PubMed, Europe PMC, OpenAlex, Semantic Scholar, arXiv, OpenAIRE Graph, DOAJ, ClinicalTrials.gov, ERIC, DataCite, Zenodo, and Wiley SRU use direct search interfaces. CORE, Scopus, ScienceDirect, Web of Science Starter, IEEE Xplore, Springer Nature, and Wiley Nexus require administrator-managed API keys; product entitlements, terms, and quotas apply. These connectors return metadata and, for Wiley Nexus, short provider passages; full text is not fetched. Connection tests send a real request and may also incur provider charges.',
+        'نتایج Google، Bing و Yahoo از مسیر سرویس شخص ثالث پولی SerpApi می‌آیند و API رسمی نتایج خام نیستند. DeepSeek Search از API رسمی و کلید تحت مدیریت مدیر استفاده می‌کند؛ فراداده و گزیده‌های کوتاه برمی‌گرداند، برای هر عبارت به ۵۰ نتیجه محدود است و فیلتر کشور را اعمال نمی‌کند. Crossref، PubMed، Europe PMC، OpenAlex، Semantic Scholar، arXiv، OpenAIRE Graph، DOAJ، ClinicalTrials.gov، ERIC، DataCite، Zenodo و Wiley SRU از رابط‌های جست‌وجوی مستقیم استفاده می‌کنند. CORE، Scopus، ScienceDirect، Web of Science Starter، IEEE Xplore، Springer Nature و Wiley Nexus به کلیدهای API تحت مدیریت مدیر نیاز دارند و سطح دسترسی محصول، شرایط استفاده و سهمیه اعمال می‌شود. این اتصال‌ها فراداده و در Wiley Nexus گزیده‌های کوتاهِ ارائه‌شده توسط سرویس را می‌دهند؛ متن کامل واکشی نمی‌شود. آزمون اتصال نیز درخواست واقعی ارسال می‌کند و ممکن است هزینه داشته باشد.'
       )));
       if (info.can_configure) {
         var provider = document.createElement('select');
         [
-          ['brave', 'Brave Search'], ['serpapi', 'SerpApi'], ['core', 'CORE API'],
+          ['brave', 'Brave Search'], ['serpapi', 'SerpApi'], ['deepseek', 'DeepSeek Search API'], ['core', 'CORE API'],
           ['scopus', 'Scopus / Elsevier'], ['wos_starter', 'Web of Science Starter'], ['ieee_xplore', 'IEEE Xplore'],
           ['sciencedirect', 'ScienceDirect / Elsevier'], ['springer_nature', 'Springer Nature Metadata API'],
           ['wiley_nexus', 'Wiley Nexus']
@@ -611,7 +612,7 @@
         datacite: 'DataCite', zenodo: 'Zenodo', core: 'CORE',
         scopus: 'Scopus / Elsevier', wos_starter: 'Web of Science Starter', ieee_xplore: 'IEEE Xplore',
         sciencedirect: 'ScienceDirect', springer_nature: 'Springer Nature Metadata API',
-        wiley_sru: 'Wiley SRU', wiley_nexus: 'Wiley Nexus'
+        deepseek: 'DeepSeek Search API', wiley_sru: 'Wiley SRU', wiley_nexus: 'Wiley Nexus'
       };
       var summary = Object.keys(providers).map(function (name) {
         var provider = providers[name] || {};
@@ -661,7 +662,7 @@
             datacite: 'DataCite', zenodo: 'Zenodo', core: 'CORE',
             scopus: 'Scopus / Elsevier', wos_starter: 'Web of Science Starter', ieee_xplore: 'IEEE Xplore',
             sciencedirect: 'ScienceDirect', springer_nature: 'Springer Nature Metadata API',
-            wiley_sru: 'Wiley SRU', wiley_nexus: 'Wiley Nexus'
+            deepseek: 'DeepSeek Search API', wiley_sru: 'Wiley SRU', wiley_nexus: 'Wiley Nexus'
           };
           body.appendChild(node('span', 'aiol-ws__pill', labels[sourceProvider] || sourceProvider));
         });

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.integrations.web_search.brave import BraveSearchError, BraveSearchProvider
+from app.integrations.web_search.deepseek import DeepSeekSearchError, DeepSeekSearchProvider
 from app.integrations.web_search.serpapi import SerpApiError, SerpApiSearchProvider
 from app.integrations.research.scholarly import ProviderUnavailable, knowledge_search_providers
 from app.models.enums import ADMIN_ROLES, KNOWLEDGE_EDITOR_ROLES
@@ -30,7 +31,7 @@ Editor = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES))
 
 class CredentialIn(BaseModel):
     secret: str = Field(min_length=8, max_length=4096)
-    provider: Literal["brave", "serpapi", "core", "scopus", "wos_starter", "ieee_xplore", "sciencedirect", "springer_nature", "wiley_nexus"] = "brave"
+    provider: Literal["brave", "serpapi", "deepseek", "core", "scopus", "wos_starter", "ieee_xplore", "sciencedirect", "springer_nature", "wiley_nexus"] = "brave"
 
 
 class SearchRunIn(BaseModel):
@@ -43,7 +44,7 @@ class SearchRunIn(BaseModel):
     country: str = Field(default="US", min_length=2, max_length=3, pattern=r"^(?:[A-Za-z]{2}|ALL)$")
     search_lang: str = Field(default="en", min_length=2, max_length=12, pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z]{2})?$")
     selected_providers: list[str] = Field(
-        default_factory=lambda: list(svc.DEFAULT_PROVIDER_SELECTION), min_length=1, max_length=28,
+        default_factory=lambda: list(svc.DEFAULT_PROVIDER_SELECTION), min_length=1, max_length=29,
     )
 
 
@@ -126,7 +127,7 @@ def set_provider_credential(body: CredentialIn, user: User = Admin, db: Session 
 
 @router.delete("/provider/credential", status_code=status.HTTP_204_NO_CONTENT)
 def delete_provider_credential(
-    provider: Literal["brave", "serpapi", "core", "scopus", "wos_starter", "ieee_xplore", "sciencedirect", "springer_nature", "wiley_nexus"] = Query(default="brave"),
+    provider: Literal["brave", "serpapi", "deepseek", "core", "scopus", "wos_starter", "ieee_xplore", "sciencedirect", "springer_nature", "wiley_nexus"] = Query(default="brave"),
     user: User = Admin, db: Session = Depends(get_db),
 ) -> None:
     svc.delete_credential(db, organization_id=user.organization_id,
@@ -135,7 +136,7 @@ def delete_provider_credential(
 
 @router.post("/provider/test")
 def test_provider_credential(
-    provider_id: Literal["brave", "serpapi", "core", "scopus", "wos_starter", "ieee_xplore", "sciencedirect", "springer_nature", "wiley_nexus"] = Query(default="brave", alias="provider"),
+    provider_id: Literal["brave", "serpapi", "deepseek", "core", "scopus", "wos_starter", "ieee_xplore", "sciencedirect", "springer_nature", "wiley_nexus"] = Query(default="brave", alias="provider"),
     user: User = Admin, db: Session = Depends(get_db),
 ) -> dict:
     key = svc._decrypt_provider_key(db, user.organization_id, provider_id)
@@ -155,6 +156,14 @@ def test_provider_credential(
                 country="US", search_lang="en", count=1, offset=0,
             )
         except SerpApiError as exc:
+            return {"status": "failed", "reason": exc.kind, "message": str(exc)}
+        sample_count = len(page.items)
+    elif provider_id == "deepseek":
+        try:
+            page = DeepSeekSearchProvider(key).search(
+                query="AIOL search connection check", search_lang="en", count=1,
+            )
+        except DeepSeekSearchError as exc:
             return {"status": "failed", "reason": exc.kind, "message": str(exc)}
         sample_count = len(page.items)
     else:

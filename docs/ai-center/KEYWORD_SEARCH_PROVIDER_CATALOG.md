@@ -36,6 +36,7 @@ ClinicalTrials.gov adds trial registry records; it is not a substitute for trial
 | Source ID | Search source | Access path |
 | --- | --- | --- |
 | `brave` | Brave Web | Brave Search API |
+| `deepseek` | [DeepSeek Search API](https://api-docs.deepseek.com/api/search/) | Official API; admin key; metadata and snippets only; at most 50 results per phrase; country filter unavailable |
 | `google` | [Google Web](https://serpapi.com/search-api) | SerpApi third-party engine |
 | `bing` | [Bing Web](https://serpapi.com/bing-search-api) | SerpApi third-party engine |
 | `yahoo` | [Yahoo Web](https://serpapi.com/yahoo-search-api) | SerpApi third-party engine |
@@ -44,7 +45,7 @@ ClinicalTrials.gov adds trial registry records; it is not a substitute for trial
 | `baidu` | [Baidu Web](https://serpapi.com/baidu-search-api) | SerpApi third-party engine |
 | `google_scholar` | [Google Scholar](https://serpapi.com/google-scholar-api) | SerpApi third-party engine |
 
-The SerpApi credential is encrypted and stored per organization. A selected engine produces separate API calls and may incur charges. The UI estimates calls as phrase count times selected SerpApi engines before pagination; provider pagination can increase the total. Do not run large lists until an administrator checks the provider plan and budget.
+The SerpApi and DeepSeek credentials are encrypted and stored per organization. Selected engines produce separate API calls and may incur charges. The UI estimates base requests by phrase and selected source, plus SerpApi pagination. DeepSeek Search supports at most 50 results per phrase and does not accept a country-code filter. Do not run large lists until an administrator checks provider plans, quotas, and budget.
 
 ## Integrity and coverage rules
 
@@ -54,3 +55,4 @@ The SerpApi credential is encrypted and stored per organization. A selected engi
 - Search result metadata is not proof that the page's full text was read.
 - No coverage percentage claims that all online documents exist in the selected indexes.
 - Google/Bing/Yahoo are labeled as third-party SerpApi results because their general developer search APIs are not currently available for new raw-result integrations.
+- DeepSeek Search is an official bearer-authenticated Search API. This connector requests `need_content=false`, stores only result metadata and short snippets, and leaves full-page reading to the selected-source ingestion flow. Its documented endpoint is limited to 50 results per request and does not provide a country-code parameter. Check [DeepSeek API documentation](https://api-docs.deepseek.com/guides/search/) for current billing and rate limits before large searches.
