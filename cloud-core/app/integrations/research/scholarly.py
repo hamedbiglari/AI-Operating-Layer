@@ -34,7 +34,10 @@ CLINICAL_TRIALS = "https://clinicaltrials.gov/api/v2"
 ERIC = "https://api.ies.ed.gov/eric/"
 DATACITE = "https://api.datacite.org"
 ZENODO = "https://zenodo.org/api"
-ALLOWED_HOSTS = {"api.crossref.org", "eutils.ncbi.nlm.nih.gov", "www.ebi.ac.uk", "api.openalex.org", "api.semanticscholar.org", "export.arxiv.org", "api.openaire.eu", "api.core.ac.uk", "doaj.org", "clinicaltrials.gov", "api.ies.ed.gov", "api.datacite.org", "zenodo.org"}
+SCOPUS = "https://api.elsevier.com/content/search/scopus"
+WOS_STARTER = "https://api.clarivate.com/apis/wos-starter/v1"
+IEEE_XPLORE = "https://ieeexploreapi.ieee.org/api/v1/search/articles"
+ALLOWED_HOSTS = {"api.crossref.org", "eutils.ncbi.nlm.nih.gov", "www.ebi.ac.uk", "api.openalex.org", "api.semanticscholar.org", "export.arxiv.org", "api.openaire.eu", "api.core.ac.uk", "doaj.org", "clinicaltrials.gov", "api.ies.ed.gov", "api.datacite.org", "zenodo.org", "api.elsevier.com", "api.clarivate.com", "ieeexploreapi.ieee.org"}
 _ARXIV_LOCK = Lock()
 _ARXIV_LAST_REQUEST = 0.0
 TIMEOUT = httpx.Timeout(15.0, connect=5.0)
@@ -539,6 +542,140 @@ class ZenodoProvider(_Base):
         return records
 
 
+class ScopusProvider(_Base):
+    """Elsevier Scopus Search API; data access depends on API and institution entitlements."""
+
+    name = "scopus"
+
+    def __init__(self, api_key: str | None = None, transport: httpx.BaseTransport | None = None) -> None:
+        super().__init__(transport)
+        self.api_key = api_key
+
+    def search(self, query: str, limit: int = 20) -> list[ScholarlyRecord]:
+        if not self.api_key:
+            raise ProviderUnavailable("Scopus API key is not configured")
+        clean_query = plain_text_query(query)
+        with self._client() as client:
+            client.headers.update({"X-ELS-APIKey": self.api_key, "Accept": "application/json"})
+            data = self._get(client, SCOPUS, {
+                "query": f"TITLE-ABS-KEY({clean_query})",
+                "start": 0, "count": max(1, min(int(limit), 25)), "view": "STANDARD",
+            })
+        search_results = data.get("search-results") or {}
+        entries = search_results.get("entry") or []
+        if isinstance(entries, dict):
+            entries = [entries]
+        records = []
+        for item in entries:
+            eid = item.get("eid")
+            doi = norm_doi(item.get("prism:doi"))
+            landing = (
+                f"https://www.scopus.com/record/display.uri?eid={quote(str(eid), safe='')}"
+                if eid else item.get("prism:url")
+            )
+            cover_date = item.get("prism:coverDate")
+            access = str(item.get("openaccess") or "").strip().lower()
+            records.append(ScholarlyRecord(
+                provider=self.name, external_id=str(eid) if eid else doi,
+                title=clean(item.get("dc:title")), doi=doi,
+                abstract=clean(item.get("dc:description") or item.get("description")),
+                publisher=clean(item.get("dc:publisher")),
+                journal=clean(item.get("prism:publicationName")),
+                year=str(cover_date)[:4] if cover_date else None,
+                landing_url=landing,
+                open_access=True if access in {"1", "true", "yes"} else None,
+            ))
+        return records
+
+
+class WebOfScienceStarterProvider(_Base):
+    """Clarivate Web of Science Starter API; plan and daily quotas apply."""
+
+    name = "wos_starter"
+
+    def __init__(self, api_key: str | None = None, transport: httpx.BaseTransport | None = None) -> None:
+        super().__init__(transport)
+        self.api_key = api_key
+
+    def search(self, query: str, limit: int = 20) -> list[ScholarlyRecord]:
+        if not self.api_key:
+            raise ProviderUnavailable("Web of Science Starter API key is not configured")
+        with self._client() as client:
+            client.headers.update({"X-ApiKey": self.api_key, "Accept": "application/json"})
+            data = self._get(client, f"{WOS_STARTER}/documents", {
+                "q": f"TS=({plain_text_query(query)})",
+                "db": "WOS", "limit": max(1, min(int(limit), 25)), "page": 1,
+            })
+        hits = data.get("hits") or []
+        if isinstance(hits, dict):
+            hits = [hits]
+        records = []
+        for item in hits:
+            identifiers = item.get("identifiers") or {}
+            source = item.get("source") or {}
+            links = item.get("links") or {}
+            uid = item.get("uid")
+            doi = norm_doi(identifiers.get("doi"))
+            landing = links.get("record")
+            if not landing and uid:
+                landing = f"https://www.webofscience.com/wos/woscc/full-record/{quote(str(uid), safe='')}"
+            year = source.get("publish_year")
+            records.append(ScholarlyRecord(
+                provider=self.name, external_id=str(uid) if uid else (doi or None),
+                title=clean(item.get("title")), doi=doi, pmid=identifiers.get("pmid"),
+                journal=clean(source.get("source_title")),
+                year=str(year) if year else None, landing_url=landing,
+            ))
+        return records
+
+
+class IeeeXploreProvider(_Base):
+    """IEEE Xplore Metadata API; returns bibliographic metadata, never fetches full text."""
+
+    name = "ieee_xplore"
+
+    def __init__(self, api_key: str | None = None, transport: httpx.BaseTransport | None = None) -> None:
+        super().__init__(transport)
+        self.api_key = api_key
+
+    def search(self, query: str, limit: int = 20) -> list[ScholarlyRecord]:
+        if not self.api_key:
+            raise ProviderUnavailable("IEEE Xplore API key is not configured")
+        with self._client() as client:
+            data = self._get(client, IEEE_XPLORE, {
+                "apikey": self.api_key, "format": "json",
+                "querytext": plain_text_query(query),
+                "max_records": max(1, min(int(limit), 25)), "start_record": 1,
+            })
+        articles = data.get("articles") or []
+        if isinstance(articles, dict):
+            articles = [articles]
+        records = []
+        for item in articles:
+            article_number = item.get("article_number")
+            doi = norm_doi(item.get("doi"))
+            access = str(item.get("accessType") or "").strip().lower()
+            landing = item.get("abstract_url") or item.get("html_url")
+            if not landing and article_number:
+                landing = f"https://ieeexplore.ieee.org/document/{quote(str(article_number), safe='')}"
+            oa_urls = []
+            if access == "open access":
+                oa_urls = [url for url in (item.get("html_url"), item.get("pdf_url")) if url]
+            records.append(ScholarlyRecord(
+                provider=self.name, external_id=str(article_number) if article_number else doi,
+                title=clean(item.get("title")), doi=doi,
+                abstract=clean(item.get("abstract")), publisher=clean(item.get("publisher")),
+                journal=clean(item.get("publication_title")),
+                year=str(item.get("publication_year"))[:4] if item.get("publication_year") else None,
+                landing_url=landing, oa_urls=oa_urls,
+                open_access=True if access == "open access" else (
+                    False if access == "locked" else None
+                ),
+                license=clean(item.get("accessType")),
+            ))
+        return records
+
+
 def knowledge_search_providers(transport: httpx.BaseTransport | None = None, api_keys: dict | None = None) -> list:
     api_keys = api_keys or {}
     return [
@@ -547,6 +684,9 @@ def knowledge_search_providers(transport: httpx.BaseTransport | None = None, api
         DoajProvider(transport), CoreProvider(api_keys.get("core"), transport),
         ClinicalTrialsProvider(transport), EricProvider(transport),
         DataCiteProvider(transport), ZenodoProvider(transport),
+        ScopusProvider(api_keys.get("scopus"), transport),
+        WebOfScienceStarterProvider(api_keys.get("wos_starter"), transport),
+        IeeeXploreProvider(api_keys.get("ieee_xplore"), transport),
     ]
 
 

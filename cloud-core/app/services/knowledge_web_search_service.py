@@ -40,9 +40,9 @@ SEARCH_LEASE_MINUTES = 45
 MAX_TOTAL_CANDIDATES_PER_RUN = 50_000
 MAX_SCHOLAR_RESULTS_PER_QUERY = 100
 WEB_PROVIDER_IDS = {"brave", *SERPAPI_ENGINES}
-SCHOLARLY_PROVIDER_IDS = {"crossref", "pubmed", "europepmc", "openalex", "semantic_scholar", "arxiv", "openaire", "doaj", "core", "clinicaltrials", "eric", "datacite", "zenodo"}
+SCHOLARLY_PROVIDER_IDS = {"crossref", "pubmed", "europepmc", "openalex", "semantic_scholar", "arxiv", "openaire", "doaj", "core", "clinicaltrials", "eric", "datacite", "zenodo", "scopus", "wos_starter", "ieee_xplore"}
 PROVIDER_IDS = WEB_PROVIDER_IDS | SCHOLARLY_PROVIDER_IDS
-CREDENTIAL_PROVIDER_IDS = {"brave", "serpapi", "core"}
+CREDENTIAL_PROVIDER_IDS = {"brave", "serpapi", "core", "scopus", "wos_starter", "ieee_xplore"}
 LEGACY_PROVIDER_SELECTION = ["brave", "crossref", "pubmed", "europepmc", "openalex"]
 DEFAULT_PROVIDER_SELECTION = [
     "brave", "google", "bing", "yahoo", "duckduckgo", "yandex", "baidu", "google_scholar",
@@ -359,7 +359,11 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
     warnings = []
     brave = None
     serpapi = None
-    core_key = None
+    keyed_scholarly_providers = {
+        "core": "CORE", "scopus": "Scopus", "wos_starter": "Web of Science Starter",
+        "ieee_xplore": "IEEE Xplore",
+    }
+    provider_api_keys = {}
 
     if "brave" in selected:
         try:
@@ -393,22 +397,29 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
                 statuses[name] = bucket
             warnings.append("SerpApi engines are selected but have no administrator credential.")
 
-    if "core" in selected:
+    for provider_name, display_name in keyed_scholarly_providers.items():
+        if provider_name not in selected:
+            continue
         try:
-            core_key = _decrypt_provider_key(db, run.organization_id, "core")
+            provider_api_keys[provider_name] = _decrypt_provider_key(
+                db, run.organization_id, provider_name,
+            )
         except (HTTPException, ValueError) as exc:
-            bucket = _provider_bucket(statuses, "core")
+            bucket = _provider_bucket(statuses, provider_name)
             bucket["status"] = "not_configured"
             bucket["last_error"] = str(getattr(exc, "detail", exc))[:300]
-            statuses["core"] = bucket
-            warnings.append("CORE is selected but has no administrator API key.")
+            statuses[provider_name] = bucket
+            warnings.append(f"{display_name} is selected but has no administrator API key.")
 
-    all_providers = {provider.name: provider for provider in knowledge_search_providers(api_keys={"core": core_key})}
+    all_providers = {
+        provider.name: provider
+        for provider in knowledge_search_providers(api_keys=provider_api_keys)
+    }
     providers = []
     for name in selected:
         if name not in SCHOLARLY_PROVIDER_IDS:
             continue
-        if name == "core" and not core_key:
+        if name in keyed_scholarly_providers and name not in provider_api_keys:
             continue
         provider = all_providers.get(name)
         if provider is not None:

@@ -30,7 +30,7 @@ Editor = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES))
 
 class CredentialIn(BaseModel):
     secret: str = Field(min_length=8, max_length=4096)
-    provider: Literal["brave", "serpapi", "core"] = "brave"
+    provider: Literal["brave", "serpapi", "core", "scopus", "wos_starter", "ieee_xplore"] = "brave"
 
 
 class SearchRunIn(BaseModel):
@@ -126,7 +126,7 @@ def set_provider_credential(body: CredentialIn, user: User = Admin, db: Session 
 
 @router.delete("/provider/credential", status_code=status.HTTP_204_NO_CONTENT)
 def delete_provider_credential(
-    provider: Literal["brave", "serpapi", "core"] = Query(default="brave"),
+    provider: Literal["brave", "serpapi", "core", "scopus", "wos_starter", "ieee_xplore"] = Query(default="brave"),
     user: User = Admin, db: Session = Depends(get_db),
 ) -> None:
     svc.delete_credential(db, organization_id=user.organization_id,
@@ -135,11 +135,11 @@ def delete_provider_credential(
 
 @router.post("/provider/test")
 def test_provider_credential(
-    provider: Literal["brave", "serpapi", "core"] = Query(default="brave"),
+    provider_id: Literal["brave", "serpapi", "core", "scopus", "wos_starter", "ieee_xplore"] = Query(default="brave", alias="provider"),
     user: User = Admin, db: Session = Depends(get_db),
 ) -> dict:
-    key = svc._decrypt_provider_key(db, user.organization_id, provider)
-    if provider == "brave":
+    key = svc._decrypt_provider_key(db, user.organization_id, provider_id)
+    if provider_id == "brave":
         try:
             page = BraveSearchProvider(key).search(
                 query="AIOL search connection check", country="US",
@@ -148,7 +148,7 @@ def test_provider_credential(
         except BraveSearchError as exc:
             return {"status": "failed", "reason": exc.kind, "message": str(exc)}
         sample_count = len(page.items)
-    elif provider == "serpapi":
+    elif provider_id == "serpapi":
         try:
             page = SerpApiSearchProvider(key).search(
                 query="AIOL search connection check", engine="google",
@@ -158,9 +158,12 @@ def test_provider_credential(
             return {"status": "failed", "reason": exc.kind, "message": str(exc)}
         sample_count = len(page.items)
     else:
-        core = next(p for p in knowledge_search_providers(api_keys={"core": key}) if p.name == "core")
+        scholarly = next(
+            item for item in knowledge_search_providers(api_keys={provider_id: key})
+            if item.name == provider_id
+        )
         try:
-            sample_count = len(core.search("AIOL search connection check", limit=1))
+            sample_count = len(scholarly.search("AIOL search connection check", limit=1))
         except ProviderUnavailable as exc:
             return {"status": "failed", "reason": "provider_error", "message": str(exc)}
     record_audit_log(
@@ -170,10 +173,10 @@ def test_provider_credential(
         action="knowledge_web_search.credential_tested",
         resource_type="knowledge_web_search_credential",
         resource_id=None,
-        new_value={"provider": provider, "result_count": sample_count},
+        new_value={"provider": provider_id, "result_count": sample_count},
     )
     db.commit()
-    return {"status": "connected", "sample_result_count": sample_count, "provider": provider}
+    return {"status": "connected", "sample_result_count": sample_count, "provider": provider_id}
 
 
 @router.post("/runs", status_code=status.HTTP_202_ACCEPTED)

@@ -288,8 +288,8 @@
     var providerCard = node('section', 'aiol-ws__card');
     providerCard.appendChild(node('h3', null, tr('Choose sources for this search', 'منابع این جست‌وجو را انتخاب کنید')));
     providerCard.appendChild(node('p', 'aiol-ws__muted', tr(
-      'Every selected source is queried for each phrase. SerpApi is a paid third-party service; Google, Bing, Yahoo, Google Scholar and the other SerpApi engines each create separate billable searches. Pagination may add more requests.',
-      'هر منبع انتخاب‌شده برای تک‌تک عبارت‌ها جست‌وجو می‌شود. SerpApi سرویس شخص ثالثِ پولی است؛ Google، Bing، Yahoo، Google Scholar و سایر موتورهای آن هرکدام درخواست جداگانه و قابل‌محاسبه ایجاد می‌کنند. صفحه‌بندی ممکن است درخواست‌ها را بیشتر کند.'
+      'Every selected source is queried for each phrase. SerpApi is a paid third-party service; Google, Bing, Yahoo, Google Scholar and the other SerpApi engines each create separate billable searches. Subscription sources are optional and return at most 25 records per phrase in this connector. Pagination may add more requests.',
+      'هر منبع انتخاب‌شده برای تک‌تک عبارت‌ها جست‌وجو می‌شود. SerpApi سرویس شخص ثالثِ پولی است؛ Google، Bing، Yahoo، Google Scholar و سایر موتورهای آن هرکدام درخواست جداگانه و قابل‌محاسبه ایجاد می‌کنند. منابع اشتراکی اختیاری‌اند و در این اتصال حداکثر ۲۵ رکورد برای هر عبارت برمی‌گردانند. صفحه‌بندی ممکن است درخواست‌ها را بیشتر کند.'
     )));
     var providerGrid = node('div', 'aiol-ws__provider-grid');
     var providerSpecs = [
@@ -313,7 +313,10 @@
       ['eric', 'ERIC Education', 'ERIC (آموزش)'],
       ['datacite', 'DataCite', 'DataCite'],
       ['zenodo', 'Zenodo', 'Zenodo'],
-      ['core', 'CORE', 'CORE']
+      ['core', 'CORE', 'CORE'],
+      ['scopus', 'Scopus (API key)', 'Scopus (کلید API)', false],
+      ['wos_starter', 'Web of Science Starter (API key)', 'Web of Science Starter (کلید API)', false],
+      ['ieee_xplore', 'IEEE Xplore (API key)', 'IEEE Xplore (کلید API)', false]
     ];
     selectedProviderChecks = {};
     var sourceEstimate = node('small', 'aiol-ws__muted');
@@ -338,7 +341,7 @@
     }
     providerSpecs.forEach(function (spec) {
       var label = node('label', 'aiol-ws__provider-option');
-      var checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.value = spec[0]; checkbox.checked = true;
+      var checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.value = spec[0]; checkbox.checked = spec.length < 4 || spec[3] === true;
       checkbox.addEventListener('change', refreshSourceEstimate);
       selectedProviderChecks[spec[0]] = checkbox;
       label.appendChild(checkbox);
@@ -448,7 +451,8 @@
     return api('/knowledge-web-search/provider').then(function (info) {
       card.textContent = '';
       var providerNames = {
-        brave: 'Brave Search', serpapi: 'SerpApi (Google / Bing / Yahoo / others)', core: 'CORE API'
+        brave: 'Brave Search', serpapi: 'SerpApi (Google / Bing / Yahoo / others)', core: 'CORE API',
+        scopus: 'Scopus', wos_starter: 'Web of Science Starter', ieee_xplore: 'IEEE Xplore'
       };
       var statusList = node('div', 'aiol-ws__stats');
       (info.providers || [{provider: 'brave', configured: info.configured, credential_last4: info.credential_last4}]).forEach(function (entry) {
@@ -460,12 +464,15 @@
       });
       card.appendChild(statusList);
       card.appendChild(node('p', 'aiol-ws__muted', tr(
-        'Google, Bing and Yahoo results are fetched through SerpApi, a third-party paid provider, not through official raw-result APIs. Crossref, PubMed, Europe PMC, OpenAlex, Semantic Scholar, arXiv, OpenAIRE Graph, DOAJ, ClinicalTrials.gov, ERIC, DataCite and Zenodo use their scholarly interfaces directly; CORE needs an administrator API key.',
-        'نتایج Google، Bing و Yahoo از طریق SerpApi، یک ارائه‌دهندهٔ شخص ثالثِ پولی، دریافت می‌شوند و API رسمیِ نتایج خام نیستند. Crossref، PubMed، Europe PMC، OpenAlex، Semantic Scholar، arXiv، OpenAIRE Graph، DOAJ، ClinicalTrials.gov، ERIC، DataCite و Zenodo مستقیماً از رابط علمی خود استفاده می‌کنند؛ CORE به کلید API مدیر نیاز دارد.'
+        'Google, Bing and Yahoo are returned by the paid SerpApi integration, not official raw-result APIs. Crossref, PubMed, Europe PMC, OpenAlex, Semantic Scholar, arXiv, OpenAIRE Graph, DOAJ, ClinicalTrials.gov, ERIC, DataCite and Zenodo use direct scholarly interfaces. CORE, Scopus, Web of Science Starter and IEEE Xplore require administrator-managed API keys; subscription entitlements and quotas apply. Only search metadata is returned; full text is not fetched.',
+        'نتایج Google، Bing و Yahoo از مسیر سرویس پولی SerpApi می‌آیند و API رسمی نتایج خام نیستند. Crossref، PubMed، Europe PMC، OpenAlex، Semantic Scholar، arXiv، OpenAIRE Graph، DOAJ، ClinicalTrials.gov، ERIC، DataCite و Zenodo از رابط‌های علمی مستقیم استفاده می‌کنند. CORE، Scopus، Web of Science Starter و IEEE Xplore به کلید API تحت مدیریت مدیر نیاز دارند و سهمیه و سطح دسترسی اشتراک اعمال می‌شود. فقط فرادادهٔ جست‌وجو دریافت می‌شود و متن کامل واکشی نمی‌شود.'
       )));
       if (info.can_configure) {
         var provider = document.createElement('select');
-        [['brave', 'Brave Search'], ['serpapi', 'SerpApi'], ['core', 'CORE API']].forEach(function (item) {
+        [
+          ['brave', 'Brave Search'], ['serpapi', 'SerpApi'], ['core', 'CORE API'],
+          ['scopus', 'Scopus'], ['wos_starter', 'Web of Science Starter'], ['ieee_xplore', 'IEEE Xplore']
+        ].forEach(function (item) {
           appendOption(provider, item[0], item[1]);
         });
         var key = document.createElement('input'); key.type = 'password'; key.autocomplete = 'new-password';
@@ -640,7 +647,8 @@
             openalex: 'OpenAlex', semantic_scholar: 'Semantic Scholar',
             arxiv: 'arXiv', openaire: 'OpenAIRE Graph', doaj: 'DOAJ',
             clinicaltrials: 'ClinicalTrials.gov', eric: 'ERIC Education',
-            datacite: 'DataCite', zenodo: 'Zenodo', core: 'CORE'
+            datacite: 'DataCite', zenodo: 'Zenodo', core: 'CORE',
+            scopus: 'Scopus', wos_starter: 'Web of Science Starter', ieee_xplore: 'IEEE Xplore'
           };
           body.appendChild(node('span', 'aiol-ws__pill', labels[sourceProvider] || sourceProvider));
         });
