@@ -4,7 +4,7 @@
   "captured_on_utc": "2026-12-11",
   "query": "GitHub Actions workflow runs with status=failure, paginated at 100 items per page",
   "total_count_reported": 959,
-  "unique_runs_captured": 959,
+  "unique_runs_captured": 966,
   "completeness": "Complete 10-page snapshot: 9 pages of 100 and one page of 59; unique workflow-run IDs.",
   "run_fields": "This is metadata and run URLs only. GitHub did not provide logs for the sampled current failed jobs; latest run jobs had null steps/logs_url and logs download returned BlobNotFound.",
   "diagnostic": {
@@ -41,6 +41,139 @@
     ]
   },
   "runs": [
+    {
+      "id": 48774040060,
+      "name": "Client suite CI",
+      "workflow_id": 402791715,
+      "workflow_path": ".github/workflows/clients.yml",
+      "run_number": 238,
+      "run_attempt": 2,
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "perf/android-release-apk-size",
+      "head_sha": "ee25cd1a1375039eb21c95bd46eae5b94bbd14ce",
+      "pull_requests": [
+        {
+          "number": 14
+        }
+      ],
+      "archive_note": "Attempt 2 failed before runner start; retry is being run after repository became public."
+    },
+    {
+      "id": 48774036549,
+      "name": "WordPress plugin CI",
+      "workflow_id": 405626611,
+      "workflow_path": ".github/workflows/wordpress.yml",
+      "run_number": 453,
+      "run_attempt": 2,
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "feat/aiol-client-dashboard",
+      "head_sha": "b7887ac216ef31c20fade38fe738e8ed469d01c0",
+      "pull_requests": [
+        {
+          "number": 13
+        }
+      ],
+      "archive_note": "Attempt 2 failed before runner start; attempt 3 subsequently passed after repository became public."
+    },
+    {
+      "id": 48774036530,
+      "name": "Backend CI",
+      "workflow_id": 393823225,
+      "workflow_path": ".github/workflows/ci.yml",
+      "run_number": 604,
+      "run_attempt": 2,
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "feat/aiol-client-dashboard",
+      "head_sha": "b7887ac216ef31c20fade38fe738e8ed469d01c0",
+      "pull_requests": [
+        {
+          "number": 13
+        }
+      ],
+      "archive_note": "Attempt 2 failed before runner start; retry is being run after repository became public."
+    },
+    {
+      "id": 48774036493,
+      "name": "Client suite CI",
+      "workflow_id": 402791715,
+      "workflow_path": ".github/workflows/clients.yml",
+      "run_number": 237,
+      "run_attempt": 2,
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "feat/aiol-client-dashboard",
+      "head_sha": "b7887ac216ef31c20fade38fe738e8ed469d01c0",
+      "pull_requests": [
+        {
+          "number": 13
+        }
+      ],
+      "archive_note": "Attempt 2 failed before runner start; retry is being run after repository became public."
+    },
+    {
+      "id": 48773624101,
+      "name": "WordPress plugin CI",
+      "workflow_id": 405626611,
+      "workflow_path": ".github/workflows/wordpress.yml",
+      "run_number": 452,
+      "run_attempt": 2,
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "handoff/mobile-2026-12-01",
+      "head_sha": "cf1ea2bd04c6d4a0cdd662c181de6ccc00482dd5",
+      "pull_requests": [
+        {
+          "number": 11
+        }
+      ],
+      "archive_note": "Attempt 2 failed before runner start; retry is being run after repository became public."
+    },
+    {
+      "id": 48773624145,
+      "name": "Backend CI",
+      "workflow_id": 393823225,
+      "workflow_path": ".github/workflows/ci.yml",
+      "run_number": 603,
+      "run_attempt": 2,
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "handoff/mobile-2026-12-01",
+      "head_sha": "cf1ea2bd04c6d4a0cdd662c181de6ccc00482dd5",
+      "pull_requests": [
+        {
+          "number": 11
+        }
+      ],
+      "archive_note": "Attempt 2 failed before runner start; retry is being run after repository became public."
+    },
+    {
+      "id": 48773623927,
+      "name": "Client suite CI",
+      "workflow_id": 402791715,
+      "workflow_path": ".github/workflows/clients.yml",
+      "run_number": 236,
+      "run_attempt": 2,
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "handoff/mobile-2026-12-01",
+      "head_sha": "cf1ea2bd04c6d4a0cdd662c181de6ccc00482dd5",
+      "pull_requests": [
+        {
+          "number": 11
+        }
+      ],
+      "archive_note": "Attempt 2 failed before runner start; retry is being run after repository became public."
+    },
     {
       "id": 48752292178,
       "name": "Backend CI",
@@ -23962,5 +24095,7 @@
       "html_url": "https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/40384397091",
       "pull_requests": []
     }
-  ]
+  ],
+  "archive_updated_on_utc": "2026-12-11",
+  "additional_recovery_context": "Recent account-billing blocked runs preserved before cleanup; successful retries should be retained as current results."
 }
