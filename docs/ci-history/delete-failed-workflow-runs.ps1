@@ -154,7 +154,7 @@ foreach ($id in $archivedIds) {
             $alreadyMissing++
         } else {
             [void]$failedIds.Add([string]$id)
-            $stopReason = "HTTP $statusCode while deleting run $id: $($_.Exception.Message)"
+            $stopReason = "HTTP $statusCode while deleting run ${id}: $($_.Exception.Message)"
             break
         }
     }
