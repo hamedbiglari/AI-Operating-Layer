@@ -1,7 +1,7 @@
 """Persist federated source-search progress and prior result snapshots.
 
 Revision ID: 0099_knowledge_search_federation
-Revises: 0098_knowledge_web_search_expansion
+Revises: 0098_kw_search_expansion
 """
 from alembic import op
 import sqlalchemy as sa
@@ -9,7 +9,7 @@ from sqlalchemy.dialects import postgresql
 
 
 revision = "0099_knowledge_search_federation"
-down_revision = "0098_knowledge_web_search_expansion"
+down_revision = "0098_kw_search_expansion"
 branch_labels = None
 depends_on = None
 
