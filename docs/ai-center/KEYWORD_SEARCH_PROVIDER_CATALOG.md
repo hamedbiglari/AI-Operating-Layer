@@ -33,10 +33,14 @@ ClinicalTrials.gov adds trial registry records; it is not a substitute for trial
 
 ## General web search engines
 
+There are 11 general-web sources: Brave, seven SerpApi engine choices, DeepSeek, Exa, and Tavily. Exa and Tavily are key-gated and opt-in.
+
 | Source ID | Search source | Access path |
 | --- | --- | --- |
 | `brave` | Brave Web | Brave Search API |
 | `deepseek` | [DeepSeek Search API](https://api-docs.deepseek.com/api/search/) | Official API; admin key; metadata and snippets only; at most 50 results per phrase; country filter unavailable |
+| `exa` | [Exa Search API](https://docs.exa.ai/reference/search) | Official API; admin key; Lite mode; metadata only, no page text requested; at most 100 results per phrase; ISO country localization |
+| `tavily` | [Tavily Search API](https://docs.tavily.com/documentation/api-reference/endpoint/search) | Official API; admin key; basic mode; one short excerpt per result, raw page text and generated answer disabled; at most 20 results per phrase; language boost, no country filter |
 | `google` | [Google Web](https://serpapi.com/search-api) | SerpApi third-party engine |
 | `bing` | [Bing Web](https://serpapi.com/bing-search-api) | SerpApi third-party engine |
 | `yahoo` | [Yahoo Web](https://serpapi.com/yahoo-search-api) | SerpApi third-party engine |
@@ -45,14 +49,15 @@ ClinicalTrials.gov adds trial registry records; it is not a substitute for trial
 | `baidu` | [Baidu Web](https://serpapi.com/baidu-search-api) | SerpApi third-party engine |
 | `google_scholar` | [Google Scholar](https://serpapi.com/google-scholar-api) | SerpApi third-party engine |
 
-The SerpApi and DeepSeek credentials are encrypted and stored per organization. Selected engines produce separate API calls and may incur charges. The UI estimates base requests by phrase and selected source, plus SerpApi pagination. DeepSeek Search supports at most 50 results per phrase and does not accept a country-code filter. Do not run large lists until an administrator checks provider plans, quotas, and budget.
+The SerpApi, DeepSeek, Exa, and Tavily credentials are encrypted and stored per organization. Selected sources produce separate API calls and may incur charges or consume provider credits under the configured plan. The UI estimates base requests by phrase and selected source, plus SerpApi pagination; Exa-reported dollar cost and Tavily-reported credit usage are included in run status when the providers return them. Exa Lite supports at most 100 metadata results per phrase and accepts ISO country localization. Tavily Search supports at most 20 results per phrase, returns a short provider excerpt, and uses the selected language as a ranking boost without applying the country filter. DeepSeek Search supports at most 50 results per phrase and does not accept a country-code filter. These key-gated sources are optional and unchecked by default. Check current provider plans, quotas, terms, and budget before large runs.
 
 ## Integrity and coverage rules
 
 - Source cards preserve provider attribution, exact matching phrase, rank, and result snapshot.
 - Duplicate URLs merge across sources while retaining each source attribution.
 - A missing credential, rate limit, provider error, or result budget cap is visible in the run status.
-- Search result metadata is not proof that the page's full text was read.
+- Search result metadata is not proof that the page's full text was read. Exa Lite requests no page text or highlights; Tavily requests one short excerpt and disables raw page content and generated answers.
 - No coverage percentage claims that all online documents exist in the selected indexes.
 - Google/Bing/Yahoo are labeled as third-party SerpApi results because their general developer search APIs are not currently available for new raw-result integrations.
 - DeepSeek Search is an official bearer-authenticated Search API. This connector requests `need_content=false`, stores only result metadata and short snippets, and leaves full-page reading to the selected-source ingestion flow. Its documented endpoint is limited to 50 results per request and does not provide a country-code parameter. Check [DeepSeek API documentation](https://api-docs.deepseek.com/guides/search/) for current billing and rate limits before large searches.
+- Exa Search uses its official Lite mode with no `contents` request, so results remain metadata-only; it accepts up to 100 results and can use the application country code for localization. Tavily Search uses its official basic endpoint, requests one short excerpt, disables raw content and answers, and accepts up to 20 results. It receives the selected base language for ranking but does not apply the application country filter. Both are administrator-key gated and unchecked by default; current cost and credit usage depend on provider plans.

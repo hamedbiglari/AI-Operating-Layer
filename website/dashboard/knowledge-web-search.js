@@ -295,6 +295,8 @@
     var providerSpecs = [
       ['brave', 'Brave Web', 'وب‌عمومی'],
       ['deepseek', 'DeepSeek Search API (admin key; global results)', 'DeepSeek Search API (کلید مدیر؛ نتایج جهانی)', false],
+      ['exa', 'Exa Search Lite (admin key; up to 100 results/phrase)', 'Exa Search Lite (کلید مدیر؛ حداکثر ۱۰۰ نتیجه برای هر عبارت)', false],
+      ['tavily', 'Tavily Search (admin key; up to 20 results/phrase)', 'Tavily Search (کلید مدیر؛ حداکثر ۲۰ نتیجه برای هر عبارت)', false],
       ['google', 'Google via SerpApi', 'Google از مسیر SerpApi'],
       ['bing', 'Bing via SerpApi', 'Bing از مسیر SerpApi'],
       ['yahoo', 'Yahoo via SerpApi', 'Yahoo از مسیر SerpApi'],
@@ -340,8 +342,8 @@
       var estimate = perTermRequests * termCount;
       var baseRequests = chosen.length * termCount;
       sourceEstimate.textContent = tr(
-        'Selected sources: ' + chosen.length + ' · Base provider requests before pagination/retries: about ' + baseRequests.toLocaleString() + ' · SerpApi billable-request upper bound with pagination: about ' + estimate.toLocaleString() + '. The 50,000-result cap may stop the run sooner; check quotas and billing for every selected provider, including SerpApi and DeepSeek.',
-        'منابع انتخاب‌شده: ' + chosen.length + ' · درخواست پایهٔ ارائه‌دهندگان پیش از صفحه‌بندی و تلاش مجدد: حدود ' + baseRequests.toLocaleString() + ' · سقف برآورد درخواست‌های پولی SerpApi با صفحه‌بندی: حدود ' + estimate.toLocaleString() + '. سقف ۵۰٬۰۰۰ نتیجه ممکن است اجرا را زودتر متوقف کند؛ سهمیه و هزینهٔ همهٔ سرویس‌های انتخاب‌شده، از جمله SerpApi و DeepSeek، را پیش از جست‌وجوی بزرگ بررسی کنید.'
+        'Selected sources: ' + chosen.length + ' · Base provider requests before pagination/retries: about ' + baseRequests.toLocaleString() + ' · SerpApi billable-request upper bound with pagination: about ' + estimate.toLocaleString() + '. The 50,000-result cap may stop the run sooner; check quotas and billing for every selected provider, including SerpApi, DeepSeek, Exa, and Tavily.',
+        'منابع انتخاب‌شده: ' + chosen.length + ' · درخواست پایهٔ ارائه‌دهندگان پیش از صفحه‌بندی و تلاش مجدد: حدود ' + baseRequests.toLocaleString() + ' · سقف برآورد درخواست‌های پولی SerpApi با صفحه‌بندی: حدود ' + estimate.toLocaleString() + '. سقف ۵۰٬۰۰۰ نتیجه ممکن است اجرا را زودتر متوقف کند؛ سهمیه و هزینهٔ همهٔ سرویس‌های انتخاب‌شده، از جمله SerpApi، DeepSeek، Exa و Tavily، را پیش از جست‌وجوی بزرگ بررسی کنید.'
       );
     }
     providerSpecs.forEach(function (spec) {
@@ -366,8 +368,8 @@
     var provider = node('div', 'aiol-ws__card'); provider.id = 'aiol-ws-provider'; panel.appendChild(provider);
     var stats = node('div', 'aiol-ws__stats'); panel.appendChild(stats);
     panel.appendChild(node('p', 'aiol-ws__muted', tr(
-      'Results are deduplicated by URL across the selected search engines and scientific indexes. Large runs lower provider depth and stop at a 50,000 unique-result budget. DeepSeek Search is a separate first-party API, accepts up to 50 results per phrase, and does not apply the selected country filter. Search indexes are incomplete snapshots, so this cannot prove every relevant online source was found.',
-      'نتیجه‌ها بر اساس نشانی در میان موتورهای انتخاب‌شده و پایگاه‌های علمی تکرارزدایی می‌شوند. در جست‌وجوی بزرگ، عمق هر منبع کاهش می‌یابد و سقف ۵۰٬۰۰۰ نتیجهٔ یکتا اعمال می‌شود. DeepSeek Search یک API مستقیم و جداگانه است، برای هر عبارت حداکثر ۵۰ نتیجه می‌دهد و فیلتر کشور انتخاب‌شده را اعمال نمی‌کند. نمایه‌های جست‌وجو کامل نیستند؛ بنابراین یافتن همهٔ منابع مرتبط تضمین نمی‌شود.'
+      'Results are deduplicated by URL across the selected search engines and scientific indexes. Large runs lower provider depth and stop at a 50,000 unique-result budget. Exa Lite is an official metadata-only API capped at 100 results per phrase and can localize by country. Tavily is an official API capped at 20 results per phrase; it returns short excerpts, omits raw page content, and does not apply the country filter. DeepSeek Search is capped at 50 results per phrase and does not apply the country filter. Search indexes are incomplete snapshots, so this cannot prove every relevant online source was found.',
+      'نتیجه‌ها بر اساس نشانی در میان موتورهای انتخاب‌شده و پایگاه‌های علمی تکرارزدایی می‌شوند. در جست‌وجوی بزرگ، عمق هر منبع کاهش می‌یابد و سقف ۵۰٬۰۰۰ نتیجهٔ یکتا اعمال می‌شود. Exa Lite یک API رسمیِ فراداده‌محور است، برای هر عبارت حداکثر ۱۰۰ نتیجه می‌دهد و می‌تواند نتایج را بر اساس کشور بومی‌سازی کند. Tavily یک API رسمی با سقف ۲۰ نتیجه برای هر عبارت است؛ گزیده‌های کوتاه می‌دهد، متن خام صفحه را نمی‌گیرد و فیلتر کشور را اعمال نمی‌کند. DeepSeek Search حداکثر ۵۰ نتیجه برای هر عبارت می‌دهد و فیلتر کشور را اعمال نمی‌کند. نمایه‌های جست‌وجو کامل نیستند؛ بنابراین یافتن همهٔ منابع مرتبط تضمین نمی‌شود.'
     )));
     var resultsHeader = node('div', 'aiol-ws__toolbar');
     var selectAllWrap = node('label', 'aiol-ws__select-all'), selectAll = document.createElement('input'); selectAll.type = 'checkbox';
@@ -456,7 +458,7 @@
     return api('/knowledge-web-search/provider').then(function (info) {
       card.textContent = '';
       var providerNames = {
-        brave: 'Brave Search', serpapi: 'SerpApi (Google / Bing / Yahoo / others)', deepseek: 'DeepSeek Search API', core: 'CORE API',
+        brave: 'Brave Search', serpapi: 'SerpApi (Google / Bing / Yahoo / others)', deepseek: 'DeepSeek Search API', exa: 'Exa Search Lite', tavily: 'Tavily Search', core: 'CORE API',
         scopus: 'Scopus / Elsevier', wos_starter: 'Web of Science Starter', ieee_xplore: 'IEEE Xplore',
         sciencedirect: 'ScienceDirect', springer_nature: 'Springer Nature Metadata API',
         wiley_nexus: 'Wiley Nexus'
@@ -477,7 +479,7 @@
       if (info.can_configure) {
         var provider = document.createElement('select');
         [
-          ['brave', 'Brave Search'], ['serpapi', 'SerpApi'], ['deepseek', 'DeepSeek Search API'], ['core', 'CORE API'],
+          ['brave', 'Brave Search'], ['serpapi', 'SerpApi'], ['deepseek', 'DeepSeek Search API'], ['exa', 'Exa Search Lite'], ['tavily', 'Tavily Search'], ['core', 'CORE API'],
           ['scopus', 'Scopus / Elsevier'], ['wos_starter', 'Web of Science Starter'], ['ieee_xplore', 'IEEE Xplore'],
           ['sciencedirect', 'ScienceDirect / Elsevier'], ['springer_nature', 'Springer Nature Metadata API'],
           ['wiley_nexus', 'Wiley Nexus']
@@ -612,12 +614,15 @@
         datacite: 'DataCite', zenodo: 'Zenodo', core: 'CORE',
         scopus: 'Scopus / Elsevier', wos_starter: 'Web of Science Starter', ieee_xplore: 'IEEE Xplore',
         sciencedirect: 'ScienceDirect', springer_nature: 'Springer Nature Metadata API',
-        deepseek: 'DeepSeek Search API', wiley_sru: 'Wiley SRU', wiley_nexus: 'Wiley Nexus'
+        deepseek: 'DeepSeek Search API', exa: 'Exa Search Lite', tavily: 'Tavily Search', wiley_sru: 'Wiley SRU', wiley_nexus: 'Wiley Nexus'
       };
       var summary = Object.keys(providers).map(function (name) {
         var provider = providers[name] || {};
+        var usage = '';
+        if (Number.isFinite(Number(provider.credits_used))) usage += ' · ' + formatCount(provider.credits_used) + ' credits';
+        if (Number.isFinite(Number(provider.estimated_cost_usd))) usage += ' · $' + Number(provider.estimated_cost_usd).toFixed(4);
         return (names[name] || name) + ': ' + (provider.status || 'pending') +
-          ' (' + formatCount(provider.results_received) + ')';
+          ' (' + formatCount(provider.results_received) + ')' + usage;
       }).join(' · ');
       if (summary) resultStats.appendChild(node('small', 'aiol-ws__muted', summary));
       selectionAll.checked = !!page.total && state.selected === page.total;
@@ -662,7 +667,7 @@
             datacite: 'DataCite', zenodo: 'Zenodo', core: 'CORE',
             scopus: 'Scopus / Elsevier', wos_starter: 'Web of Science Starter', ieee_xplore: 'IEEE Xplore',
             sciencedirect: 'ScienceDirect', springer_nature: 'Springer Nature Metadata API',
-            deepseek: 'DeepSeek Search API', wiley_sru: 'Wiley SRU', wiley_nexus: 'Wiley Nexus'
+            deepseek: 'DeepSeek Search API', exa: 'Exa Search Lite', tavily: 'Tavily Search', wiley_sru: 'Wiley SRU', wiley_nexus: 'Wiley Nexus'
           };
           body.appendChild(node('span', 'aiol-ws__pill', labels[sourceProvider] || sourceProvider));
         });

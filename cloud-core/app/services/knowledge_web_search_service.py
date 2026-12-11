@@ -13,6 +13,8 @@ from sqlalchemy.orm import Session
 
 from app.integrations.web_search.brave import BraveSearchError, BraveSearchProvider
 from app.integrations.web_search.deepseek import DeepSeekSearchError, DeepSeekSearchProvider
+from app.integrations.web_search.exa import ExaSearchError, ExaSearchProvider
+from app.integrations.web_search.tavily import TavilySearchError, TavilySearchProvider
 from app.integrations.web_search.serpapi import ENGINE_IDS as SERPAPI_ENGINES, SerpApiError, SerpApiSearchProvider
 from app.integrations.research.scholarly import ProviderUnavailable, ScholarlyRecord, knowledge_search_providers
 from app.models.ai_center import KnowledgeKeyword
@@ -41,10 +43,12 @@ SEARCH_LEASE_MINUTES = 45
 MAX_TOTAL_CANDIDATES_PER_RUN = 50_000
 MAX_SCHOLAR_RESULTS_PER_QUERY = 100
 MAX_DEEPSEEK_RESULTS_PER_QUERY = 50
-WEB_PROVIDER_IDS = {"brave", *SERPAPI_ENGINES, "deepseek"}
+MAX_EXA_RESULTS_PER_QUERY = 100
+MAX_TAVILY_RESULTS_PER_QUERY = 20
+WEB_PROVIDER_IDS = {"brave", *SERPAPI_ENGINES, "deepseek", "exa", "tavily"}
 SCHOLARLY_PROVIDER_IDS = {"crossref", "pubmed", "europepmc", "openalex", "semantic_scholar", "arxiv", "openaire", "doaj", "core", "clinicaltrials", "eric", "datacite", "zenodo", "scopus", "wos_starter", "ieee_xplore", "sciencedirect", "springer_nature", "wiley_sru", "wiley_nexus"}
 PROVIDER_IDS = WEB_PROVIDER_IDS | SCHOLARLY_PROVIDER_IDS
-CREDENTIAL_PROVIDER_IDS = {"brave", "serpapi", "deepseek", "core", "scopus", "wos_starter", "ieee_xplore", "sciencedirect", "springer_nature", "wiley_nexus"}
+CREDENTIAL_PROVIDER_IDS = {"brave", "serpapi", "deepseek", "exa", "tavily", "core", "scopus", "wos_starter", "ieee_xplore", "sciencedirect", "springer_nature", "wiley_nexus"}
 LEGACY_PROVIDER_SELECTION = ["brave", "crossref", "pubmed", "europepmc", "openalex"]
 DEFAULT_PROVIDER_SELECTION = [
     "brave", "google", "bing", "yahoo", "duckduckgo", "yandex", "baidu", "google_scholar",
@@ -327,7 +331,7 @@ def _safe_scholarly_url(record: ScholarlyRecord) -> str | None:
 
 def _effective_result_depth(
     query_count: int, requested_depth: int, web_provider_count: int, scholarly_provider_count: int,
-    deepseek_provider_count: int = 0,
+    deepseek_provider_count: int = 0, exa_provider_count: int = 0, tavily_provider_count: int = 0,
 ) -> int:
     depth = max(1, min(int(requested_depth), MAX_RESULTS_PER_QUERY))
     while query_count and depth > 1:
@@ -335,6 +339,8 @@ def _effective_result_depth(
             web_provider_count * depth
             + scholarly_provider_count * min(depth, MAX_SCHOLAR_RESULTS_PER_QUERY)
             + deepseek_provider_count * min(depth, MAX_DEEPSEEK_RESULTS_PER_QUERY)
+            + exa_provider_count * min(depth, MAX_EXA_RESULTS_PER_QUERY)
+            + tavily_provider_count * min(depth, MAX_TAVILY_RESULTS_PER_QUERY)
         ) * query_count
         if estimated <= MAX_TOTAL_CANDIDATES_PER_RUN:
             break
@@ -366,6 +372,8 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
     brave = None
     serpapi = None
     deepseek = None
+    exa = None
+    tavily = None
     keyed_scholarly_providers = {
         "core": "CORE", "scopus": "Scopus", "wos_starter": "Web of Science Starter",
         "ieee_xplore": "IEEE Xplore", "sciencedirect": "ScienceDirect",
@@ -420,6 +428,29 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
             bucket["last_error"] = str(getattr(exc, "detail", exc))[:300]
             statuses["deepseek"] = bucket
             warnings.append("DeepSeek Search is selected but has no administrator API credential.")
+
+    for provider_name, display_name, adapter in (
+        ("exa", "Exa Search", ExaSearchProvider),
+        ("tavily", "Tavily Search", TavilySearchProvider),
+    ):
+        if provider_name not in selected:
+            continue
+        try:
+            provider = adapter(_decrypt_provider_key(db, run.organization_id, provider_name))
+            bucket = _provider_bucket(statuses, provider_name)
+            if bucket["status"] in ("pending", "not_configured", "unavailable"):
+                bucket["status"] = "ready"
+            statuses[provider_name] = bucket
+            if provider_name == "exa":
+                exa = provider
+            else:
+                tavily = provider
+        except (HTTPException, ValueError) as exc:
+            bucket = _provider_bucket(statuses, provider_name)
+            bucket["status"] = "not_configured"
+            bucket["last_error"] = str(getattr(exc, "detail", exc))[:300]
+            statuses[provider_name] = bucket
+            warnings.append(f"{display_name} is selected but has no administrator API credential.")
 
     for provider_name, display_name in keyed_scholarly_providers.items():
         if provider_name not in selected:
@@ -496,9 +527,15 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
         (1 if brave else 0) + (len(serp_engines) if serpapi else 0),
         len(providers),
         1 if deepseek else 0,
+        1 if exa else 0,
+        1 if tavily else 0,
     )
     if deepseek and effective_depth > MAX_DEEPSEEK_RESULTS_PER_QUERY:
         warnings.append("DeepSeek Search is capped at 50 results per phrase.")
+    if exa and effective_depth > MAX_EXA_RESULTS_PER_QUERY:
+        warnings.append("Exa Search Lite is capped at 100 results per phrase.")
+    if tavily and effective_depth > MAX_TAVILY_RESULTS_PER_QUERY:
+        warnings.append("Tavily Search is capped at 20 results per phrase.")
     if serpapi and any(effective_depth > serpapi.result_limit(engine) for engine in serp_engines):
         warnings.append("One or more SerpApi engines are capped at 100 results per phrase.")
     run.effective_depth = effective_depth
@@ -649,6 +686,66 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
                             item.get("page_age"), query, "deepseek",
                             int(item.get("position") or 0), query_index,
                         )
+
+        if exa:
+            bucket = _provider_bucket(statuses, "exa")
+            try:
+                page = exa.search(
+                    query=query, country=run.country,
+                    count=min(effective_depth, MAX_EXA_RESULTS_PER_QUERY),
+                )
+            except ExaSearchError as exc:
+                bucket["failures"] += 1
+                bucket["last_error"] = str(exc)[:300]
+                bucket["status"] = "rate_limited" if exc.kind == "rate_limited" else "unavailable"
+                statuses["exa"] = bucket
+                warnings.append("Exa Search failed for one or more phrases.")
+                if exc.kind in ("auth_failed", "insufficient_balance", "rate_limited"):
+                    exa = None
+            else:
+                bucket["queries_searched"] += 1
+                bucket["results_received"] += len(page.items)
+                if page.estimated_cost_usd is not None:
+                    bucket["estimated_cost_usd"] = round(
+                        float(bucket.get("estimated_cost_usd") or 0) + page.estimated_cost_usd, 8,
+                    )
+                bucket["status"] = "partial" if bucket["failures"] else "searched"
+                statuses["exa"] = bucket
+                for item in page.items:
+                    add_candidate(
+                        item.get("url") or "", item.get("title"), None,
+                        item.get("page_age"), query, "exa",
+                        int(item.get("position") or 0), query_index,
+                    )
+
+        if tavily:
+            bucket = _provider_bucket(statuses, "tavily")
+            try:
+                page = tavily.search(
+                    query=query, search_lang=run.search_lang,
+                    count=min(effective_depth, MAX_TAVILY_RESULTS_PER_QUERY),
+                )
+            except TavilySearchError as exc:
+                bucket["failures"] += 1
+                bucket["last_error"] = str(exc)[:300]
+                bucket["status"] = "rate_limited" if exc.kind == "rate_limited" else "unavailable"
+                statuses["tavily"] = bucket
+                warnings.append("Tavily Search failed for one or more phrases.")
+                if exc.kind in ("auth_failed", "insufficient_balance", "rate_limited"):
+                    tavily = None
+            else:
+                bucket["queries_searched"] += 1
+                bucket["results_received"] += len(page.items)
+                if page.credits_used is not None:
+                    bucket["credits_used"] = int(bucket.get("credits_used") or 0) + page.credits_used
+                bucket["status"] = "partial" if bucket["failures"] else "searched"
+                statuses["tavily"] = bucket
+                for item in page.items:
+                    add_candidate(
+                        item.get("url") or "", item.get("title"), item.get("snippet"),
+                        item.get("page_age"), query, "tavily",
+                        int(item.get("position") or 0), query_index,
+                    )
 
         for provider_index, provider in enumerate(providers, start=1):
             if coverage_limit_hit:
