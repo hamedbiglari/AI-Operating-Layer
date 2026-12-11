@@ -35,3 +35,27 @@ Snapshot از endpoint اجراهای GitHub Actions با فیلتر `status=fai
 ## پاک‌سازی
 
 اتصال GitHub مورد استفاده برای این بررسی امکان فهرست‌کردن و rerun را دارد، اما endpoint حذف workflow-run را در اختیار نمی‌گذارد. اسکریپت کنار آرشیو آماده شده است. برای اجرای آن، توکن محلی باید مجوز `Actions: write` داشته باشد و ابتدا dry-run انجام شود.
+
+## اجرای پاک‌سازی از PowerShell
+
+ابتدا آرشیو و اسکریپت را در پوشهٔ موقت دریافت کنید. اجرای اول فقط dry-run است و چیزی حذف نمی‌کند؛ اجرای دوم حذف را آغاز می‌کند و به توکن دارای مجوز `Actions: write` نیاز دارد.
+
+```powershell
+$archiveBranch = 'ops/ci-failure-archive-2026-12-11'
+git fetch origin $archiveBranch
+if ($LASTEXITCODE -ne 0) { throw 'دریافت شاخهٔ آرشیو ناموفق بود.' }
+
+$archivePath = Join-Path $env:TEMP 'aiol-failed-workflow-runs-2026-12-11.json'
+$scriptPath = Join-Path $env:TEMP 'aiol-delete-failed-workflow-runs.ps1'
+
+git show "origin/$archiveBranch:docs/ci-history/failed-workflow-runs-2026-12-11.json" |
+    Set-Content -LiteralPath $archivePath -Encoding UTF8
+git show "origin/$archiveBranch:docs/ci-history/delete-failed-workflow-runs.ps1" |
+    Set-Content -LiteralPath $scriptPath -Encoding UTF8
+
+& $scriptPath -ArchiveJsonPath $archivePath
+# پس از بررسی شمارش و تأیید آرشیو:
+& $scriptPath -ArchiveJsonPath $archivePath -Delete
+```
+
+اسکریپت اگر اجرای ناموفق تازه‌ای خارج از snapshot ببیند، پیش از هر حذف متوقف می‌شود. گزارش حذف یا خطا را کنار فایل آرشیو نگه می‌دارد.
