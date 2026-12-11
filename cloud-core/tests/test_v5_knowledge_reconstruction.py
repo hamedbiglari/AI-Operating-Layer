@@ -296,7 +296,8 @@ def test_extracted_entity_claim_projects_an_unreviewed_graph_candidate(client, d
     assert evidence.status.value == "draft" and evidence.human_reviewed is False
     revision = db_session.scalar(select(KnowledgeGraphVersion).where(
         KnowledgeGraphVersion.knowledge_object_id == uuid.UUID(w["ko"]["id"]),
-    ))
+        KnowledgeGraphVersion.change_summary == "Knowledge transfer reconciled",
+    ).order_by(KnowledgeGraphVersion.version.desc()))
     assert revision is not None
     assert {change["kind"] for change in revision.changes} >= {
         "claim", "relationship", "evidence", "claim_evidence",
