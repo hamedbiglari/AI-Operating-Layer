@@ -117,7 +117,9 @@ def test_search_run_rejects_unknown_provider_without_creating_a_run(
     )
 
     assert response.status_code == 422
-    assert "Unsupported search provider" in response.json()["detail"]
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR"
+    assert "Unsupported search provider" in error["message"]
     assert queued == []
     assert db_session.query(KnowledgeWebSearchRun).count() == 0
 
