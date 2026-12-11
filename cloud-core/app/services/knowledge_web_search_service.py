@@ -653,7 +653,7 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
                     break
                 offset += len(page.items)
 
-        if deepseek:
+        if deepseek and not coverage_limit_hit:
             bucket = _provider_bucket(statuses, "deepseek")
             if len(query) > 128:
                 bucket["failures"] += 1
@@ -681,13 +681,15 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
                     bucket["status"] = "partial" if bucket["failures"] else "searched"
                     statuses["deepseek"] = bucket
                     for item in page.items:
+                        if coverage_limit_hit:
+                            break
                         add_candidate(
                             item.get("url") or "", item.get("title"), item.get("snippet"),
                             item.get("page_age"), query, "deepseek",
                             int(item.get("position") or 0), query_index,
                         )
 
-        if exa:
+        if exa and not coverage_limit_hit:
             bucket = _provider_bucket(statuses, "exa")
             try:
                 page = exa.search(
@@ -712,13 +714,15 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
                 bucket["status"] = "partial" if bucket["failures"] else "searched"
                 statuses["exa"] = bucket
                 for item in page.items:
+                    if coverage_limit_hit:
+                        break
                     add_candidate(
                         item.get("url") or "", item.get("title"), None,
                         item.get("page_age"), query, "exa",
                         int(item.get("position") or 0), query_index,
                     )
 
-        if tavily:
+        if tavily and not coverage_limit_hit:
             bucket = _provider_bucket(statuses, "tavily")
             try:
                 page = tavily.search(
@@ -741,6 +745,8 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
                 bucket["status"] = "partial" if bucket["failures"] else "searched"
                 statuses["tavily"] = bucket
                 for item in page.items:
+                    if coverage_limit_hit:
+                        break
                     add_candidate(
                         item.get("url") or "", item.get("title"), item.get("snippet"),
                         item.get("page_age"), query, "tavily",
