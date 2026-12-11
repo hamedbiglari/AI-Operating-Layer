@@ -457,6 +457,7 @@ def test_keyword_upload_all_formats_keeps_original_rows(client, db_session, org)
     csv_ = "keyword,type,volume,country,custom_col\nbuy toranjebin,transactional,1200,IR,keep me\n,,,,\nwhat is toranjebin,question,,,\n"
     r = client.post(f"{base}/import", headers=h, files={"file": ("k.csv", csv_.encode(), "text/csv")}).json()
     assert (r["inserted"], len(r["rejected"])) == (2, 1)
+    assert r["rejected"][0]["row"] == 3
     r = client.post(f"{base}/import", headers=h, files={"file": ("k.json", json.dumps(["persian manna", {"keyword": "buy toranjebin", "type": "transactional"}]).encode(), "application/json")}).json()
     assert (r["inserted"], r["duplicates"]) == (1, 1)
     r = client.post(f"{base}/import", headers=h, files={"file": ("k.txt", "ترنجبین\ntoranjebin benefits\n".encode(), "text/plain")}).json()

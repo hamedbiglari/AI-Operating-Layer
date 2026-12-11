@@ -90,7 +90,13 @@ def _table_rows(headers, rows, *, row_numbers, sheet_name=None, has_header=True)
     output = []
     for row_number, values in zip(row_numbers, rows):
         values = list(values or ())
-        if not any(value not in (None, "") for value in values):
+        if not any(value is not None and str(value).strip() for value in values):
+            output.append({
+                "keyword": "",
+                "__source_row": row_number,
+                "__source_sheet": sheet_name,
+                "__source_error": "Empty row has no keyword or long-tail value",
+            })
             continue
         metadata = {key: values[i] for i, key in metadata_columns
                     if i < len(values) and values[i] not in (None, "")}
@@ -227,7 +233,12 @@ def rows_from_upload(filename: str, data: bytes) -> list[dict]:
             parsed = list(csv.reader(io.StringIO(text)))
         except csv.Error:
             raise HTTPException(status_code=422, detail="Invalid CSV") from None
-        nonempty = [(i + 1, row) for i, row in enumerate(parsed) if any(v.strip() for v in row)]
+        # Keep explicit comma-delimited blank records so they can be reported by row number;
+        # physical blank lines still stay ignored.
+        nonempty = [
+            (i + 1, row) for i, row in enumerate(parsed)
+            if any(v.strip() for v in row) or len(row) > 1
+        ]
         if not nonempty:
             return []
         first_num, first = nonempty[0]

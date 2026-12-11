@@ -918,6 +918,8 @@ async def import_keywords(
             duplicates += report["duplicates"]
             rejected.extend({**item, "filename": filename} for item in report["rejected"])
         except HTTPException as exc:
+            if len(uploads) == 1:
+                raise
             reports.append({"filename": filename, "status": "failed", "received": 0,
                 "inserted": 0, "duplicates": 0, "rejected": [], "error": str(exc.detail)})
         finally:
