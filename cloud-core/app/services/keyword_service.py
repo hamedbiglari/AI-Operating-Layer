@@ -100,6 +100,15 @@ def _table_rows(headers, rows, *, row_numbers, sheet_name=None, has_header=True)
             continue
         metadata = {key: values[i] for i, key in metadata_columns
                     if i < len(values) and values[i] not in (None, "")}
+        for i, header in enumerate(headers):
+            if i >= len(values) or values[i] in (None, ""):
+                continue
+            token = _header_token(header)
+            if token in _KEYWORD_HEADER_LOOKUP or token in _METADATA_HEADER_LOOKUP:
+                continue
+            name = str(header).strip()
+            if name:
+                metadata[name] = values[i]
         for i, kind in keyword_columns:
             value = values[i] if i < len(values) else None
             if value is None or not str(value).strip():
