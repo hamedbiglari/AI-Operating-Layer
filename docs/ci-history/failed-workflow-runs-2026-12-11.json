@@ -4,7 +4,7 @@
   "captured_on_utc": "2026-12-11",
   "query": "GitHub Actions workflow runs with status=failure, paginated at 100 items per page",
   "total_count_reported": 959,
-  "unique_runs_captured": 966,
+  "unique_runs_captured": 967,
   "completeness": "Complete 10-page snapshot: 9 pages of 100 and one page of 59; unique workflow-run IDs.",
   "run_fields": "This is metadata and run URLs only. GitHub did not provide logs for the sampled current failed jobs; latest run jobs had null steps/logs_url and logs download returned BlobNotFound.",
   "diagnostic": {
@@ -41,6 +41,30 @@
     ]
   },
   "runs": [
+    {
+      "id": 48843128770,
+      "name": "Backend CI",
+      "workflow_id": 393823225,
+      "workflow_path": ".github/workflows/ci.yml",
+      "run_number": 606,
+      "run_attempt": 1,
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "handoff/mobile-2026-12-01",
+      "head_sha": "c62912b0ec9bf116b18af9a8fbdbe1ed3f55f36e",
+      "pull_requests": [
+        {
+          "number": 11
+        }
+      ],
+      "created_at": "2026-12-11T18:03:45Z",
+      "updated_at": "2026-12-11T18:23:18Z",
+      "run_started_at": "2026-12-11T18:03:45Z",
+      "observed_lifetime_seconds": 1173,
+      "html_url": "https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/48843128770",
+      "archive_note": "Backend CI: 1,985 passed and 1 failed (93.64% coverage). The failing regression selected an older KnowledgeGraphVersion using unordered scalar() instead of filtering for 'Knowledge transfer reconciled'. Corrected in b77fb3597b79788175cba16141ab1992521c34eb; subsequent Backend CI run 48847013812 passed."
+    },
     {
       "id": 48774040060,
       "name": "Client suite CI",
@@ -24097,5 +24121,6 @@
     }
   ],
   "archive_updated_on_utc": "2026-12-11",
-  "additional_recovery_context": "Recent account-billing blocked runs preserved before cleanup; successful retries should be retained as current results."
+  "additional_recovery_context": "Recent account-billing blocked runs preserved before cleanup; successful retries should be retained as current results.",
+  "post_snapshot_runs_appended": 1
 }
