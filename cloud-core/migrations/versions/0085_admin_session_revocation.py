@@ -30,12 +30,12 @@ def upgrade() -> None:
         "users",
         sa.Column("auth_version", sa.Integer(), nullable=False, server_default=sa.text("0")),
     )
-    op.drop_constraint("ck_auth_sessions_revoked_rows_say_why", "auth_sessions", type_="check")
+    op.drop_constraint("revoked_rows_say_why", "auth_sessions", type_="check")
     op.create_check_constraint("revoked_rows_say_why", "auth_sessions", _constraint(_REASONS))
 
 
 def downgrade() -> None:
     op.execute("UPDATE auth_sessions SET revoked_reason = 'logout' WHERE revoked_reason = 'admin_revoked'")
-    op.drop_constraint("ck_auth_sessions_revoked_rows_say_why", "auth_sessions", type_="check")
+    op.drop_constraint("revoked_rows_say_why", "auth_sessions", type_="check")
     op.create_check_constraint("revoked_rows_say_why", "auth_sessions", _constraint(_OLD_REASONS))
     op.drop_column("users", "auth_version")
