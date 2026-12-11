@@ -26,6 +26,7 @@ from app.models.document_element import DocumentElement
 from app.models.evidence import Evidence
 from app.models.evidence_conflict import EvidenceConflict
 from app.models.knowledge_transfer import KnowledgeTransferRecord
+from app.models.knowledge_graph_version import KnowledgeGraphVersion
 from app.models.relationship import Relationship
 from app.models.enums import RelationshipOrigin, RelationshipValidationStatus
 from app.models.source import Source
@@ -293,6 +294,13 @@ def test_extracted_entity_claim_projects_an_unreviewed_graph_candidate(client, d
     assert edge is not None and edge.origin == RelationshipOrigin.EXTRACTED
     assert edge.validation_status == RelationshipValidationStatus.CANDIDATE
     assert evidence.status.value == "draft" and evidence.human_reviewed is False
+    revision = db_session.scalar(select(KnowledgeGraphVersion).where(
+        KnowledgeGraphVersion.knowledge_object_id == uuid.UUID(w["ko"]["id"]),
+    ))
+    assert revision is not None
+    assert {change["kind"] for change in revision.changes} >= {
+        "claim", "relationship", "evidence", "claim_evidence",
+    }
 
 
 def test_document_claim_extraction_creates_an_idempotent_ktp_job(client, db_session, world):
@@ -330,6 +338,33 @@ def test_document_claim_extraction_creates_an_idempotent_ktp_job(client, db_sess
     assert S2 in fallback_item.prompt
     assert '"document_element_id":null' in fallback_item.prompt and '"page":null' in fallback_item.prompt
 
+
+
+def test_document_extraction_job_key_tracks_prompt_context(client, world):
+    w, h = world, world["h"]
+    provider = mk_provider(client, h)
+    account = mk_account(client, h, provider["id"], "extractor")
+    policy = mk_policy(client, h, "manual_single", [{"account_id": account["id"], "model": "m"}])
+    path = f"{K}/documents/{w['doc']['s1']['id']}/extract-claims"
+    body = {"knowledge_object_id": w["ko"]["id"], "policy_id": policy["id"]}
+
+    first = _post(client, h, path, body)
+    repeated = _post(client, h, path, body)
+    assert first["created"] is True
+    assert repeated["created"] is False
+    assert repeated["job_id"] == first["job_id"]
+
+    added = client.post("/api/v1/entities", headers=h, json={
+        "knowledge_object_id": w["ko"]["id"],
+        "entity_type": "substance",
+        "canonical_name": "sugar alcohol",
+    })
+    assert added.status_code == 201, added.text
+
+    refreshed = _post(client, h, path, body)
+    assert refreshed["created"] is True
+    assert refreshed["job_id"] != first["job_id"]
+    assert refreshed["job_key"] != first["job_key"]
 
 def test_ktp_rejects_a_quote_at_the_wrong_document_element(client, db_session, world):
     w = world

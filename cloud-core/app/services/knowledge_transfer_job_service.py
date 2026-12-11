@@ -190,17 +190,37 @@ def create_document_extraction_job(db: Session, *, organization_id: UUID, user_i
 
     segments, conversion_id, conversion_output_hash = _segments(
         db, document=document, organization_id=organization_id)
-    fingerprint_material = (
-        f"{_PROMPT_VERSION}|{organization_id}|{knowledge_object_id}|{source.id}|{document.id}|"
-        f"{document.content_hash or hashlib.sha256((document.content or '').encode()).hexdigest()}|"
-        f"{conversion_id or ''}|{conversion_output_hash or ''}|{policy_id}|{max_output_tokens}"
-    )
-    fingerprint = hashlib.sha256(fingerprint_material.encode("utf-8")).hexdigest()
-    job_key = f"document-claims-v1-{fingerprint}"
     topic_entities = db.execute(select(Entity).where(
         Entity.organization_id == organization_id,
         Entity.knowledge_object_id == knowledge_object_id,
+        Entity.merged_into_entity_id.is_(None),
     ).order_by(Entity.canonical_name, Entity.id)).scalars().all()
+    prompt_context = {
+        "topic_name": topic.canonical_name,
+        "source_title": source.title,
+        "document_title": document.title,
+        "segments": segments,
+        "topic_entities": [
+            {
+                "id": str(entity.id),
+                "canonical_name": entity.canonical_name,
+                "entity_type": entity.entity_type,
+                "aliases": [alias for alias in (entity.aliases or []) if isinstance(alias, str)],
+            }
+            for entity in topic_entities
+        ],
+    }
+    prompt_context_hash = hashlib.sha256(json.dumps(
+        prompt_context, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")).hexdigest()
+    fingerprint_material = (
+        f"{_PROMPT_VERSION}|{organization_id}|{knowledge_object_id}|{source.id}|{document.id}|"
+        f"{document.content_hash or hashlib.sha256((document.content or '').encode()).hexdigest()}|"
+        f"{conversion_id or ''}|{conversion_output_hash or ''}|{policy_id}|{max_output_tokens}|"
+        f"{prompt_context_hash}"
+    )
+    fingerprint = hashlib.sha256(fingerprint_material.encode("utf-8")).hexdigest()
+    job_key = f"document-claims-v1-{fingerprint}"
 
     batches: list[list[dict]] = []
     current: list[dict] = []

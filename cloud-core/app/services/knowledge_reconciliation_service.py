@@ -324,7 +324,10 @@ def _check_evidence(db: Session, organization_id: UUID, claim: KTPClaim, ev: KTP
     return None, {"basis": basis, "location": location, "document_id": text_document_id or ev.document_id}
 
 
-def _evidence_row(db: Session, organization_id: UUID, ev: KTPEvidence, facts: dict, record_id: UUID) -> tuple[Evidence, bool]:
+def _evidence_row(
+    db: Session, organization_id: UUID, ev: KTPEvidence, facts: dict, record_id: UUID,
+) -> tuple[Evidence, bool, dict | None]:
+    from app.services import knowledge_graph_version_service as graph_versions
     location = facts.get("location")
     page_number = (location or {}).get("page") or ev.page
     document_id = facts.get("document_id") or ev.document_id
@@ -336,12 +339,13 @@ def _evidence_row(db: Session, organization_id: UUID, ev: KTPEvidence, facts: di
         Evidence.page_number.is_(None) if page_number is None else Evidence.page_number == page_number,
         Evidence.summary == ev.quote)).scalars().first()
     if existing is not None:
+        before = graph_versions.snapshot_evidence(existing)
         if location:
             old_location = existing.location if isinstance(existing.location, dict) else {}
             existing.location = {**old_location, **location}
         if existing.basis is None and facts.get("basis") in ("full_text", "abstract"):
             existing.basis = facts["basis"]
-        return existing, False
+        return existing, False, before
     row = Evidence(
         organization_id=organization_id, source_id=ev.source_id, document_id=document_id,
         document_element_id=ev.document_element_id, page_number=page_number,
@@ -355,28 +359,57 @@ def _evidence_row(db: Session, organization_id: UUID, ev: KTPEvidence, facts: di
         source_generated=True, human_reviewed=False)
     db.add(row)
     db.flush()
-    return row, True
+    return row, True, None
 
 
-def _link(db: Session, organization_id: UUID, claim: Claim, evidence: Evidence, relation: str,
-          actor_user_id: UUID | None) -> bool:
+def _link(
+    db: Session, organization_id: UUID, claim: Claim, evidence: Evidence, relation: str,
+    actor_user_id: UUID | None, graph_changes: list[dict],
+) -> bool:
     if db.execute(select(ClaimEvidence).where(ClaimEvidence.claim_id == claim.id,
                                               ClaimEvidence.evidence_id == evidence.id)).scalar_one_or_none():
         return False
+    from app.services import knowledge_graph_version_service as graph_versions
+
+    relationships_before = graph_versions.claim_relationship_snapshots(db, claim_id=claim.id)
     link = ClaimEvidence(organization_id=organization_id, claim_id=claim.id, evidence_id=evidence.id,
                          relation=EvidenceRelation(relation))
     db.add(link)
     db.flush()
+    graph_changes.append(graph_versions.change(
+        "claim_evidence", link.id, None, graph_versions.snapshot_claim_evidence(link),
+    ))
     relationship_service.reopen_validated_relationships_for_claim_change(
         db, claim_id=claim.id, organization_id=organization_id, actor_user_id=actor_user_id,
         reason="Claim evidence links changed; renewed relationship review is required.",
     )
+    graph_changes.extend(graph_versions.changes_from_maps(
+        "relationship", relationships_before,
+        graph_versions.claim_relationship_snapshots(db, claim_id=claim.id),
+    ))
     record_audit_log(db, organization_id=organization_id, user_id=actor_user_id,
                      action="claim_evidence.linked", resource_type="claim_evidence",
                      resource_id=link.id,
                      new_value={"claim_id": str(claim.id), "evidence_id": str(evidence.id),
                                 "relation": relation})
     return True
+
+
+def _coalesce_graph_changes(changes: list[dict]) -> list[dict]:
+    """Keep the first before-state and final after-state for each graph record."""
+    combined: dict[tuple[str, str], dict] = {}
+    for item in changes:
+        if not item:
+            continue
+        key = (item["kind"], item["record_id"])
+        if key not in combined:
+            combined[key] = dict(item)
+        else:
+            combined[key]["after"] = item.get("after")
+    return [
+        item for _, item in sorted(combined.items())
+        if item.get("before") != item.get("after")
+    ]
 
 
 def _object_key(c: Claim) -> str:
@@ -390,6 +423,9 @@ def ingest(db: Session, *, organization_id: UUID, knowledge_object_id: UUID, raw
            entity_resolution_overrides: dict[tuple[str, str], EntityResolutionOverride] | None = None
            ) -> KnowledgeTransferRecord:
     get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=organization_id)
+    from app.services import knowledge_graph_version_service as graph_versions
+
+    graph_changes: list[dict] = []
     entity_resolution_overrides = entity_resolution_overrides or {}
     resolution_decision_ids = [override.decision_id for override in entity_resolution_overrides.values()]
     h = _hash(organization_id, knowledge_object_id, raw, resolution_decision_ids)
@@ -540,14 +576,23 @@ def ingest(db: Session, *, organization_id: UUID, knowledge_object_id: UUID, raw
             relationship_service.sync_relationship_from_claim(
                 db, claim=claim, actor_user_id=actor_user_id, origin=RelationshipOrigin.EXTRACTED,
             )
+            graph_changes.append(graph_versions.change(
+                "claim", claim.id, None, graph_versions.snapshot_claim(claim),
+            ))
+            graph_changes.extend(graph_versions.changes_from_maps(
+                "relationship", {}, graph_versions.claim_relationship_snapshots(db, claim_id=claim.id),
+            ))
             existing_claims.append(claim)
             variant_of = [str(x.id) for x in same_pred]
             kind = "variant" if variant_of else "new_claim"
         new_evidence, new_links, relations = 0, 0, set()
         for ev, facts in accepted:
-            row, created = _evidence_row(db, organization_id, ev, facts, rec.id)
+            row, created, evidence_before = _evidence_row(db, organization_id, ev, facts, rec.id)
             new_evidence += created
-            linked = _link(db, organization_id, claim, row, ev.relation, actor_user_id)
+            graph_changes.append(graph_versions.change(
+                "evidence", row.id, evidence_before, graph_versions.snapshot_evidence(row),
+            ))
+            linked = _link(db, organization_id, claim, row, ev.relation, actor_user_id, graph_changes)
             new_links += linked
             if linked:
                 affected_claim_ids.add(claim.id)
@@ -573,6 +618,11 @@ def ingest(db: Session, *, organization_id: UUID, knowledge_object_id: UUID, raw
                      new_value={"status": rec.status, "accepted_claims": accepted_n, "submitted_by": submitted_by,
                                 "reprocessed_from_id": str(reprocessed_from_id) if reprocessed_from_id else None,
                                 "applied_entity_resolution_decision_ids": sorted(set(str(i) for i in resolution_decision_ids))})
+    graph_versions.record_graph_revision(
+        db, organization_id=organization_id, knowledge_object_ids={knowledge_object_id},
+        actor_user_id=actor_user_id, change_summary="Knowledge transfer reconciled",
+        changes=_coalesce_graph_changes(graph_changes),
+    )
     db.commit()
     for claim_id in affected_claim_ids:
         claim_evidence_service.recompute_claim_aggregate(db, claim_id=claim_id, actor_user_id=actor_user_id)

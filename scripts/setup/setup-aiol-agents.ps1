@@ -17,8 +17,8 @@ $lockPath = Join-Path $PSScriptRoot 'aiol-agent-lock.json'
 if (-not (Test-Path -LiteralPath $manifestPath)) { throw "Setup manifest is missing: $manifestPath" }
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
 $baseline = if (Test-Path -LiteralPath $lockPath) { Get-Content -LiteralPath $lockPath -Raw | ConvertFrom-Json } else { $null }
-if ($baseline -and $baseline.kit_version -ne $manifest.kit_version -and -not $CaptureBaseline) {
-    throw "Setup lock kit version $($baseline.kit_version) does not match manifest $($manifest.kit_version). Capture and review a new baseline first."
+if ($baseline -and $baseline.kit_version -ne $manifest.kit_version -and -not $CaptureBaseline -and ($VerifyBaseline -or $ExportSkillBundle -or $RestoreSkillBundle)) {
+    throw "Setup lock kit version $($baseline.kit_version) does not match manifest $($manifest.kit_version). Install or update tools first, then run -CaptureBaseline before verification or bundle operations."
 }
 
 function Write-Section([string]$Title) {
@@ -383,12 +383,6 @@ if ($InstallTools) {
         & uv tool install $spec
         if ($LASTEXITCODE -ne 0) { throw "uv tool install failed for $spec (exit $LASTEXITCODE)" }
     }
-    foreach ($installer in $manifest.package_managers.official_windows_installers) {
-        $version = Get-LockedVersion $installer.version_key
-        $installerText = Invoke-RestMethod $installer.url
-        $installerBlock = [scriptblock]::Create([string]$installerText)
-        if ($version) { & $installerBlock -Version $version } else { & $installerBlock }
-    }
 }
 
 if ($InstallSkills) {
@@ -398,11 +392,18 @@ if ($InstallSkills) {
     $nodeVersionText = (& node --version).Trim().TrimStart('v')
     $nodeVersion = [version]$nodeVersionText
     if ($nodeVersion -lt [version]'22.20') { throw "Node.js 22.20+ is required by the Skills CLI; found $nodeVersionText" }
+    $skillsVersion = [string]$manifest.skill_cli.version
+    if ($skillsVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'The Skills CLI version must be pinned as an exact semver in the manifest.' }
+    $skillsPackage = "$($manifest.skill_cli.package)@$skillsVersion"
     foreach ($item in $manifest.skill_sources) {
-        $arguments = @('--yes','skills','add',$item.repo,'--global','--agent','codex','claude-code','--yes')
+        if ([string]$item.ref -notmatch '^[0-9a-f]{40}$') {
+            throw "Skill source $($item.repo) must have a pinned 40-character commit in the manifest."
+        }
+        $source = "$($item.repo)@$($item.ref)"
+        $arguments = @('--yes',$skillsPackage,'add',$source,'--global','--agent','codex','claude-code','--yes')
         foreach ($skill in $item.skills) { $arguments += @('--skill',$skill) }
         & npx.cmd @arguments
-        if ($LASTEXITCODE -ne 0) { throw "Skill installation failed for $($item.repo) (exit $LASTEXITCODE)" }
+        if ($LASTEXITCODE -ne 0) { throw "Skill installation failed for $source (exit $LASTEXITCODE)" }
     }
     foreach ($installer in $manifest.skill_installers) {
         $cmd = Find-Command $installer.command
