@@ -33,6 +33,12 @@ from app.models.document_element import DocumentElement
 from app.models.synthesis import SynthesisRun, SynthesisUnit
 from app.models.workspace import WorkspaceCommand, WorkspaceCommandVersion
 from app.models.knowledge_transfer import KnowledgeTransferRecord
+from app.models.entity_resolution_decision import EntityResolutionDecision
+from app.models.entity_resolution_review_event import EntityResolutionReviewEvent
+from app.models.entity_merge_event import EntityMergeEvent
+from app.models.entity_alias_event import EntityAliasEvent
+from app.models.knowledge_graph_version import KnowledgeGraphVersion
+from app.models.graph_saved_view import GraphSavedView
 from app.models.conversation import (
     ChatSettings, Conversation, ConversationCitation, ConversationFeedback,
     ConversationMessage, ConversationResearchRequest, ConversationUpload, SavedChatKnowledge,
@@ -44,9 +50,14 @@ from app.models.evidence import Evidence
 from app.models.installation import Installation, InstallationCredential
 from app.models.intent import Intent
 from app.models.knowledge_gap import KnowledgeGap
+from app.models.knowledge_web_search import KnowledgeWebSearchCredential, KnowledgeWebSearchResult, KnowledgeWebSearchRun
 from app.models.knowledge_schema import Category, KnowledgeSection, SectionDefinition, SectionPropagation
 from app.models.knowledge_object import KnowledgeObject
 from app.models.knowledge_version import KnowledgeVersion
+from app.models.knowledge_object_share import KnowledgeObjectShare
+from app.models.support_access_grant import SupportAccessGrant
+from app.models.support_ticket import SupportTicket, SupportTicketMessage, SupportTicketAttachment
+from app.models.support_channel import SupportChannelLink, SupportChannelLinkToken, SupportChannelOutbox
 from app.models.offer import Offer
 from app.models.organization import Organization
 from app.models.product import Product
@@ -60,6 +71,8 @@ from app.models.query_group import QueryGroup
 from app.models.query_group_membership import QueryGroupMembership
 from app.models.query_provenance import QueryProvenance
 from app.models.relationship import Relationship
+from app.models.relationship_evidence import RelationshipEvidence
+from app.models.relationship_review_event import RelationshipReviewEvent
 from app.models.research_project import ResearchProject
 from app.models.research_task import ResearchTask
 from app.models.research_task_reference import ResearchTaskReference
@@ -69,6 +82,8 @@ from app.models.sync_job import SyncJob
 from app.models.sync_job_stage import SyncJobStage
 from app.models.trust_record import TrustRecord
 from app.models.user import User
+from app.models.lifecycle_email import EmailCampaign, EmailOutbox
+from app.models.coupon import Coupon, CouponRedemption
 from app.models.content_view_daily import ContentViewDaily
 from app.models.page_view import PageView
 from app.models.search_demand_event import SearchDemandEvent
@@ -85,6 +100,7 @@ from app.models.keyword_trace import KeywordTrace
 from app.models.demand import DemandConnection, DemandSignal
 from app.models.user_preferences import UserPreferences
 from app.models.billing_wallet import Payment, PaymentWebhookEvent, Wallet, WalletLedgerEntry, WalletReservation
+from app.models.wallet_finance import WalletFinanceRequest, WalletNotification, WalletRenewalPlan
 from app.models.research_planning import EvidenceCompletionTask, ResearchQuerySet
 from app.models.research_dependency import ResearchIteration, SourceDependency
 from app.models.research_federation import ResearchHit, ResearchProviderRun, ResearchQuery, ResearchQuestion
@@ -105,14 +121,30 @@ __all__ = [
     "PlatformAdmin",
     "Organization",
     "User",
+    "EmailCampaign",
+    "EmailOutbox",
+    "Coupon",
+    "CouponRedemption",
+    "SupportTicket",
+    "SupportTicketMessage",
+    "SupportChannelLink",
+    "SupportChannelLinkToken",
+    "SupportChannelOutbox",
     "Site",
     "AuditLog",
     "AuthSession",
     "KnowledgeObject",
+    "KnowledgeWebSearchCredential",
+    "KnowledgeWebSearchRun",
+    "KnowledgeWebSearchResult",
     "Entity",
     "Claim",
     "Relationship",
+    "RelationshipEvidence",
+    "RelationshipReviewEvent",
     "KnowledgeVersion",
+    "KnowledgeObjectShare",
+    "SupportAccessGrant",
     "KnowledgeGap",
     "Source",
     "Document",
@@ -158,6 +190,12 @@ __all__ = [
     "SynthesisUnit",
     "WorkspaceCommand",
     "WorkspaceCommandVersion",
+    "EntityResolutionDecision",
+    "EntityResolutionReviewEvent",
+    "EntityMergeEvent",
+    "EntityAliasEvent",
+    "KnowledgeGraphVersion",
+    "GraphSavedView",
     "ChatSettings",
     "Conversation",
     "ConversationMessage",
@@ -165,6 +203,9 @@ __all__ = [
     "ConversationFeedback",
     "ConversationResearchRequest",
     "DocumentAsset",
+    "WalletFinanceRequest",
+    "WalletNotification",
+    "WalletRenewalPlan",
     # --- Phase 13
     "AiAgent",
     "AccessPolicy",

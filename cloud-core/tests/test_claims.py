@@ -37,6 +37,9 @@ def test_create_claim_with_object_entity(client: TestClient, register_org) -> No
             "predicate": "contains",
             "object_entity_id": ctx["object"]["id"],
             "confidence": 0.9,
+            # Public callers cannot choose the provenance of a graph edge.
+            "source_generated": True,
+            "relationship_origin": "inferred",
         },
         headers=org["headers"],
     )
@@ -46,6 +49,17 @@ def test_create_claim_with_object_entity(client: TestClient, register_org) -> No
     assert body["status"] == "draft"
     assert body["evidence_strength"] == "unverified"
     assert body["human_reviewed"] is False
+    assert body["source_generated"] is False
+    assert body["relationship_origin"] == "user_asserted"
+    projected = client.get(
+        "/api/v1/relationships", params={"source_claim_id": body["id"]}, headers=org["headers"]
+    )
+    assert projected.status_code == 200, projected.text
+    assert projected.json()["total"] == 1
+    relationship = projected.json()["items"][0]
+    assert relationship["source_claim_id"] == body["id"]
+    assert relationship["origin"] == "user_asserted"
+    assert relationship["validation_status"] == "candidate"
 
 
 def test_create_claim_with_object_value_literal(client: TestClient, register_org) -> None:
@@ -64,6 +78,148 @@ def test_create_claim_with_object_value_literal(client: TestClient, register_org
     )
     assert response.status_code == 201
     assert response.json()["object_value"] == "sweet"
+    projected = client.get(
+        "/api/v1/relationships", params={"source_claim_id": response.json()["id"]}, headers=org["headers"]
+    )
+    assert projected.status_code == 200
+    assert projected.json()["total"] == 0
+
+
+def test_duplicate_entity_claims_keep_separate_lineage_and_require_reconciliation(
+    client: TestClient, register_org,
+) -> None:
+    org = register_org()
+    other = register_org()
+    ctx = _setup_ko_with_entities(client, org["headers"])
+    payload = {
+        "knowledge_object_id": ctx["ko"]["id"],
+        "subject_entity_id": ctx["subject"]["id"],
+        "predicate": "contains",
+        "object_entity_id": ctx["object"]["id"],
+    }
+    first = client.post("/api/v1/claims", json=payload, headers=org["headers"])
+    second = client.post("/api/v1/claims", json=payload, headers=org["headers"])
+    assert first.status_code == second.status_code == 201
+
+    first_edge = client.get(
+        "/api/v1/relationships", params={"source_claim_id": first.json()["id"]}, headers=org["headers"]
+    ).json()["items"][0]
+    second_edge = client.get(
+        "/api/v1/relationships", params={"source_claim_id": second.json()["id"]}, headers=org["headers"]
+    ).json()["items"][0]
+    assert first_edge["id"] != second_edge["id"]
+    assert first_edge["validation_status"] == "candidate"
+    assert second_edge["validation_status"] == "reconciliation_required"
+    foreign_lookup = client.get(
+        "/api/v1/relationships", params={"source_claim_id": first.json()["id"]}, headers=other["headers"]
+    )
+    assert foreign_lookup.status_code == 200
+    assert foreign_lookup.json()["total"] == 0
+
+
+def test_claim_projection_retires_and_reactivates_when_object_representation_changes(
+    client: TestClient, register_org,
+) -> None:
+    org = register_org()
+    ctx = _setup_ko_with_entities(client, org["headers"])
+    claim = client.post("/api/v1/claims", headers=org["headers"], json={
+        "knowledge_object_id": ctx["ko"]["id"],
+        "subject_entity_id": ctx["subject"]["id"],
+        "predicate": "contains",
+        "object_entity_id": ctx["object"]["id"],
+    })
+    assert claim.status_code == 201, claim.text
+    claim_id = claim.json()["id"]
+    edge = client.get(
+        "/api/v1/relationships", params={"source_claim_id": claim_id}, headers=org["headers"]
+    ).json()["items"][0]
+
+    literal = client.patch(f"/api/v1/claims/{claim_id}", headers=org["headers"], json={
+        "object_entity_id": None, "object_value": "present as a literal",
+    })
+    assert literal.status_code == 200, literal.text
+    retired = client.get(f"/api/v1/relationships/{edge['id']}", headers=org["headers"]).json()
+    assert retired["status"] == "deprecated"
+    assert retired["validation_status"] == "superseded"
+
+    restored = client.patch(f"/api/v1/claims/{claim_id}", headers=org["headers"], json={
+        "object_entity_id": ctx["object"]["id"], "object_value": None,
+    })
+    assert restored.status_code == 200, restored.text
+    current = client.get(f"/api/v1/relationships/{edge['id']}", headers=org["headers"]).json()
+    assert current["status"] == "active"
+    assert current["validation_status"] == "candidate"
+    assert current["object_id"] == ctx["object"]["id"]
+
+
+def test_claim_projection_validation_uses_approved_claim_evidence_and_reopens_on_link_change(
+    client: TestClient, register_org,
+) -> None:
+    org = register_org()
+    ctx = _setup_ko_with_entities(client, org["headers"])
+    claim = client.post("/api/v1/claims", headers=org["headers"], json={
+        "knowledge_object_id": ctx["ko"]["id"],
+        "subject_entity_id": ctx["subject"]["id"],
+        "predicate": "contains",
+        "object_entity_id": ctx["object"]["id"],
+    }).json()
+    edge = client.get(
+        "/api/v1/relationships", params={"source_claim_id": claim["id"]}, headers=org["headers"]
+    ).json()["items"][0]
+    source = client.post("/api/v1/sources", headers=org["headers"], json={
+        "source_type": "scientific_paper", "title": "Claim projection source",
+    }).json()
+    evidence = client.post("/api/v1/evidence", headers=org["headers"], json={
+        "source_id": source["id"], "summary": "Evidence for the Claim-derived relationship",
+    }).json()
+    claim_link = client.post("/api/v1/claim-evidence", headers=org["headers"], json={
+        "claim_id": claim["id"], "evidence_id": evidence["id"], "relation": "supports",
+    })
+    assert claim_link.status_code == 201, claim_link.text
+    verified = client.post(f"/api/v1/evidence/{evidence['id']}/review", headers=org["headers"], json={
+        "status": "verified", "note": "Source checked",
+    })
+    assert verified.status_code == 200, verified.text
+
+    path_response = client.get("/api/v1/relationships/paths", headers=org["headers"], params={
+        "source_type": "entity", "source_id": ctx["subject"]["id"],
+        "target_type": "entity", "target_id": ctx["object"]["id"],
+    })
+    assert path_response.status_code == 200, path_response.text
+    step = path_response.json()[0]["steps"][0]
+    assert step["source_claim_id"] == claim["id"]
+    assert step["evidence_count"] == step["supporting_count"] == 1
+    summary = client.get("/api/v1/relationships/audit/summary", headers=org["headers"]).json()
+    assert summary["relationships_with_evidence"] == 1
+    assert summary["supporting_evidence_links"] == 1
+
+    review_url = f"/api/v1/relationships/{edge['id']}/reviews"
+    evidence_review = client.post(review_url, headers=org["headers"], json={
+        "to_status": "evidence_review_required", "notes": "Claim evidence is available for review",
+    })
+    assert evidence_review.status_code == 201, evidence_review.text
+    premature = client.post(review_url, headers=org["headers"], json={
+        "to_status": "validated", "notes": "Evidence exists but Claim is still draft",
+    })
+    assert premature.status_code == 422
+    assert "source Claim is approved and human-reviewed" in premature.text
+
+    approved = client.post(f"/api/v1/claims/{claim['id']}/review", headers=org["headers"], json={
+        "status": "approved", "note": "Claim reviewed",
+    })
+    assert approved.status_code == 200, approved.text
+    validated = client.post(review_url, headers=org["headers"], json={
+        "to_status": "validated", "notes": "Verified Claim evidence reviewed",
+    })
+    assert validated.status_code == 201, validated.text
+
+    changed_link = client.patch(
+        f"/api/v1/claim-evidence/{claim_link.json()['id']}", headers=org["headers"],
+        json={"relation": "contradicts"},
+    )
+    assert changed_link.status_code == 200, changed_link.text
+    current = client.get(f"/api/v1/relationships/{edge['id']}", headers=org["headers"]).json()
+    assert current["validation_status"] == "evidence_review_required"
 
 
 def test_claim_without_object_entity_or_value_is_rejected(
@@ -151,6 +307,11 @@ def test_review_claim_marks_human_reviewed_and_sets_status(
     assert body["status"] == "approved"
     assert body["human_reviewed"] is True
     assert body["evidence_strength"] == "moderate"
+    projected = client.get(
+        "/api/v1/relationships", params={"source_claim_id": claim["id"]}, headers=org["headers"]
+    ).json()["items"]
+    assert len(projected) == 1
+    assert projected[0]["validation_status"] == "evidence_review_required"
 
 
 def test_review_with_non_review_status_is_rejected(client: TestClient, register_org) -> None:

@@ -30,7 +30,7 @@ from app.integrations.llm.base import ModelRequest
 from app.models.ai_center import AIJob, AIJobItem, AIProvider, AIProviderAccount, AIRoutingPolicy, AIRoutingStep, AIWorkingMemory
 from app.models.ai_execution import AIExecution
 from app.models.enums import AIAttemptReason, AIParentType
-from app.services import ai_center_service, ai_memory_service as memory
+from app.services import ai_center_service, ai_memory_service as memory, knowledge_update_service
 from app.services.ai_routing_service import decide, request_fit
 from app.ai.context_assembly import estimate_tokens
 
@@ -55,6 +55,8 @@ def create_job(db: Session, *, organization_id: UUID, job_key: str, goal: str, p
     if output_contract is not None and knowledge_object_id is None:
         raise ValueError("a job with an output contract must name the knowledge object its findings belong to")
     validate_dependencies(items)
+    if output_contract == "ktp_v1" and any(it.get("depends_on") for it in items):
+        raise ValueError("KTP source-extraction items must be independent")
     ai_center_service.get_or_404(db, AIRoutingPolicy, policy_id, organization_id)
     job = AIJob(organization_id=organization_id, job_key=job_key, goal=goal, stage=stage, policy_id=policy_id,
                 task_type=task_type, output_contract=output_contract,
@@ -65,6 +67,7 @@ def create_job(db: Session, *, organization_id: UUID, job_key: str, goal: str, p
     for i, it in enumerate(items):
         db.add(AIJobItem(organization_id=organization_id, job_id=job.id, item_key=str(it["key"]), position=i,
                          prompt=it["prompt"], source_id=it.get("source_id"), document_id=it.get("document_id"),
+                         input_fingerprint=it.get("input_fingerprint"),
                          depends_on=[str(d) for d in it.get("depends_on") or []]))
     memory.write(db, organization_id=organization_id, job_key=job_key, kind="job_state", created_by=f"user:{user_id}",
                  stage=stage, commit=False, content={"status": "queued", "goal": goal, "total_items": len(items)})
@@ -131,6 +134,14 @@ def _next_item(db: Session, job: AIJob) -> AIJobItem | None:
     A pending item with a failed dependency can never run: it is failed with DEPENDENCY_FAILED, transitively,
     so the job ends `completed_with_failures` instead of waiting for ever. Because the graph is acyclic, while
     any item is pending at least one of them is runnable or gets failed here."""
+    # Claim extraction items are independent and can number in the thousands for
+    # a comprehensive source set. Fetch only the next row instead of reloading
+    # every status and pending prompt for each provider call.
+    if job.output_contract == "ktp_v1":
+        return db.scalars(select(AIJobItem).where(
+            AIJobItem.job_id == job.id,
+            AIJobItem.status == "pending",
+        ).order_by(AIJobItem.position).limit(1)).first()
     status = dict(db.execute(select(AIJobItem.item_key, AIJobItem.status).where(AIJobItem.job_id == job.id)).all())
     pending = db.execute(select(AIJobItem).where(AIJobItem.job_id == job.id, AIJobItem.status == "pending")
                          .order_by(AIJobItem.position)).scalars().all()
@@ -283,8 +294,18 @@ def run_job(db: Session, job: AIJob, *, adapters: dict | None = None, pricing=No
         return {"status": job.status, "stop_reason": "LEASED_BY_ANOTHER_WORKER", "lease_owner": job.lease_owner,
                 **_counts(db, job)}
     try:
+        if job.output_contract == "ktp_v1":
+            from app.services.knowledge_web_search_service import mark_linked_update_processing
+
+            mark_linked_update_processing(db, organization_id=job.organization_id, job_id=job.id)
         result = _run_leased(db, job, owner, adapters=adapters, pricing=pricing,
                              restrict_to_accounts=restrict_to_accounts)
+        if job.output_contract == "ktp_v1":
+            state = getattr(job.status, "value", job.status)
+            if state in ("paused", "blocked", "failed"):
+                from app.services.knowledge_web_search_service import mark_linked_update_state
+
+                mark_linked_update_state(db, organization_id=job.organization_id, job_id=job.id, state=state)
     except BaseException as exc:
         db.rollback()   # never commit a crashed item's half-done work along with the release
         if job.chat_conversation_id is not None:
@@ -300,6 +321,11 @@ def run_job(db: Session, job: AIJob, *, adapters: dict | None = None, pricing=No
                      content={"status": "blocked", "stop_reason": "WORKER_ERROR", "error": type(exc).__name__,
                               "at": _now().isoformat()})
         _release_lease(db, job, owner)
+        if job.output_contract == "ktp_v1":
+            from app.services.knowledge_web_search_service import mark_linked_update_state
+
+            mark_linked_update_state(db, organization_id=job.organization_id, job_id=job.id, state="blocked")
+            db.commit()
         raise
     _release_lease(db, job, owner)
     return result
@@ -463,6 +489,27 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
             if job.chat_deleted_at is not None:
                 return _deleted_conversation_result(db, job)
         ex = out.execution
+        execution_tokens = ex.total_tokens
+        if execution_tokens is None and ex.input_tokens is not None and ex.output_tokens is not None:
+            execution_tokens = ex.input_tokens + ex.output_tokens
+        memory.write(
+            db, organization_id=org, job_key=job.job_key, kind="processing_checkpoint",
+            created_by=f"execution:{ex.id}", stage=job.stage, item_key=item.item_key,
+            source_id=item.source_id, document_id=item.document_id, commit=False,
+            content={
+                "event_kind": "ai_execution",
+                "status": ex.status,
+                "reason": ex.stop_reason or ex.error_code,
+                "provider": ex.provider,
+                "model": ex.model,
+                "started_at": ex.started_at.isoformat(),
+                "completed_at": ex.completed_at.isoformat() if ex.completed_at else None,
+                "input_tokens": ex.input_tokens,
+                "output_tokens": ex.output_tokens,
+                "total_tokens": execution_tokens,
+            },
+            provenance={"execution_id": str(ex.id), "provider": ex.provider, "model": ex.model},
+        )
         last = ex
         item.last_execution_id = ex.id
         c.account.last_used_at = _now()
@@ -505,7 +552,8 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
                 rec = reconciler.ingest(db, organization_id=org, knowledge_object_id=job.knowledge_object_id,
                                         raw=check.text, submitted_by=f"execution:{ex.id}", execution_id=ex.id,
                                         job_key=job.job_key, item_key=item.item_key,
-                                        truncated=ex.stop_reason == "TOKEN_LIMIT")
+                                        truncated=ex.stop_reason == "TOKEN_LIMIT",
+                                        actor_user_id=job.created_by_user_id)
                 if rec.status == "invalid":
                     item.status, item.failure_reason = "failed", f"OUTPUT_INVALID: {rec.invalid_reason}"[:300]
                 elif rec.status in ("reconciled", "partially_reconciled") and finding.status == "created":
@@ -534,6 +582,8 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
         job.status, job.stop_reason = "completed_with_failures", "ITEMS_FAILED"
     else:
         job.status, job.stop_reason = "completed", "COMPLETED"
+    if job.output_contract == "ktp_v1":
+        knowledge_update_service.finalize_source_update(db, job=job)
     findings, n = memory.list_items(db, organization_id=org, job_key=job.job_key, kind="intermediate_finding", limit=10000)
     memory.write(db, organization_id=org, job_key=job.job_key, kind="current_synthesis", created_by="system", commit=False,
                  content={"method": "mechanical merge of per-item findings (not an AI synthesis)",

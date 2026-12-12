@@ -34,7 +34,7 @@ def list_claims(
 ) -> Page[ClaimRead]:
     items, total = claim_service.list_claims(
         db,
-        organization_id=current_user.organization_id,
+        organization_id=current_user.organization_id, user_id=current_user.id,
         knowledge_object_id=knowledge_object_id,
         status=status_filter,
         evidence_strength=evidence_strength,
@@ -73,7 +73,7 @@ def get_claim(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Claim:
-    return claim_service.get_claim_or_404(db, claim_id=claim_id, organization_id=current_user.organization_id)
+    return claim_service.get_claim_or_404(db, claim_id=claim_id, organization_id=current_user.organization_id, user_id=current_user.id)
 
 
 @router.patch("/{claim_id}", response_model=ClaimRead)
@@ -83,7 +83,7 @@ def update_claim(
     current_user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
     db: Session = Depends(get_db),
 ) -> Claim:
-    claim = claim_service.get_claim_or_404(db, claim_id=claim_id, organization_id=current_user.organization_id)
+    claim = claim_service.get_claim_or_404(db, claim_id=claim_id, organization_id=current_user.organization_id, user_id=current_user.id)
     # exclude_unset distinguishes "field omitted from the JSON body" from
     # "field explicitly sent as null" — see ClaimUpdate's docstring. Both
     # object_entity_id=None and object_value=None are valid DEFAULTS on
@@ -116,7 +116,7 @@ def review_claim(
     current_user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
     db: Session = Depends(get_db),
 ) -> Claim:
-    claim = claim_service.get_claim_or_404(db, claim_id=claim_id, organization_id=current_user.organization_id)
+    claim = claim_service.get_claim_or_404(db, claim_id=claim_id, organization_id=current_user.organization_id, user_id=current_user.id)
     return claim_service.review_claim(
         db,
         claim=claim,

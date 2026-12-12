@@ -16,14 +16,16 @@ GET  /knowledge/{id}/versions
 GET  /knowledge/{id}/gaps
 """
 
+import json
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import PlainTextResponse
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi.responses import PlainTextResponse, Response
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.models.enums import KNOWLEDGE_EDITOR_ROLES, KnowledgeObjectStatus
+from app.models.enums import GraphNodeType, KNOWLEDGE_EDITOR_ROLES, KnowledgeObjectStatus
 from app.models.knowledge_object import KnowledgeObject
 from app.models.user import User
 from app.schemas.claim import ClaimRead
@@ -37,14 +39,92 @@ from app.schemas.knowledge_object import (
 )
 from app.schemas.knowledge_overview import KnowledgeOverviewItem, KnowledgeOverviewPage, KnowledgeOverviewSort
 from app.schemas.knowledge_version import KnowledgeVersionRead
+from app.schemas.knowledge_graph_version import KnowledgeGraphVersionRead, GraphVersionCompareRead
 from app.schemas.provenance import ProvenanceRead
 from app.schemas.relationship import RelationshipRead
 from app.security.dependencies import get_current_user, require_roles
 from app.services import entity_service, knowledge_gap_service, knowledge_service, knowledge_representation
 from app.services import claim_service, knowledge_overview_service, provenance_service
+from app.services import knowledge_graph_version_service, knowledge_restore_service
+from app.services import knowledge_sharing_service, knowledge_update_service, knowledge_web_search_service
+from app.services import knowledge_transfer_job_service
 from app.services.relationship_service import list_relationships_for_node
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
+
+
+class KnowledgeShareIn(BaseModel):
+    recipient_email: EmailStr
+
+    model_config = {"extra": "forbid"}
+
+
+class KnowledgeUpdateIn(BaseModel):
+    # One search run can currently store up to 250 × 200 ranked results. Keep the
+    # update request aligned with that complete result set instead of truncating
+    # a user's explicit selection at 100 documents.
+    document_ids: list[UUID] = Field(min_length=1, max_length=50_000)
+    policy_id: UUID
+    max_output_tokens: int = Field(default=900, ge=200, le=4000)
+
+    model_config = {"extra": "forbid"}
+
+class KnowledgeRestoreIn(BaseModel):
+    target_knowledge_version: int = Field(ge=1)
+    target_graph_version: int = Field(ge=0)
+    expected_knowledge_version: int = Field(ge=1)
+    expected_graph_version: int = Field(ge=0)
+
+    model_config = {"extra": "forbid"}
+
+
+@router.get("/shared-with-me")
+def list_shared_knowledge(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    """List knowledge objects explicitly shared for answers in this user's chat."""
+    return knowledge_sharing_service.list_shared_with_user(
+        db, organization_id=current_user.organization_id, recipient_user_id=current_user.id,
+    )
+
+
+@router.get("/{object_id}/shares")
+def list_knowledge_shares(
+    object_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    return knowledge_sharing_service.list_owned_shares(
+        db, organization_id=current_user.organization_id, user_id=current_user.id,
+        knowledge_object_id=object_id,
+    )
+
+
+@router.post("/{object_id}/shares", status_code=status.HTTP_201_CREATED)
+def grant_knowledge_share(
+    object_id: UUID,
+    payload: KnowledgeShareIn,
+    current_user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    return knowledge_sharing_service.grant_knowledge_share(
+        db, organization_id=current_user.organization_id, owner_user_id=current_user.id,
+        knowledge_object_id=object_id, recipient_email=str(payload.recipient_email),
+    )
+
+
+@router.delete("/{object_id}/shares/{share_id}", status_code=status.HTTP_204_NO_CONTENT)
+def revoke_knowledge_share(
+    object_id: UUID,
+    share_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    knowledge_sharing_service.revoke_knowledge_share(
+        db, organization_id=current_user.organization_id, owner_user_id=current_user.id,
+        knowledge_object_id=object_id, share_id=share_id,
+    )
 
 
 @router.get("", response_model=Page[KnowledgeObjectRead])
@@ -61,7 +141,7 @@ def list_knowledge_objects(
 ) -> Page[KnowledgeObjectRead]:
     items, total = knowledge_service.list_knowledge_objects(
         db,
-        organization_id=current_user.organization_id,
+        organization_id=current_user.organization_id, user_id=current_user.id,
         sort=sort,
         limit=pagination.limit,
         offset=pagination.offset,
@@ -88,14 +168,22 @@ def evidence_by_kind(
     from app.models.claim_evidence import ClaimEvidence
     from app.models.enums import EvidenceKind
     from app.models.evidence import Evidence
+    from app.models.source import Source
 
     org = current_user.organization_id
-    knowledge_service.get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=org)
+    knowledge_service.get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=org, user_id=current_user.id)
     rows = db.execute(
         select(Evidence.kind, func.count(distinct(Evidence.id)))
         .join(ClaimEvidence, ClaimEvidence.evidence_id == Evidence.id)
         .join(Claim, Claim.id == ClaimEvidence.claim_id)
-        .where(Claim.knowledge_object_id == knowledge_object_id, Claim.organization_id == org, Evidence.organization_id == org)
+        .join(Source, Source.id == Evidence.source_id)
+        .where(
+            Claim.knowledge_object_id == knowledge_object_id,
+            Claim.organization_id == org,
+            Evidence.organization_id == org,
+            Source.organization_id == org,
+            Source.owner_user_id == current_user.id,
+        )
         .group_by(Evidence.kind)
     ).all()
     found = {(k.value if k else "unclassified"): n for k, n in rows}
@@ -119,7 +207,7 @@ def search_knowledge_objects(
     # a search endpoint. See tests/test_sorting.py::_EXCLUDED.
     items, total = knowledge_service.list_knowledge_objects(
         db,
-        organization_id=current_user.organization_id,
+        organization_id=current_user.organization_id, user_id=current_user.id,
         limit=pagination.limit,
         offset=pagination.offset,
         search=q,
@@ -149,7 +237,7 @@ def knowledge_overview(
     (any status), whatever filters the list had; an unknown id is a 404."""
     if knowledge_object_id:
         knowledge_service.get_knowledge_object_or_404(
-            db, object_id=knowledge_object_id, organization_id=current_user.organization_id
+            db, object_id=knowledge_object_id, organization_id=current_user.organization_id, user_id=current_user.id
         )
         search = object_type = status_filter = None
         offset = 0
@@ -206,7 +294,7 @@ def get_knowledge_object(
     db: Session = Depends(get_db),
 ) -> KnowledgeObject:
     return knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
 
 
@@ -218,7 +306,7 @@ def update_knowledge_object(
     db: Session = Depends(get_db),
 ) -> KnowledgeObject:
     obj = knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     return knowledge_service.update_knowledge_object(
         db,
@@ -243,7 +331,7 @@ def publish_knowledge_object(
     db: Session = Depends(get_db),
 ) -> KnowledgeObject:
     obj = knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     return knowledge_service.publish_knowledge_object(db, obj=obj, actor_user_id=current_user.id)
 
@@ -255,7 +343,7 @@ def archive_knowledge_object(
     db: Session = Depends(get_db),
 ) -> KnowledgeObject:
     obj = knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     return knowledge_service.archive_knowledge_object(db, obj=obj, actor_user_id=current_user.id)
 
@@ -269,11 +357,11 @@ def list_entities_for_knowledge_object(
     db: Session = Depends(get_db),
 ) -> Page[EntityRead]:
     knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     items, total = entity_service.list_entities(
         db,
-        organization_id=current_user.organization_id,
+        organization_id=current_user.organization_id, user_id=current_user.id,
         knowledge_object_id=object_id,
         sort=sort,
         limit=pagination.limit,
@@ -291,11 +379,11 @@ def list_claims_for_knowledge_object(
     db: Session = Depends(get_db),
 ) -> Page[ClaimRead]:
     knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     items, total = claim_service.list_claims(
         db,
-        organization_id=current_user.organization_id,
+        organization_id=current_user.organization_id, user_id=current_user.id,
         knowledge_object_id=object_id,
         status=None,
         sort=sort,
@@ -317,7 +405,7 @@ def get_provenance_for_knowledge_object(
     return provenance_service.get_knowledge_provenance(
         db,
         ko_id=object_id,
-        org_id=current_user.organization_id,
+        org_id=current_user.organization_id, user_id=current_user.id,
         limit=pagination.limit,
         offset=pagination.offset,
     )
@@ -333,12 +421,14 @@ def list_relations_for_knowledge_object(
 ) -> Page[RelationshipRead]:
     """Relationships where this Knowledge Object is either endpoint."""
     knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     items, total = list_relationships_for_node(
         db,
         organization_id=current_user.organization_id,
+        user_id=current_user.id,
         node_id=object_id,
+        node_type=GraphNodeType.KNOWLEDGE_OBJECT,
         sort=sort,
         limit=pagination.limit,
         offset=pagination.offset,
@@ -353,10 +443,136 @@ def list_versions_for_knowledge_object(
     db: Session = Depends(get_db),
 ) -> list:
     knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     return knowledge_service.list_knowledge_versions(
-        db, knowledge_object_id=object_id, organization_id=current_user.organization_id
+        db, knowledge_object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
+    )
+
+
+@router.get("/{object_id}/update-sources")
+def list_sources_for_knowledge_update(
+    object_id: UUID,
+    pagination: PaginationParams = Depends(),
+    search_run_id: UUID | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    if search_run_id is not None:
+        run = knowledge_web_search_service.get_run(
+            db, run_id=search_run_id, organization_id=current_user.organization_id, user_id=current_user.id,
+        )
+        if run.knowledge_object_id != object_id:
+            raise HTTPException(status_code=404, detail="Search session not found")
+    return knowledge_update_service.list_update_sources(
+        db, organization_id=current_user.organization_id, user_id=current_user.id,
+        knowledge_object_id=object_id, limit=pagination.limit, offset=pagination.offset,
+        search_run_id=search_run_id,
+    )
+
+
+@router.post("/{object_id}/updates", status_code=status.HTTP_202_ACCEPTED)
+def create_knowledge_update(
+    object_id: UUID,
+    body: KnowledgeUpdateIn,
+    background: BackgroundTasks,
+    current_user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    job, created, item_count = knowledge_transfer_job_service.create_knowledge_update_job(
+        db, organization_id=current_user.organization_id, user_id=current_user.id,
+        knowledge_object_id=object_id, document_ids=body.document_ids, policy_id=body.policy_id,
+        max_output_tokens=body.max_output_tokens,
+    )
+    knowledge_web_search_service.link_runs_to_update(
+        db, organization_id=current_user.organization_id, knowledge_object_id=object_id,
+        document_ids=body.document_ids, job_id=job.id,
+    )
+    if created:
+        from app.api.v1.ai_center import _run_in_background
+        background.add_task(_run_in_background, job.id)
+    from app.services import ai_job_service
+    return {
+        "created": created, "job_id": str(job.id), "job_key": job.job_key,
+        "status": job.status, "item_count": item_count, "counts": ai_job_service._counts(db, job),
+        "versioning": "A new version is recorded after accepted new claims or evidence links are created.",
+    }
+
+
+@router.get("/{object_id}/updates")
+def list_knowledge_updates(
+    object_id: UUID,
+    pagination: PaginationParams = Depends(),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    return knowledge_update_service.list_updates(
+        db, organization_id=current_user.organization_id, user_id=current_user.id,
+        knowledge_object_id=object_id, limit=pagination.limit, offset=pagination.offset,
+    )
+
+
+@router.get("/{object_id}/graph-versions", response_model=Page[KnowledgeGraphVersionRead])
+def list_graph_versions_for_knowledge_object(
+    object_id: UUID,
+    pagination: PaginationParams = Depends(),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Page[KnowledgeGraphVersionRead]:
+    knowledge_service.get_knowledge_object_or_404(
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id,
+    )
+    total, rows = knowledge_graph_version_service.list_versions(
+        db, organization_id=current_user.organization_id, knowledge_object_id=object_id,
+        limit=pagination.limit, offset=pagination.offset,
+    )
+    return Page(items=rows, total=total, limit=pagination.limit, offset=pagination.offset)
+
+
+@router.get("/{object_id}/graph-versions/compare", response_model=GraphVersionCompareRead)
+def compare_graph_versions_for_knowledge_object(
+    object_id: UUID,
+    from_version: int = Query(ge=0),
+    to_version: int = Query(ge=0),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> GraphVersionCompareRead:
+    knowledge_service.get_knowledge_object_or_404(
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id,
+    )
+    return knowledge_graph_version_service.compare_versions(
+        db, organization_id=current_user.organization_id, knowledge_object_id=object_id,
+        from_version=from_version, to_version=to_version,
+    )
+
+
+@router.get("/{object_id}/history-points")
+def list_knowledge_history_points(
+    object_id: UUID,
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    knowledge_service.get_knowledge_object_or_404(
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id,
+    )
+    return knowledge_restore_service.list_history_points(
+        db, organization_id=current_user.organization_id, knowledge_object_id=object_id,
+        limit=limit, offset=offset,
+    )
+
+
+@router.post("/{object_id}/restore")
+def restore_knowledge_history_point(
+    object_id: UUID,
+    payload: KnowledgeRestoreIn,
+    current_user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    return knowledge_restore_service.restore_knowledge_point(
+        db, knowledge_object_id=object_id, organization_id=current_user.organization_id,
+        user_id=current_user.id, **payload.model_dump(),
     )
 
 
@@ -369,7 +585,7 @@ def list_gaps_for_knowledge_object(
     db: Session = Depends(get_db),
 ) -> Page[KnowledgeGapRead]:
     knowledge_service.get_knowledge_object_or_404(
-        db, object_id=object_id, organization_id=current_user.organization_id
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     items, total = knowledge_gap_service.list_knowledge_gaps(
         db,
@@ -400,6 +616,8 @@ def knowledge_markdown(
 ) -> PlainTextResponse:
     """Canonical Markdown. Every claim carries its status and evidence
     strength, so a draft claim cannot be mistaken for an established one."""
+    knowledge_service.get_knowledge_object_or_404(db, object_id=knowledge_object_id,
+        organization_id=current_user.organization_id, user_id=current_user.id)
     markdown = knowledge_representation.to_markdown(
         db, knowledge_object_id=knowledge_object_id,
         organization_id=current_user.organization_id,
@@ -417,6 +635,8 @@ def knowledge_json_representation(
     db: Session = Depends(get_db),
 ) -> dict:
     """Structured JSON with an explicit `coverage` block."""
+    knowledge_service.get_knowledge_object_or_404(db, object_id=knowledge_object_id,
+        organization_id=current_user.organization_id, user_id=current_user.id)
     data = knowledge_representation.to_json(
         db, knowledge_object_id=knowledge_object_id,
         organization_id=current_user.organization_id,
@@ -437,6 +657,8 @@ def knowledge_json_ld(
 
     ONLY approved, evidence-backed claims appear. A draft claim published as
     structured data is a public assertion the merchant cannot support."""
+    knowledge_service.get_knowledge_object_or_404(db, object_id=knowledge_object_id,
+        organization_id=current_user.organization_id, user_id=current_user.id)
     document = knowledge_representation.to_json_ld(
         db, knowledge_object_id=knowledge_object_id,
         organization_id=current_user.organization_id,
@@ -444,4 +666,4 @@ def knowledge_json_ld(
     if document is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail="Knowledge object not found")
-    return document
+    return Response(content=json.dumps(document, ensure_ascii=False), media_type="application/ld+json")

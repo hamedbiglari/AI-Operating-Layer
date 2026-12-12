@@ -111,6 +111,7 @@ async function boot() {
       try {
         const cfg = await http.get('/chat/config');
         ctx.chatConfig = cfg;
+        chat.setScopeNotice(cfg.response_scope_notice || cfg.response_scope_notice_fa || '');
         if (!cfg.enabled) { shell.setBanner(t('chat.disabled')); chat.setEnabled(false); return; }
         shell.setBanner(online() ? '' : t('common.offline'));
         chat.setEnabled(true);
@@ -118,6 +119,7 @@ async function boot() {
           ? t('chat.limit', { used: cfg.messages_used_today, limit: cfg.messages_per_user_per_day }) : '');
       } catch (err) { if (err.kind !== 'session_expired') shell.setBanner(err.message); }
     }
+    ctx.refreshChatConfig = refreshLimit;
 
     chat.open(null);
     await Promise.all([store.loadList().catch((e) => toast(e.message)), refreshLimit()]);

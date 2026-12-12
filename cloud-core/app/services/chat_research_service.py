@@ -58,6 +58,10 @@ class _ConversationDeleted(Exception):
     """The conversation was removed while its research was in flight."""
 
 
+class _OnlineResearchRevoked(Exception):
+    """Online research consent was revoked while this request was queued or running."""
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -145,6 +149,10 @@ def run(db: Session, *, req: ConversationResearchRequest, actor: User | None = N
         ).scalar_one_or_none()
         if existing is None:
             raise _ConversationDeleted
+        settings = chat_service.get_settings(db, organization_id)
+        if (settings is None or settings.online_research == "disabled"
+                or not chat_service.online_search_enabled(db, req.user_id)):
+            raise _OnlineResearchRevoked
 
     try:
         return _run_active(db, req, actor_user_id, provider, check_write_allowed)
@@ -152,6 +160,24 @@ def run(db: Session, *, req: ConversationResearchRequest, actor: User | None = N
         db.rollback()
         logger.info("chat research %s stopped because its conversation was deleted", request_id)
         return None
+    except _OnlineResearchRevoked:
+        db.rollback()
+        current = db.execute(select(ConversationResearchRequest).where(
+            ConversationResearchRequest.id == request_id,
+            ConversationResearchRequest.organization_id == organization_id,
+        ).with_for_update()).scalar_one_or_none()
+        if current is None:
+            return None
+        if current.state in ("approved", "running"):
+            current.state = "cancelled"
+            current.decided_at = current.decided_at or _now()
+            current.decided_by_user_id = current.user_id
+            record_audit_log(db, organization_id=organization_id, user_id=current.user_id,
+                             action="chat.research_cancelled", resource_type="conversation_research_request",
+                             resource_id=current.id, new_value={"state": "cancelled", "reason": "consent_revoked"})
+            db.commit()
+            db.refresh(current)
+        return current
 
 
 def _run_active(db: Session, req: ConversationResearchRequest, actor_user_id: UUID, provider,
@@ -238,7 +264,10 @@ def _run_active(db: Session, req: ConversationResearchRequest, actor_user_id: UU
         return _fail(db, req, "The conversation this request belongs to no longer exists.")
 
     try:
-        answer = chat_service.ask(db, convo=convo, user=user, question=req.question)
+        # A completed research request gets one re-answer pass. If its evidence is still insufficient,
+        # report that outcome instead of recursively queuing another web search from the worker.
+        answer = chat_service.ask(db, convo=convo, user=user, question=req.question,
+                                  allow_online_research=False)
     except Exception as exc:                       # noqa: BLE001
         db.rollback()
         check_write_allowed()
@@ -286,3 +315,4 @@ def run_by_id(db: Session, *, request_id: UUID, organization_id: UUID,
         logger.warning("chat research %s not found for organization %s", request_id, organization_id)
         return None
     return run(db, req=req, provider=provider)
+

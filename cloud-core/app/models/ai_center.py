@@ -349,6 +349,7 @@ class AIJobItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         UniqueConstraint("job_id", "item_key", name="uq_ai_job_items_key"),
         CheckConstraint("status IN ('pending', 'completed', 'failed')", name="status"),
         Index("ix_ai_job_items_job_status", "job_id", "status"),
+        Index("ix_ai_job_items_document_fingerprint", "organization_id", "document_id", "input_fingerprint"),
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     job_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
@@ -357,6 +358,7 @@ class AIJobItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     prompt: Mapped[str] = mapped_column(Text, nullable=False)          # domain-owned input (not on AIExecution)
     source_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     document_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    input_fingerprint: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     last_execution_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     failure_reason: Mapped[str | None] = mapped_column(String(300))

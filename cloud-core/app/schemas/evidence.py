@@ -66,6 +66,6 @@ class EvidenceUpdate(BaseModel):
 
 
 class EvidenceReviewRequest(BaseModel):
-    status: EvidenceStatus = Field(description="Must be one of the reviewed terminal/interim states.")
+    status: EvidenceStatus = Field(description="Lifecycle state; only verified or rejected records a human review.")
     evidence_strength: EvidenceStrength | None = None
     note: str | None = Field(default=None, max_length=2000)

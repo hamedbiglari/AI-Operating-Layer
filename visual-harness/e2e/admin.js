@@ -1,29 +1,15 @@
 #!/usr/bin/env node
 /*
  * Browser checks for the admin screens (Step 14A/14C).
- *   Sample: the five sample user pages are one template
- *           (#screen-admin-user-detail); Organizations exists; billing
- *           (Plan and Wallet columns, the AI spend stat, the billing nav)
- *           and the trash are hidden as debt (V5-admin-billing,
- *           V5-admin-trash).
- *   Live:   an organization admin (is_platform_admin false) reads GET /users
- *           and never calls /admin; the platform-only nav is hidden; the
- *           overview says only platform admins can see it; a user opens in
- *           the template from GET /users/{id}. A platform admin reads
- *           GET /admin/users (with the organization column and a
- *           server-side search), the detail from GET /admin/users/{id}, the
- *           overview and the organizations; a 403 from /admin is reported;
- *           Persian over live content. Grants (V5-admin-grant): Make admin
- *           Trash (V5-admin-trash): Delete asks and DELETEs /admin/users/{id}
- *           (not on your own row); Deleted users lists ?deleted_only=true with
- *           Restore (POST .../restore) and Delete permanently (asks, DELETE
- *           .../purge); an org owner gets Show deleted users (?include_deleted).
- *           POSTs /admin/grant {user_id}, Revoke asks and DELETEs
- *           /admin/grant/{id}, a platform admin's own row has no Revoke,
- *           Grant admin... prompts for an email, an unknown one is reported.
- * Runs on file:// with AI Core mocked in the page and every request
- * recorded. Persian expectations are built from code points, so this file
- * stays ASCII and no rendering can reverse them.
+ *   Sample: all five sample users share one detail template; sample billing
+ *           totals and manual controls stay hidden; the live wallet directory
+ *           is currency-safe and platform-admin-only.
+ *   Live:   organization admins cannot call /admin; platform admins can read
+ *           users, organizations, overview and the wallet directory. Search,
+ *           Persian formatting, grants, trash, user detail and session actions
+ *           are checked. The sample trash remains hidden as debt.
+ * Runs on file:// with AI Core mocked in the page and every request recorded.
+ * Persian expectations are built from code points, so this file stays ASCII.
  *
  * Usage: node visual-harness/e2e/admin.js
  *   PLAYWRIGHT_CORE, PW_EXE as in knowledge-quickfix.js
@@ -99,6 +85,17 @@ function installMock(me) {
       const items = window.__all.filter((x) => (!q || (x.email + x.name + x.organization_name).toLowerCase().indexOf(q) !== -1) && (!!x.deleted_at === trash)); return page(items); }
     m = p.match(/^\/admin\/users\/([^/?]+)$/);
     if (m) return reply(window.__all.find((y) => y.id === m[1]));
+    if (p.indexOf('/admin/billing/wallets?') === 0) {
+      const wallets = [
+        { organization_id: 'o-Alpha', organization_name: 'Alpha', slug: 'alpha', status: 'active', currency: 'USD',
+          available_cents: 5800, reserved_cents: 3000, consumed_cents: 1200, balance_cents: 8800 },
+        { organization_id: 'o-Beta', organization_name: 'Beta', slug: 'beta', status: 'suspended', currency: 'EUR',
+          available_cents: 5000, reserved_cents: 0, consumed_cents: 0, balance_cents: 5000 }
+      ];
+      const q = new URLSearchParams(p.slice(p.indexOf('?') + 1)).get('q');
+      const items = q ? wallets.filter((w) => (w.organization_name + ' ' + w.slug + ' ' + w.organization_id).toLowerCase().indexOf(q.toLowerCase()) !== -1) : wallets;
+      return reply({ items, total: items.length, limit: 50, offset: 0, as_of: '2026-10-31T10:00:00Z' });
+    }
     if (p === '/admin/overview') return reply({ organizations: { total: 12, active: 10 }, users: { total: 40, active: 25 },
       failed_sync_jobs_24h: 2, failed_ai_jobs_24h: 1, as_of: '2026-10-31T10:00:00Z' });
     if (p === '/admin/organizations?limit=50&offset=0') return page([{ id: 'o-Alpha', name: 'Alpha', slug: 'alpha', status: 'active', user_count: 2,
@@ -133,6 +130,10 @@ function installMock(me) {
       search: (body.querySelector('.prod-bar') || {}).hidden };
   }, id);
   const navShown = () => page.evaluate(() => Array.from(document.querySelectorAll('[data-platform-only]')).map((a) => getComputedStyle(a).display !== 'none'));
+  const adminMenuDisplay = () => page.evaluate(() => {
+    const item = document.querySelector('[role="menuitem"][data-platform-only][href="#screen-admin-overview"]');
+    return item ? getComputedStyle(item).display : 'missing';
+  });
 
   // Sample mode.
   check('sample: one user template and an Organizations screen; the five sample pages are gone', await page.evaluate(() => [
@@ -142,7 +143,8 @@ function installMock(me) {
     Array.from(document.querySelectorAll('[data-debt-hidden="V5-admin-billing"]')).every((e) => getComputedStyle(e).display === 'none'),
     document.querySelectorAll('#screen-admin-users [data-debt-hidden="V5-admin-billing"]').length,
     getComputedStyle(document.getElementById('admin-trash')).display]), [true, 12, 'none']);
-  check('sample: the platform-only nav is shown', await navShown(), [true, true]);
+  check('sample: the platform-only nav is shown', await navShown(), [true, true, true, true]);
+  check('sample: Admin console link remains available before connection', await adminMenuDisplay(), 'flex');
 
   // An organization admin.
   await page.evaluate(installMock, { role: 'owner', platform: false });
@@ -153,7 +155,8 @@ function installMock(me) {
   check('org admin: the users of the organization, no Organization column, no search', [v.note, v.heads, v.rows, v.search],
     ['Users of your organization: 2 users.', ['Name', 'Email', 'Role', 'Status', 'Joined'],
       [['Hamed B', 'owner@shop.test', 'Owner', 'Active', '1 Sept 2026'], ['Vic', 'vic@shop.test', 'Viewer', 'Invited', '1 Sept 2026']], true]);
-  check('org admin: the platform-only nav is hidden', await navShown(), [false, false]);
+  check('org admin: the platform-only nav is hidden', await navShown(), [false, false, false, false]);
+  check('org admin: Admin console link is hidden', await adminMenuDisplay(), 'none');
   check('org admin (owner): Show deleted users offered; no Active/Deleted switch', await page.evaluate(() =>
     [!document.querySelector('#screen-admin-users .admin-show-deleted').hidden, document.querySelector('#screen-admin-users .admin-trash-views').hidden]), [true, true]);
   await page.check('#admin-show-deleted'); await settle();
@@ -164,6 +167,11 @@ function installMock(me) {
   await go('#screen-admin-overview');
   v = await view('screen-admin-overview');
   check('org admin: the overview says who may see it; nothing requested', [v.state, v.message, v.cardShown, (await requests()).filter((r) => r.indexOf('/admin') !== -1)],
+    ['empty', 'Only platform administrators can see this screen.', false, []]);
+  await go('#screen-admin-billing');
+  v = await view('screen-admin-billing');
+  check('org admin: billing stays hidden and sends no cross-tenant request',
+    [v.state, v.message, v.cardShown, (await requests()).filter((r) => r.indexOf('/admin') !== -1)],
     ['empty', 'Only platform administrators can see this screen.', false, []]);
   await go('#screen-admin-users');
   let before = (await requests()).length;
@@ -186,16 +194,43 @@ function installMock(me) {
   await page.evaluate((a) => { window.__all = a; }, ALL);
   await go('#screen-admin-user-detail');
   await connect();
-  check('platform admin: /admin/users, /admin/overview, /admin/organizations once each; never /users', (await requests()).sort(),
-    ['GET /admin/organizations?limit=50&offset=0', 'GET /admin/overview', 'GET /admin/users?limit=50&offset=0']);
+  check('platform admin: admin endpoints load without tenant routes', (await requests()).sort(),
+    ['GET /admin/billing/wallets?limit=50&offset=0', 'GET /admin/organizations?limit=50&offset=0',
+      'GET /admin/overview', 'GET /admin/users?limit=50&offset=0']);
   await go('#screen-admin-users');
   v = await view('screen-admin-users');
   check('platform admin: every user, with the organization, the admin column and Delete (not on your own row); search shown',
     [v.note, v.heads, v.rows[2], v.rows[0][6], v.rows[0][7], v.search],
     ['Every user on the platform: 3 users.', ['Name', 'Email', 'Organization', 'Role', 'Status', 'Joined', 'Platform admin', ''],
       ['Bea', 'bea@beta.test', 'Beta', 'Editor', 'Suspended', '1 Sept 2026', 'Make admin', 'Delete'], 'Platform admin', '', false]);
-  check('platform admin: the platform-only nav is shown', await navShown(), [true, true]);
+  check('platform admin: the platform-only nav is shown', await navShown(), [true, true, true, true]);
+  check('platform admin: Admin console link is shown as a menu row', await adminMenuDisplay(), 'flex');
   before = (await requests()).length;
+  await go('#screen-admin-billing');
+  v = await view('screen-admin-billing');
+  check('wallet directory: real API, separated currencies, held versus available values',
+    [(await requests()).slice(before), v.note, v.heads, v.rows],
+    [['GET /admin/billing/wallets?limit=50&offset=0'],
+      'Currencies are kept separate; no cross-currency total is calculated.',
+      ['Organization', 'Slug', 'Status', 'Currency', 'Available', 'Reserved', 'Consumed', 'Balance'],
+      [['Alpha', 'alpha', 'Active', 'USD', '58.00 USD', '30.00 USD', '12.00 USD', '88.00 USD'],
+       ['Beta', 'beta', 'Suspended', 'EUR', '50.00 EUR', '0.00 EUR', '0.00 EUR', '50.00 EUR']]]);
+  await lang('fa');
+  v = await view('screen-admin-billing');
+  const fa58 = await page.evaluate(() => new Intl.NumberFormat('fa-IR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(58) + ' USD');
+  check('fa: wallet labels and amounts follow the selected language',
+    [v.heads.slice(3).every((x) => /[\u0600-\u06FF]/.test(x)), v.rows[0][4], await page.evaluate(() => document.documentElement.dir)],
+    [v.heads.slice(3).every((x) => /[\u0600-\u06FF]/.test(x)), fa58, 'rtl']);
+  await lang('en');
+  before = (await requests()).length;
+  await page.fill('#admin-billing-q', 'beta'); await page.click('#screen-admin-billing .prod-bar button'); await settle();
+  v = await view('screen-admin-billing');
+  check('wallet search: one request and one matching organization',
+    [(await requests()).slice(before), v.rows],
+    [['GET /admin/billing/wallets?limit=50&offset=0&q=beta'],
+      [['Beta', 'beta', 'Suspended', 'EUR', '50.00 EUR', '0.00 EUR', '0.00 EUR', '50.00 EUR']]]);
+  await page.fill('#admin-billing-q', ''); await page.click('#screen-admin-billing .prod-bar button'); await settle();
+
   await page.fill('#admin-users-q', 'beta'); await page.dispatchEvent('#admin-users-q', 'change'); await settle();
   check('search: server-side, one request', [(await requests()).slice(before), (await view('screen-admin-users')).rows.map((r) => r[0])],
     [['GET /admin/users?limit=50&offset=0&q=beta'], ['Bea']]);
@@ -242,6 +277,10 @@ function installMock(me) {
   await page.evaluate(() => document.querySelector('#screen-admin-users .vis-live tbody a').click()); await settle();
   check('platform admin: the detail from /admin/users/{id}, with the organization', (await view('screen-admin-user-detail')).facts,
     [['Name', 'Bea'], ['Email', 'bea@beta.test'], ['Organization', 'Beta'], ['Role', 'Editor'], ['Status', 'Suspended'], ['Joined', '1 Sept 2026']]);
+  check('platform admin: live user detail is not marked as demo', await page.evaluate(() => {
+    const note = document.querySelector('#screen-admin-user-detail .fixture-note');
+    return !note || note.hidden;
+  }), true);
   await go('#screen-admin-overview');
   check('overview: the platform counts', (await view('screen-admin-overview')).stats, [
     ['Organizations', '12', '10 active'], ['Users', '40'], ['Active users (30d)', '25', 'With recorded activity in the last 30 days'],

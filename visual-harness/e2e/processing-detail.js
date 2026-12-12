@@ -83,6 +83,11 @@ function installMock(docs) {
       if (id === 'boom') return reply({}, 500);
       return docs[id] ? reply(Object.assign({ document_id: id }, docs[id])) : reply({ detail: 'Not found' }, 404);
     }
+    if (p.indexOf('/documents/conversions?') === 0) {
+      return reply({ items: [{ document_id: 'ok', original_filename: 'Report A.pdf', processing_state: 'queued',
+        conversion_status: 'pending', needs_review: false, updated_at: '2026-10-23T10:00:00Z' }],
+        total: 1, limit: 20, offset: 0 });
+    }
     if (p.indexOf('/sources/overview?') === 0) {
       return reply({ items: [{ id: 's', title: 'Source s', source_type: 'scientific_paper', author: null, publisher: null, publication_date: null,
         derived_status: 'completed', counts: { documents: 1, knowledge_objects: 0, claims: 0, evidence: 0 },
@@ -187,7 +192,15 @@ function installMock(docs) {
 
   await go('#screen-processing');
   v = await view();
-  check('no id: the message, no grid', [v.state, v.message, v.stages, v.title], ['empty', 'No document selected. Open one from Source detail.', null, 'Document processing']);
+  const queue = await page.evaluate(() => {
+    const s = document.getElementById('screen-processing');
+    const q = s.querySelector('.proc-queue');
+    return [getComputedStyle(q).display, q.querySelector('tbody a').textContent,
+      q.querySelector('tbody .badge').textContent];
+  });
+  check('no id: the live conversion queue replaces the empty detail state',
+    [v.state, v.message, v.stages, v.title, queue],
+    ['ready', '', null, 'Conversion queue', ['block', 'Report A.pdf', 'Queued']]);
   await go('#screen-processing?id=missing');
   v = await view();
   check('404: not found', [v.state, v.message, v.stages], ['empty', 'This document was not found.', null]);

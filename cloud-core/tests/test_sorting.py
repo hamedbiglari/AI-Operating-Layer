@@ -267,6 +267,23 @@ _EXCLUDED = {
     # Units of one synthesis run in plan order (ADR-124): the coverage ledger is read top to bottom against the
     # plan, so the order IS the information.
     "/api/v1/synthesis/runs/{run_id}/units",
+    # Graph revisions are an immutable version stream; the service orders by descending version for comparison.
+    "/api/v1/knowledge/{object_id}/graph-versions",
+    # Entity merge and alias histories are immutable audit timelines, ordered by event creation time.
+    "/api/v1/entities/{entity_id}/merge-history",
+    "/api/v1/entities/{entity_id}/alias-history",
+    # Saved views are private to their creator and returned newest-first with an ID tie-breaker.
+    "/api/v1/relationships/views",
+    # Both node endpoints share query-rank order, then canonical name/type/ID for stable pagination.
+    "/api/v1/relationships/views/{view_id}/nodes",
+    "/api/v1/relationships/nodes/search",
+    # Evidence links are returned newest-first for the selected relationship.
+    "/api/v1/relationships/{relationship_id}/evidence",
+    # Review events are immutable audit timelines, ordered newest-first.
+    "/api/v1/relationships/{relationship_id}/reviews",
+    # Current resolution decisions are ordered by latest update; review events retain their audit order.
+    "/api/v1/knowledge-transfer/packages/{package_id}/entity-resolution-decisions",
+    "/api/v1/knowledge-transfer/packages/{package_id}/entity-resolution-reviews",
 }
 
 
