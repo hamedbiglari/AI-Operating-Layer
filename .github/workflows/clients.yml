@@ -125,7 +125,6 @@ jobs:
 
   desktop:
     if: needs.detect-client-changes.outputs.run_clients == 'true'
-    needs: detect-client-changes
     name: Package — ${{ matrix.name }}
     needs: [ detect-client-changes, shared, shell-tests ]
     strategy:
@@ -196,7 +195,6 @@ jobs:
 
   android:
     if: needs.detect-client-changes.outputs.run_clients == 'true'
-    needs: detect-client-changes
     name: Package — Android (unsigned debug APK)
     needs: [ detect-client-changes, shared, shell-tests ]
     runs-on: ubuntu-24.04
@@ -239,7 +237,6 @@ jobs:
 
   ios:
     if: needs.detect-client-changes.outputs.run_clients == 'true'
-    needs: detect-client-changes
     name: Build — iOS simulator (no signing)
     needs: [ detect-client-changes, shared, shell-tests ]
     runs-on: macos-latest
