@@ -273,7 +273,7 @@ export async function openSettings(ctx) {
   }
 
   const di = clientConfig.device_intelligence ?? { enabled: false, observation_retention_days: null };
-  const status = h('p', { class: 'subtle', role: 'status' });
+  const status = h('p', { class: 'subtle', role: 'status', id: 'device-status' });
   const listEl = h('ul', { class: 'list' });
   const showStatus = () => { status.textContent = t('settings.device_status', { status: t(`device.${device.status}`) }); };
   const loadMine = async () => {

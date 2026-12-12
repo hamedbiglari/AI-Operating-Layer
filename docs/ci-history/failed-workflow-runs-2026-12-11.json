@@ -4,7 +4,7 @@
   "captured_on_utc": "2026-12-11",
   "query": "GitHub Actions workflow runs with status=failure, paginated at 100 items per page",
   "total_count_reported": 959,
-  "unique_runs_captured": 971,
+  "unique_runs_captured": 974,
   "completeness": "Complete 10-page snapshot: 9 pages of 100 and one page of 59; unique workflow-run IDs.",
   "run_fields": "This is metadata and run URLs only. GitHub did not provide logs for the sampled current failed jobs; latest run jobs had null steps/logs_url and logs download returned BlobNotFound.",
   "diagnostic": {
@@ -24214,9 +24214,81 @@
       "observed_lifetime_seconds": 1180,
       "html_url": "https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/48854253858",
       "archive_note": "Client suite CI #243: 48/51 E2E checks passed. Failures were the no-topic chat state (UNKNOWN instead of NEEDS_USER_SOURCE), an ambiguous first role=status selector for device verification, and missing SMTP_FROM in CI Uvicorn configuration preventing email-code delivery. All packaging, iOS, Android, macOS, Windows, Rust, shared UI, and migration jobs passed. Root-cause corrections are included in this follow-up."
+    },
+    {
+      "id": 48935791239,
+      "name": "Client suite CI",
+      "workflow_id": 402791715,
+      "workflow_path": ".github/workflows/clients.yml",
+      "run_number": 244,
+      "run_attempt": 1,
+      "event": "push",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "ops/ci-failure-archive-2026-12-11",
+      "head_sha": "fd9e53e456b1ffde302e5c16ac7da791df4a0384",
+      "pull_requests": [
+        {
+          "number": 20
+        }
+      ],
+      "created_at": "2026-12-12T05:21:46Z",
+      "updated_at": "2026-12-12T05:24:09Z",
+      "run_started_at": "2026-12-12T05:21:46Z",
+      "observed_lifetime_seconds": 143,
+      "html_url": "https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/48935791239",
+      "archive_note": "Client suite CI #244 was a duplicate push-triggered run for the same commit as PR run #245. Its design-system parity check failed because apps/shared/app/src/ui/panels.js had not been exported to Windows, macOS, Android, and iOS. The E2E and Rust jobs passed; packaging was skipped after the required shared job failed. Platform copies are now synchronized; the push trigger is restricted to main/ChatGPT to avoid duplicate runs for feature branches."
+    },
+    {
+      "id": 48935796638,
+      "name": "Client suite CI",
+      "workflow_id": 402791715,
+      "workflow_path": ".github/workflows/clients.yml",
+      "run_number": 245,
+      "run_attempt": 1,
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "ops/ci-failure-archive-2026-12-11",
+      "head_sha": "fd9e53e456b1ffde302e5c16ac7da791df4a0384",
+      "pull_requests": [
+        {
+          "number": 20
+        }
+      ],
+      "created_at": "2026-12-12T05:21:49Z",
+      "updated_at": "2026-12-12T05:24:23Z",
+      "run_started_at": "2026-12-12T05:21:49Z",
+      "observed_lifetime_seconds": 154,
+      "html_url": "https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/48935796638",
+      "archive_note": "Client suite CI #245 failed the same required design-system parity check as duplicate run #244: the shared device status selector change was missing from four generated platform copies. E2E and Rust jobs passed. The four copies are synchronized in the follow-up."
+    },
+    {
+      "id": 48935796640,
+      "name": "Backend CI",
+      "workflow_id": 393823225,
+      "workflow_path": ".github/workflows/ci.yml",
+      "run_number": 610,
+      "run_attempt": 1,
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "ops/ci-failure-archive-2026-12-11",
+      "head_sha": "fd9e53e456b1ffde302e5c16ac7da791df4a0384",
+      "pull_requests": [
+        {
+          "number": 20
+        }
+      ],
+      "created_at": "2026-12-12T05:21:49Z",
+      "updated_at": "2026-12-12T05:23:27Z",
+      "run_started_at": "2026-12-12T05:21:49Z",
+      "observed_lifetime_seconds": 98,
+      "html_url": "https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/48935796640",
+      "archive_note": "Backend CI #610 passed Persian translation coverage and deployment migrations, then failed Check source characters: Persian and Arabic digit glyphs appeared raw inside regex literals in visual-harness/index.html (lines 13667–13669), which the source-character policy rejects. The regexes now use equivalent Unicode escapes; digits remain unchanged in their quoted lookup strings."
     }
   ],
-  "archive_updated_on_utc": "2026-12-12T05:21:34.338Z",
+  "archive_updated_on_utc": "2026-12-12T05:25:48.083Z",
   "additional_recovery_context": "Recent account-billing blocked runs preserved before cleanup; successful retries should be retained as current results.",
-  "post_snapshot_runs_appended": 5
+  "post_snapshot_runs_appended": 8
 }

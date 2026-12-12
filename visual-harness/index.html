@@ -13664,9 +13664,9 @@ button.card { color: inherit; font: inherit; }
     }
     function normalizeAmount(value) {
       return String(value || '').trim()
-        .replace(/[۰-۹]/g, function (d) { return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)); })
-        .replace(/[٠-٩]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); })
-        .replace(/٫/g, '.');
+        .replace(/[\\u06F0-\\u06F9]/g, function (d) { return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)); })
+        .replace(/[\\u0660-\\u0669]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); })
+        .replace(/\\u066B/g, '.');
     }
     function amountCents(value) {
       var normalized = normalizeAmount(value);
