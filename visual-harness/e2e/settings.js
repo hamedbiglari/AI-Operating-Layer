@@ -73,7 +73,7 @@ function installMock(role) {
       organization: { name: 'Toranj', slug: 'toranj', status: 'active' } });
     if (p === '/users/me/preferences' && method === 'GET') return reply({ language: 'en', theme: 'dark', font: window.__font || null,
       notifications: { processing_failures: true, weekly_summary: false, ai_budget_warnings: true, security_alerts: true },
-      usage_alert_threshold: 80, persisted: true, updated_at: '2026-10-30T10:00:00Z' });
+      usage_alert_threshold: 80, online_search_enabled: false, persisted: true, updated_at: '2026-10-30T10:00:00Z' });
     if (p === '/users/me/preferences' && method === 'PUT') return reply(Object.assign({ theme: 'dark', notifications: {}, persisted: true,
       updated_at: '2026-10-31T08:00:00Z', language: 'en' }, JSON.parse(opt.body)));
     if (p === '/users/me' && method === 'PATCH') {
@@ -140,6 +140,15 @@ function installMock(role) {
     await shown('#live-screen-settings')], [[true, true, true], [false]]);
   check('Appearance: the saved theme and language', [await text('appearance-theme'), await text('appearance-lang')], ['Dark', 'English']);
   check('preferences: the last change', await text('pref-status'), 'Saved to your account (last change 30 Oct 2026, 10:00).');
+  check('online search: shared preference starts disabled but is available after connection',
+    await page.evaluate(() => [document.getElementById('pref-online-search').checked,
+      document.getElementById('pref-online-search').disabled]), [false, false]);
+  let onlinePut = (await requests('^PUT /users/me/preferences')).length;
+  await page.check('#pref-online-search'); await settle();
+  check('online search: one shared preference PUT and the checkbox stays enabled',
+    [(await requests('^PUT /users/me/preferences')).slice(onlinePut),
+      await page.evaluate(() => document.getElementById('pref-online-search').checked)],
+    ['PUT /users/me/preferences {"online_search_enabled":true}', true]);
 
   check('one GET /auth/me; the Account card', [await requests('^GET /auth/me$'), await facts('#account-kv')],
     [['GET /auth/me'], [['Name', 'Hamed B'], ['Email', 'owner@shop.test'], ['Role', 'Admin']]]);
@@ -254,7 +263,7 @@ function installMock(role) {
   check('Reset (connected): one PUT of the defaults, then the pickers (and the page language) back to defaults', [await text('settings-reset-msg'),
     (await requests('^PUT')).slice(before), await page.evaluate(() => [document.getElementById('pick-lang').value, document.getElementById('pick-theme').value,
       document.documentElement.lang]), await text('appearance-theme')], ['Reset. Your saved preferences are back to their defaults.',
-    ['PUT /users/me/preferences {"language":"en","theme":"system","font":null,"notifications":{},"usage_alert_threshold":80}'], ['en', 'light', 'en'],
+    ['PUT /users/me/preferences {"language":"en","theme":"system","font":null,"notifications":{},"usage_alert_threshold":80,"online_search_enabled":false}'], ['en', 'light', 'en'],
     'Same as the device']);
   await lang('fa');
   check('fa: the reset message', await text('settings-reset-msg'), F('resetDone'));

@@ -163,6 +163,36 @@ def test_review_evidence_sets_verified_and_human_reviewed(client: TestClient, re
     assert body["human_reviewed"] is True
 
 
+def test_review_evidence_queue_states_are_not_human_reviewed(
+    client: TestClient, register_org
+) -> None:
+    org = register_org()
+    source = _create_source(client, org["headers"])
+    evidence = client.post(
+        "/api/v1/evidence",
+        json={"source_id": source["id"], "summary": "Queued finding."},
+        headers=org["headers"],
+    ).json()
+
+    verified = client.post(
+        f"/api/v1/evidence/{evidence['id']}/review",
+        json={"status": "verified"},
+        headers=org["headers"],
+    )
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["human_reviewed"] is True
+
+    for next_status in ("pending_review", "draft"):
+        response = client.post(
+            f"/api/v1/evidence/{evidence['id']}/review",
+            json={"status": next_status},
+            headers=org["headers"],
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == next_status
+        assert response.json()["human_reviewed"] is False
+
+
 def test_update_evidence_summary(client: TestClient, register_org) -> None:
     org = register_org()
     source = _create_source(client, org["headers"])

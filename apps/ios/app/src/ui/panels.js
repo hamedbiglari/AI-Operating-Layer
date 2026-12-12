@@ -64,6 +64,93 @@ export function openSavedKnowledge({ t, store }) {
   load();
 }
 
+export function openKnowledgeSharing(ctx) {
+  const { t, http } = ctx;
+  const { dlg, body } = dialogShell(t('sharing.title'), t);
+  const topic = h('select', { 'aria-label': t('sharing.topic'), disabled: true });
+  const email = h('input', { type: 'email', autocomplete: 'email', required: true,
+    placeholder: t('sharing.email'), 'aria-label': t('sharing.email') });
+  const grant = h('button', { class: 'btn btn--primary', type: 'button', disabled: true }, t('sharing.grant'));
+  const status = h('p', { class: 'subtle', role: 'status', 'aria-live': 'polite' });
+  const shares = h('div', {});
+  const incoming = h('div', {});
+  body.append(
+    h('p', { class: 'subtle', text: t('sharing.explain') }),
+    h('label', {}, t('sharing.topic'), topic),
+    h('label', {}, t('sharing.email'), email),
+    h('div', { class: 'row' }, grant), status,
+    h('section', { class: 'section' }, h('h3', { text: t('sharing.active') }), shares),
+    h('section', { class: 'section' }, h('h3', { text: t('sharing.incoming') }), incoming),
+  );
+
+  async function loadShares() {
+    clear(shares);
+    if (!topic.value) return;
+    try {
+      const rows = await http.get(`/knowledge/${encodeURIComponent(topic.value)}/shares`);
+      if (!dlg.open) return;
+      if (!rows.length) shares.append(h('p', { class: 'muted', text: t('sharing.none') }));
+      for (const row of rows) {
+        const revoke = h('button', { class: 'btn btn--ghost btn--danger', type: 'button',
+          disabled: !row.active, onclick: async () => {
+            revoke.disabled = true;
+            try {
+              await http.del(`/knowledge/${encodeURIComponent(topic.value)}/shares/${encodeURIComponent(row.id)}`);
+              status.textContent = t('sharing.revoked');
+              await loadShares();
+            } catch (error) { revoke.disabled = false; status.textContent = error.message; }
+          } }, row.active ? t('sharing.revoke') : t('sharing.revoked'));
+        shares.append(h('div', { class: 'row section' },
+          h('span', { dir: 'auto', text: `${row.recipient_name} · ${row.recipient_email}` }), revoke));
+      }
+    } catch (error) { if (dlg.open) status.textContent = error.message; }
+  }
+
+  topic.addEventListener('change', loadShares);
+  grant.addEventListener('click', async () => {
+    if (!topic.value || !email.value.trim()) return;
+    grant.disabled = true;
+    status.textContent = t('sharing.saving');
+    try {
+      await http.post(`/knowledge/${encodeURIComponent(topic.value)}/shares`,
+        { recipient_email: email.value.trim() });
+      email.value = '';
+      status.textContent = t('sharing.granted');
+      await loadShares();
+    } catch (error) { status.textContent = error.message; }
+    finally { grant.disabled = !topic.value; }
+  });
+
+  async function loadTopics(offset = 0) {
+    try {
+      const page = await http.get(`/knowledge?limit=100&offset=${offset}`);
+      if (!dlg.open) return;
+      for (const item of page.items) {
+        const option = h('option', { value: item.id, text: item.canonical_name });
+        topic.append(option);
+      }
+      topic.disabled = !page.items.length;
+      grant.disabled = !page.items.length;
+      if (!page.items.length) status.textContent = t('sharing.no_topics');
+      else if (!topic.value) { topic.selectedIndex = 0; await loadShares(); }
+      if (offset + page.items.length < page.total) {
+        const more = h('button', { class: 'btn btn--ghost', type: 'button', text: t('sharing.more'),
+          onclick: async () => { more.disabled = true; more.remove(); await loadTopics(offset + page.items.length); } });
+        topic.after(more);
+      }
+    } catch (error) { status.textContent = error.message; }
+  }
+
+  http.get('/knowledge/shared-with-me').then((rows) => {
+    if (!dlg.open) return;
+    clear(incoming);
+    if (!rows.length) incoming.append(h('p', { class: 'muted', text: t('sharing.none_incoming') }));
+    for (const row of rows) incoming.append(h('p', { class: 'subtle', dir: 'auto',
+      text: `${row.canonical_name} · ${t('sharing.shared_by', { name: row.owner_name })}` }));
+  }).catch((error) => { if (dlg.open) incoming.append(h('p', { class: 'error-text', text: error.message })); });
+  loadTopics();
+}
+
 export async function openUsage(ctx) {
   const { t, http, i18n } = ctx;
   const { body } = dialogShell(t('usage.title'), t);
@@ -110,8 +197,83 @@ export async function openSettings(ctx) {
   const { t, http, device, appInfo, clientConfig, i18n } = ctx;
   const { body } = dialogShell(t('settings.title'), t);
 
+  const onlineStatus = h('p', { class: 'subtle', role: 'status', 'aria-live': 'polite' });
+  const onlineToggle = h('input', { type: 'checkbox', id: 'online-search-toggle', disabled: true,
+    onchange: async (ev) => {
+      const input = ev.target;
+      const wanted = input.checked;
+      input.disabled = true;
+      try {
+        await http.put('/users/me/preferences', { online_search_enabled: wanted });
+        onlineStatus.textContent = t('settings.saved');
+        await ctx.refreshChatConfig?.();
+      } catch (err) {
+        input.checked = !wanted;
+        onlineStatus.textContent = err.message;
+      } finally { input.disabled = false; }
+    } });
+  try {
+    const [preferences, chatConfig] = await Promise.all([
+      http.get('/users/me/preferences'), http.get('/chat/config'),
+    ]);
+    onlineToggle.checked = Boolean(preferences.online_search_enabled);
+    onlineToggle.disabled = chatConfig.online_research === 'disabled';
+    if (onlineToggle.disabled) onlineStatus.textContent = t('settings.online_search_workspace_off');
+  } catch (err) { onlineStatus.textContent = err.message; }
+  body.append(h('section', { class: 'section' }, h('h3', { text: t('settings.answer_sources') }),
+    h('label', { class: 'switch', for: 'online-search-toggle' }, onlineToggle, t('settings.online_search')),
+    h('p', { class: 'subtle', text: t('settings.online_search_help') }), onlineStatus));
+  body.append(h('section', { class: 'section' }, h('h3', { text: t('sharing.title') }),
+    h('p', { class: 'subtle', text: t('sharing.explain') }),
+    h('button', { class: 'btn', type: 'button', onclick: () => openKnowledgeSharing(ctx) }, t('sharing.open'))));
+
+  const supportStatus = h('p', { class: 'subtle', role: 'status', 'aria-live': 'polite' });
+  const supportDuration = h('select', { id: 'support-access-duration', disabled: true,
+    'aria-label': t('support_access.duration') },
+    ...[1, 2, 4].map((hours) => h('option', { value: String(hours), text: t('support_access.hours', { hours }) })));
+  const supportToggle = h('input', { type: 'checkbox', id: 'support-access-toggle', disabled: true,
+    onchange: async (ev) => {
+      const enabled = ev.target.checked;
+      ev.target.disabled = true;
+      supportDuration.disabled = true;
+      try {
+        const grant = await http.put('/users/me/support-access', {
+          enabled, duration_hours: Number(supportDuration.value || 2),
+        });
+        ev.target.checked = Boolean(grant.active);
+        supportStatus.textContent = grant.active
+          ? t('support_access.active_until', { time: i18n.dateTime(grant.expires_at) })
+          : t('support_access.revoked');
+      } catch (error) {
+        ev.target.checked = !enabled;
+        supportStatus.textContent = error.message;
+      } finally {
+        ev.target.disabled = false;
+        supportDuration.disabled = false;
+      }
+    } });
+  supportDuration.disabled = true;
+  body.append(h('section', { class: 'section' },
+    h('h3', { text: t('support_access.title') }),
+    h('p', { class: 'subtle', text: t('support_access.explain') }),
+    h('div', { class: 'row' },
+      h('label', { class: 'switch', for: 'support-access-toggle' }, supportToggle, t('support_access.enable')),
+      supportDuration),
+    supportStatus));
+  try {
+    const grant = await http.get('/users/me/support-access');
+    supportToggle.checked = Boolean(grant.active);
+    supportToggle.disabled = false;
+    supportDuration.disabled = false;
+    supportStatus.textContent = grant.active
+      ? t('support_access.active_until', { time: i18n.dateTime(grant.expires_at) })
+      : t('support_access.inactive');
+  } catch (error) {
+    supportStatus.textContent = error.message;
+  }
+
   const di = clientConfig.device_intelligence ?? { enabled: false, observation_retention_days: null };
-  const status = h('p', { class: 'subtle', role: 'status' });
+  const status = h('p', { class: 'subtle', role: 'status', id: 'device-status' });
   const listEl = h('ul', { class: 'list' });
   const showStatus = () => { status.textContent = t('settings.device_status', { status: t(`device.${device.status}`) }); };
   const loadMine = async () => {

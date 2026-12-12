@@ -41,7 +41,7 @@ from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 # Why a session stopped being usable. Recorded rather than inferred, because "the user signed out" and
 # "someone replayed a rotated cookie" need different answers from support.
-REVOKED_REASONS = ("logout", "reuse_detected", "expired")
+REVOKED_REASONS = ("logout", "reuse_detected", "expired", "admin_revoked")
 
 
 class AuthSession(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -52,6 +52,10 @@ class AuthSession(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         # The sweep for a user's live sessions, and the expiry sweep, are the only non-primary-key reads.
         Index("ix_auth_sessions_user_live", "user_id", "revoked_at"),
         Index("ix_auth_sessions_expires_at", "expires_at"),
+        CheckConstraint("session_kind IN ('legacy', 'browser', 'native')", name="session_kind_is_known"),
+        CheckConstraint("keep_signed_in = false OR session_kind = 'browser'", name="remember_only_browser"),
+        CheckConstraint("keep_signed_in = false OR persistence_decided_at IS NOT NULL",
+                        name="remember_choice_is_recorded"),
         # A revoked session always says why, and only in these words — the vocabulary holds in the
         # schema rather than only in the one service that writes it.
         # `revoked_reason IS NOT NULL` is not redundant: in SQL, NULL IN (...) is NULL, and a CHECK
@@ -73,6 +77,10 @@ class AuthSession(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     previous_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     previous_until: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+    # Legacy rows are classified on their next browser/native refresh. New rows always set an explicit kind.
+    session_kind: Mapped[str] = mapped_column(String(16), nullable=False, default="legacy", server_default="legacy")
+    keep_signed_in: Mapped[bool] = mapped_column(nullable=False, default=False, server_default="false")
+    persistence_decided_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     last_used_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     rotations: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     revoked_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)

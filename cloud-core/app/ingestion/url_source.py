@@ -55,6 +55,7 @@ ALLOWED_CONTENT_TYPES = {
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "image/png", "image/jpeg", "image/gif", "image/bmp", "image/tiff",
 }
 
 # Cloud metadata endpoints. These are plain IPs that look unremarkable and
@@ -138,23 +139,33 @@ def validate_url(url: str) -> tuple[str, int, str]:
     if not url or len(url) > 2048:
         raise UrlRejected("URL is empty or exceeds 2048 characters")
 
-    parsed = urlparse(url)
-    if parsed.scheme.lower() not in ALLOWED_SCHEMES:
+    try:
+        parsed = urlparse(url)
+        hostname = parsed.hostname
+        explicit_port = parsed.port
+    except ValueError:
+        # urlparse defers validation of bracketed IPv6 hosts and ports until
+        # these properties are read. Turn malformed input into a safe client
+        # error instead of leaking a ValueError as HTTP 500.
+        raise UrlRejected("URL is malformed") from None
+
+    scheme = parsed.scheme.lower()
+    if scheme not in ALLOWED_SCHEMES:
         raise UrlRejected(
             f"Scheme {parsed.scheme!r} is not permitted; only http and https are fetched"
         )
-    if not parsed.hostname:
+    if not hostname:
         raise UrlRejected("URL has no hostname")
     if parsed.username or parsed.password:
         # user:pass@host is a credential-leak vector and an easy way to
         # confuse host parsing.
         raise UrlRejected("URLs containing credentials are not accepted")
 
-    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    port = explicit_port or (443 if scheme == "https" else 80)
     if port not in ALLOWED_PORTS:
         raise UrlRejected(f"Port {port} is not permitted")
 
-    return parsed.hostname, port, parsed.scheme.lower()
+    return hostname, port, scheme
 
 
 def resolve_and_validate(hostname: str, port: int) -> str:
@@ -285,6 +296,8 @@ def filename_for(resource: FetchedResource) -> str:
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+        "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif",
+        "image/bmp": ".bmp", "image/tiff": ".tiff",
     }.get(resource.content_type, ".bin")
     import hashlib
 

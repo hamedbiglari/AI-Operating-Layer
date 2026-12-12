@@ -70,16 +70,27 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
 
 
 class BodySizeLimitMiddleware:
-    """Refuses request bodies above a fixed size before they are read (security audit SEC-16).
+    """Refuses oversized request bodies before multipart parsing or route code reads them.
 
     Without it a multipart upload is written to a temporary file in full before the endpoint's own size check
     runs, so one client could fill the disk. A declared Content-Length over the limit gets 413 at once; a
     chunked body is cut off as soon as it crosses the limit. Pure ASGI, so streaming responses are untouched.
     """
 
+    _SUPPORT_ATTACHMENT_BODY_LIMIT = 5 * 1024 * 1024 + 64 * 1024
+
     def __init__(self, app, max_bytes: int) -> None:  # noqa: ANN001
         self.app = app
         self.max_bytes = max_bytes
+
+    def _limit_for(self, scope) -> int:  # noqa: ANN001
+        path = scope.get("path", "").rstrip("/")
+        is_support_upload = (
+            scope.get("method") == "POST"
+            and path.endswith("/attachments")
+            and "/support/tickets/" in path
+        )
+        return min(self.max_bytes, self._SUPPORT_ATTACHMENT_BODY_LIMIT) if is_support_upload else self.max_bytes
 
     async def _reject(self, send) -> None:  # noqa: ANN001
         body = b'{"error":{"code":"payload_too_large","message":"Request body is too large."}}'
@@ -90,10 +101,11 @@ class BodySizeLimitMiddleware:
     async def __call__(self, scope, receive, send):  # noqa: ANN001
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        limit = self._limit_for(scope)
         for name, value in scope.get("headers") or []:
             if name == b"content-length":
                 try:
-                    if int(value) > self.max_bytes:
+                    if int(value) > limit:
                         return await self._reject(send)
                 except ValueError:
                     return await self._reject(send)
@@ -106,7 +118,7 @@ class BodySizeLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:
+                if received > limit:
                     raise HTTPException(status_code=413, detail="Request body is too large.")
             return message
 

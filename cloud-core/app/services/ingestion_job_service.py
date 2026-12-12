@@ -31,12 +31,14 @@ notices.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.models.document import Document
 from app.models.enums import SyncJobStatus, SyncJobType
 from app.models.sync_job import SyncJob
 from app.services import stage_events
@@ -53,31 +55,56 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def ingestion_idempotency_key(*, owner_user_id: UUID, source_id: UUID, source_hash: str,
+                              idempotency_key: str | None = None) -> str:
+    """Stable idempotency scope per owner and source, without exposing keys in database indexes."""
+    material = f"request:{idempotency_key}" if idempotency_key else f"content:{source_hash}"
+    digest = hashlib.sha256(f"{owner_user_id}:{source_id}:{material}".encode()).hexdigest()
+    return f"ingest:{digest}"
+
+
+def find_existing_ingestion_job(db: Session, *, organization_id: UUID, owner_user_id: UUID,
+                                source_id: UUID, source_hash: str,
+                                idempotency_key: str | None = None) -> SyncJob | None:
+    key = ingestion_idempotency_key(owner_user_id=owner_user_id, source_id=source_id,
+                                    source_hash=source_hash, idempotency_key=idempotency_key)
+    existing = db.execute(select(SyncJob).where(
+        SyncJob.organization_id == organization_id, SyncJob.owner_user_id == owner_user_id,
+        SyncJob.idempotency_key == key,
+    )).scalar_one_or_none()
+    if existing is not None:
+        return existing
+    # Compatibility lookup for pre-owner-scoped upload jobs. Restrict it to
+    # this owner and source so an old organization key cannot cross users.
+    legacy_key = idempotency_key or f"ingest:{organization_id}:{source_hash}"
+    return db.execute(select(SyncJob).join(Document, Document.id == SyncJob.document_id).where(
+        SyncJob.organization_id == organization_id, SyncJob.owner_user_id == owner_user_id,
+        SyncJob.idempotency_key == legacy_key, Document.source_id == source_id,
+    ).order_by(SyncJob.created_at).limit(1)).scalars().first()
+
+
 def create_ingestion_job(
-    db: Session, *, organization_id: UUID, site_id: UUID | None, document_id: UUID,
-    conversion_id: UUID, source_hash: str, actor_user_id: UUID | None,
-    idempotency_key: str | None = None, ocr_languages: str = "eng",
+    db: Session, *, organization_id: UUID, site_id: UUID | None, source_id: UUID,
+    document_id: UUID, conversion_id: UUID, source_hash: str, actor_user_id: UUID | None,
+    owner_user_id: UUID | None = None, idempotency_key: str | None = None, ocr_languages: str = "eng",
     enable_ocr: bool = True, is_initial: bool = False,
 ) -> tuple[SyncJob, bool]:
-    """Returns (job, created).
-
-    The default idempotency key is `ingest:<org>:<source_hash>`, so the same
-    bytes uploaded twice reuse one job rather than queueing duplicate
-    conversion work (P12-04). A caller wanting deliberate reprocessing
-    passes its own key."""
-    key = idempotency_key or f"ingest:{organization_id}:{source_hash}"
-
-    existing = db.execute(
-        select(SyncJob).where(
-            SyncJob.organization_id == organization_id,
-            SyncJob.idempotency_key == key,
-        )
-    ).scalar_one_or_none()
+    """Returns the existing owner-scoped job or creates one durable ingestion job."""
+    owner = owner_user_id or actor_user_id
+    if owner is None:
+        raise ValueError("An owner user is required for document ingestion.")
+    key = ingestion_idempotency_key(owner_user_id=owner, source_id=source_id,
+                                    source_hash=source_hash, idempotency_key=idempotency_key)
+    existing = db.execute(select(SyncJob).where(
+        SyncJob.organization_id == organization_id, SyncJob.owner_user_id == owner,
+        SyncJob.idempotency_key == key,
+    )).scalar_one_or_none()
     if existing is not None:
         return existing, False
 
     job = SyncJob(
         organization_id=organization_id,
+        owner_user_id=owner,
         site_id=site_id,
         document_id=document_id,
         job_type=SyncJobType.DOCUMENT_INGESTION,
@@ -85,6 +112,8 @@ def create_ingestion_job(
         payload={
             "document_id": str(document_id),
             "conversion_id": str(conversion_id),
+            "source_id": str(source_id),
+            "owner_user_id": str(owner),
             "source_hash": source_hash,
             "ocr_languages": ocr_languages,
             "enable_ocr": enable_ocr,
@@ -99,12 +128,11 @@ def create_ingestion_job(
     record_audit_log(
         db, organization_id=organization_id, user_id=actor_user_id,
         action="document_ingestion.queued", resource_type="sync_job", resource_id=job.id,
-        new_value={"document_id": str(document_id)},
+        new_value={"document_id": str(document_id), "owner_user_id": str(owner)},
     )
     db.commit()
     db.refresh(job)
     return job, True
-
 
 def claim(db: Session, *, job_id: UUID) -> SyncJob | None:
     """Marks a job RUNNING and increments attempts.
@@ -182,13 +210,12 @@ def reclaim_stalled(db: Session, *, organization_id: UUID | None = None) -> list
     return reclaimed
 
 
-def get_job(db: Session, *, job_id: UUID, organization_id: UUID) -> SyncJob | None:
-    return db.execute(
-        select(SyncJob).where(
-            SyncJob.id == job_id, SyncJob.organization_id == organization_id
-        )
-    ).scalar_one_or_none()
-
+def get_job(db: Session, *, job_id: UUID, organization_id: UUID, user_id: UUID | None,
+            can_access_all: bool = False) -> SyncJob | None:
+    conditions = [SyncJob.id == job_id, SyncJob.organization_id == organization_id]
+    if not can_access_all:
+        conditions.append(SyncJob.owner_user_id == user_id)
+    return db.execute(select(SyncJob).where(*conditions)).scalar_one_or_none()
 
 # P14-CORRECTION-001 (Phase 15): manual retry. Model A — same job_id,
 # attempts keeps counting from wherever automatic retry left off; no new
@@ -210,14 +237,13 @@ class RetryNotEligible(Exception):
 
 
 def retry_job(
-    db: Session, *, job_id: UUID, organization_id: UUID, actor_user_id: UUID | None
+    db: Session, *, job_id: UUID, organization_id: UUID, actor_user_id: UUID | None,
+    can_access_all: bool = False
 ) -> tuple[SyncJob, bool]:
     """Manually retry a failed job. Returns (job, dispatched).
 
-    Tenant ownership is enforced by `get_job` itself (organization_id is
-    part of the WHERE clause, not a post-hoc check) — a job belonging to
-    another tenant is indistinguishable from a job that does not exist,
-    which is what the caller (a 404) should see.
+    The default lookup requires the source owner and organization; an
+    organization administrator can explicitly use the administrative scope.
 
     Idempotency: only a job in RETRY_ELIGIBLE_STATES is transitioned and
     (re-)dispatched. A second, third, Nth call against a job that has
@@ -227,7 +253,8 @@ def retry_job(
     guarantee `create_url_ingestion_job`'s idempotency_key gives the
     initial submission, applied to the retry action itself.
     """
-    job = get_job(db, job_id=job_id, organization_id=organization_id)
+    job = get_job(db, job_id=job_id, organization_id=organization_id,
+                  user_id=actor_user_id, can_access_all=can_access_all)
     if job is None:
         return None, False  # caller maps this to 404
 
@@ -307,6 +334,9 @@ def run_ingestion_job(
                     url=payload["url"],
                     title=payload.get("title"),
                     language=payload.get("language", "en"),
+                    enable_ocr=bool(payload.get("enable_ocr", True)),
+                    ocr_languages=str(payload.get("ocr_languages", "eng")),
+                    sync_job_id=job.id,
                 )
             except UrlRejected as exc:
                 # Permanent, not retryable: a blocked target is blocked

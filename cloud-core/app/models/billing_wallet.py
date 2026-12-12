@@ -11,14 +11,14 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, TIMESTAMP, BigInteger, CheckConstraint, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import JSON, TIMESTAMP, BigInteger, CheckConstraint, ForeignKey, ForeignKeyConstraint, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 LEDGER_TYPES = ("payment_captured", "refund", "credit_granted", "credit_reversed", "ai_usage_charge",
-                "manual_adjustment", "reservation", "release")
+                "manual_adjustment", "reservation", "release", "withdrawal")
 SETTLEMENT_RELEASE_NOTE = "hold closed at settlement"
 RESERVATION_STATES = ("held", "settled", "released", "expired")
 PAYMENT_STATES = ("pending", "succeeded", "failed", "cancelled")
@@ -29,9 +29,17 @@ def _in(v):  # noqa: ANN001, ANN202
 
 
 class Wallet(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """One spendable wallet per user; null owner is a frozen pre-migration organization balance."""
     __tablename__ = "wallets"
-    __table_args__ = (UniqueConstraint("organization_id", name="uq_wallets_organization"),)
+    __table_args__ = (
+        UniqueConstraint("organization_id", "owner_user_id", name="uq_wallets_org_owner"),
+        ForeignKeyConstraint(
+            ["owner_user_id", "organization_id"], ["users.id", "users.organization_id"],
+            ondelete="RESTRICT", name="fk_wallets_owner_user_org",
+        ),
+    )
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="USD")
 
 

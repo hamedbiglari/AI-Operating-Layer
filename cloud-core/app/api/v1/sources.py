@@ -38,6 +38,7 @@ def list_sources(
     items, total = source_service.list_sources(
         db,
         organization_id=current_user.organization_id,
+        user_id=current_user.id,
         source_type=source_type,
         sort=sort,
         limit=pagination.limit,
@@ -67,12 +68,14 @@ def sources_overview(
     is the Source detail header's one row, whatever filters the list had, and
     an unknown id is a 404."""
     if source_id:
-        source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id)
+        source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id,
+                                         user_id=current_user.id)
         search = source_type = status_filter = None
         offset = 0
     rows, total, counts_by_status = source_overview_service.get_overview(
         db,
         organization_id=current_user.organization_id,
+        user_id=current_user.id,
         limit=limit,
         offset=offset,
         source_id=source_id,
@@ -127,7 +130,7 @@ def export_sources(
     import io
 
     rows, total, _ = source_overview_service.get_overview(
-        db, organization_id=current_user.organization_id, limit=EXPORT_MAX_ROWS, offset=0,
+        db, organization_id=current_user.organization_id, user_id=current_user.id, limit=EXPORT_MAX_ROWS, offset=0,
         search=search, source_type=source_type, status=status_filter, sort=sort, include_archived=include_archived,
     )
     out = io.StringIO()
@@ -175,8 +178,148 @@ def get_source(
     db: Session = Depends(get_db),
 ) -> Source:
     return source_service.get_source_or_404(
-        db, source_id=source_id, organization_id=current_user.organization_id
+        db, source_id=source_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
+
+
+@router.get("/{source_id}/history")
+def get_source_history(
+    source_id: UUID,
+    pagination: PaginationParams = Depends(),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Paginated, owner-scoped history of source changes and its document ingestion events."""
+    from sqlalchemy import and_, func, or_, select
+    from app.models.audit_log import AuditLog
+    from app.models.document import Document
+
+    source = source_service.get_source_or_404(
+        db, source_id=source_id, organization_id=current_user.organization_id, user_id=current_user.id,
+    )
+    document_ids = select(Document.id).where(
+        Document.organization_id == current_user.organization_id,
+        Document.source_id == source.id,
+    )
+    event_filter = or_(
+        and_(AuditLog.resource_type == "source", AuditLog.resource_id == source.id),
+        and_(AuditLog.resource_type == "document", AuditLog.resource_id.in_(document_ids)),
+    )
+    stmt = (select(AuditLog, User)
+            .outerjoin(User, and_(User.id == AuditLog.user_id,
+                                  User.organization_id == AuditLog.organization_id))
+            .where(AuditLog.organization_id == current_user.organization_id, event_filter))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.execute(stmt.order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+                      .limit(pagination.limit).offset(pagination.offset)).all()
+    return {
+        "items": [{
+            "id": str(event.id), "action": event.action, "resource_type": event.resource_type,
+            "resource_id": str(event.resource_id) if event.resource_id else None,
+            "actor_user_id": str(event.user_id) if event.user_id else None,
+            "actor_name": user.name if user else None,
+            "created_at": event.created_at, "old_value": event.old_value, "new_value": event.new_value,
+        } for event, user in rows],
+        "total": total, "limit": pagination.limit, "offset": pagination.offset,
+    }
+
+
+@router.get("/{source_id}/research-projects")
+def list_source_research_projects(
+    source_id: UUID,
+    pagination: PaginationParams = Depends(),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """List visible research projects whose task provenance references this source or its derived evidence."""
+    from sqlalchemy import and_, func, or_, select
+    from app.models.document import Document
+    from app.models.enums import ResearchReferenceType
+    from app.models.evidence import Evidence
+    from app.models.research_project import ResearchProject
+    from app.models.research_task import ResearchTask
+    from app.models.research_task_reference import ResearchTaskReference
+    from app.schemas.research_project import ResearchProjectRead
+    from app.security.chat_ownership import readable_research_project_clause
+
+    source = source_service.get_source_or_404(
+        db, source_id=source_id, organization_id=current_user.organization_id, user_id=current_user.id,
+    )
+    document_ids = select(Document.id).where(
+        Document.organization_id == current_user.organization_id, Document.source_id == source.id,
+    )
+    evidence_ids = select(Evidence.id).where(
+        Evidence.organization_id == current_user.organization_id, Evidence.source_id == source.id,
+    )
+    reference_filter = or_(
+        and_(ResearchTaskReference.reference_type == ResearchReferenceType.SOURCE,
+             ResearchTaskReference.reference_id == source.id),
+        and_(ResearchTaskReference.reference_type == ResearchReferenceType.DOCUMENT,
+             ResearchTaskReference.reference_id.in_(document_ids)),
+        and_(ResearchTaskReference.reference_type == ResearchReferenceType.EVIDENCE,
+             ResearchTaskReference.reference_id.in_(evidence_ids)),
+    )
+    stmt = (select(ResearchProject)
+            .join(ResearchTask, ResearchTask.research_project_id == ResearchProject.id)
+            .join(ResearchTaskReference, ResearchTaskReference.research_task_id == ResearchTask.id)
+            .where(
+                ResearchProject.organization_id == current_user.organization_id,
+                ResearchTask.organization_id == current_user.organization_id,
+                ResearchTaskReference.organization_id == current_user.organization_id,
+                reference_filter, readable_research_project_clause(current_user.id),
+            ).distinct())
+    total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
+    projects = db.scalars(stmt.order_by(ResearchProject.updated_at.desc(), ResearchProject.id)
+                          .limit(pagination.limit).offset(pagination.offset)).unique().all()
+    return {
+        "items": [ResearchProjectRead.model_validate(item).model_dump(mode="json") for item in projects],
+        "total": total, "limit": pagination.limit, "offset": pagination.offset,
+    }
+
+
+@router.get("/{source_id}/knowledge-gaps")
+def list_source_knowledge_gaps(
+    source_id: UUID,
+    pagination: PaginationParams = Depends(),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """List gaps for knowledge objects with claims backed by evidence from this source."""
+    from sqlalchemy import func, select
+    from sqlalchemy.orm import joinedload
+    from app.models.claim import Claim
+    from app.models.claim_evidence import ClaimEvidence
+    from app.models.evidence import Evidence
+    from app.models.knowledge_gap import KnowledgeGap
+    from app.schemas.knowledge_gap import KnowledgeGapRead
+    from app.security.chat_ownership import readable_knowledge_gap_clause
+
+    source = source_service.get_source_or_404(
+        db, source_id=source_id, organization_id=current_user.organization_id, user_id=current_user.id,
+    )
+    linked_claims = (select(ClaimEvidence.claim_id)
+                     .join(Evidence, Evidence.id == ClaimEvidence.evidence_id)
+                     .where(
+                         ClaimEvidence.organization_id == current_user.organization_id,
+                         Evidence.organization_id == current_user.organization_id,
+                         Evidence.source_id == source.id,
+                     ))
+    stmt = (select(KnowledgeGap)
+            .join(Claim, Claim.knowledge_object_id == KnowledgeGap.knowledge_object_id)
+            .where(
+                KnowledgeGap.organization_id == current_user.organization_id,
+                Claim.organization_id == current_user.organization_id,
+                Claim.id.in_(linked_claims),
+                readable_knowledge_gap_clause(current_user.id),
+            ).distinct())
+    total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
+    gaps = db.execute(stmt.options(joinedload(KnowledgeGap.knowledge_object))
+                      .order_by(KnowledgeGap.updated_at.desc(), KnowledgeGap.id)
+                      .limit(pagination.limit).offset(pagination.offset)).scalars().unique().all()
+    return {
+        "items": [KnowledgeGapRead.model_validate(item).model_dump(mode="json") for item in gaps],
+        "total": total, "limit": pagination.limit, "offset": pagination.offset,
+    }
 
 
 @router.patch("/{source_id}", response_model=SourceRead)
@@ -187,7 +330,7 @@ def update_source(
     db: Session = Depends(get_db),
 ) -> Source:
     source = source_service.get_source_or_404(
-        db, source_id=source_id, organization_id=current_user.organization_id
+        db, source_id=source_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     return source_service.update_source(
         db,
@@ -205,7 +348,8 @@ def archive_source(
     db: Session = Depends(get_db),
 ) -> Source:
     """Archive a source (owner or admin): it leaves the lists; nothing is deleted. Audit-logged."""
-    source = source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id)
+    source = source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id,
+                                             user_id=current_user.id)
     return source_service.set_archived(db, source=source, actor_user_id=current_user.id, archived=True,
                                        reason=payload.reason if payload else None)
 
@@ -217,7 +361,8 @@ def unarchive_source(
     db: Session = Depends(get_db),
 ) -> Source:
     """Bring an archived source back into the lists (owner or admin). Audit-logged."""
-    source = source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id)
+    source = source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id,
+                                             user_id=current_user.id)
     return source_service.set_archived(db, source=source, actor_user_id=current_user.id, archived=False)
 
 
@@ -229,7 +374,8 @@ def delete_source(
 ) -> Response:
     """Delete a source and its documents; owner or admin only. 409 while evidence, publication citations or research
     dependencies use it (V5-source-detail-delete)."""
-    source = source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id)
+    source = source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id,
+                                             user_id=current_user.id)
     source_service.delete_source(db, source=source, actor_user_id=current_user.id)
     return Response(status_code=204)
 
@@ -245,11 +391,12 @@ def list_documents_for_source(
     """The Source detail's documents, each with its current conversion, so the
     list needs no call per document."""
     source_service.get_source_or_404(
-        db, source_id=source_id, organization_id=current_user.organization_id
+        db, source_id=source_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     rows, total = document_service.list_documents_with_conversion(
         db,
         organization_id=current_user.organization_id,
+        user_id=current_user.id,
         source_id=source_id,
         sort=sort,
         limit=pagination.limit,

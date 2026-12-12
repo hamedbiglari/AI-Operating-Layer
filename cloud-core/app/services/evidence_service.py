@@ -23,25 +23,82 @@ from app.schemas.common import SortDirection, SortParams, apply_sort
 
 from app.models.enums import EvidenceStatus
 from app.models.evidence import Evidence
-from app.security.tenant import get_tenant_scoped_or_404
+from app.models.source import Source
 from app.services.audit import record_audit_log
 from app.services.document_chunk_service import get_chunk_or_404
 from app.services.document_service import get_document_or_404
 from app.services.source_service import get_source_or_404
 
 
+def _record_evidence_graph_change(
+    db: Session, *, evidence: Evidence, before: dict | None,
+    actor_user_id: UUID | None, summary: str,
+) -> None:
+    """Record evidence changes in each Knowledge Object graph that currently uses it."""
+    from app.models.claim import Claim
+    from app.models.claim_evidence import ClaimEvidence
+    from app.models.knowledge_object import KnowledgeObject
+    from app.models.relationship import Relationship
+    from app.models.relationship_evidence import RelationshipEvidence
+    from app.services import knowledge_graph_version_service as graph_versions
+    owner_user_id = db.scalar(select(Source.owner_user_id).where(
+        Source.id == evidence.source_id,
+        Source.organization_id == evidence.organization_id,
+    ))
+    if owner_user_id is None:
+        return
+
+    topic_ids = set(db.scalars(
+        select(Claim.knowledge_object_id)
+        .join(ClaimEvidence, ClaimEvidence.claim_id == Claim.id)
+        .join(KnowledgeObject, KnowledgeObject.id == Claim.knowledge_object_id)
+        .where(ClaimEvidence.evidence_id == evidence.id, Claim.organization_id == evidence.organization_id)
+        .where(KnowledgeObject.organization_id == evidence.organization_id,
+               KnowledgeObject.owner_user_id == owner_user_id)
+    ).all())
+    relationship_ids = set(db.scalars(
+        select(Relationship.id)
+        .join(RelationshipEvidence, RelationshipEvidence.relationship_id == Relationship.id)
+        .where(RelationshipEvidence.evidence_id == evidence.id,
+               Relationship.organization_id == evidence.organization_id)
+        .where(Relationship.owner_user_id == owner_user_id)
+    ).all())
+    relationship_ids.update(db.scalars(
+        select(Relationship.id)
+        .join(Claim, Claim.id == Relationship.source_claim_id)
+        .join(ClaimEvidence, ClaimEvidence.claim_id == Claim.id)
+        .where(ClaimEvidence.evidence_id == evidence.id, Claim.organization_id == evidence.organization_id,
+               Relationship.organization_id == evidence.organization_id)
+        .where(Relationship.owner_user_id == owner_user_id)
+    ).all())
+    for relationship_id in relationship_ids:
+        relationship = db.get(Relationship, relationship_id)
+        if relationship is not None:
+            topic_ids.update(graph_versions.relationship_topic_ids(db, relationship))
+    if topic_ids:
+        graph_versions.record_graph_revision(
+            db, organization_id=evidence.organization_id, knowledge_object_ids=topic_ids,
+            actor_user_id=actor_user_id, change_summary=summary,
+            changes=[graph_versions.change("evidence", evidence.id, before,
+                                           graph_versions.snapshot_evidence(evidence))],
+        )
+
+
 def _validate_provenance_chain(
     db: Session,
     *,
     organization_id: UUID,
+    user_id: UUID,
     source_id: UUID,
     document_id: UUID | None,
     document_chunk_id: UUID | None,
 ) -> None:
-    get_source_or_404(db, source_id=source_id, organization_id=organization_id)
+    get_source_or_404(db, source_id=source_id, organization_id=organization_id, user_id=user_id)
 
     if document_id is not None:
-        document = get_document_or_404(db, document_id=document_id, organization_id=organization_id)
+        document = get_document_or_404(
+            db, document_id=document_id, organization_id=organization_id, user_id=user_id,
+        )
         if document.source_id != source_id:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -62,38 +119,101 @@ def _validate_provenance_chain(
             )
 
 
-def _element_location(db: Session, *, organization_id: UUID, document_id: UUID | None,
+def _element_location(db: Session, *, organization_id: UUID, user_id: UUID, document_id: UUID | None,
                       document_element_id: UUID | None) -> dict | None:
-    """v4 §9 — the element must belong to the caller's org AND to the evidence's document. The page,
-    box and extraction that located it are snapshotted onto the evidence."""
+    """Return an immutable, tenant-checked locator snapshot for one CDR element."""
     if document_element_id is None:
         return None
     from app.models.document_artifact import DocumentConversion
+    from app.models.document import Document
     from app.models.document_element import DocumentElement
 
     if document_id is None:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                             detail="document_element_id requires document_id to also be provided")
+    document = db.execute(select(Document).join(Source, Source.id == Document.source_id).where(
+        Document.id == document_id, Document.organization_id == organization_id,
+        Source.organization_id == organization_id, Source.owner_user_id == user_id,
+    )).scalar_one_or_none()
+    if document is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     el = db.execute(select(DocumentElement).where(
         DocumentElement.id == document_element_id,
+        DocumentElement.document_id == document.id,
         DocumentElement.organization_id == organization_id)).scalar_one_or_none()
     if el is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document element not found")
-    if el.document_id != document_id:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                            detail="document_element_id does not belong to the given document_id")
+    source = db.execute(select(Source).where(
+        Source.id == document.source_id, Source.organization_id == organization_id,
+        Source.owner_user_id == user_id,
+    )).scalar_one_or_none()
+    if source is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found")
     conv = db.get(DocumentConversion, el.conversion_id)
-    return {"page": el.page, "bbox": el.bbox, "block_id": el.block_id, "element_type": el.element_type,
-            "conversion_id": str(el.conversion_id),
-            "provider": conv.layout_provider if conv else None,
-            "provider_version": conv.layout_provider_version if conv else None,
-            "extraction_confidence": el.confidence}
+    attributes = el.attributes if isinstance(el.attributes, dict) else {}
+    locator_keys = (
+        "anchor", "anchor_id", "href", "label", "section", "section_title", "heading",
+        "reference", "number", "equation_number", "image_index", "role", "name", "strategy",
+    )
+    locator_attributes = {
+        key: attributes[key]
+        for key in locator_keys
+        if isinstance(attributes.get(key), (str, int, float, bool))
+    }
+    section_path: list[dict] = []
+    if el.element_type == "heading" and el.text:
+        section_path.append({"block_id": el.block_id, "level": el.level, "title": el.text})
+    parent_block_id = el.parent_block_id
+    visited = {el.block_id}
+    while parent_block_id and parent_block_id not in visited and len(visited) < 64:
+        visited.add(parent_block_id)
+        parents = db.execute(select(DocumentElement).where(
+            DocumentElement.organization_id == organization_id,
+            DocumentElement.conversion_id == el.conversion_id,
+            DocumentElement.block_id == parent_block_id,
+        ).order_by(DocumentElement.reading_order).limit(2)).scalars().all()
+        # Ambiguous block IDs cannot support an exact section chain.
+        if len(parents) != 1:
+            break
+        parent = parents[0]
+        if parent.element_type == "heading" and parent.text:
+            section_path.append({"block_id": parent.block_id, "level": parent.level, "title": parent.text})
+        parent_block_id = parent.parent_block_id
+    section_path.reverse()
+
+    locator = {
+        "source_id": str(source.id),
+        "source_url": source.url,
+        "document_id": str(document.id),
+        "document_title": document.title,
+        "page": el.page,
+        "bbox": el.bbox,
+        "block_id": el.block_id,
+        "parent_block_id": el.parent_block_id,
+        "level": el.level,
+        "reading_order": el.reading_order,
+        "element_type": el.element_type,
+        "conversion_id": str(el.conversion_id),
+        "provider": conv.layout_provider if conv else None,
+        "provider_version": conv.layout_provider_version if conv else None,
+        "extraction_confidence": el.confidence,
+        "locator_attributes": locator_attributes,
+    }
+    if section_path:
+        locator["section_path"] = section_path
+    if el.element_type == "table":
+        table = {key: attributes.get(key) for key in (
+            "strategy", "n_rows", "n_cols", "header_rows", "header_rows_inferred",
+        ) if attributes.get(key) is not None}
+        locator["table"] = {"block_id": el.block_id, **table}
+    return locator
 
 
 def list_evidence(
     db: Session,
     *,
     organization_id: UUID,
+    user_id: UUID,
     source_id: UUID | None,
     document_id: UUID | None,
     study_type: str | None,
@@ -103,7 +223,11 @@ def list_evidence(
     offset: int,
     kind=None,
 ) -> tuple[list[Evidence], int]:
-    base = select(Evidence).where(Evidence.organization_id == organization_id)
+    base = select(Evidence).join(Source, Source.id == Evidence.source_id).where(
+        Evidence.organization_id == organization_id,
+        Source.organization_id == organization_id,
+        Source.owner_user_id == user_id,
+    )
     if source_id:
         base = base.where(Evidence.source_id == source_id)
     if document_id:
@@ -124,10 +248,16 @@ def list_evidence(
     return list(rows), total
 
 
-def get_evidence_or_404(db: Session, *, evidence_id: UUID, organization_id: UUID) -> Evidence:
-    return get_tenant_scoped_or_404(
-        db, Evidence, evidence_id, organization_id=organization_id, not_found_message="Evidence not found"
-    )
+def get_evidence_or_404(db: Session, *, evidence_id: UUID, organization_id: UUID, user_id: UUID) -> Evidence:
+    evidence = db.execute(select(Evidence).join(Source, Source.id == Evidence.source_id).where(
+        Evidence.id == evidence_id,
+        Evidence.organization_id == organization_id,
+        Source.organization_id == organization_id,
+        Source.owner_user_id == user_id,
+    )).scalar_one_or_none()
+    if evidence is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Evidence not found")
+    return evidence
 
 
 def create_evidence(
@@ -150,11 +280,12 @@ def create_evidence(
     _validate_provenance_chain(
         db,
         organization_id=organization_id,
+        user_id=actor_user_id,
         source_id=source_id,
         document_id=document_id,
         document_chunk_id=document_chunk_id,
     )
-    location = _element_location(db, organization_id=organization_id, document_id=document_id,
+    location = _element_location(db, organization_id=organization_id, user_id=actor_user_id, document_id=document_id,
                                  document_element_id=document_element_id)
 
     evidence = Evidence(
@@ -200,7 +331,14 @@ def update_evidence(
     actor_user_id: UUID,
     **fields,
 ) -> Evidence:
+    from app.services import knowledge_graph_version_service as graph_versions
+
+    evidence_before = graph_versions.snapshot_evidence(evidence)
     old_value = {"summary": evidence.summary, "evidence_strength": evidence.evidence_strength.value}
+    changed = any(
+        value is not None and getattr(evidence, field_name) != value
+        for field_name, value in fields.items()
+    )
 
     new_document_id = fields.get("document_id", evidence.document_id)
     new_chunk_id = fields.get("document_chunk_id", evidence.document_chunk_id)
@@ -208,6 +346,7 @@ def update_evidence(
         _validate_provenance_chain(
             db,
             organization_id=evidence.organization_id,
+            user_id=actor_user_id,
             source_id=evidence.source_id,
             document_id=new_document_id,
             document_chunk_id=new_chunk_id,
@@ -217,6 +356,17 @@ def update_evidence(
         if value is None:
             continue
         setattr(evidence, field_name, value)
+
+    if changed:
+        from app.services.relationship_service import reopen_validated_relationships_for_evidence_change
+
+        reopen_validated_relationships_for_evidence_change(
+            db,
+            evidence_id=evidence.id,
+            organization_id=evidence.organization_id,
+            actor_user_id=actor_user_id,
+            reason="Linked evidence content or provenance changed; renewed relationship review is required.",
+        )
 
     db.flush()
     record_audit_log(
@@ -229,6 +379,11 @@ def update_evidence(
         old_value=old_value,
         new_value={"summary": evidence.summary, "evidence_strength": evidence.evidence_strength.value},
     )
+    if changed:
+        _record_evidence_graph_change(
+            db, evidence=evidence, before=evidence_before, actor_user_id=actor_user_id,
+            summary="Linked evidence content or provenance updated",
+        )
     db.commit()
     db.refresh(evidence)
     return evidence
@@ -244,18 +399,37 @@ def review_evidence(
     actor_user_id: UUID,
 ) -> Evidence:
     """The one path that transitions an Evidence row's review status.
-    Always sets human_reviewed=True, same principle as Claim.review_claim
-    (section 44). Recomputes the aggregate of every Claim linked to this
+    Only terminal human decisions (VERIFIED or REJECTED) set
+    human_reviewed=True. DRAFT and PENDING_REVIEW are queue states and must
+    remain unreviewed. Recomputes the aggregate of every Claim linked to this
     Evidence afterward, since VERIFIED-ness is exactly the gate
     recompute_claim_aggregate uses to decide which links count."""
     from app.services.claim_evidence_service import recompute_claim_aggregate
+    from app.services import knowledge_graph_version_service as graph_versions
 
+    evidence_before = graph_versions.snapshot_evidence(evidence)
     old_value = {"status": evidence.status.value, "human_reviewed": evidence.human_reviewed}
+    changed = (
+        evidence.status != status
+        or not evidence.human_reviewed
+        or (evidence_strength is not None and evidence.evidence_strength != evidence_strength)
+    )
 
     evidence.status = status
-    evidence.human_reviewed = True
+    evidence.human_reviewed = status in (EvidenceStatus.VERIFIED, EvidenceStatus.REJECTED)
     if evidence_strength is not None:
         evidence.evidence_strength = evidence_strength
+
+    if changed:
+        from app.services.relationship_service import reopen_validated_relationships_for_evidence_change
+
+        reopen_validated_relationships_for_evidence_change(
+            db,
+            evidence_id=evidence.id,
+            organization_id=evidence.organization_id,
+            actor_user_id=actor_user_id,
+            reason="Linked evidence review status or assessment changed; renewed relationship review is required.",
+        )
 
     db.flush()
     record_audit_log(
@@ -266,8 +440,13 @@ def review_evidence(
         resource_type="evidence",
         resource_id=evidence.id,
         old_value=old_value,
-        new_value={"status": evidence.status.value, "note": note},
+        new_value={"status": evidence.status.value, "human_reviewed": evidence.human_reviewed, "note": note},
     )
+    if changed:
+        _record_evidence_graph_change(
+            db, evidence=evidence, before=evidence_before, actor_user_id=actor_user_id,
+            summary="Linked evidence review state changed",
+        )
     db.commit()
     db.refresh(evidence)
 

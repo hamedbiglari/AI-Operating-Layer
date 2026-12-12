@@ -32,6 +32,7 @@ from app.models.document_artifact import DocumentConversion
 from app.models.enums import DocumentConversionStatus, DocumentExtractionStatus
 from app.models.evidence import Evidence
 from app.models.source import Source
+from app.models.knowledge_object import KnowledgeObject
 from app.schemas.source_overview import SourceDerivedStatus, SourceOverviewSort
 
 COUNT_NAMES = ("documents", "knowledge_objects", "claims", "evidence")
@@ -41,6 +42,7 @@ def get_overview(
     db: Session,
     *,
     organization_id: UUID,
+    user_id: UUID,
     limit: int,
     offset: int,
     source_id: UUID | None = None,
@@ -78,13 +80,17 @@ def get_overview(
         select(
             Evidence.source_id.label("source_id"),
             func.count(distinct(Evidence.id)).label("evidence"),
-            func.count(distinct(Claim.id)).label("claims"),
-            func.count(distinct(Claim.knowledge_object_id)).label("knowledge_objects"),
+            func.count(distinct(Claim.id)).filter(KnowledgeObject.owner_user_id == user_id).label("claims"),
+            func.count(distinct(Claim.knowledge_object_id)).filter(
+                KnowledgeObject.owner_user_id == user_id).label("knowledge_objects"),
         )
         .select_from(Evidence)
+        .join(Source, Source.id == Evidence.source_id)
         .outerjoin(ClaimEvidence, ClaimEvidence.evidence_id == Evidence.id)
         .outerjoin(Claim, and_(Claim.id == ClaimEvidence.claim_id, Claim.organization_id == organization_id))
-        .where(Evidence.organization_id == organization_id)
+        .outerjoin(KnowledgeObject, and_(KnowledgeObject.id == Claim.knowledge_object_id,
+                                         KnowledgeObject.organization_id == organization_id))
+        .where(Evidence.organization_id == organization_id, Source.owner_user_id == user_id)
         .group_by(Evidence.source_id)
         .subquery()
     )
@@ -108,7 +114,7 @@ def get_overview(
 
     query = (
         select(Source)
-        .where(Source.organization_id == organization_id)
+        .where(Source.organization_id == organization_id, Source.owner_user_id == user_id)
         .outerjoin(docs, docs.c.source_id == Source.id)
         .outerjoin(links, links.c.source_id == Source.id)
         .add_columns(

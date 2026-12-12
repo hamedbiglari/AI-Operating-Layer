@@ -11,6 +11,7 @@ has no Celery dependency of its own and is exercised directly by tests
 worker process at all.
 """
 
+import logging
 from uuid import UUID
 
 from app.db.session import SessionLocal
@@ -60,6 +61,8 @@ def ingest_document_job(self, job_id: str) -> dict:  # noqa: ANN001
         # Re-read the state the service recorded; RETRYING means it wants
         # another attempt, which only Celery can schedule.
         job = db.get(SyncJob, UUID(job_id))
+        from app.services import knowledge_web_search_service
+        knowledge_web_search_service.sync_import_status(db, job_id=UUID(job_id))
         if job is not None and job.status == SyncJobStatus.RETRYING:
             raise self.retry(exc=RuntimeError(job.error_message or "ingestion retry"))
         return result
@@ -252,3 +255,277 @@ def purge_expired_device_data() -> dict:
         return device_intelligence_service.purge_expired(db)
     finally:
         db.close()
+
+
+@celery_app.task(name="billing.process_wallet_renewals_and_notifications")
+def process_wallet_renewals_and_notifications(limit: int = 100) -> dict[str, int]:
+    """Create due renewal requests and deliver queued wallet notices by SMTP.
+
+    This task runs from Celery beat. Renewal requests and in-app notices are
+    persisted before mail delivery; the database remains the source of truth
+    when SMTP is unavailable. Failed email delivery is retried after six hours.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import or_, select
+
+    from app.models.enums import UserStatus
+    from app.models.user import User
+    from app.models.wallet_finance import WalletNotification, WalletRenewalPlan
+    from app.services import email_delivery, wallet_finance_service
+
+    db = SessionLocal()
+    renewal_scopes = 0
+    renewal_requests_ready = 0
+    renewal_errors = 0
+    attempted = sent = failed = 0
+    try:
+        # The maximum supported reminder window is 30 days; plans outside it
+        # cannot need a request yet. Process batches so large deployments do not
+        # silently skip later organizations.
+        horizon = datetime.now(timezone.utc) + timedelta(days=30)
+        offset = 0
+        batch_size = 500
+        while True:
+            scopes = db.execute(
+                select(WalletRenewalPlan.organization_id, WalletRenewalPlan.user_id)
+                .where(
+                    WalletRenewalPlan.enabled.is_(True),
+                    WalletRenewalPlan.next_due_at <= horizon,
+                )
+                .order_by(WalletRenewalPlan.next_due_at, WalletRenewalPlan.id)
+                .limit(batch_size)
+                .offset(offset)
+            ).all()
+            if not scopes:
+                break
+            for organization_id, user_id in scopes:
+                renewal_scopes += 1
+                try:
+                    result = wallet_finance_service.check_renewal_notice(
+                        db, organization_id=organization_id, user_id=user_id,
+                    )
+                    if result.get("notice_due") and result.get("request"):
+                        renewal_requests_ready += 1
+                    db.commit()
+                except Exception:  # noqa: BLE001
+                    db.rollback()
+                    renewal_errors += 1
+            offset += len(scopes)
+
+        retry_before = datetime.now(timezone.utc) - timedelta(hours=6)
+        for _ in range(max(1, min(int(limit), 500))):
+            row = db.scalar(
+                select(WalletNotification)
+                .where(
+                    WalletNotification.email_sent_at.is_(None),
+                    or_(
+                        WalletNotification.email_last_attempt_at.is_(None),
+                        WalletNotification.email_last_attempt_at <= retry_before,
+                    ),
+                )
+                .order_by(WalletNotification.created_at, WalletNotification.id)
+                .limit(1)
+                .with_for_update(skip_locked=True)
+            )
+            if row is None:
+                db.rollback()
+                break
+
+            attempted += 1
+            row.email_attempts = (row.email_attempts or 0) + 1
+            row.email_last_attempt_at = datetime.now(timezone.utc)
+            row.email_error = None
+            user = db.get(User, row.user_id)
+            if user is None or user.status != UserStatus.ACTIVE:
+                row.email_error = "Account is not active."
+                failed += 1
+                db.commit()
+                continue
+
+            # Persist the retry window before the network call. A worker crash
+            # during SMTP cannot cause another beat worker to immediately send
+            # the same notification concurrently.
+            recipient = user.email
+            db.commit()
+            subject = "AIOL wallet — " + row.title
+            body = row.title + "\n\n" + row.body
+            if row.finance_request_id:
+                from app.models.wallet_finance import WalletFinanceRequest
+
+                request = db.get(WalletFinanceRequest, row.finance_request_id)
+                if request is not None:
+                    body += "\n\nReference: " + request.public_reference
+            body += "\n\nSign in to your AIOL account to review this wallet notice."
+            try:
+                email_delivery.send(to=recipient, subject=subject, body=body)
+            except email_delivery.DeliveryNotConfigured as exc:
+                row.email_error = str(exc)[:500]
+                failed += 1
+            except email_delivery.DeliveryFailed as exc:
+                row.email_error = str(exc)[:500] or "Email delivery failed."
+                failed += 1
+            except Exception as exc:  # noqa: BLE001
+                row.email_error = type(exc).__name__[:500]
+                failed += 1
+            else:
+                row.email_sent_at = datetime.now(timezone.utc)
+                row.email_error = None
+                sent += 1
+            db.commit()
+        return {
+            "renewal_scopes_checked": renewal_scopes,
+            "renewal_requests_ready": renewal_requests_ready,
+            "renewal_errors": renewal_errors,
+            "email_attempted": attempted,
+            "email_sent": sent,
+            "email_failed": failed,
+        }
+    finally:
+        db.close()
+
+
+@celery_app.task(name="email.dispatch_outbox")
+def dispatch_email_outbox(limit: int = 100) -> dict[str, int]:
+    """Drain durable localized/support email messages using retryable SMTP delivery."""
+    from app.services import email_campaign_service
+
+    with SessionLocal() as db:
+        return email_campaign_service.process_email_outbox(db, limit=limit)
+
+
+@celery_app.task(name="email.process_lifecycle_campaigns")
+def process_lifecycle_email_campaigns(limit: int = 250) -> dict[str, int]:
+    """Schedule due onboarding/reactivation emails, then drain the durable outbox."""
+    from app.services import email_campaign_service
+
+    with SessionLocal() as db:
+        scheduled = email_campaign_service.schedule_due_lifecycle_emails(db, limit=limit)
+        delivered = email_campaign_service.process_email_outbox(db, limit=limit)
+        return {"scheduled_" + key: value for key, value in scheduled.items()} | delivered
+
+
+@celery_app.task(
+    name="support.vacation_dialogue",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=15,
+    acks_late=True,
+    reject_on_worker_lost=True,
+)
+def run_support_vacation_dialogue(
+    self,
+    ticket_id: str,
+    user_message_id: str,
+    assistant_message_id: str,
+    generation: int,
+    policy_id: str,
+) -> dict:  # noqa: ANN001
+    """Generate an away-mode reply outside the web request and always hand off on failure."""
+    from app.services import support_dialogue
+
+    task_id = str(self.request.id)
+    kwargs = {
+        "ticket_id": ticket_id,
+        "user_message_id": user_message_id,
+        "assistant_message_id": assistant_message_id,
+        "generation": generation,
+        "policy_id": policy_id,
+    }
+    try:
+        with SessionLocal() as db:
+            result = support_dialogue.process_queued_reply(db, **kwargs, task_id=task_id)
+    except Exception as exc:  # noqa: BLE001
+        if self.request.retries < self.max_retries:
+            raise self.retry(exc=exc)
+        logging.getLogger(__name__).exception(
+            "Vacation support dialogue exhausted retries for ticket %s", ticket_id
+        )
+        with SessionLocal() as db:
+            result = support_dialogue.finish_queued_reply(db, **kwargs, answer=None)
+
+    if result.get("status") != "in_progress":
+        try:
+            dispatch_email_outbox.delay()
+        except Exception:  # noqa: BLE001
+            # The durable email outbox is picked up by its periodic sweep.
+            pass
+    return result
+
+
+@celery_app.task(name="support.dispatch_channel_outbox")
+def dispatch_support_channel_outbox(limit: int = 100) -> dict[str, int]:
+    """Drain durable Telegram/WhatsApp support replies with bounded retries."""
+    from app.services import support_channel_service
+
+    with SessionLocal() as db:
+        return support_channel_service.process_outbox(db, limit=limit)
+
+
+@celery_app.task(name="support.purge_expired_channel_link_tokens")
+def purge_expired_support_channel_link_tokens() -> int:
+    """Remove expired one-time pairing-token hashes on a bounded schedule."""
+    from app.services import support_channel_service
+
+    with SessionLocal() as db:
+        return support_channel_service.purge_expired_link_tokens(db)
+
+
+
+@celery_app.task(name="support.purge_expired_ticket_attachments")
+def purge_expired_support_ticket_attachments(limit: int = 500) -> int:
+    """Remove expired, unclaimed attachment metadata and private files with retry on storage errors."""
+    from sqlalchemy import delete, func, select
+    from app.models.support_ticket import SupportTicket, SupportTicketAttachment
+    from app.services.support_attachment_storage import get_support_attachment_store
+
+    with SessionLocal() as db:
+        due = db.execute(
+            select(
+                SupportTicketAttachment.id,
+                SupportTicketAttachment.organization_id,
+                SupportTicket.user_id,
+            )
+            .join(
+                SupportTicket,
+                (SupportTicket.id == SupportTicketAttachment.ticket_id)
+                & (SupportTicket.organization_id == SupportTicketAttachment.organization_id),
+            )
+            .where(
+                SupportTicketAttachment.message_id.is_(None),
+                SupportTicketAttachment.expires_at <= func.now(),
+            )
+            .order_by(SupportTicketAttachment.expires_at, SupportTicketAttachment.id)
+            .limit(max(1, min(int(limit), 1000)))
+            .with_for_update(skip_locked=True, of=SupportTicketAttachment)
+        ).all()
+        store = get_support_attachment_store()
+        removable_ids = []
+        for attachment_id, organization_id, owner_user_id in due:
+            try:
+                store.delete(
+                    organization_id=organization_id,
+                    owner_user_id=owner_user_id,
+                    attachment_id=attachment_id,
+                )
+            except OSError:
+                # Leave the metadata row so the next scheduled run retries cleanup.
+                continue
+            removable_ids.append(attachment_id)
+        if not removable_ids:
+            return 0
+        result = db.execute(delete(SupportTicketAttachment).where(
+            SupportTicketAttachment.id.in_(removable_ids),
+        ))
+        db.commit()
+        return int(result.rowcount or 0)
+
+
+
+@celery_app.task(name="knowledge_web_search.execute_run")
+def execute_knowledge_web_search(run_id: str) -> dict:
+    """Run one durable, tenant-scoped online source discovery session."""
+    from app.services.knowledge_web_search_service import execute_run
+
+    with SessionLocal() as db:
+        return execute_run(db, run_id=UUID(run_id))

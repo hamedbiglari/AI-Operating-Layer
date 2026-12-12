@@ -209,7 +209,7 @@ try {
   check('Settings has no theme switch', await page.locator('dialog [data-theme]').count() === 0);
 
   // Device Intelligence: registered + verified in the background, visible in Settings and to the admin
-  const status = await page.locator('dialog [role="status"]').first().textContent();
+  const status = await page.locator('dialog #device-status').textContent();
   check('installation verification status shown in Settings', /verified|registered/.test(status ?? ''), status);
   const adminList = await api('/devices/admin/credentials', { token: owner.token });
   const cred = adminList.data.items?.[0];

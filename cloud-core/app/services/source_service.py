@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session
 from app.schemas.common import SortDirection, SortParams, apply_sort
 
 from app.models.source import Source
-from app.security.tenant import get_tenant_scoped_or_404
 from app.services.audit import record_audit_log
 
 
@@ -16,13 +15,14 @@ def list_sources(
     db: Session,
     *,
     organization_id: UUID,
+    user_id: UUID,
     source_type: str | None,
     sort: SortParams | None = None,
     limit: int,
     offset: int,
     include_archived: bool = False,
 ) -> tuple[list[Source], int]:
-    base = select(Source).where(Source.organization_id == organization_id)
+    base = select(Source).where(Source.organization_id == organization_id, Source.owner_user_id == user_id)
     if not include_archived:
         base = base.where(Source.archived_at.is_(None))
     if source_type:
@@ -37,10 +37,14 @@ def list_sources(
     return list(rows), total
 
 
-def get_source_or_404(db: Session, *, source_id: UUID, organization_id: UUID) -> Source:
-    return get_tenant_scoped_or_404(
-        db, Source, source_id, organization_id=organization_id, not_found_message="Source not found"
-    )
+def get_source_or_404(db: Session, *, source_id: UUID, organization_id: UUID, user_id: UUID) -> Source:
+    source = db.execute(select(Source).where(
+        Source.id == source_id, Source.organization_id == organization_id, Source.owner_user_id == user_id,
+    )).scalar_one_or_none()
+    if source is None:
+        from fastapi import HTTPException, status
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found")
+    return source
 
 
 def create_source(
@@ -61,9 +65,12 @@ def create_source(
     reliability_score: float | None,
     metadata: dict,
     actor_user_id: UUID,
+    owner_user_id: UUID | None = None,
+    commit: bool = True,
 ) -> Source:
     source = Source(
         organization_id=organization_id,
+        owner_user_id=owner_user_id if owner_user_id is not None else actor_user_id,
         source_type=source_type,
         title=title,
         author=author,
@@ -88,10 +95,12 @@ def create_source(
         action="source.created",
         resource_type="source",
         resource_id=source.id,
-        new_value={"source_type": source.source_type, "title": source.title},
+        new_value={"source_type": source.source_type, "title": source.title,
+                    "owner_user_id": str(source.owner_user_id) if source.owner_user_id else None},
     )
-    db.commit()
-    db.refresh(source)
+    if commit:
+        db.commit()
+        db.refresh(source)
     return source
 
 
