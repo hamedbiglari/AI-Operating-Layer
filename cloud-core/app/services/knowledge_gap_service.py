@@ -94,6 +94,13 @@ def create_knowledge_gap(
         resource_id=gap.id,
         new_value={"gap_type": gap.gap_type.value, "priority": gap.priority.value},
     )
+    from app.services import knowledge_graph_version_service as graph_versions
+
+    graph_versions.record_graph_revision(
+        db, organization_id=organization_id, knowledge_object_ids={knowledge_object_id},
+        actor_user_id=actor_user_id, change_summary="Knowledge gap created",
+        changes=[graph_versions.change("knowledge_gap", gap.id, None, graph_versions.snapshot_gap(gap))],
+    )
     if commit:
         db.commit()
         db.refresh(gap)
@@ -110,6 +117,18 @@ def update_knowledge_gap(
     recommended_action: GapRecommendedAction | None,
     actor_user_id: UUID,
 ) -> KnowledgeGap:
+    if gap.source_evidence_conflict_id is not None and (
+        (status is not None and status != gap.status)
+        or (recommended_action is not None and recommended_action != gap.recommended_action)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="The status and recommended action of a conflict-linked gap follow its Evidence Conflict review state.",
+        )
+
+    from app.services import knowledge_graph_version_service as graph_versions
+
+    before = graph_versions.snapshot_gap(gap)
     old_value = {"status": gap.status.value, "priority": gap.priority.value}
 
     if description is not None:
@@ -131,6 +150,11 @@ def update_knowledge_gap(
         resource_id=gap.id,
         old_value=old_value,
         new_value={"status": gap.status.value, "priority": gap.priority.value},
+    )
+    graph_versions.record_graph_revision(
+        db, organization_id=gap.organization_id, knowledge_object_ids={gap.knowledge_object_id},
+        actor_user_id=actor_user_id, change_summary="Knowledge gap updated",
+        changes=[graph_versions.change("knowledge_gap", gap.id, before, graph_versions.snapshot_gap(gap))],
     )
     db.commit()
     db.refresh(gap)

@@ -50,11 +50,12 @@ from app.models.conversation import (
 )
 from app.models.enums import GapPriority, GapRecommendedAction, GapType
 from app.models.evidence import Evidence
+from app.models.graph_saved_view import GraphSavedView
 from app.models.knowledge_object import KnowledgeObject
 from app.models.source import Source
 from app.models.user import User
 from app.services import ai_job_service, ai_memory_service as memory, ai_routing_service
-from app.services import synthesis_service
+from app.services import relationship_service, synthesis_service
 from app.services.audit import record_audit_log
 
 logger = logging.getLogger(__name__)
@@ -378,6 +379,7 @@ def _primary_evidence(unit: ca.Unit) -> dict | None:
 
 
 def retrieve(db: Session, *, organization_id: UUID, topic_ids: list[UUID], question: str,
+             graph_view: GraphSavedView | None = None,
              ) -> tuple[list[ca.Unit], dict]:
     """Units from every topic in scope, re-keyed into one marker space. `collect_units` already cleans
     and prompt-safety-scores every source-derived field, so nothing here re-implements that."""
@@ -386,21 +388,35 @@ def retrieve(db: Session, *, organization_id: UUID, topic_ids: list[UUID], quest
     per_topic: list[dict] = []
     owner: dict[int, str] = {}
     withheld = 0
+    graph_scope = {}
+    claims_by_topic = None
+    if graph_view is not None:
+        claims_by_topic, matched_nodes, limited = relationship_service.graph_view_claims(
+            db, view=graph_view, topic_ids=topic_ids,
+        )
+        graph_scope = {"graph_view_id": str(graph_view.id), "graph_nodes_matched": matched_nodes,
+                       "graph_scope_limited": limited}
     for topic_id in topic_ids:
+        if claims_by_topic is not None and topic_id not in claims_by_topic:
+            continue
         found, scope = synthesis_service.collect_units(
             db, organization_id=organization_id, knowledge_object_id=topic_id,
-            terms=terms or None, include_unverified=True)
+            claim_ids=claims_by_topic[topic_id] if claims_by_topic is not None else None,
+            terms=(terms or None) if graph_view is None else None,
+            include_unverified=graph_view is None)
+        if graph_view is not None:
+            found = [unit for unit in found if unit.evidence]
         withheld += scope.get("prompt_safety", {}).get("withheld", 0)
         per_topic.append({"knowledge_object_id": str(topic_id),
                           "claims_in_topic_scope": scope["claims_in_topic_scope"],
                           "claims_excluded_by_filters": scope["claims_excluded_by_filters"],
-                          "units": scope["units"]})
+                          "units": len(found)})
         for unit in found:
             unit.key = len(units) + 1          # one marker space across all topics
             owner[unit.key] = str(topic_id)
             units.append(unit)
     return units, {"terms": terms, "topics": per_topic, "unit_owner": owner,
-                   "units_matched": len(units), "prompt_safety_withheld": withheld}
+                   "units_matched": len(units), "prompt_safety_withheld": withheld, **graph_scope}
 
 
 # ============================================================ prompt
@@ -540,13 +556,19 @@ def find_replay(db: Session, *, convo: Conversation, client_request_id: str) -> 
 
 def ask(db: Session, *, convo: Conversation, user: User, question: str,
         attachments: list[UUID] | None = None, adapters: dict | None = None, pricing=None,  # noqa: ANN001
-        client_request_id: str | None = None, on_event=None) -> ConversationMessage:  # noqa: ANN001
+        client_request_id: str | None = None, graph_view_id: UUID | None = None,
+        on_event=None) -> ConversationMessage:  # noqa: ANN001
     """`on_event(name, data)` is called at real pipeline points (question stored, evidence retrieved, model call
     starting) so a streaming client can show progress. It never receives model text before grounding has been
     validated: the answer itself is only ever the stored, validated message (ADR-137 §streaming)."""
     emit = on_event or (lambda name, data: None)
     org = convo.organization_id
     row = _require_enabled(db, org)
+    graph_view = None
+    if graph_view_id is not None:
+        graph_view = relationship_service.get_owned_graph_view(
+            db, view_id=graph_view_id, organization_id=org, user_id=user.id,
+        )
 
     limit = row.messages_per_user_per_day
     if limit is not None and messages_used_today(db, organization_id=org, user_id=user.id) >= limit:
@@ -581,10 +603,13 @@ def ask(db: Session, *, convo: Conversation, user: User, question: str,
                        retrieval={"topics": [], "terms": question_terms(question)})
 
     # ---- retrieve
-    units, scope = retrieve(db, organization_id=org, topic_ids=topic_ids, question=question)
+    units, scope = retrieve(db, organization_id=org, topic_ids=topic_ids, question=question, graph_view=graph_view)
     emit("retrieved", {"units": len(units), "topics": len(topic_ids)})
     owner = scope.pop("unit_owner")
     if not units:
+        if graph_view is not None:
+            return _finish(db, convo, user_msg, state="UNKNOWN", retrieval=scope,
+                           limitation="No verified evidence was found for this saved graph view in the topics available to this chat.")
         mode = row.online_research
         if mode == "disabled":
             msg = _finish(db, convo, user_msg, state="UNKNOWN", retrieval=scope,

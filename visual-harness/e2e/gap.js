@@ -6,6 +6,7 @@
  *   Live:   with ?id=, GET /knowledge-gaps/{id} then GET /knowledge/{object}/gaps
  *           (two calls): the description, the object's name, type and
  *           priority, the status badge, the object's other open gaps as links;
+ *           a linked conflict is loaded by id and can be reviewed in place;
  *           no other open gaps; no id: one GET /knowledge-gaps?status=open with
  *           each row's object name; no open gaps; 404, 422, 500 with Retry;
  *           Persian over live content.
@@ -57,14 +58,36 @@ const GAPS = [
 
 function installMock(gaps) {
   window.__requests = []; window.__gaps = gaps;
+  window.__conflicts = { c1: { id: 'c1', claim_id: 'claim1', status: 'unreviewed',
+    supporting_evidence_id: 'ev1', contradicting_evidence_id: 'ev2', resolution_note: null,
+    comparison: { supporting: { source_title: 'Study A', population: 'Adults' },
+      contradicting: { source_title: 'Study B', population: 'Children' }, differs_on: ['population'] } } };
   const reply = (body, status) => Promise.resolve(new Response(JSON.stringify(body), { status: status || 200 }));
   window.fetch = (u, opt) => {
     u = String(u); const p = u.slice(u.indexOf('/api/v1') + 7), method = (opt && opt.method) || 'GET';
     window.__requests.push(method + ' ' + p);
-    if (p === '/knowledge-gaps?status=open&limit=100') {
+    let conflictMatch = p.match(/^\/evidence-conflicts\/([^/?]+)\/review$/);
+    if (conflictMatch && method === 'POST') {
+      const id = decodeURIComponent(conflictMatch[1]), body = JSON.parse(opt.body);
+      const conflict = window.__conflicts[id];
+      if (!conflict) return reply({ detail: 'Conflict not found' }, 404);
+      conflict.status = body.status; conflict.resolution_note = body.note;
+      const linked = window.__gaps.find((g) => g.source_evidence_conflict_id === id);
+      if (linked) linked.status = body.status === 'resolved' ? 'resolved' : body.status === 'unresolvable' ? 'in_progress' : 'open';
+      return reply(conflict);
+    }
+    conflictMatch = p.match(/^\/evidence-conflicts\/([^/?]+)$/);
+    if (conflictMatch && method === 'GET') {
+      const conflict = window.__conflicts[decodeURIComponent(conflictMatch[1])];
+      return conflict ? reply(conflict) : reply({ detail: 'Conflict not found' }, 404);
+    }
+    const listMatch = p.match(/^\/knowledge-gaps\?status=open&limit=100(?:&offset=(\d+))?$/);
+    if (listMatch) {
       if (window.__listStatus) return reply({}, window.__listStatus);
       const items = window.__gaps.filter((g) => g.status === 'open');
-      return reply({ items, total: items.length, limit: 100, offset: 0 });
+      const offset = Number(listMatch[1] || 0);
+      if (offset && window.__pageStatus) return reply({}, window.__pageStatus);
+      return reply({ items: items.slice(offset, offset + 100), total: items.length, limit: 100, offset });
     }
     let m = p.match(/^\/knowledge-gaps\/([^/?]+)$/);
     if (m) {
@@ -74,10 +97,12 @@ function installMock(gaps) {
       const g = window.__gaps.find((x) => x.id === id);
       return g ? reply(g) : reply({ detail: 'Knowledge gap not found' }, 404);
     }
-    m = p.match(/^\/knowledge\/([^/]+)\/gaps\?limit=100$/);
+    m = p.match(/^\/knowledge\/([^/]+)\/gaps\?limit=100(?:&offset=(\d+))?$/);
     if (m) {
       const items = window.__gaps.filter((g) => g.knowledge_object_id === decodeURIComponent(m[1]));
-      return reply({ items, total: items.length, limit: 100, offset: 0 });
+      const offset = Number(m[2] || 0);
+      if (offset && window.__pageStatus) return reply({}, window.__pageStatus);
+      return reply({ items: items.slice(offset, offset + 100), total: items.length, limit: 100, offset });
     }
     return reply({ detail: 'Not found' }, 404);
   };
@@ -113,6 +138,11 @@ function installMock(gaps) {
       rows: card.hidden ? null : Array.from(card.querySelectorAll('li')).map((li) => [li.querySelector('a').getAttribute('href'),
         li.querySelector('a').textContent, li.querySelector('.gap-list__meta').textContent]),
       state: box.dataset.state, message: box.querySelector('p').textContent, action: act && !act.hidden ? act.textContent : null,
+      more: card.querySelector('button') ? [card.querySelector('button').hidden, card.querySelector('button').disabled] : null,
+      linkedConflict: (() => {
+        const c = body.querySelector('.gap-conflict');
+        return c && !c.hidden ? { text: c.textContent, buttons: Array.from(c.querySelectorAll('button')).map((b) => b.textContent) } : null;
+      })(),
       // Everything but the live panel and the live content is hidden, the sample breadcrumbs and header included.
       sampleShown: Array.from(s.children).some((c) => !c.hasAttribute('data-live-keep') && !c.classList.contains('live-panel')
         && getComputedStyle(c).display !== 'none'),
@@ -129,8 +159,8 @@ function installMock(gaps) {
   await connect();
   let v = await view();
   check('two requests: the gap, then its object\'s gaps', await requests(), ['GET /knowledge-gaps/g1', 'GET /knowledge/ko1/gaps?limit=100']);
-  check('header: back to Knowledge, the description, object, type and priority, the status', [v.crumb, v.title, v.meta, v.badge],
-    [['#screen-knowledge', 'Knowledge'], 'Human clinical evidence', 'Taranjabin ' + MD + ' Evidence gap ' + MD + ' High priority',
+  check('header: back to the knowledge object, the description, object, type and priority, the status', [v.crumb, v.title, v.meta, v.badge],
+    [['#screen-knowledge-detail?id=ko1', 'Knowledge'], 'Human clinical evidence', 'Taranjabin ' + MD + ' Evidence gap ' + MD + ' High priority',
       ['badge badge--warning', 'Still open']]);
   check('other open gaps: this one and the resolved one left out', [v.card, v.rows, v.state],
     ['Other open gaps on this knowledge object', [['#screen-gap?id=g2', 'No supplier certificate', 'Source gap ' + MD + ' Low priority']], '']);
@@ -150,6 +180,7 @@ function installMock(gaps) {
   let before = (await requests()).length;
   await go('#screen-gap');
   v = await view();
+  check('list breadcrumb returns to Knowledge', v.crumb[0], '#screen-knowledge');
   check('no id: one request for the open gaps', (await requests()).slice(before), ['GET /knowledge-gaps?status=open&limit=100']);
   check('no id: the heading and the rows with their object names', [v.title, v.card, v.badge, v.rows], ['Knowledge gaps', 'Open gaps', null, [
     ['#screen-gap?id=g1', 'Human clinical evidence', 'Taranjabin ' + MD + ' Evidence gap ' + MD + ' High priority'],
@@ -187,6 +218,73 @@ function installMock(gaps) {
   await lang('en');
   await go('#screen-gap?id=g1');
   check('back to English', (await view()).meta, 'Taranjabin ' + MD + ' Evidence gap ' + MD + ' High priority');
+
+  // A full first page must not silently hide the remaining open gaps.
+  const many = Array.from({ length: 101 }, (_, i) => gap('many-' + i, 'ko1', 'Taranjabin',
+    'evidence_gap', 'high', 'open', 'Gap ' + i));
+  await page.evaluate((gaps) => { window.__gaps = gaps; }, many);
+  await go('#screen-gap');
+  v = await view();
+  check('first page offers more', [v.rows.length, v.more], [100, [false, false]]);
+  await page.evaluate(() => { window.__pageStatus = 500; });
+  await page.click('#screen-gap [data-live-keep] .card button'); await settle();
+  v = await view();
+  check('failed next page keeps previous rows and offers Retry', [v.rows.length, v.state, v.action, v.more],
+    [100, 'error', 'Retry', [false, false]]);
+  await page.evaluate(() => { window.__pageStatus = 0; });
+  await page.click('#screen-gap [data-live-keep] .know-status button'); await settle();
+  v = await view();
+  check('next page adds final gap once', [v.rows.length, v.rows[100][1], v.more], [101, 'Gap 100', [true, false]]);
+  check('more loads offset 100', (await requests()).slice(-1), ['GET /knowledge-gaps?status=open&limit=100&offset=100']);
+
+  // The detail endpoint includes resolved gaps and the selected gap; only open siblings are shown.
+  await page.evaluate((gaps) => { window.__gaps = gaps; }, [GAPS[0],
+    ...Array.from({ length: 99 }, (_, i) => gap('resolved-' + i, 'ko1', 'Taranjabin',
+      'evidence_gap', 'low', 'resolved', 'Resolved ' + i)), GAPS[1]]);
+  await go('#screen-gap?id=g1');
+  v = await view();
+  check('detail first page may have no open sibling yet', [v.rows.length, v.state, v.more], [0, '', [false, false]]);
+  await page.evaluate(() => { window.__pageStatus = 500; });
+  await page.click('#screen-gap [data-live-keep] .card button'); await settle();
+  v = await view();
+  check('detail page failure retains the header and offers Retry', [v.title, v.rows.length, v.state, v.action],
+    ['Human clinical evidence', 0, 'error', 'Retry']);
+  await page.evaluate(() => { window.__pageStatus = 0; });
+  await page.click('#screen-gap [data-live-keep] .know-status button'); await settle();
+  v = await view();
+  check('detail next page reveals the open sibling', [v.rows.length, v.rows[0][1], v.more],
+    [1, 'No supplier certificate', [true, false]]);
+  check('detail uses offset 100', (await requests()).slice(-1), ['GET /knowledge/ko1/gaps?limit=100&offset=100']);
+
+  // A conflict gap opens the exact conflict and reviews it from the same page.
+  const linkedGap = { ...gap('gc', 'ko1', 'Taranjabin', 'conflict_gap', 'high', 'open', 'Chemotype conflict'),
+    source_evidence_conflict_id: 'c1' };
+  await page.evaluate((g) => { window.__gaps = [g]; }, linkedGap);
+  await go('#screen-gap?id=gc');
+  await page.waitForFunction(() => {
+    const c = document.querySelector('#screen-gap .gap-conflict');
+    return c && !c.hidden && c.textContent.includes('Study A') && c.textContent.includes('Study B')
+      && c.querySelectorAll('button').length >= 3;
+  }, null, { timeout: 10000 });
+  v = await view();
+  check('linked conflict is loaded by id and shows both findings', [v.linkedConflict && v.linkedConflict.text.includes('Study A'),
+    v.linkedConflict && v.linkedConflict.text.includes('Study B'), v.linkedConflict && v.linkedConflict.text.includes('population'),
+    (await page.evaluate(() => window.__requests)).includes('GET /evidence-conflicts/c1')], [true, true, true, true]);
+  await lang('fa');
+  v = await view();
+  check('fa: linked conflict heading and review action are translated',
+    [!v.linkedConflict.text.includes('Linked evidence conflict'), !v.linkedConflict.buttons.includes('Resolve conflict')], [true, true]);
+  await lang('en');
+  v = await view();
+  page.once('dialog', async (dialog) => { await dialog.accept('Compared the populations in both studies.'); });
+  await page.locator('#screen-gap .gap-conflict button').nth(2).click();
+  await page.waitForFunction(() => {
+    const c = document.querySelector('#screen-gap .gap-conflict');
+    return c && !c.hidden && c.textContent.includes('resolved') && c.textContent.includes('Compared the populations in both studies.');
+  }, null, { timeout: 10000 });
+  v = await view();
+  check('review records the decision and synchronizes the linked gap', [v.badge && v.badge[1], !!v.linkedConflict && v.linkedConflict.text.includes('resolved'),
+    (await page.evaluate(() => window.__requests)).includes('POST /evidence-conflicts/c1/review')], ['Resolved', true, true]);
 
   await browser.close();
   console.log(failures ? failures + ' FAILED' : 'ALL PASSED');

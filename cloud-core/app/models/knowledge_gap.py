@@ -9,7 +9,7 @@ manual lifecycle (open -> in_progress -> resolved/dismissed).
 
 import uuid
 
-from sqlalchemy import CheckConstraint, Enum as SAEnum, ForeignKey, Index, String, Text
+from sqlalchemy import CheckConstraint, Enum as SAEnum, ForeignKey, ForeignKeyConstraint, Index, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -24,6 +24,12 @@ class KnowledgeGap(UUIDPrimaryKeyMixin, TimestampMixin, Base):
                         "(privacy_state IN ('shared', 'quarantined') AND owner_user_id IS NULL)",
                         name="ck_knowledge_gaps_privacy_owner"),
         Index("ix_knowledge_gaps_privacy_owner", "organization_id", "privacy_state", "owner_user_id"),
+        ForeignKeyConstraint(
+            ["source_evidence_conflict_id", "organization_id", "knowledge_object_id"],
+            ["evidence_conflicts.id", "evidence_conflicts.organization_id", "evidence_conflicts.knowledge_object_id"],
+            ondelete="RESTRICT", name="fk_knowledge_gaps_source_conflict_scope",
+        ),
+        UniqueConstraint("source_evidence_conflict_id", name="uq_knowledge_gaps_source_conflict"),
     )
     privacy_state: Mapped[str] = mapped_column(String(20), nullable=False, default="shared", server_default="shared")
     owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
@@ -40,6 +46,7 @@ class KnowledgeGap(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
         index=True,
     )
+    source_evidence_conflict_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     gap_type: Mapped[GapType] = mapped_column(
         SAEnum(GapType, name="gap_type", values_callable=lambda e: [m.value for m in e]),
         nullable=False,

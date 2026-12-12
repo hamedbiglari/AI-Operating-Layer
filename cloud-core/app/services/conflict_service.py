@@ -18,8 +18,11 @@ from app.models.claim import Claim
 from app.models.claim_evidence import ClaimEvidence
 from app.models.evidence import Evidence
 from app.models.evidence_conflict import COMPARISON_FIELDS, CONFLICT_STATES, EvidenceConflict
+from app.models.enums import EvidenceStatus, GapPriority, GapRecommendedAction, GapStatus, GapType
+from app.models.knowledge_gap import KnowledgeGap
 from app.models.source import Source
 from app.services.audit import record_audit_log
+from app.services import knowledge_graph_version_service
 
 OPEN_STATES = ("unreviewed", "under_review", "partially_resolved")
 
@@ -47,30 +50,123 @@ def _compare(db: Session, a: Evidence, b: Evidence) -> dict:
     return {"supporting": sa, "contradicting": sb, "differs_on": differs, "not_recorded": unknown}
 
 
-def detect(db: Session, *, organization_id: UUID, claim_id: UUID) -> list[EvidenceConflict]:
-    """Create a conflict row for every supports/contradicts pair on this claim that is not recorded yet."""
-    claim = db.execute(select(Claim).where(Claim.id == claim_id, Claim.organization_id == organization_id)).scalar_one_or_none()
+def _gap_state(status: str) -> tuple[GapStatus, GapRecommendedAction]:
+    if status == "resolved":
+        return GapStatus.RESOLVED, GapRecommendedAction.RESOLVE_CONFLICT
+    if status == "unresolvable":
+        return GapStatus.IN_PROGRESS, GapRecommendedAction.WAIT_FOR_NEW_EVIDENCE
+    if status in ("under_review", "partially_resolved"):
+        return GapStatus.IN_PROGRESS, GapRecommendedAction.RESOLVE_CONFLICT
+    return GapStatus.OPEN, GapRecommendedAction.COMPARE_EVIDENCE
+
+
+def _sync_conflict_gap(
+    db: Session, *, conflict: EvidenceConflict, actor_user_id: UUID | None,
+) -> tuple[KnowledgeGap | None, dict | None, dict | None]:
+    """Keep one shared, actionable gap synchronized with this conflict."""
+    if conflict.knowledge_object_id is None:
+        return None, None, None
+    gap = db.scalar(select(KnowledgeGap).where(
+        KnowledgeGap.source_evidence_conflict_id == conflict.id,
+        KnowledgeGap.organization_id == conflict.organization_id,
+    ).with_for_update())
+    before = knowledge_graph_version_service.snapshot_gap(gap)
+    state, action = _gap_state(conflict.status)
+    if gap is None:
+        gap = KnowledgeGap(
+            organization_id=conflict.organization_id,
+            privacy_state="shared",
+            owner_user_id=None,
+            knowledge_object_id=conflict.knowledge_object_id,
+            source_evidence_conflict_id=conflict.id,
+            gap_type=GapType.CONFLICT_GAP,
+            description=(f"Conflicting reviewed evidence needs comparison for claim {conflict.claim_id}."),
+            priority=GapPriority.HIGH,
+            status=state,
+            recommended_action=action,
+        )
+        db.add(gap)
+        db.flush()
+        record_audit_log(
+            db, organization_id=conflict.organization_id, user_id=actor_user_id,
+            action="knowledge_gap.conflict_linked", resource_type="knowledge_gap", resource_id=gap.id,
+            new_value={"source_evidence_conflict_id": str(conflict.id), "status": state.value},
+        )
+    else:
+        changed = gap.status != state or gap.recommended_action != action
+        if changed:
+            old_value = {"status": gap.status.value, "recommended_action": gap.recommended_action.value if gap.recommended_action else None}
+            gap.status = state
+            gap.recommended_action = action
+            db.flush()
+            record_audit_log(
+                db, organization_id=conflict.organization_id, user_id=actor_user_id,
+                action="knowledge_gap.conflict_state_synced", resource_type="knowledge_gap", resource_id=gap.id,
+                old_value=old_value,
+                new_value={"status": state.value, "recommended_action": action.value},
+            )
+    return gap, before, knowledge_graph_version_service.snapshot_gap(gap)
+
+
+def detect(
+    db: Session, *, organization_id: UUID, claim_id: UUID,
+    actor_user_id: UUID | None = None, commit: bool = True,
+) -> list[EvidenceConflict]:
+    """Create conflicts only from verified, human-reviewed support/contradiction pairs."""
+    claim = db.execute(
+        select(Claim).where(Claim.id == claim_id, Claim.organization_id == organization_id).with_for_update()
+    ).scalar_one_or_none()
     if claim is None:
         raise HTTPException(404, "Claim not found.")
-    links = db.execute(select(ClaimEvidence).where(ClaimEvidence.claim_id == claim_id)).scalars().all()
+    links = db.execute(
+        select(ClaimEvidence)
+        .join(Evidence, Evidence.id == ClaimEvidence.evidence_id)
+        .where(
+            ClaimEvidence.claim_id == claim_id,
+            ClaimEvidence.organization_id == organization_id,
+            Evidence.organization_id == organization_id,
+            Evidence.status == EvidenceStatus.VERIFIED,
+            Evidence.human_reviewed.is_(True),
+        )
+    ).scalars().all()
     rel = lambda l: str(getattr(l.relation, "value", l.relation))  # noqa: E731
     supports = [l.evidence_id for l in links if rel(l) == "supports"]
     against = [l.evidence_id for l in links if rel(l) == "contradicts"]
     made = []
+    changes = []
+    gap_changes = []
     for s in supports:
         for c in against:
             exists = db.execute(select(EvidenceConflict).where(
                 EvidenceConflict.organization_id == organization_id, EvidenceConflict.claim_id == claim_id,
                 EvidenceConflict.supporting_evidence_id == s, EvidenceConflict.contradicting_evidence_id == c)).scalar_one_or_none()
-            if exists:
-                continue
-            ea, eb = db.get(Evidence, s), db.get(Evidence, c)
-            row = EvidenceConflict(organization_id=organization_id, claim_id=claim_id,
-                                   knowledge_object_id=claim.knowledge_object_id, supporting_evidence_id=s,
-                                   contradicting_evidence_id=c, status="unreviewed", comparison=_compare(db, ea, eb))
-            db.add(row)
-            made.append(row)
-    db.commit()
+            conflict = exists
+            if conflict is None:
+                ea, eb = db.get(Evidence, s), db.get(Evidence, c)
+                conflict = EvidenceConflict(organization_id=organization_id, claim_id=claim_id,
+                                            knowledge_object_id=claim.knowledge_object_id, supporting_evidence_id=s,
+                                            contradicting_evidence_id=c, status="unreviewed", comparison=_compare(db, ea, eb))
+                db.add(conflict)
+                db.flush()
+                made.append(conflict)
+                changes.append(knowledge_graph_version_service.change(
+                    "evidence_conflict", conflict.id, None, knowledge_graph_version_service.snapshot_conflict(conflict),
+                ))
+        # Existing rows are also repaired into the one-to-one gap link if a previous version
+        # created them before conflict-gap synchronization existed.
+            gap, before, after = _sync_conflict_gap(db, conflict=conflict, actor_user_id=actor_user_id)
+            if gap is not None:
+                item = knowledge_graph_version_service.change("knowledge_gap", gap.id, before, after)
+                if item:
+                    gap_changes.append(item)
+    changes.extend(gap_changes)
+    knowledge_graph_version_service.record_graph_revision(
+        db, organization_id=organization_id, knowledge_object_ids={claim.knowledge_object_id},
+        actor_user_id=actor_user_id, change_summary="Evidence conflicts and linked knowledge gaps updated",
+        changes=changes,
+    )
+    if commit:
+        db.commit()
     return made
 
 
@@ -84,6 +180,16 @@ def out(c: EvidenceConflict) -> dict:
             "note": "Both findings stay on the record. The system does not choose between them."}
 
 
+def get_conflict(db: Session, *, organization_id: UUID, conflict_id: UUID) -> EvidenceConflict:
+    conflict = db.scalar(select(EvidenceConflict).where(
+        EvidenceConflict.id == conflict_id,
+        EvidenceConflict.organization_id == organization_id,
+    ))
+    if conflict is None:
+        raise HTTPException(404, "Conflict not found.")
+    return conflict
+
+
 def review(db: Session, *, organization_id: UUID, conflict_id: UUID, status: str, note: str | None,
            actor_user_id: UUID) -> dict:
     if status not in CONFLICT_STATES:
@@ -94,12 +200,23 @@ def review(db: Session, *, organization_id: UUID, conflict_id: UUID, status: str
         raise HTTPException(404, "Conflict not found.")
     if status in ("resolved", "unresolvable", "partially_resolved") and not (note or "").strip():
         raise HTTPException(422, "Say why — a resolution needs a written reason.")
+    before_conflict = knowledge_graph_version_service.snapshot_conflict(c)
     c.status = status
     c.resolution_note = (note or "").strip() or None
     c.reviewed_by_user_id = actor_user_id
     c.reviewed_at = _now()
     record_audit_log(db, organization_id=organization_id, user_id=actor_user_id, action="evidence_conflict.reviewed",
                      resource_type="evidence_conflict", resource_id=c.id, new_value={"status": status})
+    gap, before_gap, after_gap = _sync_conflict_gap(db, conflict=c, actor_user_id=actor_user_id)
+    changes = [knowledge_graph_version_service.change(
+        "evidence_conflict", c.id, before_conflict, knowledge_graph_version_service.snapshot_conflict(c),
+    )]
+    if gap is not None:
+        changes.append(knowledge_graph_version_service.change("knowledge_gap", gap.id, before_gap, after_gap))
+    knowledge_graph_version_service.record_graph_revision(
+        db, organization_id=organization_id, knowledge_object_ids={c.knowledge_object_id} if c.knowledge_object_id else set(),
+        actor_user_id=actor_user_id, change_summary="Evidence conflict review updated", changes=changes,
+    )
     db.commit()
     db.refresh(c)
     return out(c)

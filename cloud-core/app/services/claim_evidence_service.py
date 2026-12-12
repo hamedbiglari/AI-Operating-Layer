@@ -109,8 +109,14 @@ def link_claim_evidence(
     notes: str | None,
     actor_user_id: UUID,
 ) -> ClaimEvidence:
-    get_claim_or_404(db, claim_id=claim_id, organization_id=organization_id)
-    get_evidence_or_404(db, evidence_id=evidence_id, organization_id=organization_id)
+    claim = get_claim_or_404(db, claim_id=claim_id, organization_id=organization_id)
+    evidence = get_evidence_or_404(db, evidence_id=evidence_id, organization_id=organization_id)
+    from app.services import knowledge_graph_version_service as graph_versions
+
+    relationships_before = graph_versions.claim_relationship_snapshots(db, claim_id=claim_id)
+    evidence_before = graph_versions.snapshot_evidence(evidence) if graph_versions.evidence_is_in_topic(
+        db, evidence_id=evidence.id, knowledge_object_id=claim.knowledge_object_id,
+    ) else None
 
     link = ClaimEvidence(
         organization_id=organization_id,
@@ -129,6 +135,27 @@ def link_claim_evidence(
             status_code=status.HTTP_409_CONFLICT,
             detail="This Claim is already linked to this Evidence — update the existing link instead.",
         ) from None
+
+    from app.services.relationship_service import reopen_validated_relationships_for_claim_change
+
+    reopen_validated_relationships_for_claim_change(
+        db,
+        claim_id=claim_id,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        reason="Claim evidence links changed; renewed relationship review is required.",
+    )
+    graph_versions.record_graph_revision(
+        db, organization_id=organization_id, knowledge_object_ids=graph_versions.claim_graph_topic_ids(db, claim_id=claim_id),
+        actor_user_id=actor_user_id, change_summary="Claim evidence linked",
+        changes=[graph_versions.change("claim_evidence", link.id, None, graph_versions.snapshot_claim_evidence(link)),
+                 graph_versions.change("evidence", evidence.id, evidence_before,
+                                       graph_versions.snapshot_evidence(evidence) if evidence_before is None else evidence_before),
+                 *graph_versions.changes_from_maps(
+                     "relationship", relationships_before,
+                     graph_versions.claim_relationship_snapshots(db, claim_id=claim_id),
+                 )],
+    )
 
     record_audit_log(
         db,
@@ -158,6 +185,11 @@ def update_claim_evidence_link(
     notes_provided: bool,
     actor_user_id: UUID,
 ) -> ClaimEvidence:
+    from app.services import knowledge_graph_version_service as graph_versions
+
+    link_before = graph_versions.snapshot_claim_evidence(link)
+    claim = get_claim_or_404(db, claim_id=link.claim_id, organization_id=link.organization_id)
+    relationships_before = graph_versions.claim_relationship_snapshots(db, claim_id=link.claim_id)
     old_value = {"relation": link.relation.value, "weight": float(link.weight) if link.weight is not None else None}
 
     if relation is not None:
@@ -168,6 +200,25 @@ def update_claim_evidence_link(
         link.notes = notes
 
     db.flush()
+    from app.services.relationship_service import reopen_validated_relationships_for_claim_change
+
+    reopen_validated_relationships_for_claim_change(
+        db,
+        claim_id=link.claim_id,
+        organization_id=link.organization_id,
+        actor_user_id=actor_user_id,
+        reason="Claim evidence link changed; renewed relationship review is required.",
+    )
+    graph_versions.record_graph_revision(
+        db, organization_id=link.organization_id, knowledge_object_ids=graph_versions.claim_graph_topic_ids(db, claim_id=link.claim_id),
+        actor_user_id=actor_user_id, change_summary="Claim evidence link updated",
+        changes=[graph_versions.change("claim_evidence", link.id, link_before,
+                                       graph_versions.snapshot_claim_evidence(link)),
+                 *graph_versions.changes_from_maps(
+                     "relationship", relationships_before,
+                     graph_versions.claim_relationship_snapshots(db, claim_id=link.claim_id),
+                 )],
+    )
     record_audit_log(
         db,
         organization_id=link.organization_id,
@@ -189,6 +240,11 @@ def update_claim_evidence_link(
 def unlink_claim_evidence(db: Session, *, link: ClaimEvidence, actor_user_id: UUID) -> None:
     claim_id = link.claim_id
     organization_id = link.organization_id
+    from app.services import knowledge_graph_version_service as graph_versions
+
+    link_before = graph_versions.snapshot_claim_evidence(link)
+    claim = get_claim_or_404(db, claim_id=claim_id, organization_id=organization_id)
+    relationships_before = graph_versions.claim_relationship_snapshots(db, claim_id=claim_id)
 
     record_audit_log(
         db,
@@ -199,7 +255,25 @@ def unlink_claim_evidence(db: Session, *, link: ClaimEvidence, actor_user_id: UU
         resource_id=link.id,
         old_value={"claim_id": str(claim_id), "evidence_id": str(link.evidence_id), "relation": link.relation.value},
     )
+    from app.services.relationship_service import reopen_validated_relationships_for_claim_change
+
+    reopen_validated_relationships_for_claim_change(
+        db,
+        claim_id=claim_id,
+        organization_id=organization_id,
+        actor_user_id=actor_user_id,
+        reason="Claim evidence link was removed; renewed relationship review is required.",
+    )
     db.delete(link)
+    graph_versions.record_graph_revision(
+        db, organization_id=organization_id, knowledge_object_ids=graph_versions.claim_graph_topic_ids(db, claim_id=claim_id),
+        actor_user_id=actor_user_id, change_summary="Claim evidence unlinked",
+        changes=[graph_versions.change("claim_evidence", link.id, link_before, None),
+                 *graph_versions.changes_from_maps(
+                     "relationship", relationships_before,
+                     graph_versions.claim_relationship_snapshots(db, claim_id=claim_id),
+                 )],
+    )
     db.commit()
 
     recompute_claim_aggregate(db, claim_id=claim_id, actor_user_id=actor_user_id)
@@ -224,6 +298,10 @@ def recompute_claim_aggregate(db: Session, *, claim_id: UUID, actor_user_id: UUI
     claim = db.get(Claim, claim_id)
     if claim is None:  # pragma: no cover - defensive; FK guarantees existence
         raise ValueError(f"Claim {claim_id} not found during aggregate recompute")
+    from app.services import knowledge_graph_version_service as graph_versions
+
+    claim_before = graph_versions.snapshot_claim(claim)
+    relationships_before = graph_versions.claim_relationship_snapshots(db, claim_id=claim_id)
 
     rows = db.execute(
         select(ClaimEvidence, Evidence)
@@ -273,8 +351,20 @@ def recompute_claim_aggregate(db: Session, *, claim_id: UUID, actor_user_id: UUI
         claim.status = ClaimStatus.DISPUTED
         status_auto_downgraded = True
 
+    if is_conflicting:
+        from app.services import conflict_service
+
+        conflict_service.detect(
+            db, organization_id=claim.organization_id, claim_id=claim.id,
+            actor_user_id=actor_user_id, commit=False,
+        )
+
     if strength_changed or status_auto_downgraded:
         db.flush()
+        if status_auto_downgraded:
+            from app.services.relationship_service import sync_relationship_from_claim
+
+            sync_relationship_from_claim(db, claim=claim, actor_user_id=actor_user_id)
         record_audit_log(
             db,
             organization_id=claim.organization_id,
@@ -291,7 +381,18 @@ def recompute_claim_aggregate(db: Session, *, claim_id: UUID, actor_user_id: UUI
                 "auto_downgraded": status_auto_downgraded,
             },
         )
-        db.commit()
-        db.refresh(claim)
+    graph_versions.record_graph_revision(
+        db, organization_id=claim.organization_id, knowledge_object_ids=graph_versions.claim_graph_topic_ids(db, claim_id=claim_id),
+        actor_user_id=actor_user_id, change_summary="Claim evidence aggregate recomputed",
+        changes=[graph_versions.change("claim", claim.id, claim_before, graph_versions.snapshot_claim(claim)),
+                 *graph_versions.changes_from_maps(
+                     "relationship", relationships_before,
+                     graph_versions.claim_relationship_snapshots(db, claim_id=claim_id),
+                 )],
+    )
+    # detect() and the aggregate update share this transaction so the conflict, linked gap,
+    # graph revisions, and possible automatic dispute transition cannot diverge.
+    db.commit()
+    db.refresh(claim)
 
     return claim
