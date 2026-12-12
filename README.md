@@ -6,58 +6,92 @@ dependencies, virtualenvs, database files, or version-control metadata.
 
 ## About AIOL
 
-**AIOL (AI Operating Layer)** is being built as a platform that connects knowledge to discovery
-and commerce. It helps people and organizations turn scattered information into a growing body of
-knowledge whose claims link to evidence and whose access remains under the owner's control. People,
-search engines, AI systems and agents can use that knowledge. For businesses, AIOL can also make
-products easier to understand and discover, then guide customers to the merchant's own website.
+**AIOL (AI Operating Layer)** is being built as a knowledge-to-discovery-to-commerce platform. It
+helps people and organizations turn dispersed information into a growing body of knowledge grounded
+in traceable sources and usable by people, search engines, AI systems and agents. For businesses, AIOL
+also aims to make products and offers easier to understand and discover, then connect that discovery
+to the merchant's own website.
 
-### The problem
+AIOL is not intended to replace general-purpose AI assistants or search engines. It provides a
+managed knowledge layer behind them: a place to collect and improve topic-specific knowledge,
+inspect the evidence behind it, and decide how people and AI systems may use or share it.
 
-Knowledge about one subject may be scattered across millions of web pages, scientific papers,
-books, reports, PDFs, scans, datasets, images, audio and video. Some sources are openly available;
-others require a license, subscription, user access or purchase. A topic such as saffron may span
-cultivation, harvesting, chemical compounds and individual health claims, with each source covering
-only part of the subject. Specialist work can face the same challenge when reference material spans
-thousands of pages.
+### The problem AIOL addresses
 
-An answer from general-purpose AI can only use material it can retrieve and fit into a given task.
-Its reach depends on available sources and access. Its answers may also vary with context and token
-limits, a model's expertise and version, provider availability, and cost. New sources continue to
-appear. A single answer or one-time collection cannot show that all relevant evidence was found,
-reconciled and kept current.
+Knowledge about one topic can be scattered across millions of sources worldwide. A subject such as
+saffron may span cultivation, harvesting, chemistry and individual health claims, with each source
+covering only a small part. Professional reference material can be just as demanding: a physician
+may need to consult thousands of pages of prescribing guidance. Sources may be open, licensed,
+private or paid, and may appear as web pages, scientific papers, books, PDFs, scans, spreadsheets,
+images, audio or video. New material continues to appear after any initial collection.
+
+A general-purpose AI can only use the information it can reach and fit into a particular task. Its
+answer may depend on retrieval coverage, source access, context and token limits, the model's
+specialty and version, provider availability in a user's region, and cost. A single answer cannot
+show that all relevant sources were found or that conflicting evidence was reconciled. A one-time
+library can also become stale as new sources appear.
 
 ### What AIOL is designed to do
 
-- **Build knowledge around a chosen topic.** Let each user define a subject, research question and
-  source scope. Search and ingest material in different formats, including URLs and files, and
-  sources the user is authorized to access, whether open, licensed or paid.
-- **Synthesize while preserving evidence.** Consolidate duplicate and semantically related material
-  into a clear synthesis. Link each claim to its sources and exact supporting locations. Keep
-  meaningful differences, disagreements, uncertainty and evidence quality visible.
-- **Keep the reference current and recoverable.** Find new or changed sources through later searches,
-  create new knowledge versions, and allow earlier versions to be compared or restored. Report
-  coverage, inaccessible sources and unresolved gaps; do not claim worldwide completeness without
-  evidence.
-- **Give grounded answers and learn from gaps.** Base answers on the selected knowledge bank and
-  show supporting sources. If evidence is insufficient, say so and record the unanswered question
-  for review. The owner can choose to add sources, request human review or allow a broader search.
-  Once research fills the gap, the improved answer can be available on a later visit.
-- **Use multiple AI providers without losing control.** Orchestrate models according to expertise,
-  speed, availability and cost. Keep task memory and knowledge history in AIOL so work can continue
-  when providers or models change. Give each provider only the context needed for its task, subject
-  to privacy and provider settings. Let users manage models, providers, sources and sharing.
-- **Connect reliable knowledge to discovery and commerce.** Structure business and product
-  information so search engines, AI systems and agents can understand and evaluate it, then guide
-  customers to the merchant's own website, offers and checkout. AIOL is intended to complement
-  general-purpose AI and search services, not replace them.
+- **Let users define the subject and research scope.** A user chooses a topic, questions, keywords,
+  long-tail queries and source boundaries. They can provide URLs, files, keyword spreadsheets and
+  other materials, and decide whether an unanswered question may trigger a broader online search.
+- **Discover and select sources at scale.** AIOL aims to search configured web and scholarly
+  discovery services and user-provided collections. Results should show counts, relevance or
+  similarity, and whether a source is new, already used, duplicated or updated. Users can choose a
+  subset or all suitable results for processing. Restricted or paid sources are included only when
+  access is authorized and supplied by the user.
+- **Ingest varied formats and preserve provenance.** The system is designed to process web pages,
+  articles, books, documents, PDFs, scans, images, audio and video rather than assuming every source
+  is a PDF. It should retain the source and the precise location supporting a claim—such as a URL,
+  page, section, table or media timestamp—and record accessibility and review status. English,
+  Persian and Arabic material can contribute to one topic while language differences and uncertainty
+  remain visible.
+- **Build structured knowledge, not just a long summary.** AIOL aims to organize entities, claims,
+  relationships and evidence into a navigable knowledge graph. The intended graph workflow includes
+  identifying aliases and likely duplicates, proposing merges for review, connecting claims to
+  multiple sources, and surfacing conflicts, weak evidence and unanswered questions. Semantically
+  equivalent material should be synthesized into a clearer account without erasing source links or
+  meaningful differences. Where appropriate, research workflows may support narrative, systematic
+  or umbrella reviews, PRISMA-style reporting, and meta-analysis when the data justify it.
+- **Update knowledge and preserve its history.** Later searches can revisit the original topic and
+  its related queries, find new or changed sources, and process additions into a new version. The
+  intended workflow includes dated activity logs, source and model usage, token or cost records,
+  processing status, version comparison and point-in-time restore. It should report coverage,
+  inaccessible material and remaining gaps instead of claiming that it has reviewed every source
+  worldwide.
+- **Give evidence-based answers and close research gaps.** Answers should come from the selected
+  knowledge bank and show their supporting evidence. If that evidence is insufficient, AIOL should
+  say so rather than invent an unrelated answer. It can record the question as a reviewable gap for
+  the owner, support focused follow-up research in user-approved sources, and make the improved
+  answer available when the user returns after the knowledge is updated.
+- **Coordinate multiple AI models while keeping knowledge under user control.** The platform is
+  designed to route work among different providers and models according to specialty, speed,
+  availability and cost, with manual or automatic selection and fallback when a provider reaches
+  its limits. Depending on account settings, routing may use centrally managed provider access or
+  user-connected provider accounts. Shared task memory and knowledge history stay in AIOL so work
+  can continue as models change. Each provider should receive only the relevant context needed for
+  its task, subject to privacy and provider settings; no single external model should become the sole
+  repository of the full knowledge bank. Users can manage providers, models, source settings and
+  sharing.
+- **Provide a manageable service around the knowledge.** The wider platform is intended to include
+  account creation and verification, user and administrator dashboards, separate knowledge
+  workspaces, access controls, activity reports, AI and source settings, usage limits, per-user
+  wallets and payment options, renewal notices, and support chats or tickets. Connected clients are
+  intended to provide text and voice chat against permitted knowledge. Website support may connect
+  to an AI assistant or hand a conversation to a person. Some capabilities may be free and others
+  paid, with costs and limits made clear.
+- **Connect merchant knowledge to trusted discovery and commerce.** Business and product knowledge
+  can be made structured and understandable to search engines, AI systems and agents, with a path
+  back to the original merchant website, its offers and checkout. Public publication and sharing
+  with other people or AI systems remain choices governed by the knowledge owner's permissions.
 
-Knowledge may be kept private, shared with selected people or systems, or published publicly
-according to permissions set by its owner. The service can offer free and paid capabilities with
-clear limits and costs. Its ambition is to build the most useful and comprehensive reference
-possible for each chosen topic while making evidence, coverage and remaining gaps visible. This is
-the product vision; capabilities are being delivered incrementally and are available only when
-implementation and verification support that claim.
+The intended achievement is a continuously improving reference for each user-defined topic: broad
+enough to bring together large and diverse source collections, precise enough to trace answers back
+to evidence, and honest enough to show what it has not found or cannot yet answer. Global source
+coverage cannot be guaranteed; AIOL should make its search scope, coverage, access limits and gaps
+visible. This section describes the product vision. A capability should be treated as available only
+when its implementation and runtime behavior have been verified.
 
 ## website/
 
