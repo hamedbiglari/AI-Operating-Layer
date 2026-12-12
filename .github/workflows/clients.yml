@@ -16,7 +16,33 @@ permissions:
   contents: read
 
 jobs:
+  detect-client-changes:
+    name: Detect client source changes
+    runs-on: ubuntu-24.04
+    outputs:
+      run_clients: ${{ steps.filter.outputs.run_clients }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 2
+      - id: filter
+        shell: bash
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "run_clients=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only HEAD^ HEAD | grep -Eq '^(apps/|frontend/)'; then
+            echo "run_clients=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_clients=false" >> "$GITHUB_OUTPUT"
+          fi
+
   shared:
+    needs: detect-client-changes
+    if: needs.detect-client-changes.outputs.run_clients == 'true'
     name: Shared UI — unit tests, design-system parity
     runs-on: ubuntu-24.04
     steps:
@@ -32,6 +58,8 @@ jobs:
         run: cd apps/shared && npm test
 
   e2e:
+    if: needs.detect-client-changes.outputs.run_clients == 'true'
+    needs: detect-client-changes
     name: Shared UI against a live AI Core (Chromium)
     runs-on: ubuntu-24.04
     services:
@@ -84,6 +112,8 @@ jobs:
           retention-days: 7
 
   shell-tests:
+    if: needs.detect-client-changes.outputs.run_clients == 'true'
+    needs: detect-client-changes
     name: Native shell — Rust tests (Linux host)
     runs-on: ubuntu-24.04
     steps:
@@ -94,8 +124,10 @@ jobs:
         run: cd apps/shared/src-tauri && cargo test --locked
 
   desktop:
+    if: needs.detect-client-changes.outputs.run_clients == 'true'
+    needs: detect-client-changes
     name: Package — ${{ matrix.name }}
-    needs: [ shared, shell-tests ]
+    needs: [ detect-client-changes, shared, shell-tests ]
     strategy:
       fail-fast: false
       matrix:
@@ -163,8 +195,10 @@ jobs:
           retention-days: 14
 
   android:
+    if: needs.detect-client-changes.outputs.run_clients == 'true'
+    needs: detect-client-changes
     name: Package — Android (unsigned debug APK)
-    needs: [ shared, shell-tests ]
+    needs: [ detect-client-changes, shared, shell-tests ]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -204,8 +238,10 @@ jobs:
           retention-days: 14
 
   ios:
+    if: needs.detect-client-changes.outputs.run_clients == 'true'
+    needs: detect-client-changes
     name: Build — iOS simulator (no signing)
-    needs: [ shared, shell-tests ]
+    needs: [ detect-client-changes, shared, shell-tests ]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
