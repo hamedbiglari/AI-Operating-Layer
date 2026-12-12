@@ -4,7 +4,7 @@
   "captured_on_utc": "2026-12-11",
   "query": "GitHub Actions workflow runs with status=failure, paginated at 100 items per page",
   "total_count_reported": 959,
-  "unique_runs_captured": 974,
+  "unique_runs_captured": 975,
   "completeness": "Complete 10-page snapshot: 9 pages of 100 and one page of 59; unique workflow-run IDs.",
   "run_fields": "This is metadata and run URLs only. GitHub did not provide logs for the sampled current failed jobs; latest run jobs had null steps/logs_url and logs download returned BlobNotFound.",
   "diagnostic": {
@@ -24286,9 +24286,33 @@
       "observed_lifetime_seconds": 98,
       "html_url": "https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/48935796640",
       "archive_note": "Backend CI #610 passed Persian translation coverage and deployment migrations, then failed Check source characters: Persian and Arabic digit glyphs appeared raw inside regex literals in visual-harness/index.html (lines 13667–13669), which the source-character policy rejects. The regexes now use equivalent Unicode escapes; digits remain unchanged in their quoted lookup strings."
+    },
+    {
+      "id": 48936178811,
+      "name": "Backend CI",
+      "workflow_id": 393823225,
+      "workflow_path": ".github/workflows/ci.yml",
+      "run_number": 611,
+      "run_attempt": 1,
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "ops/ci-failure-archive-2026-12-11",
+      "head_sha": "7a8b87596d9a2d0ccebdd71fdf2539fa3c23571f",
+      "pull_requests": [
+        {
+          "number": 20
+        }
+      ],
+      "created_at": "2026-12-12T05:26:06Z",
+      "updated_at": "2026-12-12T05:27:53Z",
+      "run_started_at": "2026-12-12T05:26:06Z",
+      "observed_lifetime_seconds": 107,
+      "html_url": "https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/48936178811",
+      "archive_note": "Backend CI #611 passed Persian translation coverage, source-character policy, and deployment migrations; its harness browser check had 1 assertion mismatch. The list rendered the semantically correct 'Actions' column (which contains both the Research workspace and knowledge-log buttons), while the stale assertion expected 'Research workspace'. The assertion now matches the UI; all other harness checks passed."
     }
   ],
-  "archive_updated_on_utc": "2026-12-12T05:25:48.083Z",
+  "archive_updated_on_utc": "2026-12-12T05:31:44.173Z",
   "additional_recovery_context": "Recent account-billing blocked runs preserved before cleanup; successful retries should be retained as current results.",
-  "post_snapshot_runs_appended": 8
+  "post_snapshot_runs_appended": 9
 }
