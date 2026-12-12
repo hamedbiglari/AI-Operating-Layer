@@ -4,7 +4,7 @@
   "captured_on_utc": "2026-12-11",
   "query": "GitHub Actions workflow runs with status=failure, paginated at 100 items per page",
   "total_count_reported": 959,
-  "unique_runs_captured": 967,
+  "unique_runs_captured": 971,
   "completeness": "Complete 10-page snapshot: 9 pages of 100 and one page of 59; unique workflow-run IDs.",
   "run_fields": "This is metadata and run URLs only. GitHub did not provide logs for the sampled current failed jobs; latest run jobs had null steps/logs_url and logs download returned BlobNotFound.",
   "diagnostic": {
@@ -24118,9 +24118,105 @@
       "observed_lifetime_seconds": 141,
       "html_url": "https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/40384397091",
       "pull_requests": []
+    },
+    {
+      "id": 48852807066,
+      "name": "Client suite CI",
+      "workflow_id": 402791715,
+      "workflow_path": ".github/workflows/clients.yml",
+      "run_number": 242,
+      "run_attempt": 1,
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "ops/ci-failure-archive-2026-12-11",
+      "head_sha": "4b89513aa9ea76d2d24c5cfe0f49f4802adfa123",
+      "pull_requests": [
+        {
+          "number": 20
+        }
+      ],
+      "created_at": "2026-12-11T18:56:33Z",
+      "updated_at": "2026-12-11T19:08:08Z",
+      "run_started_at": "2026-12-11T18:56:33Z",
+      "observed_lifetime_seconds": 695,
+      "html_url": "https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/48852807066",
+      "archive_note": "Client suite CI #242 failed during E2E schema migration: migration 0085 used a constraint name with a duplicated ck_auth_sessions_ prefix. Corrected at 74b1c125f6b8246ec5e40ce3037a6827844440d6; the next Client run passed migrations and exposed separate E2E failures recorded in run 48854253858."
+    },
+    {
+      "id": 48852807167,
+      "name": "Backend CI",
+      "workflow_id": 393823225,
+      "workflow_path": ".github/workflows/ci.yml",
+      "run_number": 608,
+      "run_attempt": 1,
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "ops/ci-failure-archive-2026-12-11",
+      "head_sha": "4b89513aa9ea76d2d24c5cfe0f49f4802adfa123",
+      "pull_requests": [
+        {
+          "number": 20
+        }
+      ],
+      "created_at": "2026-12-11T18:56:33Z",
+      "updated_at": "2026-12-11T18:57:47Z",
+      "run_started_at": "2026-12-11T18:56:33Z",
+      "observed_lifetime_seconds": 74,
+      "html_url": "https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/48852807167",
+      "archive_note": "Backend CI #608 failed in the deployment migration at 0085 due to the duplicated ck_auth_sessions_ constraint prefix, and the Persian template-coverage check also found missing translations on screen-add and screen-login-code. The migration issue was corrected at 74b1c125f6b8246ec5e40ce3037a6827844440d6; Backend CI #609 confirmed migrations pass and isolated the remaining translation gaps."
+    },
+    {
+      "id": 48854253873,
+      "name": "Backend CI",
+      "workflow_id": 393823225,
+      "workflow_path": ".github/workflows/ci.yml",
+      "run_number": 609,
+      "run_attempt": 1,
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "ops/ci-failure-archive-2026-12-11",
+      "head_sha": "74b1c125f6b8246ec5e40ce3037a6827844440d6",
+      "pull_requests": [
+        {
+          "number": 20
+        }
+      ],
+      "created_at": "2026-12-11T19:04:33Z",
+      "updated_at": "2026-12-11T19:06:01Z",
+      "run_started_at": "2026-12-11T19:04:33Z",
+      "observed_lifetime_seconds": 88,
+      "html_url": "https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/48854253873",
+      "archive_note": "Backend CI #609 completed deployment migrations successfully after the 0085 fix, then failed Persian template coverage for screen-add (DOI/PMID/paper prompt) and screen-login-code (platform-administrator live-mode access note). Both translations are added in the follow-up fix."
+    },
+    {
+      "id": 48854253858,
+      "name": "Client suite CI",
+      "workflow_id": 402791715,
+      "workflow_path": ".github/workflows/clients.yml",
+      "run_number": 243,
+      "run_attempt": 1,
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "ops/ci-failure-archive-2026-12-11",
+      "head_sha": "74b1c125f6b8246ec5e40ce3037a6827844440d6",
+      "pull_requests": [
+        {
+          "number": 20
+        }
+      ],
+      "created_at": "2026-12-11T19:04:33Z",
+      "updated_at": "2026-12-11T19:24:13Z",
+      "run_started_at": "2026-12-11T19:04:33Z",
+      "observed_lifetime_seconds": 1180,
+      "html_url": "https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/48854253858",
+      "archive_note": "Client suite CI #243: 48/51 E2E checks passed. Failures were the no-topic chat state (UNKNOWN instead of NEEDS_USER_SOURCE), an ambiguous first role=status selector for device verification, and missing SMTP_FROM in CI Uvicorn configuration preventing email-code delivery. All packaging, iOS, Android, macOS, Windows, Rust, shared UI, and migration jobs passed. Root-cause corrections are included in this follow-up."
     }
   ],
-  "archive_updated_on_utc": "2026-12-11",
+  "archive_updated_on_utc": "2026-12-12T05:21:34.338Z",
   "additional_recovery_context": "Recent account-billing blocked runs preserved before cleanup; successful retries should be retained as current results.",
-  "post_snapshot_runs_appended": 1
+  "post_snapshot_runs_appended": 5
 }

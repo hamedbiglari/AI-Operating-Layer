@@ -678,7 +678,8 @@ def _insufficient_evidence_reply(db: Session, *, convo: Conversation, user: User
                       "The available evidence is not sufficient. Online research has started under your consent and workspace policy; its result will appear when the review finishes.")
 
     enabled = mode in ("ask_every_time", "preauthorized")
-    state = "NEEDS_WEB_RESEARCH" if enabled else "UNKNOWN"
+    state = ("NEEDS_WEB_RESEARCH" if enabled else
+             "NEEDS_USER_SOURCE" if marker_state == "no_library_topics" else "UNKNOWN")
     msg = _finish(db, convo, user_msg, state=state, limitation=limitation,
                   retrieval=scope, grounding=values)
     if not enabled:
