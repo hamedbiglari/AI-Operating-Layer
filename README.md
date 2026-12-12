@@ -93,6 +93,62 @@ coverage cannot be guaranteed; AIOL should make its search scope, coverage, acce
 visible. This section describes the product vision. A capability should be treated as available only
 when its implementation and runtime behavior have been verified.
 
+## The founder's explanation
+
+The formal overview above is AIOL's product description. This separate section preserves the
+founder's original reasoning in an English rendering; the original Persian explanation is archived
+in [AIOL_FOUNDER_EXPLANATION_FA.md](docs/master-spec/AIOL_FOUNDER_EXPLANATION_FA.md).
+
+One of today's problems is the enormous amount of information about a single subject scattered
+across open, restricted and paid sources around the world. Saffron alone is discussed in millions
+of scientific documents, PDFs, research blogs and other materials. Some sources cover the subject
+broadly; others focus on one question, such as saffron's effects on the eyes, cultivation and
+harvesting conditions, or its chemical and active compounds. A general AI may answer "What is
+saffron?" from the open sources it can reach at that moment or from information it collected
+earlier. I have also seen AI services try to discover online information and add it to their own
+knowledge stores.
+
+In one example from my own work, I had written 20 articles about Taranjebin. The articles were
+indexed and people searched for their keywords, but settings prevented AI systems from accessing
+them. After I changed those settings, I observed the articles being read by AI systems more than
+400 times at that time and during that day. This showed me that being indexed by a search engine
+does not, by itself, guarantee that AI systems can access or use a source.
+
+I therefore want a growing reference for each user-defined subject. For example, a saffron library
+might contain 3,000 sources today and add 2,000 more the following year. New material may be a scan,
+a video, a book or another format. AIOL should study each new source and expand the same topic's
+knowledge bank over time, rather than treating research as a one-time answer.
+
+I chose to build an independent tool because direct use of any one AI service has limits. A model
+may offer a context of up to a million tokens, yet still impose token or time limits; costs may be
+high; models differ in expertise; a service may not be available in a particular country; and
+providers keep changing and releasing new versions. With shared memory, multiple models, review of
+generated knowledge and continuous completion, AIOL is intended to make an evolving knowledge
+library easier to guide and control across those changes.
+
+The resulting knowledge should be useful to both people and AI systems, and it must be based on
+credible sources and evidence. If the library cannot answer a question, AIOL should not return an
+unrelated response. It should show the unanswered question to the primary user for human review,
+record the research gap, and support further research and knowledge improvement. The user should
+be able to return later and receive an answer after the gap has been addressed. AIOL should use
+multiple AI systems, connections, shared memory and source-access methods to support this process.
+
+AIOL should recognize when different sources express the same idea, combine that material into a
+clear synthesis and retain its links to the original evidence. The result is a reference organized
+around the topic chosen by the user. For example, a physician may face 17,000 pages of prescribing
+guidance and cannot be expected to master every page. AIOL could build a library focused on those
+guidelines and answer from it. If the needed guidance is absent, it should say so; only with the
+user's permission should it search other sources or the wider internet.
+
+The user should also be able to direct research through chosen source lists and search patterns,
+buy access to non-open sources, and add those materials to the knowledge base. I am concerned that
+handing a complete knowledge collection to foreign AI services to strengthen their own stores
+could amount to data theft. AIOL should therefore use multiple stages and AI systems without
+giving the entire knowledge bank to any one model. At the same time, the owner can choose to
+publish the resulting knowledge, make it available to AI systems, or share it with other users.
+Some services may be free and others paid, and users should be able to manage their own AI systems,
+models and sources.
+
 ## website/
 
 The public static site. Plain HTML, CSS and JS — no build step, no bundler.
