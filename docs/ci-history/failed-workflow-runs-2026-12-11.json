@@ -4,7 +4,7 @@
   "captured_on_utc": "2026-12-11",
   "query": "GitHub Actions workflow runs with status=failure, paginated at 100 items per page",
   "total_count_reported": 959,
-  "unique_runs_captured": 977,
+  "unique_runs_captured": 978,
   "completeness": "Complete 10-page snapshot: 9 pages of 100 and one page of 59; unique workflow-run IDs.",
   "run_fields": "This is metadata and run URLs only. GitHub did not provide logs for the sampled current failed jobs; latest run jobs had null steps/logs_url and logs download returned BlobNotFound.",
   "diagnostic": {
@@ -24358,9 +24358,27 @@
       "observed_lifetime_seconds": 573,
       "html_url": "https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/48936178670",
       "archive_note": "Client suite CI #246: shared UI parity, E2E, Rust, iOS simulator, macOS universal, and Windows packaging passed. Android packaging failed only because Maven Central returned HTTP 429 Too Many Requests while resolving Kotlin Gradle artifacts. This is a transient dependency-service rate limit; the same Android package is being checked in a later run."
+    },
+    {
+      "id": 48937953714,
+      "name": ".github/workflows/clients.yml",
+      "workflow_id": 402791715,
+      "workflow_path": ".github/workflows/clients.yml",
+      "run_number": 248,
+      "run_attempt": 1,
+      "event": "push",
+      "status": "completed",
+      "conclusion": "failure",
+      "head_branch": "ops/ci-failure-archive-2026-12-11",
+      "head_sha": "9814358b22ec6ab38d73ffd5daa6e48954e86983",
+      "pull_requests": [],
+      "created_at": "2026-12-12T05:45Z",
+      "observed_lifetime_seconds": 0,
+      "html_url": "https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/48937953714",
+      "archive_note": "Client suite workflow #248 was rejected before jobs started. GitHub reported duplicate 'needs' keys in .github/workflows/clients.yml for desktop (line 130), android (line 201), and ios (line 244). Removed the duplicate declarations in commit 9ebab9c367d1a804b25ec3deb3c2cb3e66cbca5c; follow-up Client suite CI #249 passed. GitHub UI showed the creation time at minute precision: 2026-12-12 09:15 +03:30."
     }
   ],
-  "archive_updated_on_utc": "2026-12-12T05:40:02.164Z",
+  "archive_updated_on_utc": "2026-12-12T05:52:16.241Z",
   "additional_recovery_context": "Recent account-billing blocked runs preserved before cleanup; successful retries should be retained as current results.",
-  "post_snapshot_runs_appended": 11
+  "post_snapshot_runs_appended": 12
 }
