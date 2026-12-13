@@ -163,7 +163,7 @@ function installMock(item) {
       shown: ['documents', 'evidence', 'claims', 'knowledge'].filter((k) => getComputedStyle(document.getElementById('src-tab-' + k)).display !== 'none') };
   });
   const panel = (k) => page.evaluate((k) => { const c = document.getElementById('src-tab-' + k), box = c.querySelector('.know-status');
-    return { message: box.querySelector('p').textContent, note: c.querySelector('.aic-hint').textContent,
+    return { message: box.querySelector('p').textContent, note: c.querySelector('.know-pager__text').textContent,
       rows: Array.from(c.querySelectorAll('tbody tr')).map((tr) => Array.from(tr.cells).map((td) => td.textContent)),
       links: Array.from(c.querySelectorAll('tbody a')).map((a) => a.getAttribute('href')) }; }, k);
   const tabReqs = () => page.evaluate(() => window.__requests.filter((r) => /^\/(evidence|claims|knowledge)\?source_id=/.test(r)));
