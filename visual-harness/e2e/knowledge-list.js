@@ -260,7 +260,7 @@ function installMock(items) {
   const head = () => page.$$eval('#know-view-table thead th', (ths) => ths.map((th) => [th.textContent.trim(), th.getAttribute('aria-sort'), !!th.querySelector('button')]));
   check('six columns; three sortable; Action needed is the active sort', await head(), [
     ['Knowledge object', 'none', true], ['Sources', null, false], ['Approval', null, false],
-    ['Action needed', 'descending', true], ['Updated', 'none', true], ['Research workspace', null, false]]);
+    ['Action needed', 'descending', true], ['Updated', 'none', true], ['Actions', null, false]]);
   check('first request: default order, 50 rows, page 1', await requests(), ['sort=action_needed&limit=50&offset=0']);
   const sortBtn = '#screen-knowledge .toolbar [aria-controls="know-sort-panel"]';
   const sortLabel = () => page.$eval(sortBtn, (b) => b.textContent.trim());
