@@ -13826,10 +13826,15 @@ button.card { color: inherit; font: inherit; }
     }, platformOnly(function () {
       return Promise.all([
         api(pathFor(userSt.offset)),
-        api(pathFor(legacySt.offset))
-      ]).then(function (pages) { return { userPage: pages[0], legacyPage: pages[1] }; });
+        legacySt.offset === userSt.offset ? null : api(pathFor(legacySt.offset))
+      ]).then(function (pages) { return { userPage: pages[0], legacyPage: pages[1] || pages[0] }; });
     }), function (p, page, status) {
-      if (page.notPlatform) { p.bar.hidden = true; p.redraw = null; notPlatform(p, status); return; }
+      p.userCard.hidden = p.legacyCard.hidden = !!page.notPlatform;
+      if (page.notPlatform) {
+        p.bar.hidden = true; p.redraw = null;
+        p.users.rows.textContent = ''; p.legacy.rows.textContent = '';
+        status('empty', 'Only platform administrators can see this screen.'); return;
+      }
       p.bar.hidden = false;
       p.redraw = function () {
         var users = page.userPage, legacy = page.legacyPage;
@@ -21718,7 +21723,7 @@ button.card { color: inherit; font: inherit; }
      empty(tr('Connect to Cloud Core to load your private support conversations.','برای مشاهدهٔ گفت‌وگوهای خصوصی پشتیبانی به Cloud Core متصل شوید.'));return;}
    if(sessionToken&&sessionToken!==L.token){host.textContent='';active=null;admin=false;offset=0;total=0;pendingAttachments=[];initialized=false;}
    sessionToken=L.token;
-   if(busy)return;
+   if(!supportVisible()||busy)return;
    if(initialized){refreshList();return;}
    busy=true;admin=false;offset=0;
    api('/admin/support/tickets?limit=100&offset=0').then(function(p){
