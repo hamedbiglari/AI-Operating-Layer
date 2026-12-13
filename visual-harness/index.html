@@ -16776,16 +16776,16 @@ button.card { color: inherit; font: inherit; }
     if (!panel) return;
     if (!live()) { $('wallet-note').hidden = false; $('wallet-body').hidden = true; return; }
     $('wallet-note').hidden = true; $('wallet-body').hidden = false;
-    Promise.all([api('/auth/me'), api('/billing/wallet'), api('/billing/wallet/reservations?limit=20'),
+    Promise.all([window.AIOL_CONNECTION_ROLE(), api('/billing/wallet'), api('/billing/wallet/reservations?limit=20'),
       api('/billing/wallet/ledger?limit=100'), api('/billing/wallet/renewal'),
       api('/billing/wallet/renewal/check', 'POST'), api('/billing/wallet/notifications?limit=20')])
       .then(function (r) {
-        var me = r[0].user || r[0], w = r[1], isManager = ['owner', 'admin'].includes(me.role);
+        var w = r[1], isManager = ['owner', 'admin'].includes(r[0]);
         walletCurrency = w.currency || 'USD';
         var financePath = '/billing/wallet/finance-requests?limit=100' + (isManager ? '&include_organization=true' : '');
         return Promise.all([Promise.resolve(r), api(financePath)]);
       }).then(function (bundle) {
-        var r = bundle[0], me = r[0].user || r[0], w = r[1], isManager = ['owner', 'admin'].includes(me.role);
+        var r = bundle[0], w = r[1], isManager = ['owner', 'admin'].includes(r[0]);
         var requests = bundle[1].items || [];
         var stats = $('wallet-stats'); stats.textContent = '';
         [['Available', w.available_cents], ['Reserved', w.reserved_cents], ['Consumed', w.consumed_cents], ['Balance', w.balance_cents]].forEach(function (x) {
