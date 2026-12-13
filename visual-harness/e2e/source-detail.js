@@ -92,11 +92,11 @@ function installMock(item) {
     if (opt && opt.method === 'DELETE') { window.__deletes = (window.__deletes || []).concat([p]);
       return window.__delStatus === 409 ? reply({ error: { message: 'Cannot delete source' } }, 409) : Promise.resolve(new Response(null, { status: 204 })); }
     if (window.__tabFail && p.indexOf(window.__tabFail) === 0) return reply({}, 500);
-    if (p === '/evidence?source_id=a&limit=100') return reply({ items: [{ id: 'e1', summary: 'Laxative in adults.', study_type: 'RCT', status: 'verified' },
-      { id: 'e2', summary: 'Mannitol content.', study_type: null, status: 'odd' }], total: 2, limit: 100, offset: 0 });
-    if (p === '/claims?source_id=a&limit=100') return reply({ items: [{ id: 'c1', knowledge_object_id: 'k1', predicate: 'contains', object_value: 'mannitol',
-      status: 'approved' }], total: 130, limit: 100, offset: 0 });
-    if (p === '/knowledge?source_id=a&limit=100') return reply({ items: [], total: 0, limit: 100, offset: 0 });
+    if (p === '/evidence?source_id=a&limit=50&offset=0') return reply({ items: [{ id: 'e1', summary: 'Laxative in adults.', study_type: 'RCT', status: 'verified' },
+      { id: 'e2', summary: 'Mannitol content.', study_type: null, status: 'odd' }], total: 2, limit: 50, offset: 0 });
+    if (p === '/claims?source_id=a&limit=50&offset=0') return reply({ items: [{ id: 'c1', knowledge_object_id: 'k1', predicate: 'contains', object_value: 'mannitol',
+      status: 'approved' }], total: 130, limit: 50, offset: 0 });
+    if (p === '/knowledge?source_id=a&limit=50&offset=0') return reply({ items: [], total: 0, limit: 50, offset: 0 });
     return reply({}, 404);
   };
 }
@@ -168,15 +168,16 @@ function installMock(item) {
       links: Array.from(c.querySelectorAll('tbody a')).map((a) => a.getAttribute('href')) }; }, k);
   const tabReqs = () => page.evaluate(() => window.__requests.filter((r) => /^\/(evidence|claims|knowledge)\?source_id=/.test(r)));
   check('tabs: Documents open first; nothing else read yet', [await tabs(), await tabReqs()],
-    [{ names: [['Documents', 'true'], ['Evidence', 'false'], ['Claims', 'false'], ['Knowledge', 'false']], label: 'Source detail sections', shown: ['documents'] }, []]);
+    [{ names: [['Documents', 'true'], ['Evidence', 'false'], ['Claims', 'false'], ['Knowledge', 'false'],
+       ['History', 'false'], ['Artifacts', 'false'], ['Research projects', 'false'], ['Knowledge gaps affected', 'false'], ['Provenance', 'false']], label: 'Source detail sections', shown: ['documents'] }, []]);
   await page.click('#src-tabbtn-evidence'); await settle();
   check('Evidence: one request; summary, study type (Not set), status (unknown as sent)', [await tabReqs(), (await tabs()).shown, (await panel('evidence')).rows],
-    [['/evidence?source_id=a&limit=100'], ['evidence'], [['Laxative in adults.', 'RCT', 'Verified'], ['Mannitol content.', 'Not set', 'odd']]]);
+    [['/evidence?source_id=a&limit=50&offset=0'], ['evidence'], [['Laxative in adults.', 'RCT', 'Verified'], ['Mannitol content.', 'Not set', 'odd']]]);
   await page.focus('#src-tabbtn-evidence'); await page.keyboard.press('ArrowRight'); await settle();
   const cl = await panel('claims');
-  check('Claims (arrow key): one request; the claim, its status, an Open link; 100 of 130 shown', [await tabReqs(), cl.rows, cl.links, cl.note,
+  check('Claims (arrow key): one request; the claim, its status, an Open link; one returned row of 130 shown', [await tabReqs(), cl.rows, cl.links, cl.note,
     await page.evaluate(() => document.activeElement.id)],
-    [['/evidence?source_id=a&limit=100', '/claims?source_id=a&limit=100'], [['contains mannitol', 'Approved', 'Open']],
+    [['/evidence?source_id=a&limit=50&offset=0', '/claims?source_id=a&limit=50&offset=0'], [['contains mannitol', 'Approved', 'Open']],
       ['#screen-knowledge-detail?id=k1'], 'Showing 1 to 1 of 130', 'src-tabbtn-claims']);
   await page.click('#src-tabbtn-knowledge'); await settle();
   check('Knowledge: an empty list says so', [(await panel('knowledge')).message, (await panel('knowledge')).rows], ['No knowledge object is backed by this source yet.', []]);
@@ -194,7 +195,7 @@ function installMock(item) {
   await page.click('#src-tabbtn-knowledge'); await settle();
   await lang('fa');
   check('fa: tab names and the empty message', [(await tabs()).names.map((n) => n[0]), (await panel('knowledge')).message],
-    [[FA.documents, FA.evidence, FA.claims, FA.knowledge], FA.noKnowledge]);
+    [[FA.documents, FA.evidence, FA.claims, FA.knowledge, '\u062a\u0627\u0631\u06cc\u062e\u0686\u0647', '\u0645\u0635\u0646\u0648\u0639\u0647\u200c\u0647\u0627', '\u067e\u0631\u0648\u0698\u0647\u200c\u0647\u0627\u06cc \u067e\u0698\u0648\u0647\u0634\u06cc', '\u0634\u06a9\u0627\u0641\u200c\u0647\u0627\u06cc \u062f\u0627\u0646\u0634\u06cc \u0645\u0631\u062a\u0628\u0637', '\u0645\u0646\u0634\u0623'], FA.noKnowledge]);
   await lang('en');
 
   // States
