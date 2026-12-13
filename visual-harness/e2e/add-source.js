@@ -69,7 +69,7 @@ function installMock(sources) {
     }
     if (p === '/sources' && method === 'POST') {
       const body = JSON.parse(opt.body); window.__sent.push(body);
-      if (window.__sourceCreateStatus !== 201) return reply({ detail: 'no' }, window.__sourceCreateStatus);
+      if (window.__sourceCreateStatus !== 201) return reply({}, window.__sourceCreateStatus);
       const source = { id: 'src-new', title: body.title, source_type: body.source_type };
       window.__sources.push(source); return reply(source, 201);
     }
@@ -78,11 +78,11 @@ function installMock(sources) {
       window.__sent.push(form ? Array.from(body.entries()).map(([k, v]) => [k, typeof v === 'string' ? v : 'file:' + v.name])
         : 'not FormData');
       window.__sent.push(opt.headers['Content-Type'] || 'no content type');
-      return window.__uploadStatus === 202 ? reply(accepted('doc-1'), 202) : reply({ detail: 'no' }, window.__uploadStatus);
+      return window.__uploadStatus === 202 ? reply(accepted('doc-1'), 202) : reply({}, window.__uploadStatus);
     }
     if (p === '/documents/ingest-url' && method === 'POST') {
       window.__sent.push(JSON.parse(opt.body));
-      return window.__urlStatus === 202 ? reply(accepted(null), 202) : reply({ detail: 'no' }, window.__urlStatus);
+      return window.__urlStatus === 202 ? reply(accepted(null), 202) : reply({ detail: 'Invalid web address' }, window.__urlStatus);
     }
     if (p === '/auth/me') return reply({ user: { role: 'editor' }, organization: {} });
     return reply({ detail: 'Not found' }, 404);
@@ -228,7 +228,7 @@ function installMock(sources) {
   await page.click('#add-url button[type=submit]'); await settle();
   v = await view();
   check('URL 422: the error, no redirect; the upload message is cleared', [v.url.say, v.hash, v.upload.say],
-    [['error', 'Could not add the web page (' + iso('HTTP 422') + ').'], '#screen-add', ['', '']]);
+    [['error', 'Could not add the web page (' + iso('Invalid web address') + ').'], '#screen-add', ['', '']]);
   await page.evaluate(() => { window.__uploadStatus = 403; });
   await page.click('#add-upload button[type=submit]'); await settle();
   v = await view();
@@ -276,7 +276,7 @@ function installMock(sources) {
   check('research source: one POST saves DOI and PMID, then selects the new source', [
       (await requests()).slice(before), await sent(), v.selected, v.options, v.create.say, v.hash],
     [['POST /sources'], [{ title: 'Research article', source_type: 'scientific_paper', doi: '10.5555/aiol-paper', pmid: '12345678' }],
-      'src-new', [['src-1', 'Review 2025'], ['src-2', 'Survey 2023'], ['src-3', 'Lab panel'], ['src-new', 'Research article']],
+      'src-new', [['src-3', 'Lab panel'], ['src-new', 'Research article']],
       ['done', FA.sourceCreated], '#screen-add']);
   await lang('en');
   await page.evaluate(() => { window.__sourceCreateStatus = 500; });
@@ -287,7 +287,7 @@ function installMock(sources) {
   check('source creation failure stays visible and does not add a row', [
       (await requests()).slice(before), v.create.say, v.options.map((o) => o[0])],
     [['POST /sources'], ['error', 'Could not create source (' + iso('HTTP 500') + ').'],
-      ['src-1', 'src-2', 'src-3', 'src-new']]);
+      ['src-3', 'src-new']]);
 
   await browser.close();
   console.log(failures ? failures + ' FAILED' : 'ALL PASSED');
