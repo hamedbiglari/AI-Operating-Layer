@@ -87,9 +87,9 @@ function installMock(me) {
     if (m) return reply(window.__all.find((y) => y.id === m[1]));
     if (p.indexOf('/admin/billing/wallets?') === 0) {
       const wallets = [
-        { organization_id: 'o-Alpha', organization_name: 'Alpha', slug: 'alpha', status: 'active', currency: 'USD',
+        { user_id: 'u1', user_name: 'Ada', email: 'ada@alpha.test', user_status: 'active', organization_id: 'o-Alpha', organization_name: 'Alpha', slug: 'alpha', status: 'active', currency: 'USD',
           available_cents: 5800, reserved_cents: 3000, consumed_cents: 1200, balance_cents: 8800 },
-        { organization_id: 'o-Beta', organization_name: 'Beta', slug: 'beta', status: 'suspended', currency: 'EUR',
+        { user_id: 'u2', user_name: 'Bea', email: 'bea@beta.test', user_status: 'suspended', organization_id: 'o-Beta', organization_name: 'Beta', slug: 'beta', status: 'suspended', currency: 'EUR',
           available_cents: 5000, reserved_cents: 0, consumed_cents: 0, balance_cents: 5000 }
       ];
       const q = new URLSearchParams(p.slice(p.indexOf('?') + 1)).get('q');
@@ -211,16 +211,16 @@ function installMock(me) {
   check('wallet directory: real API, separated currencies, held versus available values',
     [(await requests()).slice(before), v.note, v.heads, v.rows],
     [['GET /admin/billing/wallets?limit=50&offset=0'],
-      'Currencies are kept separate; no cross-currency total is calculated.',
-      ['Organization', 'Slug', 'Status', 'Currency', 'Available', 'Reserved', 'Consumed', 'Balance'],
-      [['Alpha', 'alpha', 'Active', 'USD', '58.00 USD', '30.00 USD', '12.00 USD', '88.00 USD'],
-       ['Beta', 'beta', 'Suspended', 'EUR', '50.00 EUR', '0.00 EUR', '0.00 EUR', '50.00 EUR']]]);
+      'Each listed balance belongs to one user. Currencies remain separate; no exchange-rate conversion is applied.',
+      ['User', 'User ID', 'Email', 'Organization', 'Organization ID', 'User status', 'Currency', 'Available', 'Reserved', 'Consumed', 'Balance'],
+      [['Ada', 'u1', 'ada@alpha.test', 'Alpha', 'o-Alpha', 'Active', 'USD', '58.00 USD', '30.00 USD', '12.00 USD', '88.00 USD'],
+       ['Bea', 'u2', 'bea@beta.test', 'Beta', 'o-Beta', 'Suspended', 'EUR', '50.00 EUR', '0.00 EUR', '0.00 EUR', '50.00 EUR']]]);
   await lang('fa');
   v = await view('screen-admin-billing');
   const fa58 = await page.evaluate(() => new Intl.NumberFormat('fa-IR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(58) + ' USD');
   check('fa: wallet labels and amounts follow the selected language',
-    [v.heads.slice(3).every((x) => /[\u0600-\u06FF]/.test(x)), v.rows[0][4], await page.evaluate(() => document.documentElement.dir)],
-    [v.heads.slice(3).every((x) => /[\u0600-\u06FF]/.test(x)), fa58, 'rtl']);
+    [v.heads.slice(6).every((x) => /[\u0600-\u06FF]/.test(x)), v.rows[0][7], await page.evaluate(() => document.documentElement.dir)],
+    [true, fa58, 'rtl']);
   await lang('en');
   before = (await requests()).length;
   await page.fill('#admin-billing-q', 'beta'); await page.click('#screen-admin-billing .prod-bar button'); await settle();
@@ -228,9 +228,11 @@ function installMock(me) {
   check('wallet search: one request and one matching organization',
     [(await requests()).slice(before), v.rows],
     [['GET /admin/billing/wallets?limit=50&offset=0&q=beta'],
-      [['Beta', 'beta', 'Suspended', 'EUR', '50.00 EUR', '0.00 EUR', '0.00 EUR', '50.00 EUR']]]);
+      [['Bea', 'u2', 'bea@beta.test', 'Beta', 'o-Beta', 'Suspended', 'EUR', '50.00 EUR', '0.00 EUR', '0.00 EUR', '50.00 EUR']]]);
   await page.fill('#admin-billing-q', ''); await page.click('#screen-admin-billing .prod-bar button'); await settle();
 
+  await go('#screen-admin-users');
+  before = (await requests()).length;
   await page.fill('#admin-users-q', 'beta'); await page.dispatchEvent('#admin-users-q', 'change'); await settle();
   check('search: server-side, one request', [(await requests()).slice(before), (await view('screen-admin-users')).rows.map((r) => r[0])],
     [['GET /admin/users?limit=50&offset=0&q=beta'], ['Bea']]);
