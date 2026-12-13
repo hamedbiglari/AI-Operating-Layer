@@ -136,6 +136,7 @@ function installMock(docs) {
       }) : null,
       metrics: on(grid) ? Array.from(grid.querySelectorAll('dl.kv dd')).map((dd) => dd.textContent) : null,
       job: on(grid) ? grid.querySelector('.proc-job p').textContent : null,
+      panelState: s.querySelector('.live-state').dataset.state,
       state: box ? box.dataset.state : null, message: box ? box.querySelector('p').textContent : null, action: act && !act.hidden ? act.textContent : null,
     };
   });
@@ -199,8 +200,8 @@ function installMock(docs) {
       q.querySelector('tbody .badge').textContent];
   });
   check('no id: the live conversion queue replaces the empty detail state',
-    [v.state, v.message, v.stages, v.title, queue],
-    ['ready', '', null, 'Conversion queue', ['block', 'Report A.pdf', 'Queued']]);
+    [v.panelState, v.state, v.message, v.stages, v.title, queue],
+    ['ready', '', '', null, 'Conversion queue', ['block', 'Report A.pdf', 'Queued']]);
   await go('#screen-processing?id=missing');
   v = await view();
   check('404: not found', [v.state, v.message, v.stages], ['empty', 'This document was not found.', null]);
