@@ -97,7 +97,7 @@ function installMock(sources) {
   const go = async (hash) => { await page.evaluate((h) => { location.hash = h; }, hash); await settle(); };
   const lang = async (l) => { await page.selectOption('#pick-lang', l); await settle(); };
   const connect = async () => { await page.evaluate(() => window.AIOL_LIVE_CONNECT('http://core.test', 'tok')); await settle(); };
-  const requests = () => page.evaluate(() => (window.__requests || []).filter((r) => /\/sources(?:\/overview\?limit=100|$)|\/documents\//.test(r)));
+  const requests = () => page.evaluate(() => (window.__requests || []).filter((r) => !r.startsWith('GET /documents/conversions?') && /\/sources(?:\/overview\?limit=100|$)|\/documents\//.test(r)));
   const sent = () => page.evaluate(() => window.__sent.splice(0));
   const sample = () => page.evaluate(() => {
     const grid = document.querySelector('#screen-add > div[style*="grid"]');
@@ -162,7 +162,7 @@ function installMock(sources) {
   await page.click('#add-upload button[type=submit]'); await settle();
   v = await view();
   check('upload with no file: said, nothing sent', [v.upload.say, (await requests()).slice(before)], [['error', 'Choose a file first.'], []]);
-  await page.selectOption('#screen-add .add-live select', 'src-2');
+  await page.selectOption('#screen-add .add-source-picker select', 'src-2');
   await pickFile();
   await page.click('#add-upload button[type=submit]'); await settle();
   v = await view();
@@ -174,7 +174,7 @@ function installMock(sources) {
 
   // Plain text keeps its declared language and does not go through a PDF-only path.
   await go('#screen-add');
-  await page.selectOption('#screen-add .add-live select', 'src-2');
+  await page.selectOption('#screen-add .add-source-picker select', 'src-2');
   await page.selectOption('#add-upload-language', 'fa');
   await page.selectOption('#add-upload-ocr', 'fas');
   before = (await requests()).length;
@@ -189,7 +189,7 @@ function installMock(sources) {
 
   // Images are accepted by the same validated ingestion endpoint and carry OCR language choices.
   await go('#screen-add');
-  await page.selectOption('#screen-add .add-live select', 'src-2');
+  await page.selectOption('#screen-add .add-source-picker select', 'src-2');
   await page.selectOption('#add-upload-language', 'multi');
   await page.selectOption('#add-upload-ocr', 'eng+fas');
   before = (await requests()).length;
@@ -208,7 +208,7 @@ function installMock(sources) {
   await page.click('#add-url button[type=submit]'); await settle();
   v = await view();
   check('URL empty: said, nothing sent', [v.url.say, (await requests()).slice(before)], [['error', 'Enter a web address first.'], []]);
-  await page.selectOption('#screen-add .add-live select', 'src-1');
+  await page.selectOption('#screen-add .add-source-picker select', 'src-1');
   await page.fill('#add-url input[type=url]', '  https://example.org/article  ');
   await page.click('#add-url button[type=submit]'); await settle();
   v = await view();
