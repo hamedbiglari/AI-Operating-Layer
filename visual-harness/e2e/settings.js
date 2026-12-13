@@ -148,7 +148,7 @@ function installMock(role) {
   check('online search: one shared preference PUT and the checkbox stays enabled',
     [(await requests('^PUT /users/me/preferences')).slice(onlinePut),
       await page.evaluate(() => document.getElementById('pref-online-search').checked)],
-    ['PUT /users/me/preferences {"online_search_enabled":true}', true]);
+    [['PUT /users/me/preferences {"online_search_enabled":true}'], true]);
 
   check('one GET /auth/me; the Account card', [await requests('^GET /auth/me$'), await facts('#account-kv')],
     [['GET /auth/me'], [['Name', 'Hamed B'], ['Email', 'owner@shop.test'], ['Role', 'Admin']]]);
