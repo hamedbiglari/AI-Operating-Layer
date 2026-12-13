@@ -16952,10 +16952,16 @@ button.card { color: inherit; font: inherit; }
   if ($('wallet-tx-filter')) $('wallet-tx-filter').addEventListener('change', function () {
     walletTxOffset = 0; loadWalletTransactions();
   });
-  document.addEventListener('aiol:live', function () { loadWallet(); loadWalletTransactions(); });
-  window.addEventListener('hashchange', function () {
-    if (location.hash === '#screen-payment') loadWallet();
-    if (location.hash === '#screen-transactions') loadWalletTransactions();
+  function loadWalletScreen(id) {
+    if (id === 'screen-payment') loadWallet();
+    if (id === 'screen-transactions') loadWalletTransactions();
+  }
+  document.addEventListener('aiol:live', function () {
+    var active = document.querySelector('.screen.is-active');
+    loadWalletScreen(active && active.id);
+  });
+  document.addEventListener('aiol:screenchange', function (event) {
+    loadWalletScreen(event.detail.id);
   });
   /* ---------- SSE job progress (fetch stream so the bearer header is sent) ---------- */
   var current = null;
