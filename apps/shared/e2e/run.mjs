@@ -161,12 +161,12 @@ try {
   const answer = page.locator('.msg--assistant').first();
   await answer.waitFor({ timeout: 30000 });
   const state = await answer.getAttribute('data-state');
-  const visibleAnswerText = (await answer.locator('.msg__body').textContent())?.trim() ?? '';
+  const visibleAnswerText = (await answer.locator('.msg__body').allTextContents()).join('').trim();
   check('answers can be rated helpful / not helpful', (await answer.locator('button[aria-label="Helpful"]').count()) === 1);
   check('the answer arrived over the streaming endpoint', requests.some((u) => u.endsWith('/messages/stream')));
   check('answer rendered with a server answer state', !!state, state);
   check('UNKNOWN (no topic granted) is shown with its limitation and no invented answer',
-        state === 'UNKNOWN' && (await answer.locator('.limitation').count()) === 1 && visibleAnswerText === '');
+        state === 'UNKNOWN' && (await answer.locator('.limitation:visible').filter({ hasText: /enable online research in Settings/i }).count()) === 1 && visibleAnswerText === '');
   check('user turn is confirmed (no pending/failed marker left)',
         (await page.locator('.msg--user .delivery').count()) === 0);
   await page.waitForTimeout(300);
