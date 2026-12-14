@@ -435,7 +435,8 @@ def get_document_processing(
     that job, they win; otherwise stages are derived from the current
     conversion."""
     return ProcessingRead(**processing_service.get_processing(
-        db, document_id=document_id, organization_id=current_user.organization_id))
+        db, document_id=document_id, organization_id=current_user.organization_id,
+        user_id=current_user.id))
 
 
 @router.get("/{document_id}/artifacts", response_model=DocumentArtifactsResponse)
