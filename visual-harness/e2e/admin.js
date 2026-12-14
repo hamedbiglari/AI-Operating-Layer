@@ -233,7 +233,7 @@ function installMock(me) {
 
   await go('#screen-admin-users');
   before = (await requests()).length;
-  await page.fill('#admin-users-q', 'beta'); await page.dispatchEvent('#admin-users-q', 'change'); await settle();
+  await page.fill('#admin-users-q', 'beta'); await page.press('#admin-users-q', 'Enter'); await settle();
   check('search: server-side, one request', [(await requests()).slice(before), (await view('screen-admin-users')).rows.map((r) => r[0])],
     [['GET /admin/users?limit=50&offset=0&q=beta'], ['Bea']]);
   // Grants (V5-admin-grant): the list is filtered to Bea here.
@@ -274,7 +274,7 @@ function installMock(me) {
   await lang('en');
   await page.click('#admin-view-active'); await settle();
   await page.evaluate((a) => { window.__all = a.map((x) => Object.assign({}, x)); }, ALL);
-  await page.dispatchEvent('#admin-users-q', 'change'); await settle();   // re-read, still filtered to Bea
+  await page.press('#admin-users-q', 'Enter'); await settle();   // re-read, still filtered to Bea
   answer = null;
   await page.evaluate(() => document.querySelector('#screen-admin-users .vis-live tbody a').click()); await settle();
   check('platform admin: the detail from /admin/users/{id}, with the organization', (await view('screen-admin-user-detail')).facts,
