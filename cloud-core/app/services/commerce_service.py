@@ -241,7 +241,8 @@ def link_product_evidence(
     db: Session, *, product: Product, evidence_id: UUID, claim: str, actor_user_id: UUID
 ) -> ProductEvidence:
     # Two-hop: the evidence must belong to the caller's org too.
-    get_evidence_or_404(db, evidence_id=evidence_id, organization_id=product.organization_id)
+    get_evidence_or_404(db, evidence_id=evidence_id, organization_id=product.organization_id,
+                        user_id=actor_user_id)
 
     link = ProductEvidence(
         organization_id=product.organization_id,
