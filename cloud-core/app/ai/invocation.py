@@ -145,9 +145,11 @@ def invoke_once(
     execution_id = uuid4()
     reservation = None
     if reserve_cents > 0:
+        if ctx.user_id is None:
+            raise WalletBillingConfigurationError("A wallet reservation requires a user; provider call was blocked.")
         try:
             reservation = billing_service.reserve(
-                db, organization_id=ctx.organization_id, amount_cents=reserve_cents,
+                db, organization_id=ctx.organization_id, user_id=ctx.user_id, amount_cents=reserve_cents,
                 reference=f"ai_execution:{execution_id}",
                 idempotency_key=f"ai-execution:{execution_id}",
             )
@@ -172,7 +174,7 @@ def invoke_once(
         db.rollback()
         if reservation is not None:
             billing_service.release(
-                db, organization_id=ctx.organization_id, reservation_id=reservation.id,
+                db, organization_id=ctx.organization_id, user_id=ctx.user_id, reservation_id=reservation.id,
             )
         raise
     reservation_id = reservation.id if reservation is not None else None
