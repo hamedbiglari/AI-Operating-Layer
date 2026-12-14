@@ -242,7 +242,8 @@ def _check_evidence(db: Session, organization_id: UUID, claim: KTPClaim, ev: KTP
                     subject_names: set[str], owner_user_id: UUID) -> tuple[str | None, dict]:
     """Returns (rejection code or None, facts to store)."""
     try:
-        _validate_provenance_chain(db, organization_id=organization_id, source_id=ev.source_id,
+        _validate_provenance_chain(db, organization_id=organization_id, user_id=owner_user_id,
+                                   source_id=ev.source_id,
                                    document_id=ev.document_id, document_chunk_id=None)
         location = _element_location(db, organization_id=organization_id, document_id=ev.document_id,
                                      document_element_id=ev.document_element_id)
