@@ -3,7 +3,7 @@
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
-export function signInView({ t, session, links, openLink, onSignedIn, terms }) {
+export function signInView({ t, session, links, openLink, onSignedIn, terms, onPreview }) {
   let mode = 'code';
   let sent = false;
   const status = h('p', { class: 'subtle', role: 'status' });
@@ -79,5 +79,7 @@ export function signInView({ t, session, links, openLink, onSignedIn, terms }) {
   });
 
   render();
-  return h('main', { class: 'signin' }, form);
+  return h('main', { class: 'signin' }, form,
+    h('nav', { class: 'signin__links' },
+      h('button', { class: 'linkish', type: 'button', onclick: onPreview }, t('preview.open'))));
 }
