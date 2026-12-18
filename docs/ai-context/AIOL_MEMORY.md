@@ -1466,3 +1466,9 @@ Session / memory:
   verified across 121 tables).
 
 - v38 (uncommitted session): F-1 owner filters added for chat AIJobs, working memory, executions, and currently linked research/gap records; privacy regression tests expanded but not run (pytest/dependencies unavailable). F-2 deletion lifecycle audited; finding remains OPEN because request cascade removes research ownership provenance and derived data still persists.
+
+## 2026-12-07 — Support channel media implementation (ChatGPT branch)
+
+Commit `3a79440075a25b8569c9e77c25ee097420b0f770` extends the existing Telegram/WhatsApp support-ticket adapters to receive and deliver supported files. Inbound webhook media is verified, deduplicated before download, restricted to HTTPS provider hosts, bounded to 5 MiB, and stored as an owner-scoped ticket attachment; WhatsApp media SHA-256 is checked when provided. Admin reply attachments use the durable channel outbox; WhatsApp media sends require the active 24-hour service window. The existing attachment migration is reused; no schema migration was added.
+
+Python AST parsing passed for the three changed Python modules. Ruff is unavailable in the environment. Project tests, migrations, browser checks, and live Telegram/WhatsApp sends were not run. The latest hosted workflows failed with empty steps/null logs; their CI status is not green and cannot currently identify a code assertion failure. Provider credentials/webhook setup and laptop end-to-end verification remain open.

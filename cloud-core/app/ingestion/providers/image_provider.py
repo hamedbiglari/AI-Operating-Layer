@@ -19,6 +19,9 @@ from app.ingestion.providers.base import (
 
 class ImageOcrProvider(DocumentExtractionProvider):
     name = "image_ocr"
+
+    def __init__(self, *, ocr_languages: str = "eng") -> None:
+        self.ocr_languages = ocr_languages
     capabilities = ProviderCapabilities(
         formats=(".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tiff"), geometry=True, ocr=True, figures=True,
         runs_locally=True, languages=("tesseract langs",), notes=("text only; no figure interpretation",))
@@ -35,7 +38,7 @@ class ImageOcrProvider(DocumentExtractionProvider):
     def extract(self, path: Path, *, options: dict | None = None) -> CanonicalDocument:
         if not tess.tesseract_available():
             raise ProviderUnavailable("tesseract is not installed")
-        languages = (options or {}).get("ocr_languages", "eng")
+        languages = (options or {}).get("ocr_languages") or self.ocr_languages
         try:
             from PIL import Image
 

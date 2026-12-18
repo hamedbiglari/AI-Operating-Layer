@@ -63,36 +63,57 @@ def normalize_url(url: str) -> str:
 
 
 def url_idempotency_key(
-    *, organization_id: UUID, source_id: UUID, normalized_url: str
+    *, organization_id: UUID, source_id: UUID, normalized_url: str,
+    owner_user_id: UUID | None = None,
 ) -> str:
-    """Tenant-scoped. Two organizations ingesting the same public article
-    are doing two separate legitimate things, so the organization is part
-    of the key."""
-    material = f"url:{organization_id}:{source_id}:{normalized_url}"
-    return hashlib.sha256(material.encode()).hexdigest()[:64]
+    """Owner- and source-scoped URL key; the stored key contains no raw URL."""
+    owner_scope = str(owner_user_id) if owner_user_id is not None else "legacy"
+    material = f"url:{organization_id}:{owner_scope}:{source_id}:{normalized_url}"
+    return f"url:{hashlib.sha256(material.encode()).hexdigest()}"
 
 
 def create_url_ingestion_job(
-    db: Session, *, organization_id: UUID, source_id: UUID, url: str,
-    title: str | None, language: str, idempotency_key: str | None = None,
+    db: Session, *, organization_id: UUID, source_id: UUID, owner_user_id: UUID,
+    url: str, title: str | None, language: str, enable_ocr: bool = True,
+    ocr_languages: str = "eng", idempotency_key: str | None = None,
 ) -> tuple[SyncJob, bool]:
-    """Creates the durable job. No network activity happens here."""
+    """Creates the durable owner-scoped job. No network activity happens here."""
     normalized = normalize_url(url)
-    key = idempotency_key or url_idempotency_key(
-        organization_id=organization_id, source_id=source_id, normalized_url=normalized
+    key_material = idempotency_key or url_idempotency_key(
+        organization_id=organization_id, owner_user_id=owner_user_id,
+        source_id=source_id, normalized_url=normalized
     )
+    digest = hashlib.sha256(f"{owner_user_id}:{source_id}:{key_material}".encode()).hexdigest()
+    key = f"url:{digest}"
 
-    existing = db.execute(
-        select(SyncJob).where(
-            SyncJob.organization_id == organization_id,
-            SyncJob.idempotency_key == key,
-        )
-    ).scalar_one_or_none()
+    existing = db.execute(select(SyncJob).where(
+        SyncJob.organization_id == organization_id,
+        SyncJob.owner_user_id == owner_user_id,
+        SyncJob.idempotency_key == key,
+    )).scalar_one_or_none()
     if existing is not None:
+        if idempotency_key and (existing.payload or {}).get("normalized_url") not in (None, normalized):
+            raise ValueError("Idempotency key was already used for a different URL.")
+        return existing, False
+    legacy_key = idempotency_key or hashlib.sha256(
+        f"url:{organization_id}:{source_id}:{normalized}".encode()
+    ).hexdigest()[:64]
+    existing = db.execute(select(SyncJob).where(
+        SyncJob.organization_id == organization_id,
+        SyncJob.owner_user_id == owner_user_id,
+        SyncJob.idempotency_key == legacy_key,
+    ).order_by(SyncJob.created_at).limit(1)).scalars().first()
+    if existing is not None:
+        payload = existing.payload or {}
+        if payload.get("source_id") not in (None, str(source_id)):
+            raise ValueError("Idempotency key was already used for a different source.")
+        if idempotency_key and payload.get("normalized_url") not in (None, normalized):
+            raise ValueError("Idempotency key was already used for a different URL.")
         return existing, False
 
     job = SyncJob(
         organization_id=organization_id,
+        owner_user_id=owner_user_id,
         site_id=None,
         job_type=SyncJobType.DOCUMENT_INGESTION,
         status=SyncJobStatus.QUEUED,
@@ -100,10 +121,13 @@ def create_url_ingestion_job(
         payload={
             "kind": "url",
             "source_id": str(source_id),
+            "owner_user_id": str(owner_user_id),
             "url": url,
             "normalized_url": normalized,
             "title": title,
             "language": language,
+            "enable_ocr": enable_ocr,
+            "ocr_languages": ocr_languages,
         },
     )
     db.add(job)
@@ -113,7 +137,8 @@ def create_url_ingestion_job(
 
 def fetch_and_ingest_url(
     db: Session, *, organization_id: UUID, source_id: UUID, url: str,
-    title: str | None = None, language: str = "en",
+    title: str | None = None, language: str = "en", enable_ocr: bool = True,
+    ocr_languages: str = "eng", sync_job_id: UUID | None = None,
 ) -> dict:
     """Worker-side: fetch through the SSRF guard, then ingest.
 
@@ -155,7 +180,8 @@ def fetch_and_ingest_url(
 
     result = ingestion_service.process_pending_conversion(
         db, organization_id=organization_id, document_id=document.id,
-        conversion_id=conversion.id, enable_ocr=True, ocr_languages="eng",
+        conversion_id=conversion.id, enable_ocr=enable_ocr, ocr_languages=ocr_languages,
+        sync_job_id=sync_job_id,
     )
     return {
         "document_id": str(document.id),

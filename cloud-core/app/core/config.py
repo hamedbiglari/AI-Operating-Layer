@@ -14,6 +14,7 @@ if APP_ENV=production and any secret still holds its insecure default.
 """
 
 from functools import lru_cache
+import re
 
 from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -73,9 +74,13 @@ class Settings(BaseSettings):
     # is skipped with its reason recorded, never silently. Mathpix sends the document OFF this
     # deployment, so it is opt-in: it is only tried when both credentials are set.
     DOCUMENT_PROVIDER_ORDER: str = "local_pdf,mathpix,markitdown,image_ocr"
+    # Installed Tesseract language packs; request-level options may override this for a document.
+    DOCUMENT_OCR_LANGUAGES: str = "eng+fas"
     DOCUMENT_MAX_PAGES: int = 2000
     # Largest request body accepted at all: the 50 MiB upload limit plus multipart overhead (SEC-16).
     MAX_REQUEST_BODY_BYTES: int = 51 * 1024 * 1024
+    # Private persistent filesystem directory for support-ticket attachments.
+    AIOL_SUPPORT_ATTACHMENT_STORE: str = "/var/lib/aiol/support-attachments"
     # below this overall extraction confidence the next provider is tried and, if none does better,
     # the extraction is flagged for human review
     DOCUMENT_MIN_CONFIDENCE: float = 0.5
@@ -139,14 +144,31 @@ class Settings(BaseSettings):
     # the sign-up flow. None = enabled outside production only; set true to allow it in production (SEC-03).
     PASSWORD_REGISTRATION_ENABLED: bool | None = None
     REGISTRATION_IP_LIMIT_PER_HOUR: int = 10
-    # SMTP delivery. Unset SMTP_HOST = delivery not configured: no code is
-    # created and the request is refused honestly (never a fake "sent").
+    # Outbound mail stays queued until SMTP host, sender, valid port, and any supplied
+    # authentication pair are complete. STARTTLS is the default; SMTP_USE_SSL supports implicit TLS.
     SMTP_HOST: str | None = None
     SMTP_PORT: int = 587
     SMTP_USERNAME: str | None = None
     SMTP_PASSWORD: SecretStr | None = None
     SMTP_STARTTLS: bool = True
-    SMTP_FROM: str = "no-reply@localhost"
+    SMTP_USE_SSL: bool = False
+    SMTP_FROM: str | None = None
+    SUPPORT_EMAIL: str | None = None
+    INBOUND_EMAIL_WEBHOOK_SECRET: SecretStr | None = None
+    # External support channels. Tokens and app secrets stay server-side; never expose them via APIs.
+    TELEGRAM_BOT_TOKEN: SecretStr | None = None
+    TELEGRAM_WEBHOOK_SECRET: SecretStr | None = None
+    TELEGRAM_BOT_USERNAME: str | None = None
+    WHATSAPP_ACCESS_TOKEN: SecretStr | None = None
+    WHATSAPP_APP_SECRET: SecretStr | None = None
+    WHATSAPP_VERIFY_TOKEN: SecretStr | None = None
+    WHATSAPP_PHONE_NUMBER_ID: str | None = None
+    WHATSAPP_BUSINESS_PHONE: str | None = None
+    WHATSAPP_GRAPH_API_VERSION: str = "v27.0"
+    WHATSAPP_SUPPORT_TEMPLATE_NAME: str | None = None
+    WHATSAPP_SUPPORT_TEMPLATE_LANGUAGE: str = "en_US"
+    PUBLIC_BASE_URL: str | None = None
+    DASHBOARD_URL: str | None = None
 
     # --- Demand Intelligence connectors (REQ-DI). Unset = BLOCKED_EXTERNAL_DEPENDENCY. ---
     GSC_OAUTH_CLIENT_ID: str | None = None
@@ -166,6 +188,8 @@ class Settings(BaseSettings):
     PAYMENT_WEBHOOK_SECRET: SecretStr | None = None
     PAYMENT_WEBHOOK_TOLERANCE_SECONDS: int = 300
     WALLET_CURRENCY: str = "USD"
+    # Optional manual bank-transfer instructions shown while requests await staff verification.
+    WALLET_MANUAL_PAYMENT_INSTRUCTIONS: str = ""
 
     # --- Phase 17: browser dashboard access ---
     # Comma-separated exact origins allowed to call the API from a browser
@@ -311,6 +335,39 @@ class Settings(BaseSettings):
         if (self.PAYMENT_PROVIDER or "").strip().lower() == "sandbox":
             # The sandbox provider lets an admin self-sign a "payment succeeded" event (SEC-06).
             problems.append("PAYMENT_PROVIDER=sandbox credits wallets without real payment")
+        public_base = (self.PUBLIC_BASE_URL or "").strip()
+        if public_base and not public_base.lower().startswith("https://"):
+            problems.append("PUBLIC_BASE_URL must be an https:// URL in production")
+        telegram_values = (
+            bool(self.TELEGRAM_BOT_TOKEN and self.TELEGRAM_BOT_TOKEN.get_secret_value().strip()),
+            bool(self.TELEGRAM_WEBHOOK_SECRET and self.TELEGRAM_WEBHOOK_SECRET.get_secret_value().strip()),
+            bool((self.TELEGRAM_BOT_USERNAME or "").strip()),
+        )
+        if any(telegram_values):
+            if not all(telegram_values):
+                problems.append("Telegram support requires TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET and TELEGRAM_BOT_USERNAME together")
+            telegram_webhook_secret = self.TELEGRAM_WEBHOOK_SECRET.get_secret_value().strip() if self.TELEGRAM_WEBHOOK_SECRET else ""
+            if telegram_webhook_secret and not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", telegram_webhook_secret):
+                problems.append("TELEGRAM_WEBHOOK_SECRET must be 32-256 characters using letters, numbers, underscores, or hyphens")
+            if not public_base:
+                problems.append("PUBLIC_BASE_URL is required when Telegram support is configured")
+        whatsapp_values = (
+            bool(self.WHATSAPP_ACCESS_TOKEN and self.WHATSAPP_ACCESS_TOKEN.get_secret_value().strip()),
+            bool(self.WHATSAPP_APP_SECRET and self.WHATSAPP_APP_SECRET.get_secret_value().strip()),
+            bool(self.WHATSAPP_VERIFY_TOKEN and self.WHATSAPP_VERIFY_TOKEN.get_secret_value().strip()),
+            bool((self.WHATSAPP_PHONE_NUMBER_ID or "").strip()),
+            bool((self.WHATSAPP_BUSINESS_PHONE or "").strip()),
+        )
+        if any(whatsapp_values):
+            if not all(whatsapp_values):
+                problems.append("WhatsApp support requires access token, app secret, verify token, phone number ID and business phone together")
+            if self.WHATSAPP_VERIFY_TOKEN and self.WHATSAPP_VERIFY_TOKEN.get_secret_value().strip() and len(self.WHATSAPP_VERIFY_TOKEN.get_secret_value().strip()) < 32:
+                problems.append("WHATSAPP_VERIFY_TOKEN must be at least 32 characters")
+            if not public_base:
+                problems.append("PUBLIC_BASE_URL is required when WhatsApp support is configured")
+        dashboard_url = (self.DASHBOARD_URL or "").strip()
+        if dashboard_url and not dashboard_url.lower().startswith("https://"):
+            problems.append("DASHBOARD_URL must be an https:// URL in production")
         for name in CLIENT_LINK_SETTINGS:
             value = (getattr(self, name) or "").strip()
             if value and not value.lower().startswith("https://"):

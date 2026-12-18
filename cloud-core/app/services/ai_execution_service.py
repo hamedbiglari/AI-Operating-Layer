@@ -11,8 +11,8 @@ from __future__ import annotations
 import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
-from uuid import UUID
+from decimal import Decimal, ROUND_CEILING
+from uuid import UUID, uuid4
 
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.ai.pricing import ModelPrice, estimate_from_usage
 from app.models.ai_execution import PARENT_COLUMN_FOR_TYPE, AIExecution
 from app.security.chat_ownership import readable_execution_clause
+from app.services import billing_service
 from app.models.enums import (
     AI_EXECUTION_TERMINAL_STATUSES,
     AIAttemptReason,
@@ -65,7 +66,7 @@ def start_execution(
     prompt_reference: str | None = None, input_hash_value: str | None = None,
     request_id: str | None = None,
     previous: AIExecution | None = None, attempt_reason: AIAttemptReason | None = None,
-    provider_account_id: UUID | None = None,
+    provider_account_id: UUID | None = None, execution_id: UUID | None = None,
 ) -> AIExecution:
     """Persist a RUNNING row and COMMIT it — before any provider call."""
     if (previous is None) != (attempt_reason is None):
@@ -80,7 +81,7 @@ def start_execution(
             raise InvalidExecutionChain("a retry must stay under the same business parent")
 
     execution = AIExecution(
-        organization_id=organization_id, user_id=user_id, installation_id=installation_id,
+        id=execution_id or uuid4(), organization_id=organization_id, user_id=user_id, installation_id=installation_id,
         parent_type=parent_type.value, knowledge_object_id=knowledge_object_id, stage=stage,
         operation_type=operation_type.value, provider=provider, model=model,
         started_at=_now(), status=AIExecutionStatus.RUNNING.value,
@@ -103,7 +104,7 @@ def _finalize(db: Session, execution: AIExecution, *, status: AIExecutionStatus,
               price: ModelPrice | None, actual_cost: Decimal | None, actual_currency: str | None,
               provider_request_id: str | None, model_version: str | None,
               error_code: str | None, error_message: str | None,
-              stop_reason: str | None = None) -> AIExecution:
+              stop_reason: str | None = None, wallet_reservation_id: UUID | None = None) -> AIExecution:
     # Lock the row and re-read it: an in-memory object may be stale (another
     # worker, or the stale-execution reclaimer, may already have finalized
     # it). Deciding on the fresh, locked state closes the lost-update race;
@@ -130,6 +131,25 @@ def _finalize(db: Session, execution: AIExecution, *, status: AIExecutionStatus,
     execution.error_code = error_code
     execution.error_message = error_message[:500] if error_message else None
     execution.stop_reason = stop_reason
+    # Charge the org wallet at configured token rates plus the requested 3%
+    # service fee. Unknown usage stays reserved for manual reconciliation;
+    # never turn missing provider usage into a zero-dollar charge.
+    if wallet_reservation_id is not None:
+        if estimated is None:
+            logger.warning("wallet hold awaits usage reconciliation execution=%s reservation=%s",
+                           execution.id, wallet_reservation_id)
+        elif execution.user_id is None:
+            logger.error("wallet hold cannot be charged without an owner user execution=%s reservation=%s",
+                         execution.id, wallet_reservation_id)
+        else:
+            customer_cents = int((estimated * Decimal("103")).to_integral_value(rounding=ROUND_CEILING))
+            settlement = billing_service.settle(
+                db, organization_id=execution.organization_id, user_id=execution.user_id,
+                reservation_id=wallet_reservation_id, actual_cents=customer_cents, commit=False,
+            )
+            if settlement is None:
+                logger.error("wallet hold is below the reserved amount; left open for reconciliation execution=%s reservation=%s",
+                             execution.id, wallet_reservation_id)
     db.commit()
     db.refresh(execution)
     logger.info("ai_execution finished id=%s status=%s error_code=%s duration_ms=%s",
@@ -139,17 +159,18 @@ def _finalize(db: Session, execution: AIExecution, *, status: AIExecutionStatus,
 
 def finalize_success(db: Session, execution: AIExecution, *, input_tokens, output_tokens, price,
                      actual_cost=None, actual_currency=None, provider_request_id=None,
-                     model_version=None, stop_reason: str = "COMPLETED") -> AIExecution:
+                     model_version=None, stop_reason: str = "COMPLETED",
+                     wallet_reservation_id: UUID | None = None) -> AIExecution:
     return _finalize(db, execution, status=AIExecutionStatus.SUCCEEDED, input_tokens=input_tokens,
                      output_tokens=output_tokens, price=price, actual_cost=actual_cost,
                      actual_currency=actual_currency, provider_request_id=provider_request_id,
                      model_version=model_version, error_code=None, error_message=None,
-                     stop_reason=stop_reason)
+                     stop_reason=stop_reason, wallet_reservation_id=wallet_reservation_id)
 
 
 def finalize_failure(db: Session, execution: AIExecution, *, status: AIExecutionStatus, error_code: str,
                      error_message: str, input_tokens=None, output_tokens=None, price=None,
-                     provider_request_id=None) -> AIExecution:
+                     provider_request_id=None, wallet_reservation_id: UUID | None = None) -> AIExecution:
     stop_reason = STOP_REASON_FOR_ERROR.get(error_code, "UNKNOWN")
     if status in (AIExecutionStatus.RUNNING, AIExecutionStatus.SUCCEEDED):
         raise ValueError("a failure must have a failure status")
@@ -157,7 +178,8 @@ def finalize_failure(db: Session, execution: AIExecution, *, status: AIExecution
     return _finalize(db, execution, status=status, input_tokens=input_tokens, output_tokens=output_tokens,
                      price=price, actual_cost=None, actual_currency=None,
                      provider_request_id=provider_request_id, model_version=None,
-                     error_code=error_code, error_message=error_message, stop_reason=stop_reason)
+                     error_code=error_code, error_message=error_message, stop_reason=stop_reason,
+                     wallet_reservation_id=wallet_reservation_id)
 
 
 def get_execution(db: Session, *, execution_id: UUID, organization_id: UUID, user_id: UUID) -> AIExecution | None:

@@ -9,6 +9,7 @@ through `_snapshot_and_bump_version`, so there is no code path that
 mutates a KnowledgeObject without leaving a version behind.
 """
 
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -21,7 +22,7 @@ from app.schemas.common import SortDirection, SortParams, apply_sort
 from app.models.enums import KnowledgeObjectStatus
 from app.models.knowledge_object import KnowledgeObject
 from app.models.knowledge_version import KnowledgeVersion
-from app.security.tenant import get_tenant_scoped_or_404
+from app.models.source import Source
 from app.services.audit import record_audit_log
 from app.services.slugs import slugify
 
@@ -32,9 +33,11 @@ class SlugConflictError(Exception):
 
 def _serialize_snapshot(obj: KnowledgeObject) -> dict:
     return {
+        "snapshot_schema": 2,
         "canonical_name": obj.canonical_name,
         "slug": obj.slug,
         "object_type": obj.object_type,
+        "category_id": str(obj.category_id) if obj.category_id is not None else None,
         "description": obj.description,
         "status": obj.status.value,
         "language": obj.language,
@@ -46,31 +49,38 @@ def _serialize_snapshot(obj: KnowledgeObject) -> dict:
 
 
 def _snapshot_and_bump_version(
-    db: Session, *, obj: KnowledgeObject, change_summary: str | None, actor_user_id: UUID
+    db: Session, *, obj: KnowledgeObject, change_summary: str | None, actor_user_id: UUID,
+    created_at: datetime | None = None,
 ) -> None:
     obj.version += 1
     db.flush()
-    version_row = KnowledgeVersion(
-        organization_id=obj.organization_id,
-        knowledge_object_id=obj.id,
-        version=obj.version,
-        snapshot=_serialize_snapshot(obj),
-        change_summary=change_summary,
-        created_by=actor_user_id,
-    )
+    version_values = {
+        "organization_id": obj.organization_id,
+        "knowledge_object_id": obj.id,
+        "version": obj.version,
+        "snapshot": _serialize_snapshot(obj),
+        "change_summary": change_summary,
+        "created_by": actor_user_id,
+    }
+    if created_at is not None:
+        version_values["created_at"] = created_at
+    version_row = KnowledgeVersion(**version_values)
     db.add(version_row)
 
 
 def filtered_knowledge_objects(
     *,
     organization_id: UUID,
+    user_id: UUID,
     search: str | None = None,
     object_type: str | None = None,
     status: KnowledgeObjectStatus | None = None,
 ) -> Select:
     """The tenant-scoped, filtered knowledge-object query. Shared by the list
     and the overview so the two cannot filter differently."""
-    base = select(KnowledgeObject).where(KnowledgeObject.organization_id == organization_id)
+    base = select(KnowledgeObject).where(
+        KnowledgeObject.organization_id == organization_id, KnowledgeObject.owner_user_id == user_id,
+    )
     if search:
         pattern = f"%{search}%"
         base = base.where(
@@ -87,6 +97,7 @@ def list_knowledge_objects(
     db: Session,
     *,
     organization_id: UUID,
+    user_id: UUID,
     limit: int,
     offset: int,
     search: str | None = None,
@@ -96,7 +107,7 @@ def list_knowledge_objects(
     source_id: UUID | None = None,
 ) -> tuple[list[KnowledgeObject], int]:
     base = filtered_knowledge_objects(
-        organization_id=organization_id, search=search, object_type=object_type, status=status
+        organization_id=organization_id, user_id=user_id, search=search, object_type=object_type, status=status
     )
     if source_id:
         # Objects with a claim backed by evidence from this source (V5-source-detail-tab-knowledge).
@@ -106,8 +117,11 @@ def list_knowledge_objects(
 
         base = base.where(select(Claim.id).join(ClaimEvidence, ClaimEvidence.claim_id == Claim.id)
                           .join(Evidence, Evidence.id == ClaimEvidence.evidence_id)
+                          .join(Source, Source.id == Evidence.source_id)
                           .where(Claim.knowledge_object_id == KnowledgeObject.id, Evidence.source_id == source_id,
-                                 Evidence.organization_id == organization_id).exists())
+                                 Evidence.organization_id == organization_id,
+                                 Source.organization_id == organization_id,
+                                 Source.owner_user_id == user_id).exists())
 
     total = db.execute(select(func.count()).select_from(base.subquery())).scalar_one()
     rows = (
@@ -118,14 +132,16 @@ def list_knowledge_objects(
     return list(rows), total
 
 
-def get_knowledge_object_or_404(db: Session, *, object_id: UUID, organization_id: UUID) -> KnowledgeObject:
-    return get_tenant_scoped_or_404(
-        db,
-        KnowledgeObject,
-        object_id,
-        organization_id=organization_id,
-        not_found_message="Knowledge object not found",
-    )
+def get_knowledge_object_or_404(
+    db: Session, *, object_id: UUID, organization_id: UUID, user_id: UUID,
+) -> KnowledgeObject:
+    obj = db.execute(select(KnowledgeObject).where(
+        KnowledgeObject.id == object_id, KnowledgeObject.organization_id == organization_id,
+        KnowledgeObject.owner_user_id == user_id,
+    )).scalar_one_or_none()
+    if obj is None:
+        raise HTTPException(status_code=404, detail="Knowledge object not found")
+    return obj
 
 
 def create_knowledge_object(
@@ -139,6 +155,8 @@ def create_knowledge_object(
     language: str,
     confidence: float | None,
     actor_user_id: UUID,
+    owner_user_id: UUID | None = None,
+    commit: bool = True,
 ) -> KnowledgeObject:
     base_slug = slugify(slug or canonical_name)
     candidate = base_slug
@@ -153,6 +171,7 @@ def create_knowledge_object(
 
     obj = KnowledgeObject(
         organization_id=organization_id,
+        owner_user_id=owner_user_id if owner_user_id is not None else actor_user_id,
         canonical_name=canonical_name,
         slug=candidate,
         object_type=object_type,
@@ -188,8 +207,9 @@ def create_knowledge_object(
         resource_id=obj.id,
         new_value={"canonical_name": obj.canonical_name, "slug": obj.slug},
     )
-    db.commit()
-    db.refresh(obj)
+    if commit:
+        db.commit()
+        db.refresh(obj)
     return obj
 
 
@@ -287,8 +307,10 @@ def archive_knowledge_object(db: Session, *, obj: KnowledgeObject, actor_user_id
 
 
 def list_knowledge_versions(
-    db: Session, *, knowledge_object_id: UUID, organization_id: UUID
+    db: Session, *, knowledge_object_id: UUID, organization_id: UUID, user_id: UUID
 ) -> list[KnowledgeVersion]:
+    get_knowledge_object_or_404(db, object_id=knowledge_object_id,
+                                organization_id=organization_id, user_id=user_id)
     rows = (
         db.execute(
             select(KnowledgeVersion)

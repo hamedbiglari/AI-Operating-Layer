@@ -96,12 +96,32 @@
 .chat-feedback__btn:hover:not(:disabled){border-color:var(--border-strong);color:inherit}
 .chat-feedback__btn:disabled{opacity:.45;cursor:default}
 .chat-feedback__done{font-size:.8rem;color:var(--quiet)}
+.chat-research-actions{display:grid;gap:var(--s2);padding:var(--s3);border:1px solid var(--border);border-radius:var(--r);background:var(--bg-sunken)}
 
 .chat-composer{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s3);align-items:end}
+.chat-scope{margin-block:var(--s2);padding:var(--s3) var(--s4);border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface-2)}
+.chat-scope__toggle{display:flex;align-items:center;gap:var(--s2);font-size:.875rem;font-weight:var(--fw-sb)}
+.chat-scope__notice{margin:var(--s2) 0 0;color:var(--muted);font-size:.82rem;line-height:1.55}
 /* The shared rule gives every .field textarea an 8rem minimum, which is a form field, not a chat
    box. Two lines to start, and the user can drag it taller. */
 .chat-composer .field textarea{min-block-size:3.5rem;resize:vertical}
 @media (max-width:560px){.chat-composer{grid-template-columns:minmax(0,1fr)}}
+
+.chat-session-dialog{width:min(31rem,calc(100vw - 2rem));max-width:none;padding:0;border:1px solid var(--border-strong);
+  border-radius:var(--r-lg);background:var(--bg-raised);color:inherit;box-shadow:0 24px 80px #0008}
+.chat-session-dialog::backdrop{background:#050611b8;backdrop-filter:blur(5px)}
+.chat-session-dialog__body{display:grid;gap:var(--s4);padding:clamp(1.25rem,4vw,2rem)}
+.chat-session-dialog__eyebrow{margin:0;color:var(--cyan);font-size:.78rem;font-weight:var(--fw-sb);letter-spacing:.08em;text-transform:uppercase}
+.chat-session-dialog__title{margin:0;font-size:1.35rem;line-height:1.25}
+.chat-session-dialog__copy{margin:0;color:var(--muted);line-height:1.65}
+.chat-session-dialog__choice{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--s3);align-items:start;
+  padding:var(--s4);border:1px solid var(--border);border-radius:var(--r);background:var(--bg-sunken);cursor:pointer}
+.chat-session-dialog__choice input{margin:.25rem 0 0;accent-color:var(--cyan)}
+.chat-session-dialog__choice strong,.chat-session-dialog__choice span{display:block}
+.chat-session-dialog__choice span{margin-top:.25rem;color:var(--muted);font-size:.88rem;line-height:1.5}
+.chat-session-dialog__actions{display:flex;flex-wrap:wrap;gap:var(--s2);justify-content:flex-end}
+.chat-session-dialog__status{min-height:1.25em;margin:0;color:var(--muted);font-size:.85rem}
+@media (max-width:480px){.chat-session-dialog__actions{display:grid}.chat-session-dialog__actions .btn{width:100%}}
 </style>
 
 
@@ -153,7 +173,7 @@
     <div class="chat-gate card" id="chat-gate" hidden>
       <div class="chat-gate__icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10.5" width="16" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 018 0v3"/></svg></div>
       <h2 id="chat-gate-title">Sign in to use the chat</h2>
-      <p class="chat-gate__lede" id="chat-gate-lede">The chat reads your workspace's own knowledge, so it is only available to people signed in to that workspace. We will email you a six-digit code.</p>
+      <p class="chat-gate__lede" id="chat-gate-lede">The chat reads your workspace's own knowledge, so it is only available to people signed in to that workspace. We will email you an eight-digit code.</p>
 
       <form class="chat-gate__form" id="chat-email-form" novalidate>
         <div class="field">
@@ -166,9 +186,9 @@
 
       <form class="chat-gate__form" id="chat-code-form" novalidate hidden>
         <div class="field">
-          <label for="chat-code">Six-digit code</label>
+          <label for="chat-code">Eight-digit code</label>
           <input id="chat-code" name="code" inputmode="numeric" autocomplete="one-time-code" dir="ltr"
-                 maxlength="6" pattern="[0-9]{6}" required>
+                 maxlength="8" pattern="[0-9]{8}" required>
         </div>
         <button class="btn btn--primary btn--block" type="submit">Sign in</button>
         <button class="btn btn--ghost btn--block" type="button" id="chat-code-back">Use a different address</button>
@@ -200,6 +220,12 @@
 
         <div class="chat-main">
           <div class="chat-thread" data-thread tabindex="0" role="log" aria-live="polite" aria-label="Conversation"></div>
+          <div class="field" data-graph-scope hidden>
+            <label for="chat-graph-view">Search scope</label>
+            <select id="chat-graph-view" data-graph-view>
+              <option value="">Default chat scope</option>
+            </select>
+          </div>
           <form class="chat-composer" data-composer>
             <!-- .field is how this site styles a control; the textarea inherits the same border,
                  background and focus ring as every other input rather than inventing its own. -->
@@ -212,12 +238,38 @@
               <span data-send-label>Ask</span>
             </button>
           </form>
+          <section class="chat-scope" aria-label="Answer sources">
+            <label class="chat-scope__toggle"><input type="checkbox" data-online-search>
+              Allow online search when your knowledge sources are insufficient
+            </label>
+            <p class="chat-scope__notice" data-scope-notice role="status" aria-live="polite" dir="auto"></p>
+          </section>
           <p class="form-status" data-chat-status role="status" aria-live="polite"></p>
         </div>
       </div>
     </template>
 
   </div>
+  <dialog class="chat-session-dialog" id="chat-session-dialog" aria-labelledby="chat-session-title"
+          aria-describedby="chat-session-copy" data-session-dialog>
+    <div class="chat-session-dialog__body">
+      <p class="chat-session-dialog__eyebrow">Account security</p>
+      <h2 class="chat-session-dialog__title" id="chat-session-title">Choose how long to stay signed in</h2>
+      <p class="chat-session-dialog__copy" id="chat-session-copy">
+        By default, this browser signs you out after one hour. You can keep this browser signed in for up to 30 days.
+        You can still sign out at any time.
+      </p>
+      <label class="chat-session-dialog__choice">
+        <input id="chat-session-remember" type="checkbox" data-session-remember>
+        <span><strong>Keep me signed in on this device</strong><span>Extend this sign-in for up to 30 days.</span></span>
+      </label>
+      <p class="chat-session-dialog__status" data-session-status role="status" aria-live="polite"></p>
+      <div class="chat-session-dialog__actions">
+        <button class="btn btn--ghost" type="button" data-session-standard>Use one-hour sign-in</button>
+        <button class="btn btn--primary" type="button" data-session-save>Save my choice</button>
+      </div>
+    </div>
+  </dialog>
 </div></section>
 </main>
 <footer class="site-footer ft">
@@ -290,25 +342,47 @@
   const codeForm = document.getElementById("chat-code-form");
   const gateStatus = document.getElementById("chat-gate-status");
   const template = document.getElementById("chat-app-template");
+  const persistenceDialog = document.getElementById("chat-session-dialog");
+  const persistenceRemember = document.getElementById("chat-session-remember");
+  const persistenceStatus = persistenceDialog && persistenceDialog.querySelector("[data-session-status]");
+  const persistenceSave = persistenceDialog && persistenceDialog.querySelector("[data-session-save]");
+  const persistenceStandard = persistenceDialog && persistenceDialog.querySelector("[data-session-standard]");
 
   // --- the only copy of the credential ---------------------------------------------
   let token = null;
   let renewAt = 0;
   let renewTimer = null;
+  let expiryTimer = null;
+  let persistenceTimer = null;
+  let persistenceReadStarted = false;
+  let sessionExpiresAt = 0;
 
   const forget = () => {
     token = null;
     renewAt = 0;
     if (renewTimer) { clearTimeout(renewTimer); renewTimer = null; }
+    if (expiryTimer) { clearTimeout(expiryTimer); expiryTimer = null; }
+    if (persistenceTimer) { clearTimeout(persistenceTimer); persistenceTimer = null; }
+    sessionExpiresAt = 0;
+    if (persistenceDialog && persistenceDialog.open) persistenceDialog.close();
   };
 
   const hold = (payload) => {
     token = payload.access_token;
-    const ms = Math.max(1, Number(payload.expires_in_minutes) || 1) * 60000;
+    const seconds = Number(payload.expires_in_seconds);
+    const ms = Math.max(1000, (Number.isFinite(seconds) && seconds > 0
+      ? seconds : Math.max(1, Number(payload.expires_in_minutes) || 1) * 60) * 1000);
     renewAt = Date.now() + ms;
     if (renewTimer) clearTimeout(renewTimer);
-    // Renew a minute early so a question is never sent with a token that expires mid-flight.
-    renewTimer = setTimeout(() => { renew().catch(() => {}); }, Math.max(20000, ms - 60000));
+    // Keep an ample margin for a refresh, including the last minute of an absolute session.
+    renewTimer = setTimeout(refreshOnSchedule, Math.max(1000, Math.floor(ms * 0.75)));
+
+    const deadline = Date.parse(payload.session_expires_at || "");
+    if (Number.isFinite(deadline)) {
+      sessionExpiresAt = deadline;
+      if (expiryTimer) clearTimeout(expiryTimer);
+      armSessionExpiry();
+    }
   };
 
   const show = (state) => {
@@ -323,6 +397,128 @@
     el.textContent = text || "";
     el.dataset.kind = kind || "";
   };
+
+  function signOutLocally(message) {
+    forget();
+    teardown();
+    show("signed-out");
+    emailForm.hidden = false;
+    codeForm.hidden = true;
+    say(gateStatus, message || "Your session ended. Sign in again.", message === "You are signed out." ? "ok" : "err");
+  }
+
+  function armSessionExpiry() {
+    if (!sessionExpiresAt) return;
+    const remaining = sessionExpiresAt - Date.now();
+    if (remaining <= 0) {
+      // Another open tab may have saved the 30-day choice and rotated this shared cookie.
+      // Ask the server once at the deadline; it either returns the extended deadline or ends us.
+      refreshAtDeadline();
+      return;
+    }
+    // setTimeout has a ~24.8-day limit; re-arm long remembered sessions in safe chunks.
+    expiryTimer = setTimeout(armSessionExpiry, Math.min(remaining, 2140000000));
+  }
+
+  async function refreshAtDeadline() {
+    const state = await renew();
+    if (state !== "ok") signOutLocally("Your session ended. Sign in again.");
+  }
+
+  async function refreshOnSchedule() {
+    if (!token) return;
+    const state = await renew();
+    if (state === "no-session") {
+      signOutLocally("Your session ended. Sign in again.");
+    } else if (state === "unreachable" && token) {
+      renewTimer = setTimeout(refreshOnSchedule, 5000);
+    }
+  }
+
+  async function preparePersistencePrompt() {
+    if (persistenceReadStarted || !persistenceDialog || !API) return;
+    persistenceReadStarted = true;
+    const t = timeout(10000);
+    try {
+      const response = await fetch(`${API}/api/v1/auth/session/persistence`, {
+        method: "GET", credentials: "include", signal: t.signal,
+      });
+      if (response.status === 401) {
+        signOutLocally("Your session ended. Sign in again.");
+        return;
+      }
+      if (!response.ok) return;
+      const state = await response.json();
+      if (state.decision_recorded) return;
+      const showPrompt = () => {
+        if (!token || persistenceDialog.open) return;
+        if (!ui) {
+          persistenceTimer = setTimeout(showPrompt, 500);
+          return;
+        }
+        persistenceRemember.checked = false;
+        if (persistenceDialog.showModal) persistenceDialog.showModal();
+        if (persistenceRemember) persistenceRemember.focus();
+      };
+      persistenceTimer = setTimeout(showPrompt, 20000);
+    } catch (e) {
+      // A preference prompt must never block the chat when the session endpoint is temporarily down.
+    } finally { t.done(); }
+  }
+
+  let persistenceSaving = false;
+  async function savePersistenceChoice(keepSignedIn) {
+    if (persistenceSaving || !persistenceDialog) return;
+    persistenceSaving = true;
+    if (persistenceSave) persistenceSave.disabled = true;
+    if (persistenceStandard) persistenceStandard.disabled = true;
+    if (persistenceRemember) persistenceRemember.disabled = true;
+    if (persistenceStatus) persistenceStatus.textContent = "Saving your choice…";
+    const t = timeout(12000);
+    try {
+      const response = await fetch(`${API}/api/v1/auth/session/persistence`, {
+        method: "PUT",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keep_signed_in: Boolean(keepSignedIn) }),
+        signal: t.signal,
+      });
+      if (response.status === 401) {
+        signOutLocally("Your session ended. Sign in again.");
+        return;
+      }
+      if (response.status === 409) {
+        persistenceDialog.close();
+        return;
+      }
+      if (!response.ok) throw new Error("save failed");
+      hold(await response.json());
+      persistenceDialog.close();
+      if (persistenceStatus) persistenceStatus.textContent = "";
+    } catch (e) {
+      if (persistenceStatus) persistenceStatus.textContent = "Could not save this choice. Check your connection and try again.";
+    } finally {
+      t.done();
+      persistenceSaving = false;
+      if (persistenceSave) persistenceSave.disabled = false;
+      if (persistenceStandard) persistenceStandard.disabled = false;
+      if (persistenceRemember) persistenceRemember.disabled = false;
+    }
+  }
+
+  if (persistenceSave) persistenceSave.addEventListener("click", () => {
+    savePersistenceChoice(Boolean(persistenceRemember && persistenceRemember.checked));
+  });
+  if (persistenceStandard) persistenceStandard.addEventListener("click", () => savePersistenceChoice(false));
+  if (persistenceDialog) persistenceDialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    savePersistenceChoice(false);
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && sessionExpiresAt && sessionExpiresAt <= Date.now()) {
+      refreshAtDeadline();
+    }
+  });
 
   // --- transport ---------------------------------------------------------------------
   const timeout = (ms) => {
@@ -372,11 +568,7 @@
       // The session is gone. Take the interface out of the document rather than leaving a dead
       // thread and composer sitting behind the sign-in prompt.
       forget();
-      teardown();
-      show("signed-out");
-      emailForm.hidden = false;
-      codeForm.hidden = true;
-      say(gateStatus, "Your session ended. Sign in again.", "err");
+      signOutLocally("Your session ended. Sign in again.");
       throw new Error("signed out");
     }
     if (response.status === 204) return null;
@@ -392,6 +584,7 @@
 
   // --- signing in ----------------------------------------------------------------------
   let pendingEmail = "";
+  let pendingChallenge = "";
 
   emailForm.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -406,12 +599,15 @@
         body: JSON.stringify({ email }),
       });
       if (response.status === 202) {
+        const result = await response.json().catch(() => ({}));
+        if (!result.challenge) throw new Error("missing challenge");
         pendingEmail = email;
+        pendingChallenge = result.challenge;
         emailForm.hidden = true;
         codeForm.hidden = false;
         document.getElementById("chat-code").focus();
         // Deliberately the same wording whether or not that address has an account.
-        say(gateStatus, "If that address has an account, a six-digit code is on its way.", "ok");
+        say(gateStatus, "If that address has an account, an eight-digit code is on its way.", "ok");
       } else if (response.status === 429) {
         say(gateStatus, "A code was sent recently. Wait a moment before asking for another.", "err");
       } else if (response.status === 503) {
@@ -433,7 +629,7 @@
   codeForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const code = document.getElementById("chat-code").value.trim();
-    if (!/^[0-9]{6}$/.test(code)) { say(gateStatus, "The code is six digits.", "err"); return; }
+    if (!/^[0-9]{8}$/.test(code)) { say(gateStatus, "The code is eight digits.", "err"); return; }
     codeForm.setAttribute("aria-busy", "true");
     say(gateStatus, "Signing in…", "busy");
     try {
@@ -441,7 +637,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",       // so the server may set the HttpOnly session cookie
-        body: JSON.stringify({ email: pendingEmail, code }),
+        body: JSON.stringify({ email: pendingEmail, challenge: pendingChallenge, code }),
       });
       if (response.status === 200) {
         hold(await response.json());
@@ -463,7 +659,7 @@
     ANSWERED_FROM_KNOWLEDGE: ["Answered from your knowledge base", "ok"],
     PARTIAL_ANSWER: ["Partial answer", "warn"],
     CONFLICTED: ["Your sources disagree", "warn"],
-    NEEDS_WEB_RESEARCH: ["Not in your knowledge base yet", "info"],
+    NEEDS_WEB_RESEARCH: ["Not enough evidence in your library", "info"],
     NEEDS_USER_SOURCE: ["Needs a source from you", "info"],
     UNKNOWN: ["No grounded answer found", "info"],
     PROVIDER_UNAVAILABLE: ["No model is available", "err"],
@@ -473,6 +669,7 @@
   let ui = null;          // the built interface, or null while signed out
   let config = null;
   let current = null;     // the open conversation id
+  const refreshedResearchRequests = new Set();
 
   const el = (tag, cls, text) => {
     const node = document.createElement(tag);
@@ -499,6 +696,91 @@
     return list;
   }
 
+  function renderResearchRequest(message, wrap) {
+    const request = message.retrieval && message.retrieval.chat_research_request;
+    if (message.answer_state !== "NEEDS_WEB_RESEARCH" || !request || !request.id) return;
+    const fa = message.retrieval.response_language === "fa";
+    const panel = el("section", "chat-research-actions");
+    panel.setAttribute("aria-label", fa ? "وضعیت پژوهش آنلاین" : "Online research status");
+    const status = el("p", "chat-msg__limit", fa ? "در حال بررسی وضعیت پژوهش…" : "Checking research status…");
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    const actions = el("div", "chat-feedback");
+    panel.append(status, actions);
+    wrap.append(panel);
+    const conversationId = current;
+    let attempts = 0;
+
+    function button(label, action, primary) {
+      const b = el("button", primary ? "btn btn--primary" : "btn", label);
+      b.type = "button";
+      b.addEventListener("click", async () => {
+        b.disabled = true;
+        try {
+          await call(`/chat/research-requests/${request.id}/${action}`, { method: "POST", ms: 30000 });
+          await refresh();
+        } catch (e) {
+          status.textContent = e.message;
+          b.disabled = false;
+        }
+      });
+      return b;
+    }
+
+    async function refresh() {
+      if (!panel.isConnected) return;
+      try {
+        const latest = await call(`/chat/research-requests/${request.id}`, { ms: 20000 });
+        actions.replaceChildren();
+        if (latest.state === "pending_approval") {
+          status.textContent = fa
+            ? "برای استفاده از منابع آنلاین، پژوهش را تأیید کنید؛ در غیر این صورت رد کنید."
+            : "Approve online research to continue, or reject it to keep this answer limited to your library.";
+          actions.append(
+            button(fa ? "تأیید پژوهش آنلاین" : "Approve online research", "approve", true),
+            button(fa ? "رد" : "Reject", "reject", false),
+          );
+          return;
+        }
+        if (latest.state === "approved" || latest.state === "running") {
+          status.textContent = fa ? "پژوهش آنلاین در حال انجام است…" : "Online research is in progress…";
+          actions.append(button(fa ? "لغو پژوهش" : "Cancel research", "cancel", false));
+          attempts++;
+          if (attempts < 80) setTimeout(refresh, 4000);
+          else status.textContent = fa
+            ? "پژوهش هنوز در حال انجام است. برای بررسی دوباره، گفت‌وگو را بازخوانی کنید."
+            : "Research is still running. Reload this conversation to check again.";
+          return;
+        }
+        if (latest.state === "completed") {
+          status.textContent = latest.reanswer_message_id
+            ? (fa ? "پژوهش تمام شد؛ پاسخ تازه بارگذاری می‌شود…" : "Research finished; loading the updated answer…")
+            : (fa ? "پژوهش منبع تازه‌ای نیافت؛ پاسخ قبلی تغییری نکرد." : "Research found no new sources; the earlier answer remains unchanged.");
+          if (latest.reanswer_message_id && current === conversationId
+              && !refreshedResearchRequests.has(request.id)) {
+            refreshedResearchRequests.add(request.id);
+            await openConversation(conversationId);
+          }
+          return;
+        }
+        if (latest.state === "rejected") status.textContent = fa
+          ? "درخواست رد شد؛ هیچ پژوهش آنلاین انجام نشد."
+          : "Request rejected; no online research was run.";
+        else if (latest.state === "cancelled") status.textContent = fa
+          ? "پژوهش لغو شد."
+          : "Research was cancelled.";
+        else if (latest.state === "failed") status.textContent = latest.error || (fa
+          ? "پژوهش آنلاین انجام نشد."
+          : "Online research could not be completed.");
+        else status.textContent = fa ? "وضعیت پژوهش: " + latest.state : "Research status: " + latest.state;
+      } catch (e) {
+        if (panel.isConnected) status.textContent = e.message;
+      }
+    }
+
+    refresh();
+  }
+
   function renderMessage(message) {
     const wrap = el("article", `chat-msg chat-msg--${message.role}`);
     wrap.append(el("p", "chat-msg__text", message.text || ""));
@@ -508,8 +790,15 @@
       const badge = el("p", "chat-state", label);
       badge.dataset.kind = kind;
       wrap.append(badge);
+      if (message.retrieval?.graph_view_id) {
+        const scope = message.retrieval.graph_scope_limited
+          ? "Saved graph view · Result limit reached"
+          : "Saved graph view";
+        wrap.append(el("p", "chat-msg__limit", scope));
+      }
       // The server's own words about what it could not do. Never softened here.
       if (message.limitation) wrap.append(el("p", "chat-msg__limit", message.limitation));
+      renderResearchRequest(message, wrap);
       if (message.citations && message.citations.length) wrap.append(renderCitations(message));
 
       if (config && config.collect_feedback) {
@@ -590,7 +879,7 @@
     ui.quota.textContent = left == null ? "" : `${left} question${left === 1 ? "" : "s"} left today`;
   }
 
-  async function ask(question) {
+  async function ask(question, graphViewId) {
     if (!current) await newConversation();
     ui.thread.append(renderMessage({ role: "user", text: question }));
     const pending = el("article", "chat-msg chat-msg--assistant chat-msg--pending");
@@ -601,7 +890,9 @@
     try {
       // One question is one model call and can take a while; the server answers when it is done.
       const answer = await call(`/chat/conversations/${current}/messages`,
-                                { method: "POST", body: { question }, ms: 180000 });
+                                { method: "POST", body: {
+                                  question, ...(graphViewId ? { graph_view_id: graphViewId } : {})
+                                }, ms: 180000 });
       pending.replaceWith(renderMessage(answer));
       say(ui.status, "");
       if (config && config.messages_remaining_today != null) {
@@ -625,7 +916,11 @@
       thread: app.querySelector("[data-thread]"),
       composer: app.querySelector("[data-composer]"),
       question: app.querySelector("[data-question]"),
+      graphScope: app.querySelector("[data-graph-scope]"),
+      graphView: app.querySelector("[data-graph-view]"),
       send: app.querySelector("[data-send]"),
+      onlineSearch: app.querySelector("[data-online-search]"),
+      scopeNotice: app.querySelector("[data-scope-notice]"),
       status: app.querySelector("[data-chat-status]"),
       quota: app.querySelector("[data-quota]"),
     };
@@ -638,12 +933,7 @@
       try {
         await fetch(`${API}/api/v1/auth/session`, { method: "DELETE", credentials: "include" });
       } catch (e) { /* signing out locally is what matters */ }
-      forget();
-      teardown();
-      show("signed-out");
-      emailForm.hidden = false;
-      codeForm.hidden = true;
-      say(gateStatus, "You are signed out.", "ok");
+      signOutLocally("You are signed out.");
     });
 
     ui.composer.addEventListener("submit", async (event) => {
@@ -653,10 +943,29 @@
       ui.question.value = "";
       ui.send.disabled = true;
       ui.question.disabled = true;
-      try { await ask(question); } finally {
+      try { await ask(question, ui.graphView.value); } finally {
         ui.send.disabled = false;
         ui.question.disabled = false;
         ui.question.focus();
+      }
+    });
+
+    ui.onlineSearch.checked = Boolean(config.online_search_enabled);
+    ui.onlineSearch.disabled = config.online_research === "disabled";
+    ui.scopeNotice.textContent = config.response_scope_notice || config.response_scope_notice_fa || "";
+    ui.onlineSearch.addEventListener("change", async () => {
+      const wanted = ui.onlineSearch.checked;
+      ui.onlineSearch.disabled = true;
+      try {
+        await call("/users/me/preferences", { method: "PUT", body: { online_search_enabled: wanted } });
+        config = await call("/chat/config", { ms: 30000 });
+        ui.onlineSearch.checked = Boolean(config.online_search_enabled);
+        ui.scopeNotice.textContent = config.response_scope_notice || config.response_scope_notice_fa || "";
+        ui.onlineSearch.disabled = config.online_research === "disabled";
+      } catch (e) {
+        ui.onlineSearch.checked = !wanted;
+        say(ui.status, e.message, "err");
+        ui.onlineSearch.disabled = config.online_research === "disabled";
       }
     });
 
@@ -670,6 +979,22 @@
     root.append(app);
   }
 
+  async function loadGraphViews(workspace) {
+    let offset = 0;
+    for (;;) {
+      const page = await call(`/relationships/views?limit=50&offset=${offset}`, { ms: 30000 });
+      if (ui !== workspace) return;
+      page.items.forEach((view) => {
+        const option = el("option", "", view.name);
+        option.value = view.id;
+        workspace.graphView.append(option);
+      });
+      offset += page.items.length;
+      if (!page.items.length || offset >= page.total || offset > 10000) break;
+    }
+    workspace.graphScope.hidden = workspace.graphView.options.length <= 1;
+  }
+
   function teardown() {
     if (ui && ui.app) ui.app.remove();
     ui = null;
@@ -680,6 +1005,7 @@
   /* Called only with a token in hand. Asks what this user may do before showing anything: a chat the
      administrator has not switched on is a clear message, not an empty box that fails on first use. */
   const stop = (message) => {
+    if (persistenceTimer) { clearTimeout(persistenceTimer); persistenceTimer = null; }
     teardown();
     show("unreachable");
     noteText.textContent = message;
@@ -689,6 +1015,7 @@
     teardown();
     show("loading");
     noteText.textContent = "Loading your workspace…";
+    preparePersistencePrompt();
     try {
       config = await call("/chat/config", { ms: 30000 });
     } catch (e) {
@@ -709,6 +1036,10 @@
     show("ready");
     build();
     quota();
+    const workspace = ui;
+    loadGraphViews(workspace).catch(() => {
+      if (ui === workspace) workspace.graphScope.hidden = true;
+    });
     try {
       const conversations = await loadConversations();
       if (conversations.length) await openConversation(conversations[0].id);

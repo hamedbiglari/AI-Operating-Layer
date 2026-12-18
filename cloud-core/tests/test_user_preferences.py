@@ -8,15 +8,19 @@ def test_defaults_are_honestly_unpersisted(client: TestClient, register_org) -> 
     org = register_org()
     r = client.get(P, headers=org["headers"]).json()
     assert r["persisted"] is False and r["language"] == "en" and r["theme"] == "system"
+    assert r["online_search_enabled"] is False
 
 
 def test_preferences_persist_and_merge(client: TestClient, register_org) -> None:
     org = register_org()
-    r = client.put(P, headers=org["headers"], json={"language": "fa", "theme": "dark"}).json()
+    r = client.put(P, headers=org["headers"], json={"language": "fa", "theme": "dark",
+                                                      "online_search_enabled": True}).json()
     assert r["persisted"] and r["language"] == "fa" and r["theme"] == "dark"
+    assert r["online_search_enabled"] is True
     client.put(P, headers=org["headers"], json={"notifications": {"weekly_summary": False}})
     again = client.get(P, headers=org["headers"]).json()
     assert again["language"] == "fa" and again["theme"] == "dark"            # untouched fields kept
+    assert again["online_search_enabled"] is True
     assert again["notifications"]["weekly_summary"] is False and again["notifications"]["security_alerts"] is True
 
 
@@ -43,13 +47,15 @@ def test_reset_sends_the_defaults(client: TestClient, register_org) -> None:
     h = org["headers"]
     client.put(P, headers=h, json={"language": "fa", "theme": "dark", "font": "Vazirmatn",
                                   "notifications": {"weekly_summary": False, "security_alerts": False},
-                                  "usage_alert_threshold": 95})
+                                  "usage_alert_threshold": 95, "online_search_enabled": True})
     r = client.put(P, headers=h, json={"language": "en", "theme": "system", "font": None,
-                                       "notifications": {}, "usage_alert_threshold": 80})
+                                       "notifications": {}, "usage_alert_threshold": 80,
+                                       "online_search_enabled": False})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["language"] == "en" and body["theme"] == "system" and body["font"] is None
     assert body["usage_alert_threshold"] == 80
+    assert body["online_search_enabled"] is False
     assert all(body["notifications"].values())                 # every notification back to its default (on)
     again = client.get(P, headers=h).json()
     assert again["font"] is None and all(again["notifications"].values())

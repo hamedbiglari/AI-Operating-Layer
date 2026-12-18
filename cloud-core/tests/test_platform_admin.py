@@ -31,7 +31,7 @@ def _login(client, email):
 def test_admin_routes_are_for_platform_admins_only(client, register_org):
     org = register_org()
     viewer = _member(client, org["headers"], "viewer", "Viewer")
-    paths = ("/overview", "/organizations", "/users", f"/users/{org['user']['id']}")
+    paths = ("/overview", "/organizations", "/users", "/billing/wallets", f"/users/{org['user']['id']}")
     for path in paths:
         assert client.get(A + path).status_code == 401
         assert client.get(A + path, headers=org["headers"]).status_code == 403          # an organization owner
@@ -237,3 +237,50 @@ def test_grant_and_revoke_platform_admin(client, db_session, register_org):
     assert client.delete(f"{A}/grant/{member['id']}", headers=h).status_code == 204
     assert client.get(f"{A}/overview", headers=mh).status_code == 403
     assert client.delete(f"{A}/grant/{member['id']}", headers=h).status_code == 404
+
+
+def test_platform_billing_wallet_directory_is_read_only_scoped_and_currency_safe(client, db_session, register_org):
+    from app.models.billing_wallet import Wallet, WalletLedgerEntry, WalletReservation
+
+    admin, alpha, beta = (
+        register_org(name="Admin Org"),
+        register_org(name="Alpha Org"),
+        register_org(name="Beta Org"),
+    )
+    _grant(db_session, admin)
+    wa = Wallet(organization_id=uuid.UUID(alpha["organization"]["id"]), currency="USD")
+    wb = Wallet(organization_id=uuid.UUID(beta["organization"]["id"]), currency="EUR")
+    db_session.add_all([wa, wb])
+    db_session.flush()
+    db_session.add_all([
+        WalletLedgerEntry(organization_id=wa.organization_id, wallet_id=wa.id, entry_type="payment_captured",
+                          amount_cents=10000, idempotency_key="admin-wallet-alpha-payment"),
+        WalletLedgerEntry(organization_id=wa.organization_id, wallet_id=wa.id, entry_type="ai_usage_charge",
+                          amount_cents=-1200, idempotency_key="admin-wallet-alpha-usage"),
+        WalletLedgerEntry(organization_id=wa.organization_id, wallet_id=wa.id, entry_type="reservation",
+                          amount_cents=-3000, idempotency_key="admin-wallet-alpha-reservation-ledger"),
+        WalletLedgerEntry(organization_id=wb.organization_id, wallet_id=wb.id, entry_type="payment_captured",
+                          amount_cents=5000, idempotency_key="admin-wallet-beta-payment"),
+        WalletReservation(organization_id=wa.organization_id, wallet_id=wa.id, amount_cents=3000,
+                          status="held", idempotency_key="admin-wallet-alpha-hold"),
+    ])
+    db_session.flush()
+
+    url = f"{A}/billing/wallets"
+    assert client.get(url, headers=alpha["headers"]).status_code == 403
+    response = client.get(url, headers=admin["headers"])
+    assert response.status_code == 200, response.text
+    data = response.json()
+    by_slug = {item["slug"]: item for item in data["items"]}
+    a = by_slug[alpha["organization"]["slug"]]
+    b = by_slug[beta["organization"]["slug"]]
+    assert (a["currency"], a["available_cents"], a["reserved_cents"], a["consumed_cents"], a["balance_cents"]) == (
+        "USD", 5800, 3000, 1200, 8800,
+    )
+    assert (b["currency"], b["available_cents"], b["reserved_cents"], b["consumed_cents"], b["balance_cents"]) == (
+        "EUR", 5000, 0, 0, 5000,
+    )
+    assert data["total"] == 3 and data["as_of"]
+    filtered = client.get(url, headers=admin["headers"], params={"q": "Beta Org", "limit": 1}).json()
+    assert filtered["total"] == 1 and [item["slug"] for item in filtered["items"]] == [beta["organization"]["slug"]]
+    assert client.post(url, headers=admin["headers"]).status_code == 405

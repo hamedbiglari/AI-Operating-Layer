@@ -19,6 +19,7 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -32,15 +33,30 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def wallet(db: Session, organization_id: UUID, *, lock: bool = False) -> Wallet:
-    q = select(Wallet).where(Wallet.organization_id == organization_id)
+def wallet(db: Session, organization_id: UUID, user_id: UUID, *, lock: bool = False) -> Wallet:
+    """Get or create the authenticated user's wallet; legacy null-owner rows are never spendable here."""
+    from app.models.user import User
+
+    if db.scalar(select(User.id).where(User.id == user_id, User.organization_id == organization_id)) is None:
+        raise HTTPException(404, "Wallet owner not found.")
+    q = select(Wallet).where(
+        Wallet.organization_id == organization_id, Wallet.owner_user_id == user_id,
+    )
     w = db.execute(q.with_for_update() if lock else q).scalar_one_or_none()
     if w is None:
-        w = Wallet(organization_id=organization_id, currency=settings.WALLET_CURRENCY)
-        db.add(w)
-        db.flush()
-        if lock:
-            w = db.execute(q.with_for_update()).scalar_one()
+        try:
+            with db.begin_nested():
+                db.add(Wallet(
+                    organization_id=organization_id, owner_user_id=user_id,
+                    currency=settings.WALLET_CURRENCY,
+                ))
+                db.flush()
+        except IntegrityError:
+            w = db.execute(q.with_for_update() if lock else q).scalar_one_or_none()
+            if w is None:
+                raise
+        else:
+            w = db.execute(q.with_for_update() if lock else q).scalar_one()
     return w
 
 
@@ -69,12 +85,15 @@ def _amount(v: int) -> int:
 
 
 # ---------------------------------------------------------------- reservations
-def reserve(db: Session, *, organization_id: UUID, amount_cents: int, reference: str | None, idempotency_key: str) -> WalletReservation:
+def reserve(db: Session, *, organization_id: UUID, user_id: UUID, amount_cents: int, reference: str | None, idempotency_key: str) -> WalletReservation:
     _amount(amount_cents)
-    w = wallet(db, organization_id, lock=True)       # serialises concurrent reservations for this tenant
+    w = wallet(db, organization_id, user_id, lock=True)
     existing = db.execute(select(WalletReservation).where(WalletReservation.organization_id == organization_id,
                                                           WalletReservation.idempotency_key == idempotency_key)).scalar_one_or_none()
     if existing:
+        if existing.wallet_id != w.id:
+            db.rollback()
+            raise HTTPException(404, "Reservation not found.")
         if existing.amount_cents != amount_cents:
             raise HTTPException(409, "This idempotency key was already used with a different amount.")
         db.rollback()
@@ -92,45 +111,61 @@ def reserve(db: Session, *, organization_id: UUID, amount_cents: int, reference:
     return r
 
 
-def _reservation(db: Session, organization_id: UUID, reservation_id: UUID) -> WalletReservation:
-    wallet(db, organization_id, lock=True)
+def _reservation(db: Session, organization_id: UUID, user_id: UUID, reservation_id: UUID) -> WalletReservation:
+    w = wallet(db, organization_id, user_id, lock=True)
     r = db.execute(select(WalletReservation).where(WalletReservation.id == reservation_id,
-                                                   WalletReservation.organization_id == organization_id).with_for_update()).scalar_one_or_none()
+                                                   WalletReservation.organization_id == organization_id,
+                                                   WalletReservation.wallet_id == w.id).with_for_update()).scalar_one_or_none()
     if r is None:
         db.rollback()
         raise HTTPException(404, "Reservation not found.")
     return r
 
 
-def settle(db: Session, *, organization_id: UUID, reservation_id: UUID, actual_cents: int) -> WalletReservation:
+def settle(
+    db: Session, *, organization_id: UUID, user_id: UUID, reservation_id: UUID, actual_cents: int, commit: bool = True
+) -> WalletReservation | None:
+    """Close a hold and charge reported usage.
+
+    When called from AIExecution finalization, commit=False lets the
+    execution and its ledger charge commit atomically. If reported usage is
+    above the conservative hold, that execution is still finalized and the
+    hold stays open for reconciliation rather than silently undercharging.
+    """
     if not isinstance(actual_cents, int) or actual_cents < 0:
         raise HTTPException(422, "actual_cents must be a non-negative integer.")
-    r = _reservation(db, organization_id, reservation_id)
+    r = _reservation(db, organization_id, user_id, reservation_id)
     if r.status == "settled":
         if r.settled_cents != actual_cents:
-            db.rollback()
+            if commit:
+                db.rollback()
             raise HTTPException(409, "Reservation already settled with a different amount.")
-        db.rollback()
+        if commit:
+            db.rollback()
         return r
     if r.status != "held":
-        db.rollback()
+        if commit:
+            db.rollback()
         raise HTTPException(409, f"Reservation is {r.status}; only a held reservation can be settled.")
     if actual_cents > r.amount_cents:
-        db.rollback()
-        raise HTTPException(422, "Actual cost exceeds the reserved amount.")
+        if commit:
+            db.rollback()
+            raise HTTPException(422, "Actual cost exceeds the reserved amount.")
+        return None
     w = db.get(Wallet, r.wallet_id)
     _entry(db, w, "release", r.amount_cents, f"rel:{r.id}", reservation_id=r.id,
            reference=r.reference, note=SETTLEMENT_RELEASE_NOTE)
     if actual_cents:
         _entry(db, w, "ai_usage_charge", -actual_cents, f"chg:{r.id}", reservation_id=r.id, reference=r.reference)
     r.status, r.settled_cents, r.closed_at = "settled", actual_cents, _now()
-    db.commit()
-    db.refresh(r)
+    db.flush()
+    if commit:
+        db.commit()
+        db.refresh(r)
     return r
 
-
-def release(db: Session, *, organization_id: UUID, reservation_id: UUID) -> WalletReservation:
-    r = _reservation(db, organization_id, reservation_id)
+def release(db: Session, *, organization_id: UUID, user_id: UUID, reservation_id: UUID) -> WalletReservation:
+    r = _reservation(db, organization_id, user_id, reservation_id)
     if r.status == "released":
         db.rollback()
         return r
@@ -149,24 +184,28 @@ def provider_status() -> dict:
     p = settings.PAYMENT_PROVIDER
     if not p:
         return {"provider": None, "status": "BLOCKED_EXTERNAL_DEPENDENCY",
-                "detail": "No payment provider is configured; wallet top-ups are unavailable."}
+                "manual_requests_available": True,
+                "detail": "No automated payment provider is configured. Manual top-up requests are available and are credited only after staff verification."}
     if p == "sandbox":
         return {"provider": "sandbox", "status": "SANDBOX", "detail": "Development sandbox — no real money moves."}
     return {"provider": p, "status": "BLOCKED_EXTERNAL_DEPENDENCY",
-            "detail": f"Payment provider '{p}' has no adapter in this build."}
+            "manual_requests_available": True,
+            "detail": f"Payment provider '{p}' has no automated adapter in this build; staff-verified manual requests remain available."}
 
 
-def create_payment(db: Session, *, organization_id: UUID, amount_cents: int, idempotency_key: str) -> tuple[Payment, bool]:
+def create_payment(db: Session, *, organization_id: UUID, user_id: UUID, amount_cents: int, idempotency_key: str) -> tuple[Payment, bool]:
     _amount(amount_cents)
     if settings.PAYMENT_PROVIDER != "sandbox":
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, provider_status()["detail"])
+    w = wallet(db, organization_id, user_id)
     existing = db.execute(select(Payment).where(Payment.organization_id == organization_id,
                                                 Payment.idempotency_key == idempotency_key)).scalar_one_or_none()
     if existing:
+        if existing.wallet_id != w.id:
+            raise HTTPException(404, "Payment not found.")
         if existing.amount_cents != amount_cents:
             raise HTTPException(409, "This idempotency key was already used with a different amount.")
         return existing, False
-    w = wallet(db, organization_id)
     pay = Payment(organization_id=organization_id, wallet_id=w.id, provider="sandbox", provider_payment_id=f"sbx_{uuid.uuid4().hex}",
                   amount_cents=amount_cents, currency=w.currency, status="pending", idempotency_key=idempotency_key)
     db.add(pay)
@@ -219,11 +258,13 @@ def handle_webhook(db: Session, *, provider: str, body: bytes, signature: str | 
     return {"status": outcome, "event_id": event_id}
 
 
-def sandbox_complete(db: Session, *, organization_id: UUID, payment_id: UUID) -> dict:
+def sandbox_complete(db: Session, *, organization_id: UUID, user_id: UUID, payment_id: UUID) -> dict:
     """Development only: emits the provider's success event through the SAME signed webhook path."""
     if settings.is_production or settings.PAYMENT_PROVIDER != "sandbox" or settings.PAYMENT_WEBHOOK_SECRET is None:
         raise HTTPException(404, "Not available.")
-    pay = db.execute(select(Payment).where(Payment.id == payment_id, Payment.organization_id == organization_id)).scalar_one_or_none()
+    owner_wallet = wallet(db, organization_id, user_id)
+    pay = db.execute(select(Payment).where(Payment.id == payment_id, Payment.organization_id == organization_id,
+                                           Payment.wallet_id == owner_wallet.id)).scalar_one_or_none()
     if pay is None:
         raise HTTPException(404, "Payment not found.")
     body = json.dumps({"id": f"evt_{uuid.uuid4().hex}", "type": "payment.succeeded",
@@ -258,7 +299,7 @@ def _quota(key: str, label: str, *, used, limit, unit: str, resets_at, at_limit:
             "resets_at": resets_at.isoformat() if resets_at else None, "at_limit": at_limit, "detail": detail}
 
 
-def usage_summary(db: Session, organization_id: UUID, *, show_costs: bool, threshold: float = NUDGE_THRESHOLD) -> dict:
+def usage_summary(db: Session, organization_id: UUID, *, user_id: UUID, show_costs: bool, threshold: float = NUDGE_THRESHOLD) -> dict:
     from app.models.ai_center import AIProviderAccount
     from app.models.ai_execution import AIExecution
     from app.models.visibility_budget import VisibilityBudget
@@ -267,7 +308,7 @@ def usage_summary(db: Session, organization_id: UUID, *, show_costs: bool, thres
     now = datetime.now(timezone.utc)
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     resets = _next_month(now)
-    w = wallet(db, organization_id)
+    w = wallet(db, organization_id, user_id)
     bal = balances(db, w)
     # Net credit put into the wallet: payments, grants and manual adjustments, less refunds and reversals.
     # Reservation/release entries only move money between "available" and "on hold", so they are not credit.
@@ -305,7 +346,8 @@ def usage_summary(db: Session, organization_id: UUID, *, show_costs: bool, thres
     tok = db.execute(select(func.count(), func.count(AIExecution.input_tokens), func.sum(AIExecution.input_tokens),
                             func.sum(AIExecution.output_tokens), func.count(AIExecution.estimated_provider_cost),
                             func.sum(AIExecution.estimated_provider_cost)).where(
-        AIExecution.organization_id == organization_id, AIExecution.started_at >= month_start)).one()
+        AIExecution.organization_id == organization_id, AIExecution.user_id == user_id,
+        AIExecution.started_at >= month_start)).one()
     n, n_tok, tin, tout, n_cost, cost = tok
     tokens = {"period_start": month_start.isoformat(), "resets_at": resets.isoformat(), "requests": n,
               "input_tokens": int(tin) if n_tok else None, "output_tokens": int(tout) if n_tok else None,

@@ -237,6 +237,50 @@ def test_budget_refusal_is_402_not_403(client: TestClient, register_org) -> None
     assert response.status_code != 403
 
 
+def test_budget_reconcile_repairs_counter_from_observation_rows(
+    client: TestClient, register_org, db_session
+) -> None:
+    org = register_org()
+    _budget(client, org["headers"], 1.0)
+    _obs(client, org["headers"], prompt="first", estimated_cost=0.04)
+    _obs(client, org["headers"], prompt="second", estimated_cost=0.02)
+
+    from sqlalchemy import select
+    from app.models.visibility_budget import VisibilityBudget
+    from app.services.visibility_service import current_period_key
+
+    budget = db_session.execute(
+        select(VisibilityBudget).where(
+            VisibilityBudget.organization_id == uuid.UUID(org["organization"]["id"])
+        )
+    ).scalar_one()
+    budget.period_spent = 0.99
+    db_session.flush()
+
+    response = client.post(
+        "/api/v1/visibility/budget/reconcile",
+        params={"period_key": current_period_key()},
+        headers=org["headers"],
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["period_spent"] == 0.06
+    assert body["last_reconciled_at"] is not None
+
+
+def test_budget_reconcile_rejects_malformed_period_key(
+    client: TestClient, register_org
+) -> None:
+    org = register_org()
+    response = client.post(
+        "/api/v1/visibility/budget/reconcile",
+        params={"period_key": "2026-13"},
+        headers=org["headers"],
+    )
+    assert response.status_code == 422
+
+
+
 # --- provenance and time integrity ---------------------------------------------------
 
 

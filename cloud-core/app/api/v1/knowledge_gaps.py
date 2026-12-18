@@ -55,6 +55,7 @@ def create_knowledge_gap(
         priority=payload.priority,
         recommended_action=payload.recommended_action,
         actor_user_id=current_user.id,
+        owner_user_id=current_user.id,
     )
 
 
@@ -65,7 +66,7 @@ def get_knowledge_gap(
     db: Session = Depends(get_db),
 ) -> KnowledgeGap:
     gap = knowledge_gap_service.get_knowledge_gap_or_404(
-        db, gap_id=gap_id, organization_id=current_user.organization_id
+        db, gap_id=gap_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     require_chat_gap_owner(
         db, organization_id=current_user.organization_id, gap_id=gap.id, user_id=current_user.id,
@@ -81,7 +82,7 @@ def update_knowledge_gap(
     db: Session = Depends(get_db),
 ) -> KnowledgeGap:
     gap = knowledge_gap_service.get_knowledge_gap_or_404(
-        db, gap_id=gap_id, organization_id=current_user.organization_id
+        db, gap_id=gap_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     require_chat_gap_owner(db, organization_id=current_user.organization_id, gap_id=gap.id, user_id=current_user.id)
     return knowledge_gap_service.update_knowledge_gap(

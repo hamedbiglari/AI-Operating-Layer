@@ -120,6 +120,9 @@ SORTABLE_FIELDS: dict[str, dict[str, str]] = {
     "Source": {**_TIMESTAMPS, "title": "title", "source_type": "source_type",
                "reliability_score": "reliability_score", "publication_date": "publication_date"},
     "Document": {**_TIMESTAMPS, "title": "title", "extraction_status": "extraction_status"},
+    "DocumentConversion": {**_TIMESTAMPS, "conversion_status": "conversion_status",
+                         "processing_state": "processing_state", "completed_at": "completed_at",
+                         "is_current": "is_current", "needs_review": "needs_review", "trigger": "trigger"},
     # chunk_index is the natural reading order of a document, so it is both
     # sortable and the default.
     "DocumentChunk": {**_CREATED_ONLY, "chunk_index": "chunk_index"},

@@ -28,7 +28,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
-from app.models.enums import ClaimEvidenceStrength, ClaimStatus
+from app.models.enums import ClaimEvidenceStrength, ClaimStatus, RelationshipOrigin
 
 
 class Claim(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -99,6 +99,12 @@ class Claim(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         server_default=ClaimStatus.DRAFT.value,
     )
     source_generated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # Captured at authoring/extraction time so future projection syncs never
+    # have to guess where a source-generated Claim came from.
+    relationship_origin: Mapped[RelationshipOrigin | None] = mapped_column(
+        SAEnum(RelationshipOrigin, name="relationship_origin", values_callable=lambda e: [m.value for m in e]),
+        nullable=True,
+    )
     human_reviewed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
 
     knowledge_object: Mapped["KnowledgeObject"] = relationship(back_populates="claims")  # noqa: F821

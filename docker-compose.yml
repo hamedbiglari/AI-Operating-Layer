@@ -24,9 +24,12 @@ x-cloud-core: &cloud-core
     # the worker the same credential key as a backend started outside Docker (scripts/start-real-e2e.ps1).
     APP_ENV: ${APP_ENV:-production}
     AI_CREDENTIAL_KEY: ${AI_CREDENTIAL_KEY:-}
+    AIOL_SUPPORT_ATTACHMENT_STORE: ${AIOL_SUPPORT_ATTACHMENT_STORE:-/var/lib/aiol/support-attachments}
   volumes:
     # Uploaded source files: written by the API, read by the worker that converts them.
     - sources:/var/lib/aiol/sources
+    # Private ticket files: shared by the API and worker and retained across container recreation.
+    - support-attachments:${AIOL_SUPPORT_ATTACHMENT_STORE:-/var/lib/aiol/support-attachments}
 
 services:
   postgres:
@@ -134,3 +137,4 @@ volumes:
   pgdata:
   redisdata:
   sources:
+  support-attachments:

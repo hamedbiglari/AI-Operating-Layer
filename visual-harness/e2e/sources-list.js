@@ -216,7 +216,7 @@ function installMock(items) {
   // ---------- Rows ----------
   check('seven columns; the last is for screen readers only', await page.$$eval('#screen-sources thead th', (ths) => ths.map((th) =>
     [th.textContent.trim(), !!th.querySelector('.visually-hidden')])),
-  [['Source', false], ['Status', false], ['Knowledge', false], ['Claims', false], ['Evidence', false], ['Updated', false], ['Open', true]]);
+  [['Source', false], ['Status', false], ['Knowledge', false], ['Claims', false], ['Evidence', false], ['Updated', false], ['Actions', true]]);
   // Sample rows have no data-source-id and no hidden Open name: they read as null, so a mix fails a check instead of the run.
   const rows = () => page.$$eval('#screen-sources tbody tr', (trs) => trs.map((tr) => {
     const t = (l) => tr.querySelector('td[data-label="' + l + '"]').textContent.trim();
@@ -389,9 +389,9 @@ function installMock(items) {
     Array.from(tr.cells[6].querySelectorAll('button span[aria-hidden]')).map((s) => s.textContent).join('|')));
   const toast = () => page.evaluate(() => document.getElementById('save-toast-text').textContent);
   const closeToast = async () => { await page.evaluate(() => document.getElementById('save-toast-close').click()); await settle(); };
-  check('archive: a role that cannot archive sees no Archive', (await rowButtons()).every((x) => x === ''), true);
+  check('archive: a role that cannot archive sees no Archive', await rowButtons(), ITEMS.map(() => 'More actions'));
   await page.evaluate(() => { window.__role = 'admin'; window.AIOL_LIVE_CONNECT('http://core.test', 'tok'); }); await settle(); await settle();
-  check('archive: an admin gets Archive on each row', (await rowButtons())[0], 'Archive');
+  check('archive: an admin gets Archive on each row', await rowButtons(), ITEMS.map(() => 'Archive|More actions'));
   const archDialogs = []; page.on('dialog', (d) => { archDialogs.push(d.message()); d.accept(); });
   let archBefore = await count();
   await page.evaluate(() => document.querySelector('#screen-sources tbody tr').cells[6].querySelector('button').click()); await settle(); await settle();

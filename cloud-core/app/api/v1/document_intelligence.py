@@ -72,8 +72,11 @@ def element_out(e: DocumentElement) -> dict:
             "confidence": e.confidence, "method": e.method}
 
 
-def _conversion(db: Session, org: UUID, document_id: UUID, conversion_id: UUID | None) -> DocumentConversion:
-    document_service.get_document_or_404(db, document_id=document_id, organization_id=org)
+def _conversion(db: Session, org: UUID, user_id: UUID, document_id: UUID,
+                conversion_id: UUID | None) -> DocumentConversion:
+    document_service.get_document_or_404(
+        db, document_id=document_id, organization_id=org, user_id=user_id
+    )
     if conversion_id is None:
         conv = ingestion_service.current_conversion(db, organization_id=org, document_id=document_id)
     else:
@@ -148,7 +151,7 @@ def stale_extractions(provider: str | None = None, user: User = Reader, db: Sess
 # ---------------------------------------------------------------------- one document
 @router.get("/{document_id}/conversions")
 def conversions(document_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> list[dict]:
-    document_service.get_document_or_404(db, document_id=document_id, organization_id=user.organization_id)
+    document_service.get_document_or_404(db, document_id=document_id, organization_id=user.organization_id, user_id=user.id)
     rows = db.execute(select(DocumentConversion).where(
         DocumentConversion.organization_id == user.organization_id,
         DocumentConversion.document_id == document_id).order_by(DocumentConversion.created_at.desc())).scalars().all()
@@ -159,7 +162,7 @@ def conversions(document_id: UUID, user: User = Reader, db: Session = Depends(ge
 def elements(document_id: UUID, conversion_id: UUID | None = None, page: int | None = Query(default=None, ge=1),
              element_type: str | None = None, p: PaginationParams = Depends(), user: User = Reader,
              db: Session = Depends(get_db)):
-    conv = _conversion(db, user.organization_id, document_id, conversion_id)
+    conv = _conversion(db, user.organization_id, user.id, document_id, conversion_id)
     stmt = select(DocumentElement).where(DocumentElement.conversion_id == conv.id,
                                          DocumentElement.organization_id == user.organization_id)
     if page is not None:
@@ -174,7 +177,7 @@ def elements(document_id: UUID, conversion_id: UUID | None = None, page: int | N
 @router.get("/{document_id}/render/{fmt}")
 def render(document_id: UUID, fmt: str, conversion_id: UUID | None = None, user: User = Reader,
            db: Session = Depends(get_db)) -> Response:
-    conv = _conversion(db, user.organization_id, document_id, conversion_id)
+    conv = _conversion(db, user.organization_id, user.id, document_id, conversion_id)
     if fmt == "provider-mmd":
         if conv.provider_raw_output is None:
             raise HTTPException(404, "This extraction has no verbatim provider output.")
@@ -213,7 +216,7 @@ def reprocess(document_id: UUID, body: ReprocessRequest | None = None, user: Use
     known = set(registry())
     if body.providers and not set(body.providers) <= known:
         raise HTTPException(422, f"Unknown provider(s): {sorted(set(body.providers) - known)}")
-    document_service.get_document_or_404(db, document_id=document_id, organization_id=user.organization_id)
+    document_service.get_document_or_404(db, document_id=document_id, organization_id=user.organization_id, user_id=user.id)
     conv = ingestion_service.create_reprocess_conversion(
         db, organization_id=user.organization_id, document_id=document_id, actor_user_id=user.id,
         trigger=body.trigger)
@@ -236,6 +239,6 @@ def reprocess(document_id: UUID, body: ReprocessRequest | None = None, user: Use
 def claims_on_page(document_id: UUID, page: int, user: User = Reader, db: Session = Depends(get_db)) -> dict:
     """§54 — 'Show all claims derived from page 37'. Answered from evidence locations, not by searching text:
     a claim appears only if a piece of its evidence was recorded as read on that page of this document."""
-    document_service.get_document_or_404(db, document_id=document_id, organization_id=user.organization_id)
+    document_service.get_document_or_404(db, document_id=document_id, organization_id=user.organization_id, user_id=user.id)
     return knowledge_query_service.claims_on_page(db, organization_id=user.organization_id,
                                                   document_id=document_id, page=page)
