@@ -20,6 +20,17 @@ export function createShell(ctx) {
       searchRow.setAttribute('aria-expanded', String(open));
       if (open) search.focus(); else if (search.value) { search.value = ''; store.loadList({ query: '' }).catch(() => {}); }
     } }, icon('action-search'), h('span', { class: 'label', text: t('nav.search') }));
+  const quickActions = h('div', { class: 'sidebar__quick', role: 'group', 'aria-label': t('nav.tools') },
+    h('h2', { class: 'sidebar__heading sidebar__heading--tools', text: t('nav.tools') }),
+    h('button', { class: 'side-row side-row--tool', type: 'button', id: 'open-knowledge',
+      onclick: () => { ctx.openSavedKnowledge(); setDrawer(false); } },
+      icon('knowledge'), h('span', { class: 'label', text: t('nav.knowledge') })),
+    h('button', { class: 'side-row side-row--tool', type: 'button', id: 'open-apps',
+      onclick: () => { ctx.openApps(); setDrawer(false); } },
+      icon('apps'), h('span', { class: 'label', text: t('nav.apps') })),
+    h('button', { class: 'side-row side-row--tool', type: 'button', id: 'open-usage',
+      onclick: () => { ctx.openUsage(); setDrawer(false); } },
+      icon('analytics'), h('span', { class: 'label', text: t('nav.usage') })));
   const more = h('button', { class: 'btn btn--ghost', type: 'button', hidden: true,
                              onclick: () => store.loadList({ offset: store.items.length }).catch((e) => ctx.toast(e.message)) },
                  t('nav.load_more'));
@@ -41,7 +52,7 @@ export function createShell(ctx) {
       collapse, closeDrawerBtn),
     h('button', { class: 'side-row side-row--new', type: 'button', id: 'new-chat', onclick: () => { newChat(); } },
       h('span', { class: 'side-row__badge', 'aria-hidden': 'true' }, icon('action-add')), h('span', { class: 'label', text: t('nav.new_chat') })),
-    searchRow, searchBox, h('h2', { class: 'sidebar__heading', text: t('nav.recents') }), history, more, accountArea);
+    searchRow, searchBox, quickActions, h('h2', { class: 'sidebar__heading', text: t('nav.recents') }), history, more, accountArea);
 
   const title = h('h1', { class: 'topbar__title', id: 'chat-title' });
   const banner = h('div', { class: 'banner', id: 'banner', hidden: true });
