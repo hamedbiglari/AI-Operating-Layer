@@ -29,6 +29,8 @@ pytest-timeout==2.4.0
 httpx2==2.0.0  # Starlette TestClient
 
 # --- Phase 3 Document Intelligence (ADR-065, ADR-066) ---
+# 6.2.0 makes MarkItDown/Mammoth reject the valid Persian DOCX fixture; 6.1.3 is the last CI-passing version.
+lxml==6.1.3
 # MarkItDown: normalization only. Measured: correct on text PDF/DOCX/XLSX and
 # Persian; does NOT preserve PDF tables or embedded images.
 markitdown[pdf,docx,pptx,xlsx]==0.1.7
