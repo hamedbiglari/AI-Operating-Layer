@@ -302,13 +302,39 @@ def run_ingestion_job(
         # (the job row carries its own organization), but a caller that
         # knows the tenant should be able to state it - and a mismatch then
         # becomes a refusal rather than silent cross-tenant execution.
-        scoped = get_job(db, job_id=job_id, organization_id=organization_id)
+        job_scope = db.execute(select(SyncJob).where(
+            SyncJob.id == job_id, SyncJob.organization_id == organization_id,
+        )).scalar_one_or_none()
+        if job_scope is None:
+            return {"status": "skipped", "reason": "job not found for this organization"}
+        scoped = get_job(
+            db, job_id=job_id, organization_id=organization_id, user_id=job_scope.owner_user_id,
+        )
         if scoped is None:
             return {"status": "skipped", "reason": "job not found for this organization"}
 
     job = claim(db, job_id=job_id)
     if job is None:
         return {"status": "skipped", "reason": "job already terminal or missing"}
+
+    schedule_id = (job.payload or {}).get("refresh_schedule_id")
+    if schedule_id:
+        from app.models.knowledge_web_search import KnowledgeRefreshSchedule
+        try:
+            schedule_uuid = UUID(str(schedule_id))
+        except (TypeError, ValueError):
+            schedule_uuid = None
+        schedule = db.execute(select(KnowledgeRefreshSchedule).where(
+            KnowledgeRefreshSchedule.id == schedule_uuid,
+            KnowledgeRefreshSchedule.organization_id == job.organization_id,
+            KnowledgeRefreshSchedule.owner_user_id == job.owner_user_id,
+        )).scalar_one_or_none() if schedule_uuid else None
+        expires = schedule.authorization_expires_at if schedule else None
+        if schedule is None or schedule.status != "active" or not schedule.auto_process_authorized \
+                or expires is None or expires <= _now():
+            reason = "Scheduled source processing authorization is no longer active."
+            fail(db, job=job, error=reason, retryable=False)
+            return {"status": "error", "error": reason, "retryable": False}
 
     payload = job.payload or {}
     try:
@@ -327,23 +353,45 @@ def run_ingestion_job(
             from app.services.url_ingestion_service import fetch_and_ingest_url
 
             try:
+                validation = None
+                if "refresh_baseline" in payload:
+                    from app.services.source_refresh import validation_request
+                    validation = validation_request(
+                        payload.get("refresh_baseline", {}),
+                        strict_exhaustive=bool(payload.get("strict_exhaustive", True)),
+                    )
+                    payload = {**payload, "http_validation": validation}
+                    job.payload = payload
+                    db.commit()
                 outcome = fetch_and_ingest_url(
                     db,
                     organization_id=job.organization_id,
                     source_id=UUID(payload["source_id"]),
+                    owner_user_id=UUID(payload["owner_user_id"]),
                     url=payload["url"],
                     title=payload.get("title"),
                     language=payload.get("language", "en"),
                     enable_ocr=bool(payload.get("enable_ocr", True)),
                     ocr_languages=str(payload.get("ocr_languages", "eng")),
                     sync_job_id=job.id,
+                    etag=validation.get("etag") if validation else None,
+                    last_modified=validation.get("last_modified") if validation else None,
+                    force_unconditional=validation["force_unconditional"] if validation else True,
+                    validation_count=validation.get("validation_count") if validation else None,
                 )
             except UrlRejected as exc:
                 # Permanent, not retryable: a blocked target is blocked
                 # identically on every retry (see fetch_and_ingest_url's
                 # own docstring) — retrying would turn a policy rejection
                 # into a slow internal port scan.
-                fail(db, job=job, error=f"UrlRejected: {exc}", retryable=False)
+                if "refresh_baseline" in (job.payload or {}):
+                    payload = dict(job.payload or {})
+                    payload["refresh_check"] = {
+                        "state": exc.state, "http_status": exc.status_code,
+                        "error": str(exc)[:500],
+                    }
+                    job.payload = payload
+                fail(db, job=job, error=f"UrlRejected: {exc}", retryable=exc.retryable)
                 return {"status": "error", "error": f"UrlRejected: {exc}"}
         else:
             outcome = ingestion_service.process_pending_conversion(

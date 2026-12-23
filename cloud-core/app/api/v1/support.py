@@ -22,7 +22,7 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.models.support_ticket import SupportTicket, SupportTicketAttachment, SupportTicketMessage
 from app.models.user import User
-from app.schemas.common import Page, PaginationParams
+from app.schemas.common import Page, PaginationParams, SortParams, apply_sort
 from app.security.dependencies import get_current_user, require_platform_admin
 from app.services.audit import record_audit_log
 from app.services import email_campaign_service
@@ -241,7 +241,8 @@ def _safe_attachment_content_type(value: str | None) -> str:
 def _clean_attachment_name(value: str | None) -> str:
     name = (value or "attachment").replace("\\", "/").rsplit("/", 1)[-1]
     name = "".join(ch for ch in name if ch.isprintable() and unicodedata.category(ch) != "Cf").strip()
-    return name[:255] or "attachment"
+    name = name[:255].rstrip(". ")
+    return name or "attachment"
 
 
 def _attachment_response(item: SupportTicketAttachment, ticket: SupportTicket) -> Response:
@@ -297,12 +298,15 @@ def _store_support_attachment(
     attachment_id = uuid4()
     filename = _clean_attachment_name(upload.filename)
     store = get_support_attachment_store()
+    from app.services.transaction_journal import get_transaction_journal
+
     try:
-        store.put(
+        store.restore_transactionally(
             organization_id=ticket.organization_id,
             owner_user_id=ticket.user_id,
             attachment_id=attachment_id,
             data=data,
+            journal=get_transaction_journal(db),
         )
     except OSError:
         raise HTTPException(503, "Private support attachment storage is unavailable.")
@@ -333,14 +337,6 @@ def _store_support_attachment(
         db.commit()
     except Exception:
         db.rollback()
-        try:
-            store.delete(
-                organization_id=ticket.organization_id,
-                owner_user_id=ticket.user_id,
-                attachment_id=attachment_id,
-            )
-        except OSError:
-            logger.exception("Could not remove support upload after its database transaction failed.")
         raise
     return result
 
@@ -502,6 +498,7 @@ def save_vacation(payload: VacationSettings, actor: User = Depends(require_platf
                {"policy_id": payload.policy_id, "enabled": payload.enabled, "answers": json.dumps([a.model_dump() for a in payload.answers])})
     record_audit_log(db, organization_id=actor.organization_id, user_id=actor.id,
                      action="support.vacation_updated", resource_type="support_vacation",
+                     resource_id=None,
                      new_value={"enabled": payload.enabled, "answer_count": len(payload.answers)})
     db.commit()
     return payload
@@ -597,12 +594,12 @@ def assistant_status(user: User = Depends(get_current_user), db: Session = Depen
 
 
 @router.get("/support/tickets", response_model=Page[dict])
-def my_tickets(p: PaginationParams = Depends(), user: User = Depends(get_current_user),
+def my_tickets(p: PaginationParams = Depends(), sort: SortParams = Depends(), user: User = Depends(get_current_user),
                db: Session = Depends(get_db)):
     where = (SupportTicket.organization_id == user.organization_id, SupportTicket.user_id == user.id)
     total = db.scalar(select(func.count()).select_from(SupportTicket).where(*where)) or 0
-    rows = db.scalars(select(SupportTicket).where(*where).order_by(
-        SupportTicket.last_message_at.desc(), SupportTicket.id.desc()).limit(p.limit).offset(p.offset)).all()
+    stmt = apply_sort(select(SupportTicket).where(*where), SupportTicket, sort, "last_message_at")
+    rows = db.scalars(stmt.limit(p.limit).offset(p.offset)).all()
     return Page(items=[_out(x) for x in rows], total=total, limit=p.limit, offset=p.offset)
 
 
@@ -687,10 +684,30 @@ def user_close(ticket_id: UUID, user: User = Depends(get_current_user), db: Sess
     return _out(ticket)
 
 
+@router.delete("/support/tickets/{ticket_id}", status_code=204)
+def user_delete_ticket(ticket_id: UUID, user: User = Depends(get_current_user),
+                       db: Session = Depends(get_db)):
+    """Delete the caller's own support ticket and its private attachment files."""
+    ticket = _owned(db, user, ticket_id, True)
+    attachment_ids = list(db.scalars(select(SupportTicketAttachment.id).where(
+        SupportTicketAttachment.organization_id == ticket.organization_id,
+        SupportTicketAttachment.ticket_id == ticket.id,
+    )).all())
+    organization_id, owner_id = ticket.organization_id, ticket.user_id
+    email_campaign_service.scrub_support_ticket_notifications(db, ticket)
+    record_audit_log(db, organization_id=organization_id, user_id=user.id,
+                     action="support_ticket.deleted_by_owner", resource_type="support_ticket",
+                     resource_id=ticket.id)
+    db.delete(ticket)
+    db.commit()
+    _remove_attachment_files(organization_id, owner_id, attachment_ids)
+    return Response(status_code=204)
+
+
 @router.get("/admin/support/tickets", response_model=Page[dict])
 def admin_queue(p: PaginationParams = Depends(), status_filter: str | None = Query(None, alias="status"),
                 search: str | None = Query(None, max_length=320), user_id: UUID | None = None,
-                actor: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
+                sort: SortParams = Depends(), actor: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
     where = []
     if status_filter:
         if status_filter not in _STATUSES:
@@ -702,8 +719,8 @@ def admin_queue(p: PaginationParams = Depends(), status_filter: str | None = Que
         like = f"%{search.strip()}%"
         where.append(or_(SupportTicket.subject.ilike(like), SupportTicket.id.cast(String).ilike(like)))
     total = db.scalar(select(func.count()).select_from(SupportTicket).where(*where)) or 0
-    rows = db.scalars(select(SupportTicket).where(*where).order_by(
-        SupportTicket.last_message_at.desc(), SupportTicket.id.desc()).limit(p.limit).offset(p.offset)).all()
+    stmt = apply_sort(select(SupportTicket).where(*where), SupportTicket, sort, "last_message_at")
+    rows = db.scalars(stmt.limit(p.limit).offset(p.offset)).all()
     items = []
     for ticket in rows:
         owner = db.get(User, ticket.user_id)
@@ -712,7 +729,7 @@ def admin_queue(p: PaginationParams = Depends(), status_filter: str | None = Que
         items.append(data)
     for org in {x.organization_id for x in rows}:
         record_audit_log(db, organization_id=org, user_id=actor.id,
-            action="support_ticket.admin_queue_read", resource_type="support_ticket_queue")
+            action="support_ticket.admin_queue_read", resource_type="support_ticket_queue", resource_id=None)
     if rows:
         db.commit()
     return Page(items=items, total=total, limit=p.limit, offset=p.offset)
@@ -891,7 +908,7 @@ def download_my_backup(user: User = Depends(get_current_user), db: Session = Dep
     try:
         build_account_backup(db, user, spool)
         record_audit_log(db, organization_id=user.organization_id, user_id=user.id,
-            action="account.backup_exported", resource_type="account_backup")
+            action="account.backup_exported", resource_type="account_backup", resource_id=None)
         db.commit()
         spool.seek(0)
     except Exception:

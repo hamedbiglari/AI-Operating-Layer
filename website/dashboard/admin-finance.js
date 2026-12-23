@@ -273,13 +273,16 @@
     });
     walletBody.appendChild(block);
   }
+  var ledgerRequest = 0;
   function requestLedger(wallet) {
+    var request = ++ledgerRequest;
     ledgerPanel.hidden = false;
     ledgerBody.textContent = '';
     state(ledgerStatus, tr('Loading ledger…', 'در حال بارگذاری دفترکل…'));
     api('/admin/billing/organizations/' + encodeURIComponent(wallet.organization_id) + '/ledger?wallet_id=' +
         encodeURIComponent(wallet.wallet_id) + '&limit=50&offset=0')
       .then(function (page) {
+        if (request !== ledgerRequest) return;
         if (!page.items || !page.items.length) { state(ledgerStatus, tr('No ledger entries.', 'تراکنشی در دفترکل نیست.')); return; }
         state(ledgerStatus, (wallet.user_name || wallet.email || wallet.user_id) + ' · ' + wallet.organization_name);
         var t = table([tr('Date', 'تاریخ'), tr('Type', 'نوع'), tr('Amount', 'مبلغ'),
@@ -294,7 +297,7 @@
           t.body.appendChild(row);
         });
         ledgerBody.appendChild(t.wrap);
-      }).catch(function (error) { state(ledgerStatus, tr('Could not load ledger: ', 'بارگذاری دفترکل ناموفق بود: ') + error.message, true); });
+      }).catch(function (error) { if (request === ledgerRequest) state(ledgerStatus, tr('Could not load ledger: ', 'بارگذاری دفترکل ناموفق بود: ') + error.message, true); });
   }
   function requestFinance(offset) {
     var filter = statusFilter.value;
@@ -375,6 +378,10 @@
     if (event.key === 'Enter') { event.preventDefault(); requestFinance(0); }
   });
   document.addEventListener('aiol:live', function () {
+    ledgerRequest++;
+    ledgerPanel.hidden = true;
+    ledgerBody.textContent = '';
+    ledgerStatus.textContent = '';
     state(walletStatus, tr('Connected. Load wallet accounts when needed.', 'متصل شد. در صورت نیاز کیف پول‌ها را بارگذاری کنید.'));
     state(requestStatus, tr('Connected. Load finance requests when needed.', 'متصل شد. در صورت نیاز درخواست‌ها را بارگذاری کنید.'));
   });

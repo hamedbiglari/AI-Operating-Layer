@@ -85,7 +85,9 @@ def create_query_group(
     actor_user_id: UUID,
 ) -> QueryGroup:
     if target_entity_id is not None:
-        get_entity_or_404(db, entity_id=target_entity_id, organization_id=organization_id)
+        get_entity_or_404(
+            db, entity_id=target_entity_id, organization_id=organization_id, user_id=actor_user_id
+        )
 
     group = QueryGroup(
         organization_id=organization_id,

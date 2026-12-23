@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.coupon import Coupon, CouponRedemption
@@ -15,12 +15,18 @@ def normalize_code(value: str | None) -> str:
     return (value or "").strip().upper()
 
 
-def current_coupon(db: Session, code: str | None, *, lock: bool = False) -> Coupon:
+def current_coupon(
+    db: Session, code: str | None, *, organization_id: UUID | None = None, lock: bool = False,
+) -> Coupon:
     normalized = normalize_code(code)
     if not normalized:
         raise HTTPException(422, "Enter a discount code.")
-    row = db.scalar(select(Coupon).where(Coupon.code == normalized).with_for_update() if lock
-                    else select(Coupon).where(Coupon.code == normalized))
+    # Campaigns without a tenant context may only advertise platform coupons.
+    scope = Coupon.organization_id.is_(None)
+    if organization_id is not None:
+        scope = or_(scope, Coupon.organization_id == organization_id)
+    query = select(Coupon).where(Coupon.code == normalized, scope)
+    row = db.scalar(query.with_for_update() if lock else query)
     now = datetime.now(timezone.utc)
     if row is None or not row.active or row.starts_at > now or (row.ends_at is not None and row.ends_at <= now):
         raise HTTPException(422, "This discount code is invalid, inactive, or outside its scheduled dates.")
@@ -29,11 +35,11 @@ def current_coupon(db: Session, code: str | None, *, lock: bool = False) -> Coup
 
 def quote_coupon(
     db: Session, *, code: str | None, amount_cents: int, user_id: UUID,
-    lock: bool = False, check_limits: bool = True,
+    organization_id: UUID, lock: bool = False, check_limits: bool = True,
 ) -> dict:
     if amount_cents <= 0:
         raise HTTPException(422, "Top-up amount must be positive.")
-    coupon = current_coupon(db, code, lock=lock)
+    coupon = current_coupon(db, code, organization_id=organization_id, lock=lock)
     if amount_cents < coupon.min_amount_cents:
         raise HTTPException(422, "This code requires a higher top-up amount.")
     if check_limits:

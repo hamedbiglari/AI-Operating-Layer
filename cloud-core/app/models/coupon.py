@@ -21,6 +21,9 @@ class Coupon(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint("ends_at IS NULL OR ends_at > starts_at", name="ck_coupons_date_window"),
         Index("ix_coupons_active_window", "active", "starts_at", "ends_at"),
     )
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=True, index=True,
+    )
     code: Mapped[str] = mapped_column(String(40), nullable=False)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     discount_type: Mapped[str] = mapped_column(String(12), nullable=False)

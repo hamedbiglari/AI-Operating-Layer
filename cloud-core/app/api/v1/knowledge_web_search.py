@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -16,7 +17,10 @@ from app.models.enums import ADMIN_ROLES, KNOWLEDGE_EDITOR_ROLES
 from app.models.knowledge_web_search import KnowledgeWebSearchRun
 from app.models.user import User
 from app.security.dependencies import get_current_user, require_roles
-from app.services import knowledge_gap_service, knowledge_service, knowledge_web_search_service as svc
+from app.services import (
+    knowledge_gap_service, knowledge_service, knowledge_refresh_schedule_service as schedule_svc,
+    knowledge_web_search_service as svc,
+)
 from app.services.audit import record_audit_log
 
 
@@ -35,7 +39,7 @@ class SearchRunIn(BaseModel):
     gap_id: UUID | None = None
     mode: Literal["saved_keywords", "manual_update", "gap_auto", "gap_manual"]
     queries: list[str] = Field(default_factory=list, max_length=250)
-    depth: int = Field(default=20, ge=1, le=200)
+    depth: int = Field(default=20, ge=1, le=50000)
     country: str = Field(default="US", min_length=2, max_length=3, pattern=r"^(?:[A-Za-z]{2}|ALL)$")
     search_lang: str = Field(default="en", min_length=2, max_length=12, pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z]{2})?$")
 
@@ -44,7 +48,30 @@ class ResultSelectionIn(BaseModel):
     result_ids: list[UUID] = Field(default_factory=list, max_length=500)
     selected: bool | None = None
     select_all: bool | None = None
-    select_top_n: int | None = Field(default=None, ge=1, le=50_000)
+    select_top_n: int | None = Field(default=None, ge=1, strict=True)
+
+
+class RefreshRunIn(BaseModel):
+    strict_exhaustive: bool = True
+
+
+class RefreshScheduleIn(BaseModel):
+    frequency: Literal["manual", "daily", "weekly", "monthly", "quarterly", "semiannual", "annual", "custom"]
+    timezone: str = Field(default="UTC", min_length=1, max_length=80)
+    local_time: str = Field(default="03:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    weekday: int | None = Field(default=0, ge=0, le=6)
+    day_of_month: int | None = Field(default=1, ge=1, le=28)
+    month_of_year: int | None = Field(default=1, ge=1, le=12)
+    interval_days: int | None = Field(default=7, ge=1, le=3650)
+    run_mode: Literal["recheck_urls", "discover", "both"] = "both"
+    depth: int = Field(default=20, ge=1, le=50000)
+    country: str = Field(default="US", min_length=2, max_length=3, pattern=r"^(?:[A-Za-z]{2}|ALL)$")
+    search_lang: str = Field(default="en", min_length=2, max_length=12, pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z]{2})?$")
+    status: Literal["active", "paused", "cancelled"] = "active"
+    auto_process_authorized: bool = False
+    authorization_expires_at: datetime | None = None
+    max_sources_per_run: int = Field(default=100, ge=1, le=50000)
+    max_provider_requests_per_run: int = Field(default=100, ge=1, le=10000)
 
 
 def _run_view(run: KnowledgeWebSearchRun) -> dict:
@@ -59,6 +86,8 @@ def _run_view(run: KnowledgeWebSearchRun) -> dict:
         "depth": run.requested_depth,
         "country": run.country,
         "search_lang": run.search_lang,
+        "refresh_options": run.refresh_options or {},
+        "discovery_metadata": run.discovery_metadata or {},
         "result_count": run.result_count,
         "new_result_count": run.new_result_count,
         "previously_seen_count": run.previously_seen_count,
@@ -201,9 +230,69 @@ def list_search_runs(
     return {**page, "items": [_run_view(row) for row in page["items"]]}
 
 
+@router.post("/refresh/{knowledge_id}")
+def prepare_refresh(knowledge_id: UUID, body: RefreshRunIn | None = Body(default=None),
+                    user: User = Editor, db: Session = Depends(get_db)) -> dict:
+    knowledge_service.get_knowledge_object_or_404(
+        db, object_id=knowledge_id, organization_id=user.organization_id, user_id=user.id)
+    return _run_view(svc.refresh_run(db, knowledge_id, user.id, user.organization_id,
+                                    strict_exhaustive=body.strict_exhaustive if body else True))
+
+
+@router.get("/schedules/{knowledge_id}")
+def get_refresh_schedule(knowledge_id: UUID, user: User = Depends(get_current_user),
+                         db: Session = Depends(get_db)) -> dict | None:
+    knowledge_service.get_knowledge_object_or_404(
+        db, object_id=knowledge_id, organization_id=user.organization_id, user_id=user.id,
+    )
+    row = schedule_svc.get_schedule(
+        db, organization_id=user.organization_id, user_id=user.id, knowledge_id=knowledge_id,
+    )
+    return schedule_svc.schedule_view(row)
+
+
+@router.put("/schedules/{knowledge_id}")
+def put_refresh_schedule(knowledge_id: UUID, body: RefreshScheduleIn,
+                         user: User = Editor, db: Session = Depends(get_db)) -> dict:
+    knowledge = knowledge_service.get_knowledge_object_or_404(
+        db, object_id=knowledge_id, organization_id=user.organization_id, user_id=user.id,
+    )
+    row = schedule_svc.save_schedule(
+        db, organization_id=user.organization_id, user_id=user.id, knowledge=knowledge,
+        values={**body.model_dump(), "country": body.country.upper(), "search_lang": body.search_lang.lower()},
+    )
+    return schedule_svc.schedule_view(row)
+
+
+@router.post("/schedules/{knowledge_id}/{action}")
+def change_refresh_schedule(knowledge_id: UUID, action: Literal["pause", "resume", "cancel"],
+                            user: User = Editor, db: Session = Depends(get_db)) -> dict:
+    knowledge_service.get_knowledge_object_or_404(
+        db, object_id=knowledge_id, organization_id=user.organization_id, user_id=user.id,
+    )
+    row = schedule_svc.get_schedule(
+        db, organization_id=user.organization_id, user_id=user.id, knowledge_id=knowledge_id,
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Refresh schedule not found")
+    state = {"pause": "paused", "resume": "active", "cancel": "cancelled"}[action]
+    return schedule_svc.schedule_view(schedule_svc.change_state(db, row=row, state=state))
+
+
 @router.get("/runs/{run_id}")
 def get_search_run(run_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
     return _run_view(svc.get_run(db, run_id=run_id, organization_id=user.organization_id, user_id=user.id))
+
+
+def _page_view(db, run, page):
+    page = {**page, "refresh_counts": svc.refresh.summary(db, run)}
+    checks = svc.refresh.outcomes(db, run, page["items"]) if run.provider == svc.refresh.PROVIDER else {}
+    return {**page, "items": [
+        {**_result_view(row),
+         "content_check": checks.get(row.ingestion_job_id, (None, None, None))[1],
+         "content_comparison": checks.get(row.ingestion_job_id, (None, None, None))[2]}
+        for row in page["items"]
+    ]}
 
 
 @router.get("/runs/{run_id}/results")
@@ -216,7 +305,7 @@ def list_search_results(
 ) -> dict:
     run = svc.get_run(db, run_id=run_id, organization_id=user.organization_id, user_id=user.id)
     page = svc.list_results(db, run=run, limit=limit, offset=offset)
-    return {**page, "items": [_result_view(row) for row in page["items"]]}
+    return _page_view(db, run, page)
 
 
 @router.patch("/runs/{run_id}/selection")
@@ -234,7 +323,7 @@ def update_result_selection(
         db, run=run, result_ids=body.result_ids, selected=body.selected,
         select_all=body.select_all, select_top_n=body.select_top_n,
     )
-    return {**page, "items": [_result_view(row) for row in page["items"]]}
+    return _page_view(db, run, page)
 
 
 @router.post("/runs/{run_id}/import", status_code=status.HTTP_202_ACCEPTED)

@@ -37,9 +37,28 @@ from app.models.enums import AIExecutionStatus
 class OpenAIAdapter:
     provider = "openai"
 
-    def __init__(self, *, transport: httpx.BaseTransport | None = None, api_key: str | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        transport: httpx.BaseTransport | None = None,
+        api_key: str | None = None,
+        api_base_url: str | None = None,
+        api_prefix: str | None = None,
+        max_tokens_field: str = "max_completion_tokens",
+    ) -> None:
         self._transport = transport
         self._api_key_override = api_key
+        # Account adapters pass a vendor-approved origin and path prefix. The
+        # AI Center validates both against its static provider allowlist.
+        self._api_base_url = api_base_url
+        self._api_prefix = api_prefix
+        self._max_tokens_field = max_tokens_field
+
+    def _endpoint_url(self, path: str) -> str:
+        base = (self._api_base_url or settings.OPENAI_API_BASE_URL).rstrip("/")
+        prefix = self._api_prefix if self._api_prefix is not None else "/v1"
+        prefix = "/" + prefix.strip("/") if prefix.strip("/") else ""
+        return f"{base}{prefix}/{path.lstrip('/')}"
 
     def _api_key(self) -> str | None:
         if self._api_key_override is not None:
@@ -56,16 +75,13 @@ class OpenAIAdapter:
         if not key:
             raise AdapterError(error_code="not_configured", status=AIExecutionStatus.FAILED,
                                retryable=False, safe_message="Provider credential is not configured")
-        body = {
-            "model": model,
-            "max_completion_tokens": request.max_output_tokens,
-            "messages": [{"role": "user", "content": request.prompt}],
-        }
+        body = {"model": model, self._max_tokens_field: request.max_output_tokens,
+                "messages": [{"role": "user", "content": request.prompt}]}
         if request.system:
             # separate channel: outranks anything in the user turn
             body["messages"].insert(0, {"role": "system", "content": request.system})
         headers = {"Authorization": f"Bearer {key}", "content-type": "application/json"}
-        url = settings.OPENAI_API_BASE_URL.rstrip("/") + "/v1/chat/completions"
+        url = self._endpoint_url("chat/completions")
         cap = settings.AI_MAX_RESPONSE_BYTES
         try:
             with httpx.Client(timeout=settings.AI_PROVIDER_TIMEOUT_SECONDS, transport=self._transport) as client:
@@ -130,7 +146,7 @@ class OpenAIAdapter:
         key = self._api_key()
         if not key:
             return "BLOCKED_EXTERNAL_DEPENDENCY", None, "No credential configured"
-        url = settings.OPENAI_API_BASE_URL.rstrip("/") + "/v1/models"
+        url = self._endpoint_url("models")
         try:
             with httpx.Client(timeout=settings.AI_PROVIDER_TIMEOUT_SECONDS, transport=self._transport) as c:
                 r = c.get(url, headers={"Authorization": f"Bearer {key}"})

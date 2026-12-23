@@ -177,14 +177,15 @@ def _adapters(db, a, echo):
 
 def _run(db, org, ko, pol, **kw):
     budgets = kw.pop("budgets", ca.Budgets(context_tokens=1000, max_output_tokens=300))
-    return svc.create_run(db, organization_id=uuid.UUID(org["organization"]["id"]), user_id=None,
+    return svc.create_run(db, organization_id=uuid.UUID(org["organization"]["id"]),
+                          user_id=uuid.UUID(org["user"]["id"]),
                           knowledge_object_id=uuid.UUID(ko["id"]), task="Summarise composition", budgets=budgets,
                           policy_id=uuid.UUID(pol["id"]) if pol else None, **kw)
 
 
 @pytest.fixture()
-def org(register_org):
-    return register_org()
+def org(funded_register_org):
+    return funded_register_org()
 
 
 def test_plan_shows_packs_and_budgets_without_calling_a_model(client, db_session, org):
@@ -299,11 +300,11 @@ def test_publishing_numbers_citations_from_the_units_own_sources(client, db_sess
     assert client.post(f"{S}/runs/{run.id}/publish", headers=h).status_code == 409
 
 
-def test_runs_are_tenant_scoped(client, db_session, org, register_org):
+def test_runs_are_tenant_scoped(client, db_session, org, funded_register_org):
     h = org["headers"]
     ko, _ = _topic_with_claims(client, h, db_session, n=2)
     plan = client.post(f"{S}/plan", headers=h, json={"knowledge_object_id": ko["id"], "task": "summarise"}).json()
-    other = register_org()["headers"]
+    other = funded_register_org()["headers"]
     assert client.get(f"{S}/runs/{plan['id']}", headers=other).status_code == 404
     assert client.get(f"{S}/runs", headers=other).json()["total"] == 0
     assert client.post(f"{S}/plan", headers=other, json={"knowledge_object_id": ko["id"], "task": "summarise"}).status_code == 404
@@ -313,6 +314,7 @@ def test_runs_are_tenant_scoped(client, db_session, org, register_org):
 def _job(db, org, pol, n):
     job, _ = ai_job_service.create_job(db, organization_id=uuid.UUID(org["organization"]["id"]),
                                        job_key=f"j-{uuid.uuid4().hex[:6]}", goal="g", policy_id=uuid.UUID(pol["id"]),
+                                       user_id=uuid.UUID(org["user"]["id"]),
                                        items=[{"key": f"i{k}", "prompt": f"p{k}"} for k in range(n)])
     return job
 

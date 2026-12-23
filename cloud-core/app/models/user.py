@@ -8,6 +8,7 @@ than deleting the row, preserving audit/history integrity.
 import uuid
 from datetime import datetime
 
+import sqlalchemy as sa
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy import Integer, TIMESTAMP, ForeignKey, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
@@ -22,6 +23,7 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (
         # Phase 17: composite tenant-FK target for ai_executions (ADR-037).
         UniqueConstraint("id", "organization_id", name="uq_users_id_organization_id"),
+        sa.UniqueConstraint("email", name="uq_users_email"),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -30,7 +32,7 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
         index=True,
     )
-    email: Mapped[str] = mapped_column(String(320), nullable=False, unique=True, index=True)
+    email: Mapped[str] = mapped_column(String(320), nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[UserRole] = mapped_column(
         SAEnum(UserRole, name="user_role", values_callable=lambda e: [m.value for m in e]),

@@ -115,9 +115,10 @@ def test_identical_content_is_stored_once(temp_store, register_org) -> None:
     import uuid as _uuid
 
     organization_id = _uuid.uuid4()
+    owner_user_id = _uuid.uuid4()
     data = b"%PDF-1.4 identical"
-    first = temp_store.put(organization_id=organization_id, data=data, filename="a.pdf")
-    second = temp_store.put(organization_id=organization_id, data=data, filename="b.pdf")
+    first = temp_store.put(organization_id=organization_id, owner_user_id=owner_user_id, data=data, filename="a.pdf")
+    second = temp_store.put(organization_id=organization_id, owner_user_id=owner_user_id, data=data, filename="b.pdf")
 
     assert first.storage_path == second.storage_path
     assert second.deduplicated is True
@@ -140,21 +141,23 @@ def test_store_refuses_a_path_outside_the_callers_tenant(temp_store) -> None:
     import uuid as _uuid
 
     org_a, org_b = _uuid.uuid4(), _uuid.uuid4()
-    stored = temp_store.put(organization_id=org_b, data=b"%PDF-1.4 b", filename="b.pdf")
+    user_a, user_b = _uuid.uuid4(), _uuid.uuid4()
+    stored = temp_store.put(organization_id=org_b, owner_user_id=user_b, data=b"%PDF-1.4 b", filename="b.pdf")
 
     with pytest.raises(PermissionError):
-        temp_store.get(organization_id=org_a, storage_path=stored.storage_path)
+        temp_store.get(organization_id=org_a, owner_user_id=user_a, storage_path=stored.storage_path)
 
 
 def test_store_refuses_traversal_in_the_stored_path(temp_store) -> None:
     import uuid as _uuid
 
     organization_id = _uuid.uuid4()
-    temp_store.put(organization_id=organization_id, data=b"%PDF-1.4 x", filename="x.pdf")
+    owner_user_id = _uuid.uuid4()
+    temp_store.put(organization_id=organization_id, owner_user_id=owner_user_id, data=b"%PDF-1.4 x", filename="x.pdf")
 
     with pytest.raises((PermissionError, FileNotFoundError)):
         temp_store.get(
-            organization_id=organization_id,
+            organization_id=organization_id, owner_user_id=owner_user_id,
             storage_path=str(temp_store.root / str(organization_id) / ".." / ".." / "etc" / "passwd"),
         )
 
@@ -164,8 +167,9 @@ def test_uploaded_filename_never_appears_in_the_storage_path(temp_store) -> None
     import uuid as _uuid
 
     organization_id = _uuid.uuid4()
+    owner_user_id = _uuid.uuid4()
     stored = temp_store.put(
-        organization_id=organization_id, data=b"%PDF-1.4 y",
+        organization_id=organization_id, owner_user_id=owner_user_id, data=b"%PDF-1.4 y",
         filename="../../../etc/passwd.pdf",
     )
     assert "passwd" not in stored.storage_path
@@ -179,7 +183,7 @@ def test_unsafe_suffix_is_not_carried_into_storage(temp_store) -> None:
     import uuid as _uuid
 
     stored = temp_store.put(
-        organization_id=_uuid.uuid4(), data=b"binary", filename="payload.sh"
+        organization_id=_uuid.uuid4(), owner_user_id=_uuid.uuid4(), data=b"binary", filename="payload.sh"
     )
     assert not stored.storage_path.endswith(".sh")
 
@@ -189,7 +193,7 @@ def test_stored_file_is_not_world_readable(temp_store) -> None:
     import uuid as _uuid
 
     stored = temp_store.put(
-        organization_id=_uuid.uuid4(), data=b"%PDF-1.4 z", filename="z.pdf"
+        organization_id=_uuid.uuid4(), owner_user_id=_uuid.uuid4(), data=b"%PDF-1.4 z", filename="z.pdf"
     )
     mode = Path(stored.storage_path).stat().st_mode & 0o777
     assert mode == 0o600, f"stored original is mode {oct(mode)}, expected 0600"

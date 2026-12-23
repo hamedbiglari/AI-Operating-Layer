@@ -54,6 +54,7 @@ DELETION
 import uuid
 from datetime import datetime
 
+import sqlalchemy as sa
 from sqlalchemy import (
     TIMESTAMP,
     CheckConstraint,
@@ -84,6 +85,50 @@ PARENT_COLUMN_FOR_TYPE: dict[AIParentType, str] = {
     AIParentType.VISIBILITY_RUN: "visibility_run_id",
     AIParentType.AI_JOB: "ai_job_id",   # AI Center, migration 0020
 }
+
+
+_COMPOSITE_FKS = (
+    # (table, name, local cols, target table, on-delete clause)
+    ("ai_executions", "fk_ai_executions_visibility_run", "visibility_run_id, organization_id",
+     "visibility_runs", "SET NULL (visibility_run_id)"),
+    ("ai_executions", "fk_ai_executions_knowledge_object", "knowledge_object_id, organization_id",
+     "knowledge_objects", "SET NULL (knowledge_object_id)"),
+    ("ai_executions", "fk_ai_executions_user", "user_id, organization_id",
+     "users", "SET NULL (user_id)"),
+    ("ai_executions", "fk_ai_executions_installation", "installation_id, organization_id",
+     "installations", "SET NULL (installation_id)"),
+    ("ai_executions", "fk_ai_executions_previous", "previous_execution_id, organization_id",
+     "ai_executions", "RESTRICT"),
+    ("ai_executions", "fk_ai_executions_ai_job", "ai_job_id, organization_id",
+     "ai_jobs", "SET NULL (ai_job_id)"),
+    ("ai_executions", "fk_ai_executions_provider_account", "provider_account_id, organization_id",
+     "ai_provider_accounts", "SET NULL (provider_account_id)"),
+    ("visibility_tests", "fk_visibility_tests_ai_execution", "ai_execution_id, organization_id",
+     "ai_executions", "SET NULL (ai_execution_id)"),
+)
+
+TARGET_UNIQUES = (
+    ("visibility_runs", "uq_visibility_runs_id_organization_id"),
+    ("knowledge_objects", "uq_knowledge_objects_id_organization_id"),
+    ("users", "uq_users_id_organization_id"),
+)
+
+
+def execution_foreign_keys(table_name: str) -> tuple[sa.ForeignKeyConstraint, ...]:
+    """Expose the ordinary constraint shape installed by _after_create to Alembic.
+
+    PostgreSQL's column-specific SET NULL is applied by the shared raw-DDL
+    listener. The generic ORM constraint is excluded from CREATE TABLE, and
+    Alembic normalizes reflection to this portable action for comparison.
+    """
+    return tuple(
+        sa.ForeignKeyConstraint(
+            columns.split(", "), [f"{target}.id", f"{target}.organization_id"],
+            name=name, ondelete=action.split(" (", 1)[0],
+        ).ddl_if(callable_=lambda *args, **kwargs: False)
+        for table, name, columns, target, action in _COMPOSITE_FKS
+        if table == table_name
+    )
 
 
 class AIExecution(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -138,6 +183,7 @@ class AIExecution(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "ix_ai_executions_running_started", "started_at",
             postgresql_where="status = 'running'",
         ),
+        *execution_foreign_keys("ai_executions"),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -206,33 +252,6 @@ class AIExecution(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 # Raw DDL shared (textually) with migration 0017. Every statement is
 # idempotent so it is safe on a database already built by alembic.
 # ---------------------------------------------------------------------------
-_COMPOSITE_FKS = (
-    # (table, name, local cols, target table, on-delete clause)
-    ("ai_executions", "fk_ai_executions_visibility_run", "visibility_run_id, organization_id",
-     "visibility_runs", "SET NULL (visibility_run_id)"),
-    ("ai_executions", "fk_ai_executions_knowledge_object", "knowledge_object_id, organization_id",
-     "knowledge_objects", "SET NULL (knowledge_object_id)"),
-    ("ai_executions", "fk_ai_executions_user", "user_id, organization_id",
-     "users", "SET NULL (user_id)"),
-    ("ai_executions", "fk_ai_executions_installation", "installation_id, organization_id",
-     "installations", "SET NULL (installation_id)"),
-    ("ai_executions", "fk_ai_executions_previous", "previous_execution_id, organization_id",
-     "ai_executions", "RESTRICT"),
-    ("ai_executions", "fk_ai_executions_ai_job", "ai_job_id, organization_id",
-     "ai_jobs", "SET NULL (ai_job_id)"),
-    ("ai_executions", "fk_ai_executions_provider_account", "provider_account_id, organization_id",
-     "ai_provider_accounts", "SET NULL (provider_account_id)"),
-    ("visibility_tests", "fk_visibility_tests_ai_execution", "ai_execution_id, organization_id",
-     "ai_executions", "SET NULL (ai_execution_id)"),
-)
-
-TARGET_UNIQUES = (
-    ("visibility_runs", "uq_visibility_runs_id_organization_id"),
-    ("knowledge_objects", "uq_knowledge_objects_id_organization_id"),
-    ("users", "uq_users_id_organization_id"),
-)
-
-
 def composite_fk_statements() -> list[str]:
     stmts = []
     for table, name, cols, target, on_delete in _COMPOSITE_FKS:

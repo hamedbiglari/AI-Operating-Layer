@@ -28,6 +28,7 @@ does not guess which of the five types happen to be symmetric.
 import uuid
 from datetime import datetime
 
+import sqlalchemy as sa
 from sqlalchemy import TIMESTAMP, CheckConstraint, Enum as SAEnum, ForeignKey, Numeric, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -48,6 +49,14 @@ class ProductRelation(UUIDPrimaryKeyMixin, Base):
             "confidence IS NULL OR (confidence >= 0 AND confidence <= 1)",
             name="ck_product_relations_confidence_range",
         ),
+        sa.ForeignKeyConstraint(
+            ["product_id", "organization_id"], ["products.id", "products.organization_id"],
+            name="fk_product_relations_product_organization", ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["related_product_id", "organization_id"], ["products.id", "products.organization_id"],
+            name="fk_product_relations_related_organization", ondelete="CASCADE",
+        ),
     )
 
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), default=utcnow, nullable=False)
@@ -60,13 +69,11 @@ class ProductRelation(UUIDPrimaryKeyMixin, Base):
     )
     product_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("products.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     related_product_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("products.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )

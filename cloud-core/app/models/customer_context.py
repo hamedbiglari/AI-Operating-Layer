@@ -28,6 +28,7 @@ preferences (e.g. "prefers organic"), not a behavioural dossier.
 
 import uuid
 
+import sqlalchemy as sa
 from sqlalchemy import Enum as SAEnum, ForeignKey, String
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -46,6 +47,9 @@ from app.models.enums import (
 
 class CustomerContext(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "customer_contexts"
+    __table_args__ = (
+        sa.UniqueConstraint("id", "organization_id", name="uq_customer_contexts_id_organization_id"),
+    )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

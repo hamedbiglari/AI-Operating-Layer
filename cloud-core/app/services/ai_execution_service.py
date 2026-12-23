@@ -138,18 +138,31 @@ def _finalize(db: Session, execution: AIExecution, *, status: AIExecutionStatus,
         if estimated is None:
             logger.warning("wallet hold awaits usage reconciliation execution=%s reservation=%s",
                            execution.id, wallet_reservation_id)
-        elif execution.user_id is None:
-            logger.error("wallet hold cannot be charged without an owner user execution=%s reservation=%s",
-                         execution.id, wallet_reservation_id)
         else:
-            customer_cents = int((estimated * Decimal("103")).to_integral_value(rounding=ROUND_CEILING))
-            settlement = billing_service.settle(
-                db, organization_id=execution.organization_id, user_id=execution.user_id,
-                reservation_id=wallet_reservation_id, actual_cents=customer_cents, commit=False,
-            )
-            if settlement is None:
-                logger.error("wallet hold is below the reserved amount; left open for reconciliation execution=%s reservation=%s",
+            # Billing ownership is independent from execution attribution: a
+            # machine execution has no user actor, and a user may be deleted
+            # while the reservation still belongs to the wallet that funded it.
+            from app.models.billing_wallet import Wallet, WalletReservation
+
+            reservation = db.execute(select(WalletReservation).where(
+                WalletReservation.id == wallet_reservation_id,
+                WalletReservation.organization_id == execution.organization_id,
+            )).scalar_one_or_none()
+            wallet = db.get(Wallet, reservation.wallet_id) if reservation is not None else None
+            billing_user_id = wallet.owner_user_id if wallet is not None else None
+            if billing_user_id is None:
+                logger.error("wallet hold cannot be charged without its wallet owner execution=%s reservation=%s",
                              execution.id, wallet_reservation_id)
+                billing_user_id = None
+            else:
+                customer_cents = int((estimated * Decimal("103")).to_integral_value(rounding=ROUND_CEILING))
+                settlement = billing_service.settle(
+                    db, organization_id=execution.organization_id, user_id=billing_user_id,
+                    reservation_id=wallet_reservation_id, actual_cents=customer_cents, commit=False,
+                )
+                if settlement is None:
+                    logger.error("wallet hold is below the reserved amount; left open for reconciliation execution=%s reservation=%s",
+                                 execution.id, wallet_reservation_id)
     db.commit()
     db.refresh(execution)
     logger.info("ai_execution finished id=%s status=%s error_code=%s duration_ms=%s",

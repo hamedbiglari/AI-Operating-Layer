@@ -171,7 +171,7 @@ def unarchive_conversation(conversation_id: UUID, user: User = Reader,
 
 
 @router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_conversation(conversation_id: UUID, user: User = Depends(require_platform_admin),
+def delete_conversation(conversation_id: UUID, user: User = Depends(get_current_user),
                         db: Session = Depends(get_db)) -> Response:
     convo = svc.get_conversation(db, organization_id=user.organization_id, user_id=user.id,
                                  conversation_id=conversation_id, for_update=True)

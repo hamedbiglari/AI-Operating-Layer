@@ -27,7 +27,18 @@ def test_create_all_builds_every_table_on_an_empty_database(db_engine) -> None:
         Base.metadata.create_all(bind=engine)
         with engine.connect() as conn:
             made = conn.execute(text("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")).scalar_one()
-        assert made == len(Base.metadata.tables)
+            assert made == len(Base.metadata.tables)
+            # The raw DDL path must retain tenant keys when a reference is deleted.
+            from app.models.ai_execution import _COMPOSITE_FKS
+
+            constraints = dict(conn.execute(text(
+                "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
+                "WHERE contype = 'f' AND connamespace = 'public'::regnamespace"
+            )).all())
+            for _, name, columns, target, action in _COMPOSITE_FKS:
+                assert constraints[name] == (
+                    f"FOREIGN KEY ({columns}) REFERENCES {target}(id, organization_id) ON DELETE {action}"
+                )
     finally:
         engine.dispose()
         with admin.connect() as conn:

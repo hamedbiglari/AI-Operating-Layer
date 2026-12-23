@@ -209,7 +209,9 @@ def get_knowledge_provenance(db: Session, *, ko_id: UUID, org_id: UUID, user_id:
             for e in evidence
         },
         "sources": {
-            s.id: {"id": s.id, "title": s.title, "url": _safe_http_url(s.url), "doi": s.doi, "full_text_accessed": s.full_text_accessed}
+            s.id: {"id": s.id, "title": s.title,
+                   **({"url": safe_url} if (safe_url := _safe_http_url(s.url)) is not None else {}),
+                   "doi": s.doi, "full_text_accessed": s.full_text_accessed}
             for s in sources
         },
         "documents": {

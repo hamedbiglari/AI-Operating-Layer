@@ -82,7 +82,7 @@ def reclaim_stalled_ingestions() -> dict:
 
 
 @celery_app.task(name="visibility.execute_run", bind=True, max_retries=2, default_retry_delay=5)
-def execute_visibility_run(self, run_id: str) -> dict:  # noqa: ANN001
+def execute_visibility_run(self, run_id: str, actor_user_id: str) -> dict:  # noqa: ANN001
     """Thin wrapper over `visibility_run_service.execute_run` (P12-18 §9).
 
     The body lives in the service so the real chain is testable without a
@@ -95,7 +95,9 @@ def execute_visibility_run(self, run_id: str) -> dict:  # noqa: ANN001
     from app.services import visibility_run_service
 
     with SessionLocal() as db:
-        return visibility_run_service.execute_run(db, run_id=UUID(run_id))
+        return visibility_run_service.execute_run(
+            db, run_id=UUID(run_id), actor_user_id=UUID(actor_user_id),
+        )
 
 
 @celery_app.task(name="ai_executions.reclaim_stale")
@@ -146,7 +148,25 @@ def run_ai_job(job_id: str) -> dict:
         job = db.get(AIJob, UUID(job_id))
         if job is None or job.status not in ("queued", "paused", "blocked"):
             return {"skipped": True}
-        return ai_job_service.run_job(db, job)
+        try:
+            result = ai_job_service.run_job(db, job)
+        except Exception:
+            if getattr(job, "stage", None) == "component_audit_review":
+                try:
+                    db.refresh(job)
+                    from app.services.knowledge_component_audit_service import apply_semantic_review_result
+
+                    apply_semantic_review_result(db, job=job)
+                except Exception:  # noqa: BLE001
+                    logging.getLogger(__name__).exception(
+                        "Failed to persist semantic-review failure for job %s", job.id,
+                    )
+            raise
+        if getattr(job, "stage", None) == "component_audit_review":
+            from app.services.knowledge_component_audit_service import apply_semantic_review_result
+
+            apply_semantic_review_result(db, job=job)
+        return result
     finally:
         db.close()
 
@@ -521,11 +541,128 @@ def purge_expired_support_ticket_attachments(limit: int = 500) -> int:
         return int(result.rowcount or 0)
 
 
+@celery_app.task(name="support.recover_attachment_publications")
+def recover_support_attachment_publications() -> dict[str, int]:
+    """Resolve staged support-attachment publications after crashes or ambiguous commits."""
+    from app.ingestion.storage import get_store
+    from app.services.support_attachment_storage import get_support_attachment_store
+    from app.services.transactional_source_storage import (
+        recover_original_source_publications,
+    )
+
+    with SessionLocal() as db:
+        attachment_counts = get_support_attachment_store().recover(db)
+        source_counts = recover_original_source_publications(get_store(), db)
+        return {
+            key: attachment_counts[key] + source_counts[key]
+            for key in ("published", "adopted", "removed", "conflicts")
+        }
+
 
 @celery_app.task(name="knowledge_web_search.execute_run")
 def execute_knowledge_web_search(run_id: str) -> dict:
     """Run one durable, tenant-scoped online source discovery session."""
     from app.services.knowledge_web_search_service import execute_run
+    from app.models.knowledge_web_search import KnowledgeWebSearchRun
 
     with SessionLocal() as db:
-        return execute_run(db, run_id=UUID(run_id))
+        run = db.get(KnowledgeWebSearchRun, UUID(run_id))
+        if run is not None:
+            schedule_id = (run.refresh_options or {}).get("schedule_id")
+            if schedule_id:
+                from app.models.knowledge_web_search import KnowledgeRefreshSchedule
+                from datetime import datetime, timezone
+                schedule = db.get(KnowledgeRefreshSchedule, UUID(schedule_id))
+                if schedule is None or schedule.status != "active":
+                    run.status = "failed"
+                    run.error_kind = "schedule_paused"
+                    run.error_message = "The owner paused or cancelled this scheduled discovery."
+                    db.commit()
+                    return {"status": "failed", "reason": "schedule_paused"}
+                expiry = schedule.authorization_expires_at
+                if schedule.auto_process_authorized and (expiry is None or expiry <= datetime.now(timezone.utc)):
+                    schedule.status, schedule.next_run_at = "paused", None
+                    schedule.last_error = "Automatic processing authorization expired; review and save the schedule to resume."
+                    run.status = "failed"
+                    run.error_kind = "schedule_authorization_expired"
+                    run.error_message = schedule.last_error
+                    db.commit()
+                    return {"status": "failed", "reason": "schedule_authorization_expired"}
+        result = execute_run(db, run_id=UUID(run_id))
+        run = db.get(KnowledgeWebSearchRun, UUID(run_id))
+        if run is not None and (run.refresh_options or {}).get("auto_process_authorized") \
+                and run.status in ("completed", "partial"):
+            from app.services import knowledge_web_search_service as search
+            from app.models.knowledge_web_search import KnowledgeRefreshSchedule
+            from datetime import datetime, timezone
+            schedule = db.get(KnowledgeRefreshSchedule, UUID(run.refresh_options["schedule_id"]))
+            expiry = schedule.authorization_expires_at if schedule else None
+            if schedule is not None and schedule.status == "active" and expiry is not None \
+                    and expiry > datetime.now(timezone.utc):
+                count = min(schedule.max_sources_per_run, run.result_count)
+                if count:
+                    search.set_selection(db, run=run, result_ids=[], selected=None,
+                                         select_all=None, select_top_n=count)
+                    enqueue_scheduled_source_batch.delay(str(run.id))
+        return result
+
+
+@celery_app.task(name="knowledge_web_search.enqueue_scheduled_source_batch")
+def enqueue_scheduled_source_batch(run_id: str) -> dict:
+    """Queue at most one bounded batch; requeue the task for arbitrary result counts."""
+    from app.models.knowledge_web_search import KnowledgeRefreshSchedule, KnowledgeWebSearchRun
+    from app.services import knowledge_web_search_service as search
+
+    with SessionLocal() as db:
+        run = db.get(KnowledgeWebSearchRun, UUID(run_id))
+        if run is None or not (run.refresh_options or {}).get("schedule_id"):
+            return {"status": "skipped", "reason": "not a scheduled run"}
+        try:
+            schedule_id = UUID(run.refresh_options["schedule_id"])
+        except (KeyError, TypeError, ValueError):
+            return {"status": "skipped", "reason": "invalid schedule reference"}
+        schedule = db.get(KnowledgeRefreshSchedule, schedule_id)
+        if schedule is None or schedule.status != "active" or not schedule.auto_process_authorized:
+            return {"status": "paused", "queued_count": 0}
+        from datetime import datetime, timezone
+        if schedule.authorization_expires_at is None or schedule.authorization_expires_at <= datetime.now(timezone.utc):
+            schedule.status, schedule.next_run_at = "paused", None
+            schedule.last_error = "Automatic processing authorization expired; review and save the schedule to resume."
+            db.commit()
+            return {"status": "authorization_expired", "queued_count": 0}
+        outcome = search.import_selected(db, run=run, actor_user_id=run.owner_user_id)
+        failures = []
+        for item in outcome.get("items", []):
+            try:
+                ingest_document_job.delay(item["job_id"])
+            except Exception as exc:  # noqa: BLE001
+                failures.append(item["result_id"])
+                search.mark_import_dispatch_failed(db, run=run, result_id=UUID(item["result_id"]))
+                logging.getLogger(__name__).warning(
+                    "scheduled source dispatch failed for run %s: %s", run.id, type(exc).__name__,
+                )
+        if outcome.get("remaining_count", 0) and not failures:
+            enqueue_scheduled_source_batch.apply_async(args=[run_id], countdown=1)
+        return {"status": "queued", "queued_count": outcome.get("queued_count", 0),
+                "remaining_count": outcome.get("remaining_count", 0), "dispatch_errors": len(failures)}
+
+
+@celery_app.task(name="knowledge_web_search.process_due_schedules")
+def process_due_knowledge_refresh_schedules(limit: int = 50) -> dict:
+    """Claim due owner-scoped schedules and enqueue discovery/recheck runs."""
+    from app.models.knowledge_web_search import KnowledgeWebSearchRun
+    from app.services import knowledge_refresh_schedule_service
+
+    with SessionLocal() as db:
+        result = knowledge_refresh_schedule_service.process_due_schedules(db, limit=limit)
+        run_ids = [*result["search_run_ids"], *result["refresh_run_ids"]]
+        runs = db.query(KnowledgeWebSearchRun).filter(KnowledgeWebSearchRun.id.in_(
+            [UUID(value) for value in run_ids],
+        )).all() if run_ids else []
+        auto_ids = [str(run.id) for run in runs if (run.refresh_options or {}).get("auto_process_authorized")]
+    for run_id in result["search_run_ids"]:
+        execute_knowledge_web_search.delay(run_id)
+    for run_id in result["refresh_run_ids"]:
+        if run_id in auto_ids:
+            enqueue_scheduled_source_batch.delay(run_id)
+    return result

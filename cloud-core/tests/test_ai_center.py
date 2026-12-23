@@ -16,6 +16,7 @@ from pydantic import SecretStr
 from sqlalchemy import exc, func, select, text
 
 from app.ai.pricing import ConfiguredPricing
+from app.ai.invocation import WalletBillingConfigurationError
 from app.core.config import settings
 from app.integrations.llm.anthropic import AnthropicAdapter
 from app.models.ai_center import (AIJob, AIJobItem, AIProviderAccount, AIRoutingDecision, AIRoutingPolicy, AIRoutingStep,
@@ -34,8 +35,8 @@ def cred_key(monkeypatch):
 
 
 @pytest.fixture()
-def org(register_org):
-    return register_org()
+def org(funded_register_org):
+    return funded_register_org()
 
 
 def ok_body(text_="finding"):
@@ -112,11 +113,11 @@ def test_multiple_accounts_of_one_provider_are_independent(client, db_session, o
     assert client.get(f"{B}/accounts?provider_id={p['id']}", headers=h).json()["total"] == 2
 
 
-def test_tenant_isolation_and_admin_only_writes(client, register_org, org):
+def test_tenant_isolation_and_admin_only_writes(client, funded_register_org, org):
     h = org["headers"]
     p = mk_provider(client, h)
     a = mk_account(client, h, p["id"], "A")
-    other = register_org()
+    other = funded_register_org()
     hb = other["headers"]
     for path in (f"/providers/{p['id']}", f"/accounts/{a['id']}", f"/accounts/{a['id']}/usage", f"/accounts/{a['id']}/health-events"):
         assert client.get(B + path, headers=hb).status_code == 404
@@ -356,6 +357,13 @@ def test_job_cost_limit_stops_the_job(client, db_session, org, no_background, mo
     pol = mk_policy(client, h, "priority_pool", [{"account_id": a["id"], "model": "m"}],
                     max_cost_per_job=round(bound + 0.09, 6), currency="USD")
     job = _job(client, db_session, h, pol, 10, key="cost-10")
+    from uuid import UUID
+    from app.services import billing_service
+    wallet = billing_service.wallet(
+        db_session, UUID(org["organization"]["id"]), UUID(org["user"]["id"]),
+    )
+    billing_service._entry(db_session, wallet, "credit_granted", 10000, f"test-cost:{uuid.uuid4()}")
+    db_session.flush()
     # actual per call: 15 tokens * 1000/1e6 = 0.015; worst case checked BEFORE each call:
     # (system + 10 prompt bytes + 400 max output tokens) * 1000/1e6 = bound; limit = bound + 0.09
     # -> after 6 calls 0.09 is spent, the 7th still fits (0.09 + bound), the 8th (0.105 + bound) is never made
@@ -364,13 +372,13 @@ def test_job_cost_limit_stops_the_job(client, db_session, org, no_background, mo
     assert res["status"] == "blocked" and res["stop_reason"] == "SPEND_LIMIT" and res["completed"] == 7 and s.calls == 7
 
 
-def test_job_creation_is_idempotent_and_tenant_scoped(client, db_session, register_org, org, no_background):
+def test_job_creation_is_idempotent_and_tenant_scoped(client, db_session, funded_register_org, org, no_background):
     h = org["headers"]; _, (a, *_r) = _setup_three(client, h)
     pol = mk_policy(client, h, "manual_single", [{"account_id": a["id"], "model": "m"}])
     body = {"job_key": "same", "goal": "g", "policy_id": pol["id"], "items": [{"key": "x", "prompt": "p"}]}
     assert client.post(f"{B}/jobs", headers=h, json=body).json()["created"] is True
     assert client.post(f"{B}/jobs", headers=h, json=body).json()["created"] is False
-    hb = register_org()["headers"]
+    hb = funded_register_org()["headers"]
     assert client.get(f"{B}/jobs/same", headers=hb).status_code == 404
     assert client.get(f"{B}/memory?job_key=same", headers=hb).json()["total"] == 0
 
@@ -439,10 +447,13 @@ def test_account_usage_is_honest(client, db_session, org, no_background):
     h = org["headers"]; _, (a, *_r) = _setup_three(client, h)
     pol = mk_policy(client, h, "manual_single", [{"account_id": a["id"], "model": "m"}])
     job = _job(client, db_session, h, pol, 3)
-    ai_job_service.run_job(db_session, job, adapters={acct(db_session, a).id: Scripted(lambda n: (200, ok_body())).adapter()},
-                           pricing=ConfiguredPricing("{}"))
+    script = Scripted(lambda n: (200, ok_body()))
+    with pytest.raises(WalletBillingConfigurationError, match="Missing configured token price"):
+        ai_job_service.run_job(db_session, job, adapters={acct(db_session, a).id: script.adapter()},
+                               pricing=ConfiguredPricing("{}"))
     u = client.get(f"{B}/accounts/{a['id']}/usage", headers=h).json()
-    assert u["requests"] == 3 and u["input_tokens"] == 30 and u["estimated_cost"] is None and u["executions_without_cost"] == 3
+    assert script.calls == 0 and u["requests"] == 0 and u["input_tokens"] is None
+    assert u["executions_without_cost"] == 0
 
 
 # ---------------- keyword workspace ----------------
@@ -487,9 +498,9 @@ def test_keywords_drive_research_with_traceability(client, db_session, org):
     assert all(len(k["research_task_ids"]) == 1 for k in kws)
 
 
-def test_keyword_workspace_is_tenant_isolated(client, register_org, org):
+def test_keyword_workspace_is_tenant_isolated(client, funded_register_org, org):
     h = org["headers"]; ko = _ko(client, h)
-    hb = register_org()["headers"]
+    hb = funded_register_org()["headers"]
     assert client.get(f"/api/v1/knowledge/{ko['id']}/keywords", headers=hb).status_code == 404
     assert client.post(f"/api/v1/knowledge/{ko['id']}/keywords", headers=hb, json=[{"keyword": "x"}]).status_code == 404
 
@@ -610,12 +621,12 @@ def test_a_policy_that_has_run_jobs_is_kept(client, db_session, org):
     assert client.get(f"{B}/routing-policies/{pol['id']}", headers=h).status_code == 200
 
 
-def test_policy_editing_is_admin_only_and_tenant_isolated(client, org, register_org):
+def test_policy_editing_is_admin_only_and_tenant_isolated(client, org, funded_register_org):
     h = org["headers"]
     p = mk_provider(client, h)
     a = mk_account(client, h, p["id"], "A")
     pol = mk_policy(client, h, "manual_single", [{"account_id": a["id"], "model": "m"}])
-    other = register_org()["headers"]
+    other = funded_register_org()["headers"]
     assert client.get(f"{B}/routing-policies/{pol['id']}", headers=other).status_code == 404
     assert client.patch(f"{B}/routing-policies/{pol['id']}", headers=other, json={"name": "theirs"}).status_code == 404
     assert client.delete(f"{B}/routing-policies/{pol['id']}", headers=other).status_code == 404
@@ -696,7 +707,7 @@ def test_revoke_credential_keeps_the_account(client, org):
     assert client.get(f"{B}/accounts/{a['id']}", headers=h).json()["credential_set"] is False
 
 
-def test_deletes_are_admin_only_and_tenant_scoped(client, org, register_org):
+def test_deletes_are_admin_only_and_tenant_scoped(client, org, funded_register_org):
     h = org["headers"]
     p = mk_provider(client, h)
     a = mk_account(client, h, p["id"], "A")
@@ -706,7 +717,7 @@ def test_deletes_are_admin_only_and_tenant_scoped(client, org, register_org):
         rh = _role_headers(client, h, role)
         for path in paths:
             assert client.delete(B + path, headers=rh).status_code == 403, (role, path)
-    other = register_org()["headers"]
+    other = funded_register_org()["headers"]
     for path in paths:
         assert client.delete(B + path, headers=other).status_code == 404
     assert client.get(f"{B}/accounts/{a['id']}", headers=h).json()["credential_set"] is True

@@ -155,6 +155,7 @@ def outbox(monkeypatch):
     """Delivery replaced by a capturing function here only (as in test_login_code.py)."""
     sent = []
     monkeypatch.setattr(settings, "SMTP_HOST", "smtp.test.invalid")
+    monkeypatch.setattr(email_delivery, "is_configured", lambda: True)
     monkeypatch.setattr(email_delivery, "send", lambda **kw: sent.append(kw))
     return sent
 
@@ -256,6 +257,7 @@ def test_email_change_refusals(client: TestClient, register_org, outbox, monkeyp
     assert client.get("/api/v1/auth/me", headers=h).json()["user"]["email"] == "viewer-refuse@example.dev"
     # Without SMTP nothing is created and the caller is told (503).
     monkeypatch.setattr(settings, "SMTP_HOST", None)
+    monkeypatch.setattr(email_delivery, "is_configured", lambda: False)
     assert client.post(REQ, json={"new_email": "nosmtp@example.dev"}, headers=h).status_code == 503
     # Auth required.
     assert client.post(REQ, json={"new_email": "x@example.dev"}).status_code == 401

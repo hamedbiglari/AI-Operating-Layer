@@ -641,7 +641,9 @@ def create_job(body: JobIn, background: BackgroundTasks, user: User = Depends(re
         if body.knowledge_object_id is None:
             raise HTTPException(status_code=422, detail="output_contract needs knowledge_object_id")
         from app.services.knowledge_service import get_knowledge_object_or_404
-        get_knowledge_object_or_404(db, object_id=body.knowledge_object_id, organization_id=user.organization_id)
+        get_knowledge_object_or_404(
+            db, object_id=body.knowledge_object_id, organization_id=user.organization_id, user_id=user.id
+        )
     try:
         job, created = ai_job_service.create_job(db, organization_id=user.organization_id, job_key=body.job_key,
                                                  goal=body.goal, policy_id=body.policy_id, stage=body.stage,

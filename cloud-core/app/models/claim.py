@@ -15,6 +15,7 @@ whenever a link is created, updated, or removed (see ClaimEvidenceStrength).
 
 import uuid
 
+import sqlalchemy as sa
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
@@ -39,6 +40,7 @@ class Claim(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "OR (object_entity_id IS NULL AND object_value IS NOT NULL)",
             name="ck_claims_object_entity_xor_value",
         ),
+        sa.Index("ix_claims_section_key", "organization_id", "section_key"),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -78,7 +80,7 @@ class Claim(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     # ADR-114: which knowledge section this claim belongs to. Nullable: claims that predate the
     # category schema, or belong to an uncategorised topic, simply have no section.
-    section_key: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    section_key: Mapped[str | None] = mapped_column(String(100), nullable=True)
     claim_type: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
 
     evidence_strength: Mapped[ClaimEvidenceStrength] = mapped_column(

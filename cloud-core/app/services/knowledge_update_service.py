@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections import defaultdict
 from uuid import UUID
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, select, update
 from sqlalchemy.orm import Session
 
 from app.models.ai_center import AIJob, AIJobItem, AIWorkingMemory
@@ -16,6 +16,7 @@ from app.models.ai_execution import AIExecution
 from app.models.document import Document
 from app.models.document_artifact import DocumentConversion
 from app.models.knowledge_object import KnowledgeObject
+from app.models.knowledge_component_audit import KnowledgeComponentAudit
 from app.models.knowledge_transfer import KnowledgeTransferRecord
 from app.models.knowledge_version import KnowledgeVersion
 from app.models.knowledge_web_search import KnowledgeWebSearchResult, KnowledgeWebSearchRun
@@ -59,6 +60,11 @@ def list_update_sources(
         func.trim(Document.content) != "",
     )
     if search_run_id is not None:
+        from app.services import source_refresh
+        search = knowledge_web_search_service.get_run(
+            db, run_id=search_run_id, organization_id=organization_id, user_id=user_id)
+        if search.knowledge_object_id != knowledge_object_id:
+            return {"items": [], "total": 0, "limit": limit, "offset": offset}
         selected_source_ids = select(KnowledgeWebSearchResult.source_id).join(
             KnowledgeWebSearchRun,
             and_(
@@ -75,6 +81,24 @@ def list_update_sources(
             KnowledgeWebSearchResult.source_id.is_not(None),
         )
         query = query.where(Document.source_id.in_(selected_source_ids))
+        if search.provider == source_refresh.PROVIDER:
+            from app.models.sync_job import SyncJob
+            from sqlalchemy import String, cast
+            # Only the document returned by this exact job may enter the update.
+            ready = select(SyncJob.id).join(
+                KnowledgeWebSearchResult, KnowledgeWebSearchResult.ingestion_job_id == SyncJob.id
+            ).where(
+                SyncJob.organization_id == organization_id, SyncJob.owner_user_id == user_id,
+                KnowledgeWebSearchResult.run_id == search.id,
+                KnowledgeWebSearchResult.organization_id == organization_id,
+                KnowledgeWebSearchResult.source_id == Document.source_id,
+                KnowledgeWebSearchResult.selected.is_(True),
+                KnowledgeWebSearchResult.import_status == "succeeded",
+                SyncJob.payload["result"]["document_id"].as_string() == cast(Document.id, String),
+                SyncJob.payload["refresh_check"]["state"].as_string().in_(
+                    ("text_changed", "raw_changed", "text_equal_only", "unverified")),
+            ).correlate(Document)
+            query = query.where(ready.exists())
     rows = db.execute(query.order_by(Document.created_at.desc(), Document.id)).all()
     missing_hash_ids = [row.document_id for row in rows if not row.content_hash]
     content_by_id = {}
@@ -407,6 +431,13 @@ def finalize_source_update(db: Session, *, job: AIJob) -> KnowledgeVersion | Non
         KnowledgeVersion.snapshot["source_update"]["job_id"].as_string() == str(job.id),
     ).limit(1))
     if already_recorded is not None:
+        package_ids = [package.id for package in packages]
+        if package_ids:
+            db.execute(update(KnowledgeComponentAudit).where(
+                KnowledgeComponentAudit.organization_id == job.organization_id,
+                KnowledgeComponentAudit.package_id.in_(package_ids),
+                KnowledgeComponentAudit.knowledge_version_id.is_(None),
+            ).values(knowledge_version_id=already_recorded))
         knowledge_web_search_service.finalize_linked_update(
             db, organization_id=job.organization_id, job_id=job.id, version_id=already_recorded,
         )
@@ -491,6 +522,13 @@ def finalize_source_update(db: Session, *, job: AIJob) -> KnowledgeVersion | Non
         },
     )
     db.flush()
+    package_ids = [package.id for package in packages]
+    if package_ids:
+        db.execute(update(KnowledgeComponentAudit).where(
+            KnowledgeComponentAudit.organization_id == job.organization_id,
+            KnowledgeComponentAudit.package_id.in_(package_ids),
+            KnowledgeComponentAudit.knowledge_version_id.is_(None),
+        ).values(knowledge_version_id=version.id))
     knowledge_web_search_service.finalize_linked_update(
         db, organization_id=job.organization_id, job_id=job.id, version_id=version.id,
     )

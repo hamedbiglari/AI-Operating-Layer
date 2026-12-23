@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import uuid
 
+import sqlalchemy as sa
 from sqlalchemy import ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -50,10 +51,10 @@ class KeywordTrace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "keyword_traces"
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
     )
     keyword_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("knowledge_keywords.id", ondelete="CASCADE"), nullable=False, index=True
+        UUID(as_uuid=True), ForeignKey("knowledge_keywords.id", ondelete="CASCADE"), nullable=False
     )
     stage: Mapped[str] = mapped_column(String(40), nullable=False, default=STAGE_KEYWORD)
 
@@ -88,4 +89,6 @@ class KeywordTrace(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         # A keyword+task combination must be unique (prevents duplicate traces per run)
         UniqueConstraint("organization_id", "keyword_id", "research_task_id",
                          name="uq_keyword_trace_keyword_task"),
+        sa.Index("ix_keyword_traces_org", "organization_id"),
+        sa.Index("ix_keyword_traces_keyword", "keyword_id"),
     )

@@ -63,6 +63,9 @@ _TIMESTAMPS = {"created_at": "created_at", "updated_at": "updated_at"}
 _CREATED_ONLY = {"created_at": "created_at"}
 
 SORTABLE_FIELDS: dict[str, dict[str, str]] = {
+    "SupportTicket": {**_TIMESTAMPS, "subject": "subject", "category": "category", "priority": "priority",
+                       "status": "status", "language": "language", "last_message_at": "last_message_at",
+                       "closed_at": "closed_at"},
     # --- AI Center (REQ-AIC-*, REQ-KW-*)
     "AIProvider": {**_TIMESTAMPS, "name": "name", "verification_status": "verification_status"},
     "AIProviderAccount": {**_TIMESTAMPS, "label": "label", "health_status": "health_status",
@@ -116,6 +119,8 @@ SORTABLE_FIELDS: dict[str, dict[str, str]] = {
     "Relationship": {**_TIMESTAMPS, "predicate": "predicate", "status": "status"},
     "KnowledgeGap": {**_TIMESTAMPS, "gap_type": "gap_type", "priority": "priority",
                      "status": "status"},
+    "GraphSavedView": {**_CREATED_ONLY, "name": "name", "node_type": "node_type"},
+    "RelationshipEvidence": {**_CREATED_ONLY, "relation": "relation"},
     # --- Phase 3
     "Source": {**_TIMESTAMPS, "title": "title", "source_type": "source_type",
                "reliability_score": "reliability_score", "publication_date": "publication_date"},

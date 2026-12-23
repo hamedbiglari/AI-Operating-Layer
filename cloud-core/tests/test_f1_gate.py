@@ -12,8 +12,8 @@ from tests.test_chat import cred_key  # noqa: F401
 
 
 @pytest.mark.parametrize("provenance", ["private", "quarantined", "conflict"])
-def test_shared_trace_surfaces_hide_private_task_even_from_owner(client, register_org, db_session, provenance):
-    a = _asked(client, register_org, db_session)
+def test_shared_trace_surfaces_hide_private_task_even_from_owner(client, funded_register_org, db_session, provenance):
+    a = _asked(client, funded_register_org, db_session)
     gap, project, task = _chat_research_artifacts(db_session, a)
     if provenance == "quarantined":
         project.privacy_state, project.owner_user_id = "quarantined", None
@@ -26,7 +26,7 @@ def test_shared_trace_surfaces_hide_private_task_even_from_owner(client, registe
     keyword = db_session.scalars(select(KnowledgeKeyword).where(KnowledgeKeyword.knowledge_object_id == uuid.UUID(topic))).first()
     admin = _member(client, org, "admin")
     viewer = _member(client, org, "viewer")
-    other = register_org()["headers"]
+    other = funded_register_org()["headers"]
     body = {"keyword_id": str(keyword.id), "research_task_id": str(task.id)}
     for headers in (org["headers"], admin, other):
         assert client.post("/api/v1/keyword-traces", headers=headers, json=body).status_code == 404
@@ -48,8 +48,8 @@ def test_shared_trace_surfaces_hide_private_task_even_from_owner(client, registe
 
 
 @pytest.mark.parametrize("invalid", ["quarantined", "owner_conflict", "tenant_conflict", "wrong_actor", "wrong_tenant"])
-def test_worker_rejects_invalid_provenance_before_transition(client, register_org, db_session, invalid):
-    a = _asked(client, register_org, db_session)
+def test_worker_rejects_invalid_provenance_before_transition(client, funded_register_org, db_session, invalid):
+    a = _asked(client, funded_register_org, db_session)
     gap, project, task = _chat_research_artifacts(db_session, a)
     actor = None
     org = task.organization_id
@@ -58,7 +58,7 @@ def test_worker_rejects_invalid_provenance_before_transition(client, register_or
     elif invalid == "owner_conflict":
         gap.owner_user_id = uuid.uuid4()
     elif invalid == "tenant_conflict":
-        gap.organization_id = uuid.UUID(register_org()["organization"]["id"])
+        gap.organization_id = uuid.UUID(funded_register_org()["organization"]["id"])
     elif invalid == "wrong_actor":
         actor = uuid.uuid4()
     else:
@@ -126,8 +126,8 @@ def test_worker_independent_sessions_preserve_private_execution(db_engine):
             readable_research_project_clause(owner_id))) == project_id
 
 
-def test_conflicting_gap_project_chain_is_non_disclosing_to_both_users(client, register_org, db_session):
-    a = _asked(client, register_org, db_session)
+def test_conflicting_gap_project_chain_is_non_disclosing_to_both_users(client, funded_register_org, db_session):
+    a = _asked(client, funded_register_org, db_session)
     gap, project, _ = _chat_research_artifacts(db_session, a)
     admin = _member(client, a["org"], "admin")
     gap.owner_user_id = uuid.uuid4()

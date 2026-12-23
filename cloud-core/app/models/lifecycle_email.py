@@ -19,6 +19,10 @@ class EmailCampaign(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint("length(subject_en) BETWEEN 1 AND 300", name="ck_email_campaign_subject_en"),
         CheckConstraint("length(subject_fa) BETWEEN 1 AND 300", name="ck_email_campaign_subject_fa"),
     )
+    # NULL denotes a platform-wide template; tenant overrides can be scoped explicitly.
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=True, index=True,
+    )
     campaign_key: Mapped[str] = mapped_column(String(40), nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     delay_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")

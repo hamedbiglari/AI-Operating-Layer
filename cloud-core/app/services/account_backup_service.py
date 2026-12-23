@@ -5,6 +5,7 @@ import base64
 import enum
 import hashlib
 import json
+import re
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -30,7 +31,12 @@ _EXCLUDED_EXACT_FIELDS = {
 
 
 def _sensitive(name: str) -> bool:
-    key = name.lower()
+    # Nested provider metadata can use camelCase or HTTP header spelling.
+    key = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name.strip()).lower().replace("-", "_")
+    compact = key.replace("_", "")
+    if compact in {"authorization", "proxyauthorization", "cookie", "setcookie",
+                   "privatekey", "passwordhash", "apikey", "accesstoken", "refreshtoken"}:
+        return True
     return (
         key in _EXCLUDED_EXACT_FIELDS
         or key.endswith("_token_hash")
@@ -128,12 +134,23 @@ def build_account_backup(db: Session, user: User, target_file) -> dict:
         for table in tables.values():
             predicates = []
             for fk in table.foreign_keys:
-                parent_name = fk.column.table.name
+                parent_table = fk.column.table
+                parent_name = parent_table.name
                 if parent_name in {"users", "organizations"}:
                     continue
-                parent_ids = seen.get(parent_name)
-                if parent_ids:
-                    allowed = [key[0] for key in parent_ids]
+                # A ForeignKey can point at a non-primary column, especially as
+                # one member of a composite constraint. Match the referenced
+                # column's values from already-scoped parent rows instead of
+                # assuming every relationship targets the first PK column.
+                parent_rows = records.get(parent_name, [])
+                if parent_rows:
+                    allowed = {
+                        row[fk.column.name]
+                        for row in parent_rows
+                        if fk.column.name in row and row[fk.column.name] is not None
+                    }
+                    if not allowed:
+                        continue
                     predicates.append(fk.parent.in_(allowed))
             if not predicates:
                 continue
@@ -504,7 +521,7 @@ def restore_account_backup(db: Session, user: User, archive_data: bytes) -> dict
             name = info.filename
             parts = name.replace("\\", "/").split("/")
             if (
-                not name or "\\" in name or name.startswith("/")
+                not name or "\\" in info.orig_filename or "\x00" in info.orig_filename or name.startswith("/")
                 or any(part in (".", "..") for part in parts)
                 or (info.external_attr >> 16) & 0o170000 == stat.S_IFLNK
                 or info.flag_bits & 0x1
@@ -644,11 +661,17 @@ def restore_account_backup(db: Session, user: User, archive_data: bytes) -> dict
             if source_store is None:
                 from app.ingestion.storage import get_store
                 source_store = get_store()
-            stored = source_store.put(
+            from app.services.transactional_source_storage import (
+                restore_original_source_transactionally,
+            )
+            from app.services.transaction_journal import get_transaction_journal
+            stored = restore_original_source_transactionally(
+                source_store,
                 organization_id=user.organization_id,
                 owner_user_id=user.id,
                 data=payload,
                 filename=str(item.get("original_filename") or "source"),
+                journal=get_transaction_journal(db),
             )
             if stored.source_hash != digest:
                 raise BackupRestoreError("An original file failed storage verification.")
@@ -665,6 +688,7 @@ def restore_account_backup(db: Session, user: User, archive_data: bytes) -> dict
         restored_support_attachments = 0
         attachment_store = None
         included_attachment_ids: set[str] = set()
+        pending_attachment_files: dict[str, str] = {}
         for item in attachment_files:
             if not isinstance(item, dict):
                 raise BackupRestoreError("The support-attachment manifest is invalid.")
@@ -700,12 +724,7 @@ def restore_account_backup(db: Session, user: User, archive_data: bytes) -> dict
             if existing_bytes is not None and hashlib.sha256(existing_bytes).hexdigest() != digest:
                 raise BackupRestoreError("An attachment ID already contains different bytes; no files were overwritten.")
             if existing_bytes is None:
-                attachment_store.put(
-                    organization_id=user.organization_id,
-                    owner_user_id=user.id,
-                    attachment_id=UUIDType(attachment_id),
-                    data=payload,
-                )
+                pending_attachment_files[attachment_id] = path
             included_attachment_ids.add(attachment_id)
             restored_support_attachments += 1
 
@@ -920,6 +939,44 @@ def restore_account_backup(db: Session, user: User, archive_data: bytes) -> dict
             db.execute(update(table).where(identity).values(**converted_values))
 
         db.flush()
+
+        # Only materialize attachments whose database records survived
+        # ownership, reference and conflict validation.
+        accepted_attachment_ids = {
+            str(row["id"])
+            for row in accepted.get("support_ticket_attachments", [])
+        }
+        restored_support_attachments = len(
+            included_attachment_ids & accepted_attachment_ids
+        )
+
+        for attachment_id, archive_path in pending_attachment_files.items():
+            if attachment_id not in accepted_attachment_ids:
+                continue
+
+            payload = archive.read(names[archive_path])
+            location = {
+                "organization_id": user.organization_id,
+                "owner_user_id": user.id,
+                "attachment_id": UUIDType(attachment_id),
+            }
+
+            from app.services.transaction_journal import (
+                get_transaction_journal,
+            )
+
+            try:
+                attachment_store.restore_transactionally(
+                    **location,
+                    data=payload,
+                    journal=get_transaction_journal(db),
+                )
+            except ValueError as exc:
+                raise BackupRestoreError(
+                    "An attachment ID already contains different bytes; "
+                    "no files were overwritten."
+                ) from exc
+
         excluded_total = max(0, record_count - imported)
         return {
             "strategy": "merge",

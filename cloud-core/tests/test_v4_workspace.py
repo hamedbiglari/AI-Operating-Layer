@@ -17,8 +17,8 @@ W = "/api/v1/workspace"
 
 
 @pytest.fixture()
-def org(register_org):
-    return register_org()
+def org(funded_register_org):
+    return funded_register_org()
 
 
 def _second_user(client, org, role="editor"):

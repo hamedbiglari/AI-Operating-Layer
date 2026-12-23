@@ -240,8 +240,13 @@ def test_grant_and_revoke_platform_admin(client, db_session, register_org):
 
 
 def test_platform_billing_wallet_directory_is_read_only_scoped_and_currency_safe(client, db_session, register_org):
-    from app.models.billing_wallet import Wallet, WalletLedgerEntry, WalletReservation
+    from sqlalchemy import func, select
 
+    from app.models.billing_wallet import Wallet, WalletLedgerEntry, WalletReservation
+    from app.models.user import User
+
+    # Independent-worker tests can leave committed accounts in the disposable database.
+    existing_users = db_session.scalar(select(func.count()).select_from(User))
     admin, alpha, beta = (
         register_org(name="Admin Org"),
         register_org(name="Alpha Org"),
@@ -271,7 +276,9 @@ def test_platform_billing_wallet_directory_is_read_only_scoped_and_currency_safe
     response = client.get(url, headers=admin["headers"])
     assert response.status_code == 200, response.text
     data = response.json()
-    by_slug = {item["slug"]: item for item in data["items"]}
+    # Modern user wallets are listed per user; balances left on pre-migration
+    # organization wallets remain frozen in the separate legacy section.
+    by_slug = {item["slug"]: item for item in data["legacy_wallets"]}
     a = by_slug[alpha["organization"]["slug"]]
     b = by_slug[beta["organization"]["slug"]]
     assert (a["currency"], a["available_cents"], a["reserved_cents"], a["consumed_cents"], a["balance_cents"]) == (
@@ -280,7 +287,10 @@ def test_platform_billing_wallet_directory_is_read_only_scoped_and_currency_safe
     assert (b["currency"], b["available_cents"], b["reserved_cents"], b["consumed_cents"], b["balance_cents"]) == (
         "EUR", 5000, 0, 0, 5000,
     )
-    assert data["total"] == 3 and data["as_of"]
+    assert data["total"] == existing_users + 3 and data["as_of"]
     filtered = client.get(url, headers=admin["headers"], params={"q": "Beta Org", "limit": 1}).json()
     assert filtered["total"] == 1 and [item["slug"] for item in filtered["items"]] == [beta["organization"]["slug"]]
+    assert filtered["items"][0]["user_id"] == beta["user"]["id"]
+    assert filtered["items"][0]["wallet_id"] is None
+    assert filtered["items"][0]["balance_cents"] == 0
     assert client.post(url, headers=admin["headers"]).status_code == 405

@@ -281,9 +281,8 @@ class Settings(BaseSettings):
 
     @property
     def session_cookie_secure(self) -> bool:
-        """A session cookie is Secure everywhere except local development, which is served over
-        plain http and would otherwise never receive the cookie at all."""
-        return not self.is_development
+        """Require HTTPS for deployed cookies; local development and HTTP-based tests use plain HTTP."""
+        return self.APP_ENV.lower() not in ("development", "test")
 
     @property
     def session_cookie_path(self) -> str:

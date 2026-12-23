@@ -103,7 +103,7 @@ def list_coupons(actor: User = Depends(require_platform_admin), db: Session = De
         item["redemptions_reserved_or_completed"] = counts.get(row.id, 0)
         items.append(item)
     record_audit_log(db, organization_id=actor.organization_id, user_id=actor.id,
-        action="coupon.listed", resource_type="coupons")
+        action="coupon.listed", resource_type="coupons", resource_id=None)
     db.commit()
     return {"items": items}
 
@@ -156,9 +156,12 @@ def quote_wallet_coupon(payload: CouponQuote, user: User = Depends(get_current_u
                          db: Session = Depends(get_db)):
     quote = coupon_service.quote_coupon(
         db, code=payload.code, amount_cents=payload.amount_cents, user_id=user.id,
+        organization_id=user.organization_id,
     )
     coupon = quote["coupon"]
-    wallet = db.scalar(select(Wallet).where(Wallet.organization_id == user.organization_id))
+    wallet = db.scalar(select(Wallet).where(
+        Wallet.organization_id == user.organization_id, Wallet.owner_user_id == user.id,
+    ))
     return {
         "code": coupon.code, "name": coupon.name, "discount_type": coupon.discount_type,
         "discount_value": coupon.discount_value, "amount_cents": quote["amount_cents"],

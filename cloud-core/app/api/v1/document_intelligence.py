@@ -151,7 +151,9 @@ def stale_extractions(provider: str | None = None, user: User = Reader, db: Sess
 # ---------------------------------------------------------------------- one document
 @router.get("/{document_id}/conversions")
 def conversions(document_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> list[dict]:
-    document_service.get_document_or_404(db, document_id=document_id, organization_id=user.organization_id, user_id=user.id)
+    document = document_service.get_document_or_404(
+        db, document_id=document_id, organization_id=user.organization_id, user_id=user.id
+    )
     rows = db.execute(select(DocumentConversion).where(
         DocumentConversion.organization_id == user.organization_id,
         DocumentConversion.document_id == document_id).order_by(DocumentConversion.created_at.desc())).scalars().all()
@@ -216,12 +218,14 @@ def reprocess(document_id: UUID, body: ReprocessRequest | None = None, user: Use
     known = set(registry())
     if body.providers and not set(body.providers) <= known:
         raise HTTPException(422, f"Unknown provider(s): {sorted(set(body.providers) - known)}")
-    document_service.get_document_or_404(db, document_id=document_id, organization_id=user.organization_id, user_id=user.id)
+    document = document_service.get_document_or_404(
+        db, document_id=document_id, organization_id=user.organization_id, user_id=user.id,
+    )
     conv = ingestion_service.create_reprocess_conversion(
         db, organization_id=user.organization_id, document_id=document_id, actor_user_id=user.id,
         trigger=body.trigger)
     job, _ = ingestion_job_service.create_ingestion_job(
-        db, organization_id=user.organization_id, site_id=None, document_id=document_id,
+        db, organization_id=user.organization_id, site_id=None, source_id=document.source_id, document_id=document_id,
         conversion_id=conv.id, source_hash=conv.source_hash, actor_user_id=user.id,
         idempotency_key=f"reprocess:{conv.id}", ocr_languages=body.ocr_languages)
     if body.providers:

@@ -13,7 +13,7 @@ from datetime import datetime
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -22,7 +22,10 @@ from app.schemas.common import SortDirection, SortParams, apply_sort
 from app.models.enums import KnowledgeObjectStatus
 from app.models.knowledge_object import KnowledgeObject
 from app.models.knowledge_version import KnowledgeVersion
+from app.models.knowledge_object_share import KnowledgeObjectShare
 from app.models.source import Source
+from app.models.user import User
+from app.models.enums import UserStatus
 from app.services.audit import record_audit_log
 from app.services.slugs import slugify
 
@@ -78,8 +81,22 @@ def filtered_knowledge_objects(
 ) -> Select:
     """The tenant-scoped, filtered knowledge-object query. Shared by the list
     and the overview so the two cannot filter differently."""
+    shared = select(KnowledgeObjectShare.id).select_from(KnowledgeObjectShare).join(
+        User, User.id == KnowledgeObjectShare.owner_user_id,
+    ).where(
+        KnowledgeObjectShare.organization_id == organization_id,
+        KnowledgeObjectShare.knowledge_object_id == KnowledgeObject.id,
+        KnowledgeObjectShare.recipient_user_id == user_id,
+        KnowledgeObjectShare.revoked_at.is_(None),
+        KnowledgeObject.owner_user_id == KnowledgeObjectShare.owner_user_id,
+        User.organization_id == organization_id,
+        User.status == UserStatus.ACTIVE,
+        User.deleted_at.is_(None),
+    ).correlate(KnowledgeObject).exists()
     base = select(KnowledgeObject).where(
-        KnowledgeObject.organization_id == organization_id, KnowledgeObject.owner_user_id == user_id,
+        KnowledgeObject.organization_id == organization_id,
+        or_(KnowledgeObject.owner_user_id == user_id,
+            KnowledgeObject.status == KnowledgeObjectStatus.PUBLISHED, shared),
     )
     if search:
         pattern = f"%{search}%"
@@ -138,6 +155,33 @@ def get_knowledge_object_or_404(
     obj = db.execute(select(KnowledgeObject).where(
         KnowledgeObject.id == object_id, KnowledgeObject.organization_id == organization_id,
         KnowledgeObject.owner_user_id == user_id,
+    )).scalar_one_or_none()
+    if obj is None:
+        raise HTTPException(status_code=404, detail="Knowledge object not found")
+    return obj
+
+
+def get_readable_knowledge_object_or_404(
+    db: Session, *, object_id: UUID, organization_id: UUID, user_id: UUID,
+) -> KnowledgeObject:
+    """Return an owned or organization-published knowledge object for read-only views."""
+    shared = select(KnowledgeObjectShare.id).select_from(KnowledgeObjectShare).join(
+        User, User.id == KnowledgeObjectShare.owner_user_id,
+    ).where(
+        KnowledgeObjectShare.organization_id == organization_id,
+        KnowledgeObjectShare.knowledge_object_id == KnowledgeObject.id,
+        KnowledgeObjectShare.recipient_user_id == user_id,
+        KnowledgeObjectShare.revoked_at.is_(None),
+        KnowledgeObject.owner_user_id == KnowledgeObjectShare.owner_user_id,
+        User.organization_id == organization_id,
+        User.status == UserStatus.ACTIVE,
+        User.deleted_at.is_(None),
+    ).correlate(KnowledgeObject).exists()
+    obj = db.execute(select(KnowledgeObject).where(
+        KnowledgeObject.id == object_id,
+        KnowledgeObject.organization_id == organization_id,
+        or_(KnowledgeObject.owner_user_id == user_id,
+            KnowledgeObject.status == KnowledgeObjectStatus.PUBLISHED, shared),
     )).scalar_one_or_none()
     if obj is None:
         raise HTTPException(status_code=404, detail="Knowledge object not found")

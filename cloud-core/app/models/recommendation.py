@@ -39,6 +39,7 @@ availability decision afterwards.
 
 import uuid
 
+import sqlalchemy as sa
 from sqlalchemy import CheckConstraint, Enum as SAEnum, ForeignKey, Numeric, String
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -64,7 +65,21 @@ def _score_range_constraints() -> tuple:
 
 class Recommendation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "recommendations"
-    __table_args__ = _score_range_constraints()
+    __table_args__ = (
+        *_score_range_constraints(),
+        sa.ForeignKeyConstraint(
+            ["product_id", "organization_id"], ["products.id", "products.organization_id"],
+            name="fk_recommendations_product_organization", ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["offer_id", "organization_id"], ["offers.id", "offers.organization_id"],
+            name="fk_recommendations_offer_organization", ondelete="SET NULL",
+        ),
+        sa.ForeignKeyConstraint(
+            ["customer_context_id", "organization_id"], ["customer_contexts.id", "customer_contexts.organization_id"],
+            name="fk_recommendations_customer_context_organization", ondelete="SET NULL",
+        ),
+    )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -78,19 +93,16 @@ class Recommendation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # merchant's own decision audit trail.
     customer_context_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("customer_contexts.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     product_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("products.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     offer_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("offers.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -142,7 +154,10 @@ class Recommendation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     policy_version: Mapped[str] = mapped_column(String(50), nullable=False)
 
     product: Mapped["Product"] = relationship()  # noqa: F821
-    customer_context: Mapped["CustomerContext | None"] = relationship()  # noqa: F821
+    customer_context: Mapped["CustomerContext | None"] = relationship(  # noqa: F821
+        primaryjoin="and_(foreign(Recommendation.customer_context_id) == CustomerContext.id, "
+                    "Recommendation.organization_id == CustomerContext.organization_id)",
+    )
 
     def __repr__(self) -> str:  # pragma: no cover
         return (

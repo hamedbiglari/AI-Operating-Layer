@@ -35,8 +35,8 @@ def stream_uses_test_session(db_session, monkeypatch):
     monkeypatch.setattr(api, "stream_session_factory", lambda: _Shared())
 
 
-def _asked(client, register_org, db):
-    org = register_org()
+def _asked(client, funded_register_org, db):
+    org = funded_register_org()
     pol, acct = _policy(client, org["headers"])
     topic = _topic(client, org["headers"], db, n=2)
     _enable(client, org["headers"], routing_policy_id=pol["id"])
@@ -48,8 +48,8 @@ def _asked(client, register_org, db):
 
 
 # --- the question is not copied into the job ----------------------------------------------------------------
-def test_the_job_goal_and_its_state_row_do_not_repeat_the_question(client, register_org, db_session):
-    a = _asked(client, register_org, db_session)
+def test_the_job_goal_and_its_state_row_do_not_repeat_the_question(client, funded_register_org, db_session):
+    a = _asked(client, funded_register_org, db_session)
     goal = db_session.execute(select(AIJob.goal).where(AIJob.job_key == a["key"])).scalar_one()
     assert "confidential" not in goal and QUESTION not in goal
     states = db_session.execute(select(AIWorkingMemory.content).where(
@@ -132,12 +132,12 @@ def _chat_research_artifacts(db, asked):
 
 
 def test_chat_derived_reads_are_private_but_shared_memory_is_not(
-    client, register_org, db_session, stream_uses_test_session,
+    client, funded_register_org, db_session, stream_uses_test_session,
 ):
     from app.models.ai_center import AIJob, AIJobItem, AIRoutingPolicy
     from app.services import ai_job_service, ai_memory_service
 
-    a = _asked(client, register_org, db_session)
+    a = _asked(client, funded_register_org, db_session)
     first, second, handoff = _chat_memory(db_session, a["org"], a["key"])
     org_id = uuid.UUID(a["org"]["organization"]["id"])
     owner_id = uuid.UUID(a["org"]["user"]["id"])
@@ -152,7 +152,7 @@ def test_chat_derived_reads_are_private_but_shared_memory_is_not(
     editor = _member(client, a["org"], "editor")
     viewer = _member(client, a["org"], "viewer")
     admin = _member(client, a["org"], "admin")
-    other_org = register_org()
+    other_org = funded_register_org()
 
     # A chat- prefix alone is not treated as proof of privacy. This regular,
     # non-chat job and its memory stay available to organization members.
@@ -264,15 +264,23 @@ def test_chat_derived_reads_are_private_but_shared_memory_is_not(
     assert first.id != second.id and handoff.id is not None
 
 
-def test_nested_gap_route_filters_chat_rows_and_entity_route_works(client, register_org, db_session):
+def test_nested_gap_route_filters_chat_rows_and_entity_route_works(client, funded_register_org, db_session):
     from app.models.enums import GapPriority, GapRecommendedAction, GapType
     from app.services import knowledge_gap_service
 
-    asked = _asked(client, register_org, db_session)
+    asked = _asked(client, funded_register_org, db_session)
     gap, _, _ = _chat_research_artifacts(db_session, asked)
     owner_headers = asked["org"]["headers"]
     peer_headers = _member(client, asked["org"], "viewer")
     topic_id = asked["topic"]["id"]
+    from app.models.user import User
+    peer = db_session.execute(select(User).where(
+        User.organization_id == uuid.UUID(asked["org"]["organization"]["id"]),
+        User.role == "viewer",
+    )).scalar_one()
+    shared = client.post(f"/api/v1/knowledge/{topic_id}/shares", headers=owner_headers,
+                         json={"recipient_email": peer.email})
+    assert shared.status_code == 201, shared.text
 
     # Chat-linked gaps are hidden through the nested knowledge-object route,
     # while ordinary organization knowledge gaps remain shared.
@@ -310,14 +318,14 @@ def test_nested_gap_route_filters_chat_rows_and_entity_route_works(client, regis
 
 
 def test_knowledge_gap_aggregates_are_owner_scoped_and_keep_shared_gaps(
-    client, register_org, db_session,
+    client, funded_register_org, db_session,
 ):
     from app.models.conversation import ConversationResearchRequest
     from app.models.enums import GapPriority, GapRecommendedAction, GapType
     from app.services import knowledge_gap_service
 
-    org = register_org()
-    other_org = register_org()
+    org = funded_register_org()
+    other_org = funded_register_org()
     org_id = uuid.UUID(org["organization"]["id"])
     owner_id = uuid.UUID(org["user"]["id"])
 
@@ -380,7 +388,11 @@ def test_knowledge_gap_aggregates_are_owner_scoped_and_keep_shared_gaps(
             description=f"{'private' if private else 'shared'} gap {uuid.uuid4().hex}",
             recommended_action=GapRecommendedAction.SEARCH_MORE,
             actor_user_id=actor_id,
+            owner_user_id=actor_id if private else None,
+            commit=not private,
         )
+        assert gap.privacy_state == ("private" if private else "shared")
+        assert gap.owner_user_id == (actor_id if private else None)
         if private:
             db_session.add(ConversationResearchRequest(
                 organization_id=org_id,
@@ -395,6 +407,27 @@ def test_knowledge_gap_aggregates_are_owner_scoped_and_keep_shared_gaps(
         return gap
 
     owner_main = add_gap(main_topic, actor_id=owner_id, headers=org["headers"], private=True)
+
+    # AIOL_EXPLICIT_CHAT_SHARE_SETUP
+    # A published topic is not implicitly available to every user.
+    denied = client.post(
+        "/api/v1/chat/conversations",
+        headers=viewer_headers,
+        json={"knowledge_object_id": viewer_topic["id"]},
+    )
+    assert denied.status_code == 403, denied.text
+
+    from app.models.user import User
+    recipient = db_session.get(User, viewer_id)
+    assert recipient is not None
+
+    granted = client.post(
+        f"/api/v1/knowledge/{viewer_topic['id']}/shares",
+        headers=org["headers"],
+        json={"recipient_email": recipient.email},
+    )
+    assert granted.status_code == 201, granted.text
+
     viewer_only = add_gap(viewer_topic, actor_id=viewer_id, headers=viewer_headers, private=True)
     owner_only = add_gap(owner_topic, actor_id=owner_id, headers=org["headers"], private=True)
     shared_main = add_gap(main_topic, actor_id=owner_id, headers=org["headers"], private=False)
@@ -474,14 +507,14 @@ def test_knowledge_gap_aggregates_are_owner_scoped_and_keep_shared_gaps(
     assert owner_main.id != owner_only.id and viewer_only.id != shared_main.id
 
 
-def test_memory_exports_preserve_owner_privacy_and_include_shared_memory(client, register_org, db_session):
+def test_memory_exports_preserve_owner_privacy_and_include_shared_memory(client, funded_register_org, db_session):
     import io
     import zipfile
 
     from app.models.ai_center import AIJob
     from app.services import ai_job_service, ai_memory_service
 
-    a = _asked(client, register_org, db_session)
+    a = _asked(client, funded_register_org, db_session)
     _chat_memory(db_session, a["org"], a["key"])
     org_id = uuid.UUID(a["org"]["organization"]["id"])
     owner_id = uuid.UUID(a["org"]["user"]["id"])
@@ -620,10 +653,10 @@ def test_committed_chat_job_events_use_independent_sessions(client):
     assert job_key not in viewer_events.text
 
 
-def test_existing_chat_job_creation_does_not_return_private_metadata(client, register_org, db_session):
+def test_existing_chat_job_creation_does_not_return_private_metadata(client, funded_register_org, db_session):
     from app.models.ai_center import AIJob
 
-    a = _asked(client, register_org, db_session)
+    a = _asked(client, funded_register_org, db_session)
     job = db_session.execute(select(AIJob).where(AIJob.job_key == a["key"])).scalar_one()
     admin = _member(client, a["org"], "admin")
     body = {"job_key": a["key"], "goal": "replay", "policy_id": str(job.policy_id),
@@ -636,7 +669,7 @@ def test_existing_chat_job_creation_does_not_return_private_metadata(client, reg
     assert a["key"] not in denied.text
 
 
-def test_private_gap_find_more_keeps_derived_research_private(client, register_org, db_session, monkeypatch):
+def test_private_gap_find_more_keeps_derived_research_private(client, funded_register_org, db_session, monkeypatch):
     from app.integrations.research.scholarly import ScholarlyRecord
     from app.models.research_federation import ResearchQuery, ResearchQuestion
     from app.models.research_project import ResearchProject
@@ -652,11 +685,11 @@ def test_private_gap_find_more_keeps_derived_research_private(client, register_o
                                     doi="10.9999/private", landing_url="https://example.test/private")]
 
     monkeypatch.setattr(federated_research_service, "default_providers", lambda: [PrivateProvider()])
-    a = _asked(client, register_org, db_session)
+    a = _asked(client, funded_register_org, db_session)
     gap, _, _ = _chat_research_artifacts(db_session, a)
     admin = _member(client, a["org"], "admin")
     member = _member(client, a["org"], "researcher")
-    other = register_org()
+    other = funded_register_org()
     route = f"/api/v1/research/knowledge-gaps/{gap.id}/find-more"
     response = client.post(route, headers=a["org"]["headers"])
     assert response.status_code == 201, response.text
@@ -759,8 +792,8 @@ def test_private_gap_find_more_keeps_derived_research_private(client, register_o
     assert str(question_id) not in client.get("/api/v1/research/questions", headers=a["org"]["headers"]).text
 
 
-def test_account_delete_refusal_does_not_count_private_chat_jobs(client, register_org, db_session):
-    a = _asked(client, register_org, db_session)
+def test_account_delete_refusal_does_not_count_private_chat_jobs(client, funded_register_org, db_session):
+    a = _asked(client, funded_register_org, db_session)
     admin = _member(client, a["org"], "admin")
     spare = client.post("/api/v1/ai-center/accounts", headers=a["org"]["headers"], json={
         "provider_id": a["acct"]["provider_id"], "label": "Private deletion probe",
@@ -776,9 +809,9 @@ def test_account_delete_refusal_does_not_count_private_chat_jobs(client, registe
     assert "1 active jobs" not in response.text and a["key"] not in response.text
 
 
-def test_private_gap_and_project_stay_private_after_chat_link_is_removed(client, register_org, db_session):
+def test_private_gap_and_project_stay_private_after_chat_link_is_removed(client, funded_register_org, db_session):
     from app.models.conversation import ConversationResearchRequest
-    a = _asked(client, register_org, db_session)
+    a = _asked(client, funded_register_org, db_session)
     gap, project, _ = _chat_research_artifacts(db_session, a)
     admin = _member(client, a["org"], "admin")
     request = db_session.execute(select(ConversationResearchRequest).where(
@@ -792,9 +825,9 @@ def test_private_gap_and_project_stay_private_after_chat_link_is_removed(client,
         assert client.get(url, headers=admin).status_code == 404
 
 
-def test_coverage_audit_never_returns_private_gap_count(client, register_org, db_session):
+def test_coverage_audit_never_returns_private_gap_count(client, funded_register_org, db_session):
     from app.models.coverage_audit import CoverageAudit
-    a = _asked(client, register_org, db_session)
+    a = _asked(client, funded_register_org, db_session)
     gap, _, _ = _chat_research_artifacts(db_session, a)
     admin = _member(client, a["org"], "admin")
     topic = a["topic"]["id"]
@@ -817,7 +850,7 @@ def test_coverage_audit_never_returns_private_gap_count(client, register_org, db
 
 
 def test_private_gap_and_link_are_invisible_to_independent_session_before_commit(
-    client, register_org, db_session,
+    client, funded_register_org, db_session,
 ):
     from app.db.session import SessionLocal
     from app.models.conversation import ConversationResearchRequest
@@ -825,7 +858,7 @@ def test_private_gap_and_link_are_invisible_to_independent_session_before_commit
     from app.models.knowledge_gap import KnowledgeGap
     from app.services import knowledge_gap_service
 
-    a = _asked(client, register_org, db_session)
+    a = _asked(client, funded_register_org, db_session)
     org_id = uuid.UUID(a["org"]["organization"]["id"])
     owner_id = uuid.UUID(a["org"]["user"]["id"])
     gap = knowledge_gap_service.create_knowledge_gap(
@@ -846,11 +879,11 @@ def test_private_gap_and_link_are_invisible_to_independent_session_before_commit
         assert independent.get(KnowledgeGap, gap.id) is None
 
 
-def test_provider_telemetry_and_policy_error_hide_private_chat_activity(client, register_org, db_session):
+def test_provider_telemetry_and_policy_error_hide_private_chat_activity(client, funded_register_org, db_session):
     from datetime import datetime, timezone
     from app.models.ai_center import AIHealthEvent, AIJob, AIJobItem
 
-    a = _asked(client, register_org, db_session)
+    a = _asked(client, funded_register_org, db_session)
     job = db_session.execute(select(AIJob).where(AIJob.job_key == a["key"])).scalar_one()
     item = db_session.execute(select(AIJobItem).where(AIJobItem.job_id == job.id)).scalar_one()
     assert item.last_execution_id is not None
@@ -884,10 +917,10 @@ def test_provider_telemetry_and_policy_error_hide_private_chat_activity(client, 
     assert "job(s)" not in deletion.text
 
 
-def test_keyword_search_cannot_write_into_another_users_chat_project(client, register_org, db_session):
+def test_keyword_search_cannot_write_into_another_users_chat_project(client, funded_register_org, db_session):
     from app.models.research_task import ResearchTask
 
-    a = _asked(client, register_org, db_session)
+    a = _asked(client, funded_register_org, db_session)
     _, project, _ = _chat_research_artifacts(db_session, a)
     admin = _member(client, a["org"], "admin")
     topic_id = a["topic"]["id"]

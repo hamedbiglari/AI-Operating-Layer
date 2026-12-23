@@ -20,10 +20,22 @@ COOKIE = settings.SESSION_COOKIE_NAME
 PATH = settings.session_cookie_path
 
 
+@pytest.mark.parametrize(("app_env", "expected"), [
+    ("development", False),
+    ("test", False),
+    ("production", True),
+    ("staging", True),
+])
+def test_session_cookie_requires_https_outside_local_environments(monkeypatch, app_env, expected):
+    monkeypatch.setattr(settings, "APP_ENV", app_env)
+    assert settings.session_cookie_secure is expected
+
+
 @pytest.fixture()
 def outbox(monkeypatch):
     sent = []
     monkeypatch.setattr(settings, "SMTP_HOST", "smtp.test.invalid")
+    monkeypatch.setattr(email_delivery, "is_configured", lambda: True)
     monkeypatch.setattr(email_delivery, "send", lambda **kw: sent.append(kw))
     return sent
 

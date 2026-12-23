@@ -72,6 +72,18 @@ The product must not attempt to replace ChatGPT, Gemini, Perplexity, Google, etc
 
 Instead, it should become the knowledge, trust, discovery, and commerce infrastructure that external search engines, AI systems, agents, and users can interact with.
 
+### Topic-centred, continuously growing knowledge banks
+
+Alongside merchant and product knowledge, AIOL must let a user define a topic or research question and build a durable, source-grounded knowledge bank around it, including topics that are not tied to one merchant (for example, saffron cultivation, chemistry and research on its claimed effects). The bank should progressively discover, ingest, organize and synthesize relevant material across heterogeneous formats, including web pages, scientific articles, books, PDFs, scans, images, audio and video. Its scope may include open sources and restricted or paid sources when the user supplies authorized access. AIOL must report coverage, inaccessible sources and known gaps instead of claiming that it has found or reviewed every source worldwide.
+
+Knowledge banks must be updateable: later searches can find newly available or changed material, process it into a new version, and preserve earlier versions for comparison or restoration. The system should combine semantically equivalent material into clear, useful synthesis while retaining links to each source and the precise supporting location, and preserving meaningful disagreement, uncertainty and evidence quality rather than erasing them through summarization.
+
+AIOL must coordinate multiple providers and models as replaceable tools, including models with different specialties, availability, cost and speed. It must offer configurable routing and keep shared task and knowledge state under AIOL control so work can continue when a provider, model or its limits change. Send each provider only the source excerpts and context needed for its assigned task, consistent with the user's privacy and provider settings; do not make a single external model the sole owner or repository of the full knowledge bank. Users must be able to manage their models, providers, source scope, access and sharing settings. The service may include free and paid capabilities, with costs and limits made clear to users.
+
+AIOL must also orchestrate task-based parallel work: split suitable work into distinct tasks, run independent tasks concurrently across selected AI models and tools, track dependencies and completion through shared task state, and combine the outputs. This is intended to reduce end-to-end time and mitigate the time limits of individual AI services. Respect provider quotas and task dependencies, and report when work must run sequentially or wait.
+
+Answers must be grounded in the selected knowledge bank and show their supporting evidence. When the evidence is insufficient, the system must say so, record the unanswered question as a reviewable knowledge gap, and let the owner decide whether to investigate permitted sources or enable a broader search. Once reviewed evidence is added, the updated answer should be available on a later visit. People, AI systems and agents may use or share knowledge according to its owner-controlled permissions; public release is an explicit choice. This same workflow can support specialized libraries—for example, a physician's reference collection of prescribing guidelines—without claiming evidence or coverage that the collection does not provide.
+
 ==================================================
 2. CORE ARCHITECTURE
 ==================================================

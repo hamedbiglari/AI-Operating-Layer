@@ -29,6 +29,7 @@ C = "/api/v1/chat"
 def outbox(monkeypatch):
     sent = []
     monkeypatch.setattr(settings, "SMTP_HOST", "smtp.test.invalid")
+    monkeypatch.setattr(email_delivery, "is_configured", lambda: True)
     monkeypatch.setattr(email_delivery, "send", lambda **kw: sent.append(kw))
     return sent
 

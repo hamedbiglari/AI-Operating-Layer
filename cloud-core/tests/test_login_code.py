@@ -20,6 +20,7 @@ REQUEST, VERIFY = "/api/v1/auth/login-code/request", "/api/v1/auth/login-code/ve
 def outbox(monkeypatch):
     sent = []
     monkeypatch.setattr(settings, "SMTP_HOST", "smtp.test.invalid")
+    monkeypatch.setattr(email_delivery, "is_configured", lambda: True)
     monkeypatch.setattr(email_delivery, "send", lambda **kw: sent.append(kw))
     return sent
 

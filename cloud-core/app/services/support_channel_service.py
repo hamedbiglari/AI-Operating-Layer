@@ -612,6 +612,7 @@ def enqueue_admin_reply(db: Session, ticket: SupportTicket, message: SupportTick
     if already is not None:
         return True
     db.add(SupportChannelOutbox(
+        organization_id=link.organization_id,
         message_id=message.id,
         link_id=link.id,
         provider=link.channel,
@@ -741,13 +742,15 @@ def ingest_text_message(
         attachment_id = uuid4()
         try:
             from app.services.support_attachment_storage import get_support_attachment_store
+            from app.services.transaction_journal import get_transaction_journal
 
             store = get_support_attachment_store()
-            store.put(
+            store.restore_transactionally(
                 organization_id=ticket.organization_id,
                 owner_user_id=ticket.user_id,
                 attachment_id=attachment_id,
                 data=attachment["data"],
+                journal=get_transaction_journal(db),
             )
             item = SupportTicketAttachment(
                 id=attachment_id,
@@ -763,22 +766,7 @@ def ingest_text_message(
             )
             db.add(item)
             db.flush()
-            cleanup = {
-                "organization_id": str(ticket.organization_id),
-                "owner_user_id": str(ticket.user_id),
-                "attachment_id": str(attachment_id),
-            }
         except Exception:
-            try:
-                from app.services.support_attachment_storage import get_support_attachment_store
-
-                get_support_attachment_store().delete(
-                    organization_id=ticket.organization_id,
-                    owner_user_id=ticket.user_id,
-                    attachment_id=attachment_id,
-                )
-            except (OSError, PermissionError, ValueError):
-                pass
             raise
     try:
         email_campaign_service.enqueue_support_message(db, ticket=ticket, message=row)

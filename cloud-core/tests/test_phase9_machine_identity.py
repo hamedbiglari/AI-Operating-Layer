@@ -391,3 +391,22 @@ def test_adapter_credential_cannot_call_human_endpoints(client: TestClient, regi
     # A machine token is not a user token: human-realm routes reject it.
     for path in ("/api/v1/products", "/api/v1/installations", "/api/v1/recommendations"):
         assert client.get(path, headers=_machine(token)).status_code == 401
+
+
+def test_suspended_organization_blocks_its_machine_credentials(
+    client: TestClient, register_org, db_session
+) -> None:
+    import uuid
+
+    from app.models.enums import OrganizationStatus
+    from app.models.organization import Organization
+
+    org = register_org()
+    inst = _installation(client, org["headers"])
+    _, token = _credential(client, org["headers"], inst["id"])
+
+    organization = db_session.get(Organization, uuid.UUID(org["organization"]["id"]))
+    organization.status = OrganizationStatus.SUSPENDED
+    db_session.flush()
+
+    assert client.get("/api/v1/adapter/identity", headers=_machine(token)).status_code == 401

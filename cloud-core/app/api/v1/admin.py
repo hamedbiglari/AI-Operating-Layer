@@ -741,8 +741,9 @@ async def upload_support_document(
                           details={"source_id": str(source.id)})
     job, created = ingestion_job_service.create_ingestion_job(
         db, organization_id=target.organization_id, site_id=None,
-        document_id=document.id, conversion_id=conversion.id,
+        source_id=source.id, document_id=document.id, conversion_id=conversion.id,
         source_hash=conversion.source_hash, actor_user_id=actor.id,
+        owner_user_id=target.id,
         idempotency_key=f"support-ingest:{target.id}:{source.id}:{document.id}",
         ocr_languages=languages, enable_ocr=enable_ocr, is_initial=True,
     )
@@ -845,6 +846,7 @@ def get_support_original(
         raise HTTPException(status_code=404, detail="No retained original exists for this document.")
     try:
         content = get_store().get(organization_id=target.organization_id,
+                                  owner_user_id=target.id,
                                   storage_path=conversion.storage_path)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="The retained original file is unavailable.") from None
@@ -959,6 +961,7 @@ def get_support_knowledge_detail(
 
     from app.schemas.knowledge_gap import KnowledgeGapRead
     from app.schemas.knowledge_object import KnowledgeObjectRead
+    from app.schemas.knowledge_version import KnowledgeVersionRead
     from app.services import conflict_service, knowledge_gap_service, knowledge_service, provenance_service
 
     target = _support_target_user(db, user_id)
@@ -982,7 +985,7 @@ def get_support_knowledge_detail(
         limit=p.limit, offset=0,
     )
     knowledge_data = KnowledgeObjectRead.model_validate(item).model_dump(mode="json")
-    version_data = [version.model_dump(mode="json") for version in versions]
+    version_data = [KnowledgeVersionRead.model_validate(version).model_dump(mode="json") for version in versions]
     gap_data = [KnowledgeGapRead.model_validate(gap).model_dump(mode="json") for gap in gaps]
     conflict_data = [conflict_service.out(conflict) for conflict in conflicts]
     _support_access_audit(

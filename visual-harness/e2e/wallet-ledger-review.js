@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const puppeteer = require('puppeteer');
+const playwright = process.env.PLAYWRIGHT_CORE && require(process.env.PLAYWRIGHT_CORE);
 
 async function main() {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'aiol-ledger-'));
@@ -19,7 +19,9 @@ async function main() {
         amount_cents: 27, reference: 'Sample reference', note: 'Sample note',
       }],
     }));
-    browser = await puppeteer.launch({pipe: true, args: ['--no-sandbox', '--disable-dev-shm-usage']});
+    browser = playwright
+      ? await playwright.chromium.launch(process.env.PW_EXE ? { executablePath: process.env.PW_EXE } : {})
+      : await require('puppeteer').launch({pipe: true, args: ['--no-sandbox', '--disable-dev-shm-usage']});
     const page = await browser.newPage();
     await page.goto(pathToFileURL(path.join(__dirname, '../index.html')).href + '#screen-payment');
     await page.evaluate(() => {
@@ -36,12 +38,13 @@ async function main() {
         return Promise.resolve(new Response(init.body, {headers: {'Content-Type': 'application/json'}}));
       };
     });
-    const picker = await page.waitForSelector('#wallet-ledger-file');
-    await picker.uploadFile(invalid);
+    const picker = await page.waitForSelector('#wallet-ledger-file', playwright ? { state: 'attached' } : {});
+    const upload = file => playwright ? picker.setInputFiles(file) : picker.uploadFile(file);
+    await upload(invalid);
     await page.waitForFunction(() => document.querySelector('#wallet-ledger-review-status')
       .textContent.includes('Could not open'));
     assert.equal(await page.evaluate(() => window.ledgerPreviewCalls), 0);
-    await picker.uploadFile(valid);
+    await upload(valid);
     await page.waitForFunction(() => document.querySelector('#wallet-ledger-review')
       .textContent.includes('Sample note'));
     assert.equal(await page.evaluate(() => window.ledgerPreviewCalls), 1);

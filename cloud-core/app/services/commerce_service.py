@@ -489,7 +489,7 @@ def create_trust_record(
     actor_user_id: UUID,
 ) -> TrustRecord:
     _resolve_subject(db, subject_type=subject_type, subject_id=subject_id, organization_id=organization_id)
-    get_evidence_or_404(db, evidence_id=evidence_id, organization_id=organization_id)
+    get_evidence_or_404(db, evidence_id=evidence_id, organization_id=organization_id, user_id=actor_user_id)
 
     record = TrustRecord(
         organization_id=organization_id,

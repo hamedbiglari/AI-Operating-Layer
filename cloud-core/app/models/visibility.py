@@ -56,6 +56,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.models.ai_execution import execution_foreign_keys
 from app.models.enums import (
     SignalPresence,
     VisibilityCollectionMethod,
@@ -77,6 +78,7 @@ class VisibilityTest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             ["product_id", "organization_id"], ["products.id", "products.organization_id"],
             name="fk_visibility_tests_product_organization", ondelete="SET NULL",
         ),
+        *execution_foreign_keys("visibility_tests"),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(

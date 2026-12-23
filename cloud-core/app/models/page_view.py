@@ -68,6 +68,7 @@ not a revision.
 import uuid
 from datetime import datetime
 
+import sqlalchemy as sa
 from sqlalchemy import (
     TIMESTAMP,
     Boolean,
@@ -117,6 +118,8 @@ class PageView(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="fk_page_views_ai_agent_organization",
             ondelete="SET NULL",
         ),
+        sa.Index("ix_page_views_ip_retention_due", "ip_retained_until", postgresql_where=sa.text("ip_address IS NOT NULL")),
+        sa.Index("ix_page_views_rollup", "organization_id", "occurred_at", "site_id", "path"),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -165,7 +168,7 @@ class PageView(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     ip_address: Mapped[str | None] = mapped_column(INET, nullable=True)
     ip_truncated: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     ip_retained_until: Mapped[datetime | None] = mapped_column(
-        TIMESTAMP(timezone=True), nullable=True, index=True
+        TIMESTAMP(timezone=True), nullable=True
     )
 
     # --- geography (never inferred, ADR-079) --------------------------------

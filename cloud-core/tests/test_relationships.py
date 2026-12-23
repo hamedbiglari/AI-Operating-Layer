@@ -803,7 +803,7 @@ def test_relationship_review_requires_verified_human_reviewed_support_and_scopes
         "username": "rel-review-viewer@example.dev", "password": "supersecret123",
     })
     viewer_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
-    assert client.get(review_url, headers=viewer_headers).json()["total"] == 1
+    assert client.get(review_url, headers=viewer_headers).status_code == 404
     assert client.post(review_url, headers=viewer_headers, json={
         "to_status": "rejected", "notes": "Viewer cannot decide this",
     }).status_code == 403

@@ -147,7 +147,8 @@ def signup_request(payload: SignupRequest, request: Request, db: Session = Depen
                             "Email delivery is not configured on this server, so a sign-up code cannot be sent.")
     return {"status": "code_sent", "resend_available_in_seconds": out.retry_after_seconds,
             "expires_in_seconds": signup_code_service.TTL_SECONDS,
-            "detail": "If that address can be registered, an 8-digit code is on its way."}
+            "max_attempts": signup_code_service.MAX_ATTEMPTS,
+            "detail": "If that address can be registered, a code may arrive shortly. If it does not, wait before requesting another."}
 
 
 @router.post("/signup/verify", response_model=RegisterOrganizationResponse, status_code=status.HTTP_201_CREATED)
@@ -249,7 +250,8 @@ def request_login_code(payload: LoginCodeRequest, request: Request, db: Session 
     # "sent" and "unknown" are deliberately indistinguishable: both carry a challenge (the unknown one leads
     # nowhere). The challenge goes back with the code; only this requester has it.
     return {"status": "code_sent_if_account_exists", "challenge": outcome.challenge,
-            "expires_in_seconds": settings.LOGIN_CODE_TTL_SECONDS}
+            "expires_in_seconds": settings.LOGIN_CODE_TTL_SECONDS,
+            "max_attempts": settings.LOGIN_CODE_MAX_FAILURES}
 
 
 @router.post("/login-code/verify", response_model=TokenResponse)

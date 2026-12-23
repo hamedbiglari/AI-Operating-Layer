@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
@@ -11,6 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.models.conversation import ConversationResearchRequest
 from app.models.claim import Claim
 from app.models.claim_evidence import ClaimEvidence
 from app.models.entity import Entity
@@ -203,6 +205,69 @@ def evidence_is_in_topic(db: Session, *, evidence_id: UUID, knowledge_object_id:
     return False
 
 
+
+def _canonical_graph_change_allowed(item: dict) -> bool:
+    """Require complete, identity-consistent public gap snapshots."""
+    if item.get("kind") != "knowledge_gap":
+        return True
+    if "before" not in item or "after" not in item:
+        return False
+    try:
+        record_id = UUID(str(item["record_id"]))
+        present = [item[key] for key in ("before", "after") if item[key] is not None]
+        return bool(present) and all(
+            isinstance(snapshot, dict)
+            and snapshot.get("snapshot_schema") == 2
+            and snapshot.get("privacy_state") == "shared"
+            and "owner_user_id" in snapshot
+            and snapshot["owner_user_id"] is None
+            and UUID(str(snapshot.get("id"))) == record_id
+            for snapshot in present
+        )
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def excluded_history_gap_ids(
+    db: Session, *, organization_id: UUID, knowledge_object_id: UUID,
+    revisions: list[KnowledgeGraphVersion] | None = None,
+) -> set[UUID]:
+    """Check the whole timeline and current privacy, independent of pagination."""
+    if revisions is None:
+        revisions = db.scalars(select(KnowledgeGraphVersion).where(
+            KnowledgeGraphVersion.organization_id == organization_id,
+            KnowledgeGraphVersion.knowledge_object_id == knowledge_object_id,
+        )).all()
+    ids: set[UUID] = set()
+    excluded: set[UUID] = set()
+    for revision in revisions:
+        for item in revision.changes or []:
+            if not isinstance(item, dict) or item.get("kind") != "knowledge_gap":
+                continue
+            try:
+                gap_id = UUID(str(item.get("record_id")))
+            except (TypeError, ValueError, AttributeError):
+                continue
+            ids.add(gap_id)
+            if not _canonical_graph_change_allowed(item):
+                excluded.add(gap_id)
+    if not ids:
+        return excluded
+    rows = db.scalars(select(KnowledgeGap).where(
+        KnowledgeGap.organization_id == organization_id,
+        KnowledgeGap.id.in_(ids),
+    )).all()
+    excluded.update(row.id for row in rows if (
+        row.privacy_state != "shared" or row.owner_user_id is not None
+        or row.knowledge_object_id != knowledge_object_id
+    ))
+    excluded.update(db.scalars(select(ConversationResearchRequest.knowledge_gap_id).where(
+        ConversationResearchRequest.organization_id == organization_id,
+        ConversationResearchRequest.knowledge_gap_id.in_(ids),
+    )).all())
+    return excluded
+
+
 def record_graph_revision(
     db: Session,
     *,
@@ -213,7 +278,12 @@ def record_graph_revision(
     changes: list[dict],
     created_at: datetime | None = None,
 ) -> list[KnowledgeGraphVersion]:
-    clean_changes = [_value(item) for item in changes if item]
+    clean_changes = [
+        _value(item)
+        for item in changes
+        if item and _canonical_graph_change_allowed(item)
+    ]
+    filtered = len(clean_changes) != len([item for item in changes if item])
     if not clean_changes:
         return []
     revisions = []
@@ -233,9 +303,9 @@ def record_graph_revision(
             "organization_id": organization_id,
             "knowledge_object_id": object_id,
             "version": max([latest, *pending]) + 1,
-            "change_summary": change_summary.strip()[:500] or "Graph changed",
+            "change_summary": "Graph history updated" if filtered else (change_summary.strip()[:500] or "Graph changed"),
             "changes": clean_changes,
-            "created_by": actor_user_id,
+            "created_by": None if filtered else actor_user_id,
         }
         if created_at is not None:
             revision_values["created_at"] = created_at
@@ -246,9 +316,41 @@ def record_graph_revision(
     return revisions
 
 
+def visible_graph_changes(changes: list[dict], *, excluded_gap_ids: set[UUID] | frozenset[UUID] = frozenset()) -> list[dict]:
+    """Return detached canonical history without private gap snapshots."""
+    return [
+        deepcopy(item)
+        for item in (changes or [])
+        if isinstance(item, dict)
+        and _canonical_graph_change_allowed(item)
+        and (item.get("kind") != "knowledge_gap"
+             or UUID(str(item["record_id"])) not in excluded_gap_ids)
+    ]
+
+
+def graph_revision_read_view(revision: KnowledgeGraphVersion, *, excluded_gap_ids: set[UUID] | frozenset[UUID] = frozenset()) -> dict:
+    """Build a safe response without mutating persisted history."""
+    changes = visible_graph_changes(revision.changes, excluded_gap_ids=excluded_gap_ids)
+    filtered = len(changes) != len(revision.changes or [])
+
+    return {
+        "id": revision.id,
+        "organization_id": revision.organization_id,
+        "knowledge_object_id": revision.knowledge_object_id,
+        "version": revision.version,
+        "change_summary": (
+            "Graph history updated"
+            if filtered else revision.change_summary
+        ),
+        "changes": changes,
+        "created_by": None if filtered else revision.created_by,
+        "created_at": revision.created_at,
+    }
+
+
 def list_versions(
     db: Session, *, organization_id: UUID, knowledge_object_id: UUID, limit: int, offset: int,
-) -> tuple[int, list[KnowledgeGraphVersion]]:
+) -> tuple[int, list[dict]]:
     base = select(KnowledgeGraphVersion).where(
         KnowledgeGraphVersion.organization_id == organization_id,
         KnowledgeGraphVersion.knowledge_object_id == knowledge_object_id,
@@ -256,7 +358,10 @@ def list_versions(
     total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
     rows = db.scalars(base.order_by(KnowledgeGraphVersion.version.desc())
                       .limit(limit).offset(offset)).all()
-    return total, list(rows)
+    excluded = excluded_history_gap_ids(
+        db, organization_id=organization_id, knowledge_object_id=knowledge_object_id,
+    )
+    return total, [graph_revision_read_view(row, excluded_gap_ids=excluded) for row in rows]
 
 
 def compare_versions(
@@ -276,9 +381,12 @@ def compare_versions(
         KnowledgeGraphVersion.version > from_version,
         KnowledgeGraphVersion.version <= to_version,
     ).order_by(KnowledgeGraphVersion.version)).all()
+    excluded = excluded_history_gap_ids(
+        db, organization_id=organization_id, knowledge_object_id=knowledge_object_id,
+    )
     reduced: dict[tuple[str, str], dict] = {}
     for revision in rows:
-        for item in revision.changes:
+        for item in visible_graph_changes(revision.changes, excluded_gap_ids=excluded):
             key = (item["kind"], item["record_id"])
             if key not in reduced:
                 reduced[key] = {"kind": key[0], "record_id": key[1], "before": item.get("before"),

@@ -40,6 +40,7 @@ duplicate Evidence Engine logic" requirement.
 import uuid
 from datetime import datetime
 
+import sqlalchemy as sa
 from sqlalchemy import TIMESTAMP, Enum as SAEnum, ForeignKey, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -58,6 +59,14 @@ class ProductEvidence(UUIDPrimaryKeyMixin, Base):
         UniqueConstraint(
             "product_id", "evidence_id", "claim", name="uq_product_evidence_product_evidence_claim"
         ),
+        sa.ForeignKeyConstraint(
+            ["product_id", "organization_id"], ["products.id", "products.organization_id"],
+            name="fk_product_evidence_product_organization", ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["evidence_id", "organization_id"], ["evidence.id", "evidence.organization_id"],
+            name="fk_product_evidence_evidence_organization", ondelete="CASCADE",
+        ),
     )
 
     # created_at only, no TimestampMixin: an evidence link is an
@@ -75,13 +84,11 @@ class ProductEvidence(UUIDPrimaryKeyMixin, Base):
     )
     product_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("products.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     evidence_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("evidence.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -99,7 +106,10 @@ class ProductEvidence(UUIDPrimaryKeyMixin, Base):
     verified_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
 
     product: Mapped["Product"] = relationship(back_populates="evidence_links")  # noqa: F821
-    evidence: Mapped["Evidence"] = relationship()  # noqa: F821
+    evidence: Mapped["Evidence"] = relationship(  # noqa: F821
+        primaryjoin="and_(foreign(ProductEvidence.evidence_id) == Evidence.id, "
+                    "ProductEvidence.organization_id == Evidence.organization_id)",
+    )
 
     def __repr__(self) -> str:  # pragma: no cover
         return (

@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.models.conversation import ConversationResearchRequest
 from app.models.claim import Claim
 from app.models.claim_evidence import ClaimEvidence
 from app.models.entity import Entity
@@ -87,6 +88,9 @@ def list_history_points(
         KnowledgeGraphVersion.knowledge_object_id == knowledge_object_id,
     ).order_by(KnowledgeGraphVersion.created_at, KnowledgeGraphVersion.version)).all()
 
+    excluded = graph_history.excluded_history_gap_ids(
+        db, organization_id=organization_id, knowledge_object_id=knowledge_object_id, revisions=graph,
+    )
     events: dict[datetime, list[tuple[str, Any]]] = defaultdict(list)
     for row in metadata:
         events[_utc(row.created_at)].append(("knowledge", row))
@@ -105,8 +109,12 @@ def list_history_points(
                 knowledge_version = row.version
             else:
                 graph_version = row.version
-            if row.change_summary:
-                summaries.append(row.change_summary)
+            summary = (
+                graph_history.graph_revision_read_view(row, excluded_gap_ids=excluded)["change_summary"]
+                if kind == "graph" else row.change_summary
+            )
+            if summary:
+                summaries.append(summary)
         points.append({
             "created_at": created_at,
             "knowledge_version": knowledge_version,
@@ -120,6 +128,18 @@ def list_history_points(
 
 
 def _target_graph_state(revisions: list[KnowledgeGraphVersion], target_version: int) -> dict[tuple[str, str], dict | None]:
+    # Missing snapshots are not tombstones. Never turn incomplete history into deletes.
+    for revision in revisions:
+        for item in revision.changes or []:
+            if not isinstance(item, dict):
+                raise HTTPException(409, "Invalid graph history entry.")
+            if item.get("kind") == "entity_alias_event":
+                continue
+            if not item.get("record_id") or any(
+                field not in item or (item[field] is not None and not isinstance(item[field], dict))
+                for field in ("before", "after")
+            ):
+                raise HTTPException(409, "Incomplete graph history snapshot.")
     state: dict[tuple[str, str], dict | None] = {}
     seen: set[tuple[str, str]] = set()
     for revision in revisions:
@@ -391,10 +411,63 @@ def _apply_row(
     return row
 
 
+def _assert_canonical_gap_restore(
+    db: Session, *, revisions: list[KnowledgeGraphVersion],
+    organization_id: UUID, knowledge_object_id: UUID,
+) -> None:
+    """Reject ambiguous or private gap history before restoring any rows."""
+    blocked = "Restore is unavailable for history containing non-canonical gaps."
+    gap_ids: set[UUID] = set()
+    for revision in revisions:
+        for item in revision.changes or []:
+            if not isinstance(item, dict):
+                raise HTTPException(409, "Invalid graph history entry.")
+            if item.get("kind") != "knowledge_gap":
+                continue
+            if not graph_history.visible_graph_changes([item]):
+                raise HTTPException(409, blocked)
+            try:
+                gap_id = UUID(str(item["record_id"]))
+                for side in ("before", "after"):
+                    snapshot = item.get(side)
+                    if snapshot is not None and UUID(str(snapshot["id"])) != gap_id:
+                        raise ValueError("Snapshot identity mismatch")
+            except (KeyError, TypeError, ValueError, AttributeError):
+                raise HTTPException(409, "Invalid graph history entry.")
+            gap_ids.add(gap_id)
+
+    if not gap_ids:
+        return
+
+    # Current privacy and chat links can supersede an old shared snapshot.
+    rows = db.scalars(select(KnowledgeGap).where(
+        KnowledgeGap.organization_id == organization_id,
+        KnowledgeGap.id.in_(gap_ids),
+    ).with_for_update()).all()
+    for row in rows:
+        if (
+            row.knowledge_object_id != knowledge_object_id
+            or row.privacy_state != "shared"
+            or row.owner_user_id is not None
+        ):
+            raise HTTPException(409, blocked)
+
+    linked = db.scalar(select(ConversationResearchRequest.id).where(
+        ConversationResearchRequest.organization_id == organization_id,
+        ConversationResearchRequest.knowledge_gap_id.in_(gap_ids),
+    ).limit(1))
+    if linked is not None:
+        raise HTTPException(409, blocked)
+
+
 def _restore_graph(
     db: Session, *, revisions: list[KnowledgeGraphVersion], target_version: int,
     organization_id: UUID, knowledge_object_id: UUID, user_id: UUID, created_at: datetime,
 ) -> tuple[list[dict], int]:
+    _assert_canonical_gap_restore(
+        db, revisions=revisions, organization_id=organization_id,
+        knowledge_object_id=knowledge_object_id,
+    )
     targets = _target_graph_state(revisions, target_version)
     pending: dict[tuple[str, str], tuple[Any | None, dict | None, dict | None]] = {}
     for (kind, raw_id), target in targets.items():

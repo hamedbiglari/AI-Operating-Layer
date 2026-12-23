@@ -181,7 +181,7 @@ def _require_enabled(db: Session, organization_id: UUID) -> ChatSettings:
 
 def allowed_topic_ids(db: Session, row: ChatSettings, organization_id: UUID, user_id: UUID) -> list[UUID]:
     """Intersect the workspace allow-list with owned or explicitly shared topics."""
-    shared = select(KnowledgeObjectShare.id).join(User, User.id == KnowledgeObjectShare.owner_user_id).where(
+    shared = select(KnowledgeObjectShare.id).select_from(KnowledgeObjectShare).join(User, User.id == KnowledgeObjectShare.owner_user_id).where(
         KnowledgeObjectShare.organization_id == organization_id,
         KnowledgeObjectShare.knowledge_object_id == KnowledgeObject.id,
         KnowledgeObjectShare.recipient_user_id == user_id,
@@ -190,7 +190,7 @@ def allowed_topic_ids(db: Session, row: ChatSettings, organization_id: UUID, use
         User.organization_id == organization_id,
         User.status == UserStatus.ACTIVE,
         User.deleted_at.is_(None),
-    ).exists()
+    ).correlate(KnowledgeObject).exists()
     query = select(KnowledgeObject.id).where(
         KnowledgeObject.organization_id == organization_id,
         or_(KnowledgeObject.owner_user_id == user_id, shared),
@@ -644,6 +644,10 @@ def _insufficient_evidence_reply(db: Session, *, convo: Conversation, user: User
                       if fa else
                       "Your library contains more matching sources that did not fit this answer's context. "
                       "Narrow the question or review those sources first; online research was not started.")
+    elif marker_state == "no_library_topics" and settings.routing_policy_id is None:
+        limitation = ("هیچ موضوع دانشی در محدودهٔ گفت‌وگو نیست. لطفاً یک موضوع یا منبع مرتبط اضافه یا با این حساب به‌اشتراک بگذارید."
+                      if fa else
+                      "No knowledge topic is available in this chat's scope. Add a relevant topic or source, or share one with this account.")
     elif not user_consented:
         limitation = ("اطلاعات کافی برای پاسخ به سؤال شما در منابع داشبورد شخصی شما و منابع به‌اشتراک‌گذاشته‌شده با شما وجود ندارد. "
                       "لطفاً منابع مربوط را تکمیل کنید یا در تنظیمات، مجوز استفاده از جست‌وجوی آنلاین را فعال کنید تا پژوهش خارج از این منابع انجام شود."
@@ -678,7 +682,8 @@ def _insufficient_evidence_reply(db: Session, *, convo: Conversation, user: User
                       "The available evidence is not sufficient. Online research has started under your consent and workspace policy; its result will appear when the review finishes.")
 
     enabled = mode in ("ask_every_time", "preauthorized")
-    state = "NEEDS_WEB_RESEARCH" if enabled else "UNKNOWN"
+    state = ("NEEDS_USER_SOURCE" if marker_state == "no_library_topics" and settings.routing_policy_id is None else
+             "NEEDS_WEB_RESEARCH" if enabled else "UNKNOWN")
     msg = _finish(db, convo, user_msg, state=state, limitation=limitation,
                   retrieval=scope, grounding=values)
     if not enabled:

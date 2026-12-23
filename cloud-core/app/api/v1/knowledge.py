@@ -584,7 +584,7 @@ def list_gaps_for_knowledge_object(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Page[KnowledgeGapRead]:
-    knowledge_service.get_knowledge_object_or_404(
+    knowledge_service.get_readable_knowledge_object_or_404(
         db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     items, total = knowledge_gap_service.list_knowledge_gaps(

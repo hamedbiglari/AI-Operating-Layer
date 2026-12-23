@@ -98,7 +98,7 @@ def set_marketing_preferences(payload: MarketingPreference, user: User = Depends
 def list_campaigns(actor: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
     items = email_campaign_service.list_campaigns(db)
     record_audit_log(db, organization_id=actor.organization_id, user_id=actor.id,
-        action="email.campaigns_read", resource_type="email_campaigns")
+        action="email.campaigns_read", resource_type="email_campaigns", resource_id=None)
     db.commit()
     return {"items": items, "public_base_url_configured": bool(settings.PUBLIC_BASE_URL),
             "smtp_configured": email_delivery.is_configured(),
@@ -192,6 +192,7 @@ def list_email_outbox(limit: int = Query(50, ge=1, le=200), offset: int = Query(
                       .limit(limit).offset(offset)).all()
     record_audit_log(db, organization_id=actor.organization_id, user_id=actor.id,
         action="email.outbox_read", resource_type="email_outbox",
+        resource_id=None,
         new_value={"status": status_filter, "campaign_key": campaign_key})
     db.commit()
     return {"items": [_outbox(row) for row in rows], "total": total, "limit": limit, "offset": offset}

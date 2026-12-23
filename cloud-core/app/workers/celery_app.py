@@ -49,6 +49,10 @@ celery_app.conf.update(
             "task": "documents.reclaim_stalled",
             "schedule": float(settings.INGESTION_RECLAIM_INTERVAL_SECONDS),
         },
+        "knowledge-refresh-schedules": {
+            "task": "knowledge_web_search.process_due_schedules",
+            "schedule": 300.0,
+        },
         "devices-purge-expired": {
             "task": "devices.purge_expired",
             "schedule": float(settings.DEVICE_PURGE_INTERVAL_SECONDS),
@@ -79,6 +83,10 @@ celery_app.conf.update(
         "support-ticket-attachment-retention": {
             "task": "support.purge_expired_ticket_attachments",
             "schedule": 900.0,
+        },
+        "support-attachment-publication-recovery": {
+            "task": "support.recover_attachment_publications",
+            "schedule": 300.0,
         },
     },
 )

@@ -88,7 +88,12 @@ class OriginalSourceStore:
         target = self._path_for(organization_id, owner_user_id, source_hash, suffix)
 
         if target.exists() and target.stat().st_size == len(data):
-            return StoredObject(str(target), source_hash, len(data), deduplicated=True)
+            # Equal size alone does not establish integrity.
+            with target.open("rb") as existing:
+                existing_hash = hashlib.file_digest(existing, "sha256").hexdigest()
+            if existing_hash == source_hash:
+                return StoredObject(str(target), source_hash, len(data), deduplicated=True)
+            # Repair corrupted content through the atomic write below.
 
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.with_name(f".{target.name}.{uuid4().hex}.partial")

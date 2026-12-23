@@ -30,6 +30,7 @@ def list_entities(
     items, total = entity_service.list_entities(
         db,
         organization_id=current_user.organization_id,
+        user_id=current_user.id,
         knowledge_object_id=knowledge_object_id,
         sort=sort,
         limit=pagination.limit,
@@ -64,7 +65,7 @@ def get_entity(
     db: Session = Depends(get_db),
 ) -> Entity:
     return entity_service.get_entity_or_404(
-        db, entity_id=entity_id, organization_id=current_user.organization_id
+        db, entity_id=entity_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
 
 
@@ -76,7 +77,7 @@ def update_entity(
     db: Session = Depends(get_db),
 ) -> Entity:
     entity = entity_service.get_entity_or_404(
-        db, entity_id=entity_id, organization_id=current_user.organization_id
+        db, entity_id=entity_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     return entity_service.update_entity(
         db,

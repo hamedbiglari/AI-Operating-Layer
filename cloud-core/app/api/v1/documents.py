@@ -246,7 +246,7 @@ def process_document(
         db, document_id=document_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     document, _chunks = document_chunk_service.process_document(
-        db, document_id=document_id, organization_id=current_user.organization_id
+        db, document_id=document_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     return document
 
@@ -266,6 +266,7 @@ def list_document_chunks(
         db,
         document_id=document_id,
         organization_id=current_user.organization_id,
+        user_id=current_user.id,
         sort=sort,
         limit=pagination.limit,
         offset=pagination.offset,

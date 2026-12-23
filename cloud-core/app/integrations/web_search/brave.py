@@ -36,6 +36,7 @@ class BraveSearchProvider:
 
     name = "brave"
     version = "web-search-v1"
+    max_offset = MAX_OFFSET
 
     def __init__(self, api_key: str, *, timeout_seconds: float = 20.0) -> None:
         if not api_key or not api_key.strip():

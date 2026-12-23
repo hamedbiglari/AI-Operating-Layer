@@ -281,7 +281,7 @@ def create_run(
     db.refresh(run)
 
     try:
-        execute_visibility_run.delay(str(run.id))
+        execute_visibility_run.delay(str(run.id), str(current_user.id))
     except Exception as exc:  # broker unavailable
         logger.warning("visibility run enqueue failed for %s: %s", run.id, exc)
 

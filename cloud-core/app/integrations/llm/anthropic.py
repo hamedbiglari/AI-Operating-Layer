@@ -28,9 +28,18 @@ ANTHROPIC_VERSION = "2023-06-01"
 class AnthropicAdapter:
     provider = "anthropic"
 
-    def __init__(self, *, transport: httpx.BaseTransport | None = None, api_key: str | None = None) -> None:
+    def __init__(self, *, transport: httpx.BaseTransport | None = None, api_key: str | None = None,
+                 api_base_url: str | None = None, api_prefix: str | None = None) -> None:
         self._transport = transport
         self._api_key_override = api_key
+        self._api_base_url = api_base_url
+        self._api_prefix = api_prefix
+
+    def _endpoint_url(self, path: str) -> str:
+        base = (self._api_base_url or settings.ANTHROPIC_API_BASE_URL).rstrip("/")
+        prefix = self._api_prefix if self._api_prefix is not None else "/v1"
+        prefix = "/" + prefix.strip("/") if prefix.strip("/") else ""
+        return f"{base}{prefix}/{path.lstrip('/')}"
 
     def _api_key(self) -> str | None:
         if self._api_key_override is not None:
@@ -56,7 +65,7 @@ class AnthropicAdapter:
             body["system"] = request.system          # separate channel: outranks anything in the user turn
         headers = {"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION,
                    "content-type": "application/json"}
-        url = settings.ANTHROPIC_API_BASE_URL.rstrip("/") + "/v1/messages"
+        url = self._endpoint_url("messages")
         cap = settings.AI_MAX_RESPONSE_BYTES
         try:
             with httpx.Client(timeout=settings.AI_PROVIDER_TIMEOUT_SECONDS, transport=self._transport) as client:
@@ -115,7 +124,7 @@ class AnthropicAdapter:
         key = self._api_key()
         if not key:
             return "BLOCKED_EXTERNAL_DEPENDENCY", None, "No credential configured"
-        url = settings.ANTHROPIC_API_BASE_URL.rstrip("/") + "/v1/models"
+        url = self._endpoint_url("models")
         try:
             with httpx.Client(timeout=settings.AI_PROVIDER_TIMEOUT_SECONDS, transport=self._transport) as c:
                 r = c.get(url, headers={"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION})

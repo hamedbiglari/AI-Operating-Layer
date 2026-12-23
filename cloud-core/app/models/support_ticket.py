@@ -1,6 +1,7 @@
 """Durable direct support tickets and message history."""
 import uuid
 from datetime import datetime
+import sqlalchemy as sa
 from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text, TIMESTAMP, UniqueConstraint, text
 from sqlalchemy.orm import relationship
 from sqlalchemy.dialects.postgresql import UUID
@@ -53,6 +54,7 @@ class SupportTicketMessage(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         UniqueConstraint("provider", "external_message_id", name="uq_support_ticket_messages_external"),
         UniqueConstraint("id", "ticket_id", "organization_id", name="uq_support_ticket_messages_id_ticket_org"),
+        UniqueConstraint("id", "organization_id", name="uq_support_ticket_messages_id_org"),
         Index("ix_support_ticket_messages_thread", "organization_id", "ticket_id", "created_at"),
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -118,3 +120,17 @@ class SupportTicketAttachment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         back_populates="attachments",
         foreign_keys=[message_id, ticket_id, organization_id],
     )
+
+
+class SupportVacation(Base):
+    """Singleton support configuration created by migrations 0094 and 0095."""
+
+    __tablename__ = "support_vacation"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    enabled: Mapped[bool] = mapped_column(nullable=False)
+    answers: Mapped[list] = mapped_column(sa.JSON, nullable=False)
+    policy_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ai_routing_policies.id", ondelete="SET NULL"),
+    )
+    generation: Mapped[int] = mapped_column(nullable=False, server_default="0")

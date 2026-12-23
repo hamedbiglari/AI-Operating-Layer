@@ -136,9 +136,11 @@ def create_url_ingestion_job(
 
 
 def fetch_and_ingest_url(
-    db: Session, *, organization_id: UUID, source_id: UUID, url: str,
+    db: Session, *, organization_id: UUID, source_id: UUID, owner_user_id: UUID, url: str,
     title: str | None = None, language: str = "en", enable_ocr: bool = True,
     ocr_languages: str = "eng", sync_job_id: UUID | None = None,
+    etag: str | None = None, last_modified: str | None = None,
+    force_unconditional: bool = False, validation_count: int | None = None,
 ) -> dict:
     """Worker-side: fetch through the SSRF guard, then ingest.
 
@@ -149,11 +151,66 @@ def fetch_and_ingest_url(
     from app.ingestion.url_source import UrlRejected, fetch_url, filename_for
     from app.services import ingestion_service
 
-    resource = fetch_url(url)  # raises UrlRejected on any policy violation
+    resource = fetch_url(url, etag=etag, last_modified=last_modified,
+                         force_unconditional=force_unconditional)  # SSRF-guarded
+    if resource.not_modified:
+        from app.models.document import Document
+        from app.models.document_artifact import DocumentConversion
+        from app.models.source import Source
+
+        job = db.get(SyncJob, sync_job_id) if sync_job_id else None
+        baseline = (job.payload or {}).get("refresh_baseline", {}) if job else {}
+        try:
+            previous_id = UUID(str(baseline.get("document_id")))
+        except (ValueError, TypeError):
+            raise UrlRejected("HTTP 304 received without a verified local snapshot", state="failed") from None
+        source = db.execute(select(Source).where(
+            Source.id == source_id, Source.organization_id == organization_id,
+            Source.owner_user_id == owner_user_id, Source.archived_at.is_(None),
+        )).scalar_one_or_none()
+        document = db.execute(select(Document).where(
+            Document.id == previous_id, Document.organization_id == organization_id,
+            Document.source_id == source_id,
+        )).scalar_one_or_none()
+        if source is None or document is None or not (document.content or "").strip():
+            raise UrlRejected("HTTP 304 received without a readable owner-scoped snapshot", state="failed")
+        conversion = db.execute(select(DocumentConversion).where(
+            DocumentConversion.document_id == document.id,
+            DocumentConversion.organization_id == organization_id,
+            DocumentConversion.is_current.is_(True),
+        )).scalar_one_or_none()
+        if conversion is None:
+            raise UrlRejected("HTTP 304 received without a current extraction snapshot", state="failed")
+        warnings = dict(conversion.warnings or {})
+        provenance = dict(warnings.get("url_provenance") or {})
+        provenance.update({
+            "requested_url": url,
+            "normalized_url": normalize_url(url),
+            "final_url": resource.final_url,
+            "redirect_chain": resource.redirects,
+            "status_code": 304,
+            "etag": resource.etag or etag or provenance.get("etag"),
+            "last_modified": resource.last_modified or last_modified or provenance.get("last_modified"),
+            "cache_control": resource.cache_control or provenance.get("cache_control"),
+            "retrieved_at": resource.retrieved_at,
+            "validation_count": validation_count if validation_count is not None else provenance.get("validation_count", 0),
+            "validation_result": "not_modified_by_http",
+            "resolved_ip": resource.resolved_ip,
+        })
+        warnings["url_provenance"] = provenance
+        conversion.warnings = warnings
+        db.commit()
+        return {
+            "document_id": str(document.id), "conversion_id": str(conversion.id),
+            "conversion_status": "extracted", "not_modified": True,
+            "http_status": 304, "final_url": resource.final_url,
+            "redirects": len(resource.redirects),
+        }
+
     filename = filename_for(resource)
 
     document, conversion = ingestion_service.persist_source_only(
-        db, organization_id=organization_id, actor_user_id=None,
+        db, organization_id=organization_id, actor_user_id=owner_user_id,
         source_id=source_id, filename=filename, data=resource.content,
         title=title or resource.final_url[:200], language=language,
     )
@@ -167,6 +224,13 @@ def fetch_and_ingest_url(
         "final_url": resource.final_url,
         "redirect_chain": resource.redirects,
         "status_code": resource.status_code,
+        "etag": resource.etag,
+        "last_modified": resource.last_modified,
+        "cache_control": resource.cache_control,
+        "retrieved_at": resource.retrieved_at,
+        "validation_count": validation_count or 0,
+        "validation_result": "full_retrieval",
+        "content_length": len(resource.content),
         "content_type": resource.content_type,
         "retrieved_bytes": len(resource.content),
         # The resolved IP is recorded for audit but is NOT echoed to API

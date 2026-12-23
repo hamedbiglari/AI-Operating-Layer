@@ -156,7 +156,7 @@ def _relationship_evidence_rollup_query(
                 RelationshipEvidence.organization_id == organization_id,
                 RelationshipEvidence.relationship_id == Relationship.id,
                 RelationshipEvidence.evidence_id == ClaimEvidence.evidence_id,
-            ).exists(),
+            ).correlate(Relationship).exists(),
         )
     )
     if relationship_ids is not None:
@@ -178,12 +178,12 @@ def _node_owned_clause(node_type_col, node_id_col, *, organization_id: UUID, use
         Entity.organization_id == organization_id,
         KnowledgeObject.organization_id == organization_id,
         KnowledgeObject.owner_user_id == user_id,
-    ).exists()
+    ).correlate(Relationship).exists()
     knowledge_owned = select(KnowledgeObject.id).where(
         KnowledgeObject.id == node_id_col,
         KnowledgeObject.organization_id == organization_id,
         KnowledgeObject.owner_user_id == user_id,
-    ).exists()
+    ).correlate(Relationship).exists()
     return or_(
         and_(node_type_col == GraphNodeType.ENTITY, entity_owned),
         and_(node_type_col == GraphNodeType.KNOWLEDGE_OBJECT, knowledge_owned),
@@ -198,7 +198,7 @@ def _relationship_visible_to_user(*, organization_id: UUID, user_id: UUID):
             Source.id == Relationship.source_id,
             Source.organization_id == organization_id,
             Source.owner_user_id == user_id,
-        ).exists(),
+        ).correlate(Relationship).exists(),
     )
     return and_(
         Relationship.organization_id == organization_id,

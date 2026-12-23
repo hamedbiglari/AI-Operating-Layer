@@ -15,6 +15,7 @@ source, not the source as a whole — a generally reliable source
 import uuid
 from datetime import datetime
 
+import sqlalchemy as sa
 from sqlalchemy import TIMESTAMP, Boolean, Date, Enum as SAEnum, ForeignKey, JSON, Numeric, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -25,6 +26,15 @@ from app.models.enums import SourceAccessStatus, SourceRightsStatus
 
 class Source(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "sources"
+    __table_args__ = (
+        sa.Index("ix_sources_org_doi", "organization_id", "doi"),
+        sa.Index("ix_sources_org_pmid", "organization_id", "pmid"),
+        sa.Index("ix_sources_org_canonical_title", "organization_id", "canonical_title"),
+        sa.ForeignKeyConstraint(
+            ["full_text_document_id"], ["documents.id"],
+            name="fk_sources_full_text_document_id_documents", ondelete="SET NULL", use_alter=True,
+        ),
+    )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -80,7 +90,7 @@ class Source(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # how the full text was obtained (migration 0028): open_access_fetch | user_upload
     full_text_origin: Mapped[str | None] = mapped_column(String(20), nullable=True)
     full_text_document_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
-    access_checked_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    access_checked_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     # Archive (migration 0056): NULL = not archived. Archived sources leave the lists unless asked for.
     archived_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True, index=True)
     archive_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -92,7 +102,7 @@ class Source(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     documents: Mapped[list["Document"]] = relationship(  # noqa: F821
-        back_populates="source", cascade="all, delete-orphan"
+        back_populates="source", cascade="all, delete-orphan", foreign_keys="Document.source_id"
     )
 
     def __repr__(self) -> str:  # pragma: no cover

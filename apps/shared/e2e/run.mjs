@@ -165,8 +165,8 @@ try {
   check('answers can be rated helpful / not helpful', (await answer.locator('button[aria-label="Helpful"]').count()) === 1);
   check('the answer arrived over the streaming endpoint', requests.some((u) => u.endsWith('/messages/stream')));
   check('answer rendered with a server answer state', !!state, state);
-  check('UNKNOWN (no topic granted) is shown with its limitation and no invented answer',
-        state === 'UNKNOWN' && (await answer.locator('.limitation:visible').filter({ hasText: /enable online research in Settings/i }).count()) === 1 && visibleAnswerText === '');
+  check('NEEDS_USER_SOURCE (no topic granted) asks for a source and shows no invented answer',
+        state === 'NEEDS_USER_SOURCE' && (await answer.locator('.limitation:visible').filter({ hasText: /add a relevant topic or source/i }).count()) === 1 && visibleAnswerText === '');
   check('user turn is confirmed (no pending/failed marker left)',
         (await page.locator('.msg--user .delivery').count()) === 0);
   await page.waitForTimeout(300);

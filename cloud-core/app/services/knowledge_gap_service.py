@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.schemas.common import SortDirection, SortParams, apply_sort
 
+from app.models.conversation import ConversationResearchRequest
 from app.models.enums import GapPriority, GapRecommendedAction, GapStatus, GapType
 from app.models.knowledge_gap import KnowledgeGap
 from app.security.chat_ownership import readable_knowledge_gap_clause
@@ -58,6 +59,13 @@ def get_knowledge_gap_or_404(db: Session, *, gap_id: UUID, organization_id: UUID
     return gap
 
 
+def _gap_is_chat_linked(db: Session, *, organization_id: UUID, gap_id: UUID) -> bool:
+    return db.scalar(select(ConversationResearchRequest.id).where(
+        ConversationResearchRequest.organization_id == organization_id,
+        ConversationResearchRequest.knowledge_gap_id == gap_id,
+    ).limit(1)) is not None
+
+
 def create_knowledge_gap(
     db: Session,
     *,
@@ -71,10 +79,30 @@ def create_knowledge_gap(
     commit: bool = True,
     owner_user_id: UUID | None = None,
 ) -> KnowledgeGap:
-    get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=organization_id,
-                                user_id=actor_user_id)
-    if owner_user_id is not None and owner_user_id != actor_user_id:
-        raise HTTPException(404, "Knowledge object not found")
+    if owner_user_id is None:
+        # Shared gaps require ownership of the canonical knowledge.
+        get_knowledge_object_or_404(
+            db,
+            object_id=knowledge_object_id,
+            organization_id=organization_id,
+            user_id=actor_user_id,
+        )
+    else:
+        # Private gaps never grant canonical knowledge write access.
+        if owner_user_id != actor_user_id:
+            raise HTTPException(404, "Knowledge object not found")
+
+        # Reuse the chat authorization contract, not published visibility.
+        from app.services import chat_service
+
+        settings = chat_service.get_settings(db, organization_id)
+        if settings is None or not settings.enabled:
+            raise HTTPException(404, "Knowledge object not found")
+
+        if knowledge_object_id not in chat_service.allowed_topic_ids(
+            db, settings, organization_id, actor_user_id
+        ):
+            raise HTTPException(404, "Knowledge object not found")
 
     gap = KnowledgeGap(
         organization_id=organization_id,
@@ -99,13 +127,14 @@ def create_knowledge_gap(
         resource_id=gap.id,
         new_value={"gap_type": gap.gap_type.value, "priority": gap.priority.value},
     )
-    from app.services import knowledge_graph_version_service as graph_versions
+    if owner_user_id is None:
+        from app.services import knowledge_graph_version_service as graph_versions
 
-    graph_versions.record_graph_revision(
-        db, organization_id=organization_id, knowledge_object_ids={knowledge_object_id},
-        actor_user_id=actor_user_id, change_summary="Knowledge gap created",
-        changes=[graph_versions.change("knowledge_gap", gap.id, None, graph_versions.snapshot_gap(gap))],
-    )
+        graph_versions.record_graph_revision(
+            db, organization_id=organization_id, knowledge_object_ids={knowledge_object_id},
+            actor_user_id=actor_user_id, change_summary="Knowledge gap created",
+            changes=[graph_versions.change("knowledge_gap", gap.id, None, graph_versions.snapshot_gap(gap))],
+        )
     if commit:
         db.commit()
         db.refresh(gap)
@@ -134,7 +163,10 @@ def update_knowledge_gap(
 
     from app.services import knowledge_graph_version_service as graph_versions
 
-    before = graph_versions.snapshot_gap(gap)
+    records_canonical_history = gap.privacy_state == "shared" and not _gap_is_chat_linked(
+        db, organization_id=gap.organization_id, gap_id=gap.id,
+    )
+    before = graph_versions.snapshot_gap(gap) if records_canonical_history else None
     old_value = {"status": gap.status.value, "priority": gap.priority.value}
 
     if description is not None:
@@ -157,11 +189,12 @@ def update_knowledge_gap(
         old_value=old_value,
         new_value={"status": gap.status.value, "priority": gap.priority.value},
     )
-    graph_versions.record_graph_revision(
-        db, organization_id=gap.organization_id, knowledge_object_ids={gap.knowledge_object_id},
-        actor_user_id=actor_user_id, change_summary="Knowledge gap updated",
-        changes=[graph_versions.change("knowledge_gap", gap.id, before, graph_versions.snapshot_gap(gap))],
-    )
+    if records_canonical_history:
+        graph_versions.record_graph_revision(
+            db, organization_id=gap.organization_id, knowledge_object_ids={gap.knowledge_object_id},
+            actor_user_id=actor_user_id, change_summary="Knowledge gap updated",
+            changes=[graph_versions.change("knowledge_gap", gap.id, before, graph_versions.snapshot_gap(gap))],
+        )
     if commit:
         db.commit()
     else:

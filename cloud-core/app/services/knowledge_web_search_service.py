@@ -18,25 +18,25 @@ from app.models.enums import SourceAccessStatus, SourceRightsStatus
 from app.models.knowledge_gap import KnowledgeGap
 from app.models.knowledge_object import KnowledgeObject
 from app.models.knowledge_web_search import (
+    KnowledgeRefreshSchedule,
     KnowledgeWebSearchCredential,
     KnowledgeWebSearchResult,
     KnowledgeWebSearchRun,
 )
 from app.models.source import Source
 from app.security import credential_crypto
-from app.services import url_ingestion_service
+from app.services import source_refresh as refresh, url_ingestion_service
 from app.services.audit import record_audit_log
+from app.services.query_service import normalize_query
 
 
 MAX_QUERIES_PER_RUN = 250
 MAX_QUERY_LENGTH = 600
-MAX_RESULTS_PER_QUERY = 200
+# Resource guard for a caller-selected per-query depth. The provider may
+# expose less; that limitation is recorded rather than reported as complete.
+MAX_RESULTS_PER_QUERY = 50_000
 MAX_IMPORT_BATCH = 500
 _ID_QUERY_BATCH_SIZE = 5_000
-
-
-def normalize_query(value: str) -> str:
-    return " ".join(value.strip().split()).casefold()
 
 
 def normalize_url(value: str) -> str:
@@ -53,7 +53,9 @@ def normalize_url(value: str) -> str:
         return value.strip()
     if (scheme == "http" and port == 80) or (scheme == "https" and port == 443):
         port = None
-    netloc = f"{host}:{port}" if port else host
+    if ":" in host:
+        host = f"[{host}]"
+    netloc = f"{host}:{port}" if port is not None else host
     return urlunsplit((scheme, netloc, parts.path or "/", parts.query, ""))
 
 
@@ -188,7 +190,10 @@ def create_run(
     requested_depth: int,
     country: str,
     search_lang: str,
+    commit: bool = True,
 ) -> KnowledgeWebSearchRun:
+    if not 1 <= requested_depth <= MAX_RESULTS_PER_QUERY:
+        raise HTTPException(status_code=422, detail=f"Per-query result depth must be between 1 and {MAX_RESULTS_PER_QUERY}")
     configured = db.execute(select(KnowledgeWebSearchCredential.id).where(
         KnowledgeWebSearchCredential.organization_id == organization_id,
     )).scalar_one_or_none()
@@ -221,8 +226,48 @@ def create_run(
         resource_id=run.id,
         new_value={"mode": mode, "query_count": len(queries), "depth": requested_depth, "provider": "brave"},
     )
-    db.commit()
-    db.refresh(run)
+    if commit:
+        db.commit()
+        db.refresh(run)
+    else:
+        db.flush()
+    return run
+
+
+def refresh_run(db, knowledge_id, user_id, organization_id, *, strict_exhaustive: bool = True, commit: bool = True):
+    now = datetime.now(timezone.utc)
+    run = KnowledgeWebSearchRun(
+        organization_id=organization_id, owner_user_id=user_id, knowledge_object_id=knowledge_id,
+        mode="manual_update", provider=refresh.PROVIDER, status="completed",
+        queries=[], requested_depth=1, country="ALL", search_lang="en", started_at=now,
+        refresh_options={"strict_exhaustive": strict_exhaustive},
+    )
+    db.add(run)
+    db.flush()
+    seen = set()
+    for source in refresh.prior_urls(db, organization_id, user_id, knowledge_id):
+        digest = url_hash(source.url)
+        if digest in seen:
+            continue
+        seen.add(digest)
+        db.add(KnowledgeWebSearchResult(
+            organization_id=organization_id, run_id=run.id, source_id=source.id, url=source.url,
+            normalized_url=normalize_url(source.url), url_hash=digest, position=len(seen),
+            title=(source.title or "")[:1000], matched_queries=[], comparison_state="already_saved",
+            selected=True,
+        ))
+        if len(seen) % 500 == 0:
+            db.flush()
+    run.result_count = run.already_saved_count = len(seen)
+    run.completed_at = datetime.now(timezone.utc)
+    record_audit_log(db, organization_id=organization_id, user_id=user_id,
+                     action="knowledge_web_search.refresh_prepared", resource_type="knowledge_web_search_run",
+                     resource_id=run.id, new_value={"urls": len(seen)})
+    if commit:
+        db.commit()
+        db.refresh(run)
+    else:
+        db.flush()
     return run
 
 
@@ -247,6 +292,31 @@ def _decrypt_provider_key(db: Session, organization_id: UUID) -> str:
         return credential_crypto.decrypt(credential.credential_ciphertext)
     except credential_crypto.CredentialKeyMissing:
         raise HTTPException(status_code=503, detail="The stored search credential cannot be decrypted with the configured server key") from None
+
+
+def _scheduled_run_stop_reason(db: Session, run: KnowledgeWebSearchRun) -> str | None:
+    schedule_id = (run.refresh_options or {}).get("schedule_id")
+    if not schedule_id:
+        return None
+    try:
+        schedule_uuid = UUID(str(schedule_id))
+    except (TypeError, ValueError):
+        return "The scheduled refresh reference is invalid."
+    schedule = db.execute(select(KnowledgeRefreshSchedule).where(
+        KnowledgeRefreshSchedule.id == schedule_uuid,
+        KnowledgeRefreshSchedule.organization_id == run.organization_id,
+        KnowledgeRefreshSchedule.owner_user_id == run.owner_user_id,
+        KnowledgeRefreshSchedule.knowledge_object_id == run.knowledge_object_id,
+    )).scalar_one_or_none()
+    if schedule is None or schedule.status != "active":
+        return "The owner paused or cancelled this scheduled discovery."
+    expires = schedule.authorization_expires_at
+    if schedule.auto_process_authorized and (expires is None or expires <= datetime.now(timezone.utc)):
+        schedule.status, schedule.next_run_at = "paused", None
+        schedule.last_error = "Automatic processing authorization expired; review and save the schedule to resume."
+        db.commit()
+        return schedule.last_error
+    return None
 
 
 def execute_run(db: Session, *, run_id: UUID) -> dict:
@@ -275,12 +345,33 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
 
     gathered: dict[str, dict] = {}
     errors: list[tuple[str, str]] = []
+    query_stats: list[dict] = []
     stop_all = False
     for query in run.queries or []:
         offset = 0
         query_count = 0
+        pages = 0
+        hit_provider_limit = False
         while query_count < run.requested_depth:
-            page_size = min(20, run.requested_depth - query_count)
+            schedule_stop = _scheduled_run_stop_reason(db, run)
+            if schedule_stop:
+                errors.append(("schedule_stopped", schedule_stop))
+                stop_all = True
+                break
+            options = dict(run.refresh_options or {})
+            request_limit = options.get("max_provider_requests_per_run")
+            requests_used = int(options.get("provider_requests_used", 0) or 0)
+            if request_limit is not None and requests_used >= int(request_limit):
+                errors.append(("provider_request_budget", "Scheduled provider request budget was reached."))
+                stop_all = True
+                break
+            if request_limit is not None:
+                options["provider_requests_used"] = requests_used + 1
+                run.refresh_options = options
+                # Reserve a provider request before the external call. A worker
+                # retry therefore cannot silently exceed the saved request cap.
+                db.commit()
+            page_size = min(20, run.requested_depth)
             try:
                 page = provider.search(
                     query=query,
@@ -295,7 +386,8 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
                     stop_all = True
                 break
             page_count = len(page.items)
-            for item in page.items:
+            pages += 1
+            for item in page.items[:run.requested_depth - query_count]:
                 normalized = normalize_url(item["url"])
                 if not normalized.startswith(("https://", "http://")):
                     continue
@@ -327,9 +419,19 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
                     if item.get("page_age") and not existing.get("page_age"):
                         existing["page_age"] = item["page_age"]
                 query_count += 1
-            if page_count == 0 or not page.more_results_available or offset >= 9:
+            if page_count == 0 or not page.more_results_available:
+                break
+            provider_limit = int(getattr(provider, "max_offset", 9))
+            if offset >= provider_limit:
+                hit_provider_limit = query_count < run.requested_depth
+                if hit_provider_limit:
+                    errors.append(("provider_limit", f"{getattr(provider, 'name', run.provider)} exposed only offsets 0-{provider_limit}; requested {run.requested_depth} results for one query."))
                 break
             offset += 1
+        query_stats.append({"query": query, "pages_retrieved": pages, "results_retrieved": query_count,
+                            "provider_limit_reached": hit_provider_limit,
+                            "maximum_offset": getattr(provider, "max_offset", None),
+                            "search_language": run.search_lang, "country": run.country})
         if stop_all:
             break
 
@@ -405,6 +507,18 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
     run.changed_result_count = changed_count
     run.already_saved_count = saved_count
     run.completed_at = datetime.now(timezone.utc)
+    run.discovery_metadata = {
+        "provider": run.provider,
+        "provider_version": getattr(provider, "version", "unknown"),
+        "queries": query_stats,
+        "requested_depth_per_query": run.requested_depth,
+        "provider_requests_used": int((run.refresh_options or {}).get("provider_requests_used", 0) or 0),
+        "provider_request_budget": (run.refresh_options or {}).get("max_provider_requests_per_run"),
+        "unique_results": len(gathered),
+        "limitations": [message for _kind, message in errors],
+        "complete_within_provider_limits": not any(kind == "provider_limit" for kind, _ in errors),
+        "discovery_complete": not errors,
+    }
     if errors:
         run.error_kind = errors[0][0]
         run.error_message = "; ".join(dict.fromkeys(message for _, message in errors))[:2000]
@@ -471,9 +585,12 @@ def sync_import_status(db: Session, *, job_id: UUID) -> int:
     )).all()
     documents_by_source: dict[UUID, Document] = {}
     source_ids = {row.source_id for row in rows if row.source_id is not None}
-    if job_status in ("succeeded", "completed") and source_ids:
+    exact_id = refresh.outcome_id(job)
+    is_recheck = "refresh_baseline" in (job.payload or {})
+    if job_status in ("succeeded", "completed") and source_ids and (exact_id or not is_recheck):
         documents = db.scalars(select(Document).where(
             Document.organization_id == job.organization_id,
+            Document.id == exact_id if exact_id else True,
             Document.source_id.in_(source_ids),
         ).order_by(Document.created_at.desc(), Document.id)).all()
         for document in documents:
@@ -489,6 +606,63 @@ def sync_import_status(db: Session, *, job_id: UUID) -> int:
                     "provide OCR text or an image, then retry the knowledge update."
                 )
             else:
+                if is_recheck:
+                    from app.models.document_artifact import DocumentConversion
+                    from app.models.document import Document as Snapshot
+                    baseline = job.payload.get("refresh_baseline", {})
+                    if (job.payload.get("result") or {}).get("not_modified"):
+                        check = {
+                            "state": "http_not_modified_unverified",
+                            "http_status": 304,
+                            "full_retrieval_required": True,
+                            "http_validation": job.payload.get("http_validation", {}),
+                        }
+                    else:
+                        current_conversion = db.execute(select(DocumentConversion).where(
+                            DocumentConversion.document_id == document.id,
+                            DocumentConversion.organization_id == job.organization_id,
+                            DocumentConversion.is_current.is_(True),
+                        )).scalar_one_or_none()
+                        previous_document = None
+                        previous_conversion = None
+                        try:
+                            previous_id = UUID(str(baseline.get("document_id")))
+                        except (ValueError, TypeError):
+                            previous_id = None
+                        if previous_id is not None:
+                            previous_document = db.execute(select(Snapshot).where(
+                                Snapshot.id == previous_id, Snapshot.organization_id == job.organization_id,
+                                Snapshot.source_id == result.source_id,
+                            )).scalar_one_or_none()
+                        if previous_document is not None:
+                            previous_conversion = db.execute(select(DocumentConversion).where(
+                                DocumentConversion.document_id == previous_document.id,
+                                DocumentConversion.organization_id == job.organization_id,
+                            ).order_by(DocumentConversion.is_current.desc(), DocumentConversion.created_at.desc())
+                              .limit(1)).scalar_one_or_none()
+                        before = refresh.artifact_fingerprints(
+                            db, organization_id=job.organization_id, document_id=previous_document.id,
+                            conversion_id=previous_conversion.id if previous_conversion else None,
+                        ) if previous_document is not None else None
+                        after = refresh.artifact_fingerprints(
+                            db, organization_id=job.organization_id, document_id=document.id,
+                            conversion_id=current_conversion.id if current_conversion else None,
+                        )
+                        raw = current_conversion.source_hash if current_conversion else None
+                        check = refresh.compare(
+                            baseline, document.content, raw,
+                            previous_text=previous_document.content if previous_document else None,
+                            before_artifacts=before, after_artifacts=after,
+                        )
+                        check["http_validation"] = job.payload.get("http_validation", {})
+                        check["parser_changed"] = bool(
+                            baseline.get("parser") and current_conversion and (
+                                baseline["parser"].get("name") != current_conversion.converter_name or
+                                baseline["parser"].get("version") != current_conversion.converter_version or
+                                baseline["parser"].get("options", {}) != (current_conversion.conversion_options or {})
+                            )
+                        )
+                    job.payload = {**job.payload, "refresh_check": check}
                 result.import_status = "succeeded"
                 result.import_error = None
         elif job_status in ("failed", "dead_letter", "cancelled", "rejected"):
@@ -514,8 +688,10 @@ def mark_import_dispatch_failed(db: Session, *, run: KnowledgeWebSearchRun, resu
 
 def set_selection(
     db: Session, *, run: KnowledgeWebSearchRun, result_ids: list[UUID], selected: bool | None,
-    select_all: bool | None, select_top_n: int | None = None,
+    select_all: bool | None, select_top_n: int | None = None, commit: bool = True,
 ) -> dict:
+    if select_top_n is not None and select_top_n < 1:
+        raise HTTPException(status_code=422, detail="Select at least one result")
     if select_all is not None and select_top_n is not None:
         raise HTTPException(status_code=422, detail="Choose one bulk selection mode")
     if select_all is not None:
@@ -524,6 +700,12 @@ def set_selection(
             KnowledgeWebSearchResult.run_id == run.id,
         ).values(selected=select_all))
     if select_top_n is not None:
+        total = db.scalar(select(func.count()).select_from(KnowledgeWebSearchResult).where(
+            KnowledgeWebSearchResult.organization_id == run.organization_id,
+            KnowledgeWebSearchResult.run_id == run.id,
+        )) or 0
+        if select_top_n > total:
+            raise HTTPException(status_code=422, detail=f"Only {total} results are available in this search")
         ranked = select(KnowledgeWebSearchResult.id).where(
             KnowledgeWebSearchResult.organization_id == run.organization_id,
             KnowledgeWebSearchResult.run_id == run.id,
@@ -549,7 +731,10 @@ def set_selection(
             raise HTTPException(status_code=422, detail="Selection state is required for result IDs")
         for row in rows:
             row.selected = selected
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return list_results(db, run=run, limit=1, offset=0)
 
 
@@ -559,11 +744,12 @@ def import_selected(
     from app.ingestion.url_source import UrlRejected, validate_url
     from app.services import source_service
 
+    eligible = ("not_imported",) if run.provider == refresh.PROVIDER else ("not_imported", "failed")
     selected_rows = db.scalars(select(KnowledgeWebSearchResult).where(
         KnowledgeWebSearchResult.organization_id == run.organization_id,
         KnowledgeWebSearchResult.run_id == run.id,
         KnowledgeWebSearchResult.selected.is_(True),
-        KnowledgeWebSearchResult.import_status.in_(("not_imported", "failed")),
+        KnowledgeWebSearchResult.import_status.in_(eligible),
     ).order_by(KnowledgeWebSearchResult.position, KnowledgeWebSearchResult.id)
       .limit(MAX_IMPORT_BATCH)).all()
     if not selected_rows:
@@ -583,6 +769,8 @@ def import_selected(
         Source.url.in_(existing_urls),
     )).all()
     source_by_hash = {url_hash(source.url): source for source in existing_sources if source.url}
+    active = {source.id: source for source in existing_sources if source.archived_at is None}
+    prior = refresh.baselines(db, run, list(active)) if run.provider == refresh.PROVIDER else {}
     queued: list[dict] = []
     for result in selected_rows:
         try:
@@ -594,6 +782,12 @@ def import_selected(
             continue
 
         source = source_by_hash.get(url_hash(normalized))
+        if run.provider == refresh.PROVIDER:
+            source = active.get(result.source_id)
+            if not source or source.url != result.url:
+                result.import_status = "rejected"
+                result.import_error = "Source changed or is no longer available."
+                continue
         if source is None:
             path = urlsplit(normalized).path.lower()
             source_type = "pdf" if path.endswith(".pdf") else "website"
@@ -633,11 +827,20 @@ def import_selected(
             owner_user_id=run.owner_user_id,
             url=normalized,
             title=(result.title or normalized)[:500],
-            language=run.search_lang,
+            language=prior.get(source.id, {}).get("language") or run.search_lang,
             enable_ocr=True,
             ocr_languages="eng+fas",
             idempotency_key=f"knowledge-web-search:{run.id}:{result.id}",
         )
+        payload = dict(job.payload or {})
+        if created and run.provider == refresh.PROVIDER:
+            payload.update({"refresh_baseline": prior.get(source.id, {}),
+                            "strict_exhaustive": bool((run.refresh_options or {}).get("strict_exhaustive", True))})
+        options = run.refresh_options or {}
+        if options.get("schedule_id") and options.get("auto_process_authorized"):
+            payload.update({"refresh_schedule_id": options["schedule_id"],
+                            "refresh_authorization_expires_at": options.get("authorization_expires_at")})
+        job.payload = payload
         result.source_id = source.id
         result.ingestion_job_id = job.id
         result.import_status = "queued"
@@ -663,7 +866,7 @@ def import_selected(
         KnowledgeWebSearchResult.organization_id == run.organization_id,
         KnowledgeWebSearchResult.run_id == run.id,
         KnowledgeWebSearchResult.selected.is_(True),
-        KnowledgeWebSearchResult.import_status.in_(("not_imported", "failed")),
+        KnowledgeWebSearchResult.import_status.in_(eligible),
     )) or 0
     rejected_count = db.scalar(select(func.count()).where(
         KnowledgeWebSearchResult.organization_id == run.organization_id,

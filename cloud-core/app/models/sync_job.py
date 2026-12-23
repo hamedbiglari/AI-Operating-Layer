@@ -24,6 +24,7 @@ is how a retry storm fills a disk.
 import uuid
 from datetime import datetime
 
+import sqlalchemy as sa
 from sqlalchemy import (
     TIMESTAMP,
     CheckConstraint,
@@ -56,6 +57,7 @@ class SyncJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         Index("uq_sync_jobs_idempotency", "organization_id", "idempotency_key", unique=True,
               postgresql_where=text("idempotency_key IS NOT NULL")),
+        sa.UniqueConstraint("organization_id", "idempotency_key", name="uq_sync_jobs_organization_idempotency_key"),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(

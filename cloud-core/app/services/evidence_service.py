@@ -142,6 +142,18 @@ def _element_location(db: Session, *, organization_id: UUID, user_id: UUID, docu
         DocumentElement.document_id == document.id,
         DocumentElement.organization_id == organization_id)).scalar_one_or_none()
     if el is None:
+        owned_element = db.execute(select(DocumentElement).join(
+            Document, Document.id == DocumentElement.document_id,
+        ).join(Source, Source.id == Document.source_id).where(
+            DocumentElement.id == document_element_id,
+            DocumentElement.organization_id == organization_id,
+            Document.organization_id == organization_id,
+            Source.organization_id == organization_id,
+            Source.owner_user_id == user_id,
+        )).scalar_one_or_none()
+        if owned_element is not None:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                detail="Document element does not belong to the given document")
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document element not found")
     source = db.execute(select(Source).where(
         Source.id == document.source_id, Source.organization_id == organization_id,

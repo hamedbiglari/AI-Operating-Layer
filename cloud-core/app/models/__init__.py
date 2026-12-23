@@ -33,6 +33,7 @@ from app.models.document_element import DocumentElement
 from app.models.synthesis import SynthesisRun, SynthesisUnit
 from app.models.workspace import WorkspaceCommand, WorkspaceCommandVersion
 from app.models.knowledge_transfer import KnowledgeTransferRecord
+from app.models.knowledge_component_audit import KnowledgeComponentAudit
 from app.models.entity_resolution_decision import EntityResolutionDecision
 from app.models.entity_resolution_review_event import EntityResolutionReviewEvent
 from app.models.entity_merge_event import EntityMergeEvent
@@ -50,13 +51,17 @@ from app.models.evidence import Evidence
 from app.models.installation import Installation, InstallationCredential
 from app.models.intent import Intent
 from app.models.knowledge_gap import KnowledgeGap
-from app.models.knowledge_web_search import KnowledgeWebSearchCredential, KnowledgeWebSearchResult, KnowledgeWebSearchRun
+from app.models.knowledge_web_search import (
+    KnowledgeRefreshSchedule, KnowledgeWebSearchCredential, KnowledgeWebSearchResult, KnowledgeWebSearchRun,
+)
 from app.models.knowledge_schema import Category, KnowledgeSection, SectionDefinition, SectionPropagation
 from app.models.knowledge_object import KnowledgeObject
 from app.models.knowledge_version import KnowledgeVersion
 from app.models.knowledge_object_share import KnowledgeObjectShare
 from app.models.support_access_grant import SupportAccessGrant
 from app.models.support_ticket import SupportTicket, SupportTicketMessage, SupportTicketAttachment
+from app.models.support_attachment_publish import SupportAttachmentPublishOp
+from app.models.original_source_publish import OriginalSourcePublishOp
 from app.models.support_channel import SupportChannelLink, SupportChannelLinkToken, SupportChannelOutbox
 from app.models.offer import Offer
 from app.models.organization import Organization
@@ -127,6 +132,8 @@ __all__ = [
     "CouponRedemption",
     "SupportTicket",
     "SupportTicketMessage",
+    "SupportAttachmentPublishOp",
+    "OriginalSourcePublishOp",
     "SupportChannelLink",
     "SupportChannelLinkToken",
     "SupportChannelOutbox",

@@ -82,10 +82,19 @@ class SupportChannelOutbox(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint("status IN ('pending','sending','sent','failed','blocked')", name="ck_support_channel_outbox_status"),
         CheckConstraint("attempts >= 0", name="ck_support_channel_outbox_attempts"),
         UniqueConstraint("message_id", name="uq_support_channel_outbox_message"),
+        ForeignKeyConstraint(["message_id", "organization_id"],
+                             ["support_ticket_messages.id", "support_ticket_messages.organization_id"],
+                             ondelete="CASCADE", name="fk_support_channel_outbox_message_org"),
+        ForeignKeyConstraint(["link_id", "organization_id"],
+                             ["support_channel_links.id", "support_channel_links.organization_id"],
+                             ondelete="CASCADE", name="fk_support_channel_outbox_link_org"),
         Index("ix_support_channel_outbox_due", "status", "next_attempt_at", "locked_until"),
         Index("ix_support_channel_outbox_link", "link_id", "created_at"),
     )
 
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True,
+    )
     message_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("support_ticket_messages.id", ondelete="CASCADE"), nullable=False
     )

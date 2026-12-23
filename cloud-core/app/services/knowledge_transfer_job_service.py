@@ -46,6 +46,8 @@ def _contains_name(corpus: str, name: str) -> bool:
 
 def _split_text(text: str, *, token_limit: int = _MAX_FRAGMENT_TOKENS) -> list[str]:
     """Split long text at whitespace where possible, with a small context overlap."""
+    if not text.strip():
+        return []
     if estimate_tokens(text) <= token_limit:
         return [text]
 
@@ -92,7 +94,7 @@ def _segments(db: Session, *, document: Document, organization_id: UUID) -> tupl
             DocumentElement.conversion_id == current.id,
         ).order_by(DocumentElement.reading_order, DocumentElement.id)).scalars().all()
         for element in elements:
-            text = element.text or element.normalized_text or ""
+            text = next((v for v in (element.text, element.normalized_text) if v and v.strip()), "")
             for fragment_index, fragment in enumerate(_split_text(text)):
                 result.append({
                     "document_element_id": str(element.id),
@@ -150,7 +152,7 @@ def _segments_for_documents(
         segments: list[dict] = []
         if current is not None:
             for element in elements_by_conversion.get(current.id, []):
-                text = element.text or element.normalized_text or ""
+                text = next((v for v in (element.text, element.normalized_text) if v and v.strip()), "")
                 for fragment_index, fragment in enumerate(_split_text(text)):
                     segments.append({
                         "document_element_id": str(element.id),
@@ -247,11 +249,11 @@ def create_document_extraction_job(db: Session, *, organization_id: UUID, user_i
     ))
     if source is None or source.owner_user_id != user_id:
         raise HTTPException(status_code=404, detail="Document source not found")
-    if not (document.content or "").strip():
-        raise HTTPException(status_code=409, detail="Document has no stored text to extract claims from")
 
     segments, conversion_id, conversion_output_hash = _segments(
         db, document=document, organization_id=organization_id)
+    if not segments:
+        raise HTTPException(status_code=409, detail="Document has no stored text to extract claims from")
     input_fingerprint = knowledge_update_tracking.source_document_fingerprint(
         source_id=source.id, source_title=source.title,
         document_id=document.id, document_title=document.title,
@@ -277,6 +279,7 @@ def create_document_extraction_job(db: Session, *, organization_id: UUID, user_i
     topic_entities = db.execute(select(Entity).where(
         Entity.organization_id == organization_id,
         Entity.knowledge_object_id == knowledge_object_id,
+        Entity.merged_into_entity_id.is_(None),
     ).order_by(Entity.canonical_name, Entity.id)).scalars().all()
 
     batches: list[list[dict]] = []
@@ -387,10 +390,10 @@ def create_knowledge_update_job(
     prepared_documents = []
     fingerprints = []
     for document in documents:
-        if not (document.content or "").strip():
-            raise HTTPException(status_code=409, detail="Every selected document must have extracted text")
         source = source_by_id[document.source_id]
         segments, conversion_id, conversion_output_hash = segments_by_document[document.id]
+        if not segments:
+            raise HTTPException(status_code=409, detail="Every selected document must have extracted text")
         input_fingerprint = knowledge_update_tracking.source_document_fingerprint(
             source_id=source.id, source_title=source.title,
             document_id=document.id, document_title=document.title,

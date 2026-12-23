@@ -58,6 +58,7 @@ class InvocationContext:
     parent_type: AIParentType
     parent_id: UUID
     user_id: UUID | None = None
+    wallet_user_id: UUID | None = None
     installation_id: UUID | None = None
     knowledge_object_id: UUID | None = None
     stage: str | None = None
@@ -144,12 +145,13 @@ def invoke_once(
     reserve_cents = int((bound * Decimal("103")).to_integral_value(rounding=ROUND_CEILING))
     execution_id = uuid4()
     reservation = None
+    wallet_user_id = ctx.wallet_user_id or ctx.user_id
     if reserve_cents > 0:
-        if ctx.user_id is None:
+        if wallet_user_id is None:
             raise WalletBillingConfigurationError("A wallet reservation requires a user; provider call was blocked.")
         try:
             reservation = billing_service.reserve(
-                db, organization_id=ctx.organization_id, user_id=ctx.user_id, amount_cents=reserve_cents,
+                db, organization_id=ctx.organization_id, user_id=wallet_user_id, amount_cents=reserve_cents,
                 reference=f"ai_execution:{execution_id}",
                 idempotency_key=f"ai-execution:{execution_id}",
             )
@@ -163,7 +165,11 @@ def invoke_once(
         execution = executions.start_execution(
             db, organization_id=ctx.organization_id, parent_type=ctx.parent_type, parent_id=ctx.parent_id,
             operation_type=request.operation_type, provider=target.provider, model=target.model,
-            user_id=ctx.user_id, installation_id=ctx.installation_id,
+            # Installation actors are recorded as machines. The authenticated user
+            # still owns the wallet reservation, but must not also appear as the
+            # execution actor.
+            user_id=None if ctx.installation_id is not None else ctx.user_id,
+            installation_id=ctx.installation_id,
             knowledge_object_id=ctx.knowledge_object_id, stage=ctx.stage,
             prompt_reference=ctx.prompt_reference,
             input_hash_value=executions.input_hash(request.prompt), request_id=ctx.request_id,

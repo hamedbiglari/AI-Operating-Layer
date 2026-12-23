@@ -102,7 +102,8 @@ def create_finance_request(
     coupon_quote = None
     if coupon_code:
         coupon_quote = coupon_service.quote_coupon(
-            db, code=coupon_code, amount_cents=amount, user_id=user_id, lock=True, check_limits=True,
+            db, code=coupon_code, amount_cents=amount, user_id=user_id,
+            organization_id=organization_id, lock=True, check_limits=True,
         )
     request_id = uuid.uuid4()
     public_reference = "AF-" + uuid.uuid4().hex[:12].upper()
@@ -140,6 +141,13 @@ def create_finance_request(
     )
     db.add(row)
     if coupon_quote:
+        # The redemption references the request by ID without an ORM relationship.
+        # Insert its parent first, keeping both writes in the same transaction.
+        try:
+            db.flush([row])
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(409, "The finance request conflicts with an existing request.") from exc
         db.add(CouponRedemption(
             organization_id=organization_id, coupon_id=coupon_quote["coupon_id"],
             user_id=user_id, finance_request_id=row.id, coupon_code=coupon_quote["coupon_code"],
@@ -376,6 +384,34 @@ def _settle_coupon_redemption(db: Session, row: WalletFinanceRequest, *, complet
         redemption.redeemed_at = _now() if completed else None
 
 
+def _request_wallet(db: Session, row: WalletFinanceRequest) -> billing.Wallet:
+    if row.requested_by_user_id is None:
+        raise HTTPException(409, "The request wallet is no longer available.")
+    wallet = db.scalar(select(billing.Wallet).where(
+        billing.Wallet.id == row.wallet_id,
+        billing.Wallet.organization_id == row.organization_id,
+        billing.Wallet.owner_user_id == row.requested_by_user_id,
+        billing.Wallet.currency == row.currency,
+    ).with_for_update())
+    if wallet is None:
+        raise HTTPException(409, "The request wallet is no longer available.")
+    return wallet
+
+
+def _withdrawal_hold(db: Session, row: WalletFinanceRequest) -> WalletReservation:
+    hold = db.scalar(select(WalletReservation).where(
+        WalletReservation.id == row.reservation_id,
+        WalletReservation.organization_id == row.organization_id,
+        WalletReservation.wallet_id == row.wallet_id,
+        WalletReservation.amount_cents == row.amount_cents,
+        WalletReservation.idempotency_key == f"finance-withdrawal:{row.id}",
+        WalletReservation.status == "held",
+    ).with_for_update())
+    if hold is None:
+        raise HTTPException(409, "The withdrawal hold is no longer active.")
+    return hold
+
+
 def cancel_finance_request(
     db: Session, *, organization_id: UUID, user_id: UUID, request_id: UUID, can_manage_all: bool,
 ) -> dict:
@@ -386,16 +422,13 @@ def cancel_finance_request(
         raise HTTPException(404, "Wallet request not found.")
     if row.status != "pending":
         raise HTTPException(409, f"Wallet request is already {row.status}.")
-    if row.request_type == "withdrawal" and row.reservation_id:
-        reservation = db.scalar(select(WalletReservation).where(
-            WalletReservation.id == row.reservation_id, WalletReservation.organization_id == organization_id,
-        ).with_for_update())
-        if reservation is not None and reservation.status == "held":
-            wallet_row = db.get(billing.Wallet, reservation.wallet_id)
-            billing._entry(db, wallet_row, "release", reservation.amount_cents,
-                           f"withdrawal-release:{row.id}", reservation_id=reservation.id,
-                           reference=row.public_reference, note="withdrawal request cancelled")
-            reservation.status, reservation.closed_at = "released", _now()
+    if row.request_type == "withdrawal":
+        wallet_row = _request_wallet(db, row)
+        reservation = _withdrawal_hold(db, row)
+        billing._entry(db, wallet_row, "release", reservation.amount_cents,
+                       f"withdrawal-release:{row.id}", reservation_id=reservation.id,
+                       reference=row.public_reference, note="withdrawal request cancelled")
+        reservation.status, reservation.closed_at = "released", _now()
     _settle_coupon_redemption(db, row, completed=False)
     _advance_renewal_period(db, row=row, actor_user_id=user_id, outcome="cancelled")
     row.status, row.closed_at, row.processed_at = "cancelled", _now(), _now()
@@ -431,11 +464,7 @@ def review_finance_request(
         raise HTTPException(422, "Enter the verified bank or payout reference before completing the request.")
     if len(external_reference) > 200:
         raise HTTPException(422, "External reference is too long.")
-    w = db.scalar(select(billing.Wallet).where(
-        billing.Wallet.id == row.wallet_id, billing.Wallet.organization_id == organization_id,
-    ).with_for_update())
-    if w is None:
-        raise HTTPException(409, "The request wallet is no longer available.")
+    w = _request_wallet(db, row)
 
     if row.request_type == "withdrawal" and action == "complete":
         # Reviewers hold the same wallet lock even when processing different requests.
@@ -477,12 +506,7 @@ def review_finance_request(
         row.payment_id = payment.id
         _advance_renewal_period(db, row=row, actor_user_id=actor_user_id, outcome="completed")
     elif row.request_type == "withdrawal":
-        reservation = db.scalar(select(WalletReservation).where(
-            WalletReservation.id == row.reservation_id,
-            WalletReservation.organization_id == organization_id,
-        ).with_for_update())
-        if reservation is None or reservation.status != "held":
-            raise HTTPException(409, "The withdrawal hold is no longer active.")
+        reservation = _withdrawal_hold(db, row)
         if action == "complete":
             billing._entry(
                 db, w, "release", reservation.amount_cents, f"withdrawal-release:{row.id}",

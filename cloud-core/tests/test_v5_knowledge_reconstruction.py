@@ -41,8 +41,8 @@ S4 = "Mannitol acts as an osmotic laxative in adults at oral doses above 20 g."
 
 
 @pytest.fixture()
-def org(register_org):
-    return register_org()
+def org(funded_register_org):
+    return funded_register_org()
 
 
 @pytest.fixture(autouse=True)
