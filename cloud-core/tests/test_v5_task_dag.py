@@ -22,8 +22,8 @@ from tests.test_ai_center import B, SECRET, acct, cred_key, mk_account, mk_polic
 
 
 @pytest.fixture()
-def org(register_org):
-    return register_org()
+def org(funded_register_org):
+    return funded_register_org()
 
 
 @pytest.fixture(autouse=True)

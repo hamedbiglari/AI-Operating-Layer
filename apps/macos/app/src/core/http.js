@@ -37,6 +37,7 @@ export class Http {
     const delays = backoffDelays(maxRetries);
     let refreshed = false;
     for (let attempt = 0; ; attempt++) {
+      if (signal?.aborted) throw networkError(ErrorKind.ABORTED);
       try {
         return await this.#once(method, path, { body, signal, timeoutMs, auth });
       } catch (err) {
@@ -59,22 +60,27 @@ export class Http {
   }
 
   async #once(method, path, { body, signal, timeoutMs, auth }) {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort('timeout'), timeoutMs ?? this.timeoutMs);
-    const onAbort = () => ctl.abort('user');
-    signal?.addEventListener('abort', onAbort, { once: true });
     const headers = { Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const tok = auth ? this.token() : null;
     if (auth && !tok) throw new ApiError(ErrorKind.UNAUTHORIZED, 'Sign in to continue.', { status: 401 });
     if (tok) headers.Authorization = `Bearer ${tok}`;
-    let res;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort('timeout'), timeoutMs ?? this.timeoutMs);
+    const onAbort = () => ctl.abort('user');
+    signal?.addEventListener('abort', onAbort, { once: true });
+    let res, text;
     try {
       res = await this.fetch(this.baseUrl + path, {
         method, headers, signal: ctl.signal, credentials: 'omit', cache: 'no-store', redirect: 'error',
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-    } catch {
+      const len = Number(res.headers.get('content-length') || 0);
+      if (len > MAX_BYTES) throw new ApiError(ErrorKind.SERVER, 'The response was too large.', { status: res.status });
+      text = res.status === 204 ? '' : await res.text();
+      if (new TextEncoder().encode(text).byteLength > MAX_BYTES) throw new ApiError(ErrorKind.SERVER, 'The response was too large.', { status: res.status });
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
       if (signal?.aborted) throw networkError(ErrorKind.ABORTED);
       if (ctl.signal.aborted) throw networkError(ErrorKind.TIMEOUT);
       throw networkError(ErrorKind.NETWORK);
@@ -82,10 +88,6 @@ export class Http {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
     }
-    const len = Number(res.headers.get('content-length') || 0);
-    if (len > MAX_BYTES) throw new ApiError(ErrorKind.SERVER, 'The response was too large.', { status: res.status });
-    const text = res.status === 204 ? '' : await res.text();
-    if (text.length > MAX_BYTES) throw new ApiError(ErrorKind.SERVER, 'The response was too large.', { status: res.status });
     let data = null;
     if (text) {
       try { data = JSON.parse(text); } catch { data = null; }
@@ -111,7 +113,7 @@ export class Http {
       const onAbort = () => ctl.abort('user');
       signal?.addEventListener('abort', onAbort, { once: true });
       try {
-        let res;
+        let res, text;
         try {
           res = await this.fetch(this.baseUrl + path, {
             method: 'POST', signal: ctl.signal, credentials: 'omit', cache: 'no-store', redirect: 'error',
@@ -155,7 +157,7 @@ export class Http {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort('timeout'), timeoutMs);
       signal?.addEventListener('abort', () => ctl.abort('user'), { once: true });
-      let res;
+      let res, text;
       try {
         res = await this.fetch(this.baseUrl + path, { method: 'POST', body: form, signal: ctl.signal, credentials: 'omit',
           cache: 'no-store', redirect: 'error', headers: { Accept: 'application/json', Authorization: `Bearer ${tok}` } });
@@ -220,3 +222,4 @@ export async function readEvents(res, onEvent, aborted = () => false) {
   }
   return result;
 }
+

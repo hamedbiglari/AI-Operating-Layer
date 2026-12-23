@@ -181,8 +181,11 @@ def _classify(src: Source, rec: ScholarlyRecord) -> None:
     src.existence_status = "confirmed"
 
 
-def find_duplicate(db: Session, organization_id: UUID, rec: ScholarlyRecord) -> tuple[Source | None, str | None]:
+def find_duplicate(
+    db: Session, organization_id: UUID, owner_user_id: UUID, rec: ScholarlyRecord,
+) -> tuple[Source | None, str | None]:
     base = select(Source).where(Source.organization_id == organization_id)
+    base = base.where(Source.owner_user_id == owner_user_id)
     if rec.doi:
         s = db.execute(base.where(func.lower(Source.doi) == rec.doi)).scalars().first()
         if s:
@@ -199,10 +202,13 @@ def find_duplicate(db: Session, organization_id: UUID, rec: ScholarlyRecord) -> 
     return None, None
 
 
-def upsert_source(db: Session, organization_id: UUID, rec: ScholarlyRecord) -> tuple[Source, str]:
-    src, matched = find_duplicate(db, organization_id, rec)
+def upsert_source(
+    db: Session, organization_id: UUID, owner_user_id: UUID, rec: ScholarlyRecord,
+) -> tuple[Source, str]:
+    src, matched = find_duplicate(db, organization_id, owner_user_id, rec)
     if src is None:
         src = Source(organization_id=organization_id, source_type="scientific_paper", title=(rec.title or "(untitled record)")[:500],
+                     owner_user_id=owner_user_id,
                      doi=rec.doi, pmid=rec.pmid, publisher=rec.publisher or rec.journal,
                      url=(f"https://doi.org/{rec.doi}" if rec.doi else None), canonical_title=canonical_title(rec.title),
                      metadata_={"journal": rec.journal, "year": rec.year, "license": rec.license,
@@ -224,7 +230,8 @@ def upsert_source(db: Session, organization_id: UUID, rec: ScholarlyRecord) -> t
 
 
 # ---------------------------------------------------------------- federated run
-def discover(db: Session, *, organization_id: UUID, research_task: ResearchTask, query_text: str, mode: str,
+def discover(db: Session, *, organization_id: UUID, actor_user_id: UUID | None = None,
+             research_task: ResearchTask, query_text: str, mode: str,
              route: str = "general", keyword_ids: list[UUID] | None = None, question_id: UUID | None = None,
              providers: list | None = None, limit: int = 20) -> dict:
     """The discovery half of a federated run: one query row, one provider run per provider,
@@ -291,7 +298,7 @@ def discover(db: Session, *, organization_id: UUID, research_task: ResearchTask,
                                    doi=rec.doi, pmid=rec.pmid, title=rec.title,
                                    merged_into_existing=False, matched_on="private"))
                 continue
-            src, matched = upsert_source(db, organization_id, rec)
+            src, matched = upsert_source(db, organization_id, actor_user_id, rec)
             db.add(ResearchHit(organization_id=organization_id, provider_run_id=run.id, source_id=src.id, rank=rank,
                                external_id=rec.external_id, doi=rec.doi, pmid=rec.pmid, title=rec.title,
                                merged_into_existing=matched != "new", matched_on=matched))
@@ -322,11 +329,13 @@ def discover(db: Session, *, organization_id: UUID, research_task: ResearchTask,
             "merged_duplicates": merged, "source_ids": [str(s) for s in source_ids]}
 
 
-def run_query(db: Session, *, organization_id: UUID, research_task: ResearchTask, query_text: str, mode: str,
+def run_query(db: Session, *, organization_id: UUID, actor_user_id: UUID,
+              research_task: ResearchTask, query_text: str, mode: str,
               route: str = "general", keyword_ids: list[UUID] | None = None, question_id: UUID | None = None,
               providers: list | None = None, limit: int = 20) -> dict:
     research_task.status, research_task.started_at = ResearchTaskStatus.RUNNING, _now()
-    out = discover(db, organization_id=organization_id, research_task=research_task, query_text=query_text,
+    out = discover(db, organization_id=organization_id, actor_user_id=actor_user_id,
+                   research_task=research_task, query_text=query_text,
                    mode=mode, route=route, keyword_ids=keyword_ids, question_id=question_id,
                    providers=providers, limit=limit)
     ok = [r for r in out["providers"] if r["status"] == "ok"]
@@ -378,7 +387,8 @@ def keyword_search(db: Session, *, organization_id: UUID, actor: UUID, knowledge
     query = build_query(mode, subject if mode == "agent" else terms, boolean_query, outcomes if mode == "agent" else None)
     _, task = _project_and_task(db, organization_id, actor, f"Keyword research: {ko.canonical_name}",
                                 f"Find sources for {ko.canonical_name}", query)
-    return run_query(db, organization_id=organization_id, research_task=task, query_text=query, mode=mode,
+    return run_query(db, organization_id=organization_id, actor_user_id=actor,
+                     research_task=task, query_text=query, mode=mode,
                      keyword_ids=[k.id for k in kws], providers=providers)
 
 
@@ -476,7 +486,8 @@ def create_question(db: Session, *, organization_id: UUID, actor: UUID, knowledg
                                                  owner_user_id=owner_user_id)
             q.research_project_id = project_id
             db.commit()  # ownership roots and links become visible together
-            results[route] = run_query(db, organization_id=organization_id, research_task=task, query_text=query, mode="agent",
+            results[route] = run_query(db, organization_id=organization_id, actor_user_id=actor,
+                                       research_task=task, query_text=query, mode="agent",
                                        route=route, question_id=q.id, providers=providers)
     except Exception:
         db.rollback()  # never leave an uncommitted question or task for a caller to publish later
@@ -505,7 +516,8 @@ def find_more(db: Session, *, organization_id: UUID, actor: UUID, question_id: U
         raise HTTPException(422, f"This question has nothing to search on the {route.replace('_', ' ')} route.")
     query = built[route]                                                     # broadened: population dropped
     _, task = _project_and_task(db, organization_id, actor, "", "", query, q.research_project_id)
-    return run_query(db, organization_id=organization_id, research_task=task, query_text=query, mode="agent", route=route,
+    return run_query(db, organization_id=organization_id, actor_user_id=actor,
+                     research_task=task, query_text=query, mode="agent", route=route,
                      question_id=q.id, providers=providers)
 
 
@@ -788,13 +800,17 @@ def find_more_for_gap(db: Session, *, organization_id: UUID, actor: UUID, gap_id
                            subject=subject, compound=None, outcome=outcome, population=None,
                            question_text=f"Knowledge gap: {gap.description}"[:2000], mode="gap_driven",
                            knowledge_gap_id=gap.id, providers=providers,
-                           owner_user_id=actor if gap.privacy_state == "private" else None)
+                           # Discovery results stay private to the initiating account until reviewed,
+                           # even when the underlying knowledge gap is shared with the organization.
+                           owner_user_id=actor)
 
 
 FULL_TEXT_MIN_BYTES = 4000     # converted text smaller than this is a landing / abstract page, not a full text
 
 
-def acquire_full_text(db: Session, *, organization_id: UUID, source_id: UUID, url: str) -> dict:
+def acquire_full_text(
+    db: Session, *, organization_id: UUID, source_id: UUID, url: str, actor_user_id: UUID,
+) -> dict:
     """Fetch an open-access copy and claim full text ONLY if a real document was converted.
 
     * the URL must be one of the source's recorded open-access locations (no arbitrary URLs);
@@ -805,15 +821,20 @@ def acquire_full_text(db: Session, *, organization_id: UUID, source_id: UUID, ur
     from app.models.document_artifact import DocumentConversion
     from app.services import url_ingestion_service
 
-    src = db.execute(select(Source).where(Source.id == source_id, Source.organization_id == organization_id)).scalar_one_or_none()
+    src = db.execute(select(Source).where(
+        Source.id == source_id, Source.organization_id == organization_id,
+        Source.owner_user_id == actor_user_id,
+    )).scalar_one_or_none()
     if src is None:
         raise HTTPException(404, "Source not found.")
     allowed = set((src.acquisition_paths or {}).get("open_access") or [])
     if url not in allowed:
         raise HTTPException(422, "Only a recorded open-access location of this source can be fetched.")
     try:
-        res = url_ingestion_service.fetch_and_ingest_url(db, organization_id=organization_id, source_id=src.id, url=url,
-                                                         title=src.title[:200])
+        res = url_ingestion_service.fetch_and_ingest_url(
+            db, organization_id=organization_id, source_id=src.id, owner_user_id=actor_user_id,
+            url=url, title=src.title[:200],
+        )
     except UrlRejected as exc:
         db.rollback()
         return {"acquired": False, "reason": f"blocked: {exc}", "content_access": src.content_access}

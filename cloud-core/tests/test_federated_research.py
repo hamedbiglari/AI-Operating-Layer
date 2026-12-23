@@ -364,7 +364,10 @@ def test_knowledge_gap_find_more(client: TestClient, register_org, providers) ->
     r = client.post(f"{R}/knowledge-gaps/{gap.json()['id']}/find-more", headers=org["headers"])
     assert r.status_code == 201, r.text
     d = r.json()
-    assert "Persian manna" in d["routes"]["direct_subject"]["query"] and d["routes"]["direct_subject"]["unique_sources"] > 0
+    direct = d["routes"]["direct_subject"]
+    assert "Persian manna" in direct["query"]
+    assert direct["private_results"]
+    assert direct["source_ids"] == []
     other = register_org()
     assert client.post(f"{R}/knowledge-gaps/{gap.json()['id']}/find-more", headers=other["headers"]).status_code == 404
 

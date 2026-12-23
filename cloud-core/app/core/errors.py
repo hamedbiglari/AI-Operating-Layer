@@ -50,7 +50,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         if isinstance(detail, dict) and isinstance(detail.get("code"), str) and "message" in detail:
             content = _envelope(code, str(detail["message"]), request)
             content["error"]["reason"] = detail["code"]
-            for extra in ("terms_version",):
+            for extra in ("terms_version", "merged_into_entity_id"):
                 if extra in detail:
                     content["error"][extra] = detail[extra]
         else:

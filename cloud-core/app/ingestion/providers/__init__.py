@@ -15,7 +15,7 @@ def registry(*, ocr_languages: str = "eng") -> dict[str, DocumentExtractionProvi
         "local_pdf": LocalPdfProvider(max_pages=settings.DOCUMENT_MAX_PAGES, ocr_languages=ocr_languages),
         "mathpix": MathpixProvider(),
         "markitdown": MarkItDownProvider(),
-        "image_ocr": ImageOcrProvider(),
+        "image_ocr": ImageOcrProvider(ocr_languages=ocr_languages),
     }
 
 

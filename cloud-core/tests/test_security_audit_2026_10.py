@@ -79,6 +79,12 @@ def test_sec01_https_fetch_verifies_the_certificate_against_the_hostname_not_the
         monkeypatch.setattr(url_source, "ALLOWED_PORTS", {port})
         # DNS answer for the test name: the loopback server. Every other guard still runs.
         monkeypatch.setattr(url_source, "resolve_and_validate", lambda host, p: "127.0.0.1")
+        # This handshake must terminate at the local test server. HTTPX parses
+        # proxy URLs during client setup, even for an address in NO_PROXY.
+        for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+            monkeypatch.delenv(key, raising=False)
+            monkeypatch.delenv(key.lower(), raising=False)
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1")
         monkeypatch.setenv("SSL_CERT_FILE", str(ca))
         res = url_source.fetch_url(f"https://docs.example:{port}/paper")
         assert b"served for docs.example" in res.content
@@ -87,6 +93,7 @@ def test_sec01_https_fetch_verifies_the_certificate_against_the_hostname_not_the
             url_source.fetch_url(f"https://other.example:{port}/paper")
     finally:
         srv.shutdown()
+        srv.server_close()
 
 
 # ---------------------------------------------------------------- SEC-05: HTML rendering of document content
@@ -211,7 +218,9 @@ def test_sec06_sandbox_completion_is_unavailable_in_production(monkeypatch, db_s
 
     monkeypatch.setattr(settings, "PAYMENT_WEBHOOK_SECRET", SecretStr("whsec-test"))
     with pytest.raises(HTTPException) as e:
-        billing_service.sandbox_complete(db_session, organization_id=uuid.uuid4(), payment_id=uuid.uuid4())
+        billing_service.sandbox_complete(
+            db_session, organization_id=uuid.uuid4(), user_id=uuid.uuid4(), payment_id=uuid.uuid4()
+        )
     # Refused before any payment lookup: the feature itself is unavailable in production.
     assert e.value.status_code == 404 and e.value.detail == "Not available."
 

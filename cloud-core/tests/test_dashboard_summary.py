@@ -166,6 +166,59 @@ def test_conversion_counts_from_seeded_rows(client: TestClient, register_org, db
                                      + body["review"]["conversions"])
 
 
+
+def _same_org_member(client: TestClient, org: dict) -> dict:
+    email = f"dashboard-viewer-{uuid.uuid4().hex[:10]}@example.dev"
+    created = client.post(
+        "/api/v1/users",
+        headers=org["headers"],
+        json={"email": email, "name": "Dashboard viewer", "password": "member-pass-12345", "role": "viewer"},
+    )
+    assert created.status_code == 201, created.text
+    token = client.post(
+        "/api/v1/auth/login",
+        data={"username": email, "password": "member-pass-12345"},
+    )
+    assert token.status_code == 200, token.text
+    return {"Authorization": f"Bearer {token.json()['access_token']}"}
+
+
+def test_summary_uses_the_same_private_scope_as_dashboard_lists(
+    client: TestClient, register_org, db_session
+) -> None:
+    org = register_org()
+    _seed_knowledge(client, org["headers"])
+    document_id, organization_id = _document(client, org["headers"])
+    _conversion(
+        db_session,
+        document_id=document_id,
+        organization_id=organization_id,
+        state="queued",
+    )
+
+    owner = client.get(SUMMARY, headers=org["headers"])
+    assert owner.status_code == 200, owner.text
+    owner_body = owner.json()
+    assert owner_body["sources"]["total"] == 4
+    assert owner_body["conversions"]["in_progress"] == 1
+    assert owner_body["review"]["evidence_pending"] == 2
+    assert owner_body["review"]["claims_conflicting"] == 2
+    # Unlinked gaps are intentionally shared, so this count remains visible.
+    assert owner_body["review"]["gaps_open"] == 2
+
+    member_body = client.get(SUMMARY, headers=_same_org_member(client, org)).json()
+    assert member_body["sources"] == {"total": 0, "added_last_30d": 0}
+    assert member_body["conversions"] == {
+        "in_progress": 0,
+        "oldest_queued_at": None,
+        "succeeded": 0,
+        "failed": 0,
+    }
+    assert member_body["review"]["evidence_pending"] == 0
+    assert member_body["review"]["claims_conflicting"] == 0
+    assert member_body["review"]["gaps_open"] == 2
+
+
 def test_other_organization_is_never_counted(client: TestClient, register_org, db_session) -> None:
     mine = register_org()
     other = register_org()

@@ -71,9 +71,10 @@ class AgentTaskResult:
 
 
 class AgentExecutionService:
-    def __init__(self, db: Session, organization_id: uuid.UUID) -> None:
+    def __init__(self, db: Session, organization_id: uuid.UUID, user_id: uuid.UUID | None = None) -> None:
         self.db = db
         self.org = organization_id
+        self.user_id = user_id
 
     # ── state machine ──
     def transition(self, task: AgentTask, to: str) -> None:
@@ -158,7 +159,8 @@ class AgentExecutionService:
             task.input_ref = {**(task.input_ref or {}), "handoff_id": str(handoff.id),
                               "working_memory_id": str(handoff.working_memory_id) if handoff.working_memory_id else None}
         job, created = ai_job_service.create_job(
-            self.db, organization_id=self.org, job_key=f"agent-task-{task.id}", goal=f"{agent.name}: {task.task_type}",
+            self.db, organization_id=self.org, user_id=self.user_id,
+            job_key=f"agent-task-{task.id}", goal=f"{agent.name}: {task.task_type}",
             policy_id=routing_policy_id, stage=task.task_type,
             items=[{"key": task.task_key, "prompt": prompt, "source_id": None, "document_id": None}])
         linked_job_id = (task.output_ref or {}).get("ai_job_id")

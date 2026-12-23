@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 
 from app.models.enums import SyncJobStatus, SyncJobType
+from app.models.document import Document
 from app.models.sync_job import SyncJob
 from app.services import ingestion_job_service
 
@@ -34,10 +35,13 @@ def _document(client: TestClient, headers: dict) -> dict:
 
 
 def test_a_new_ingestion_job_carries_its_document(client: TestClient, register_org, db_session) -> None:
-    doc = _document(client, register_org()["headers"])
+    org = register_org()
+    doc = _document(client, org["headers"])
+    document = db_session.get(Document, uuid.UUID(doc["id"]))
     job, created = ingestion_job_service.create_ingestion_job(
         db_session, organization_id=uuid.UUID(doc["organization_id"]), site_id=None,
-        document_id=uuid.UUID(doc["id"]), conversion_id=uuid.uuid4(), source_hash="a" * 64, actor_user_id=None)
+        source_id=document.source_id, document_id=uuid.UUID(doc["id"]), conversion_id=uuid.uuid4(),
+        source_hash="a" * 64, actor_user_id=uuid.UUID(org["user"]["id"]))
 
     stored = db_session.execute(select(SyncJob).where(SyncJob.id == job.id)).scalar_one()
     assert created

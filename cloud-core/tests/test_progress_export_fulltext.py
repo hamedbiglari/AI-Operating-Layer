@@ -77,8 +77,8 @@ def _sse(client, url, headers):
 
 
 # ---------------------------------------------------------------- SSE progress
-def test_sse_streams_progress_until_terminal(client: TestClient, db_session, register_org, no_background, monkeypatch) -> None:
-    org = register_org()
+def test_sse_streams_progress_until_terminal(client: TestClient, db_session, funded_register_org, no_background, monkeypatch) -> None:
+    org = funded_register_org()
     key, job, a, _ = _run_job(client, db_session, org, n=3)
     ai_job_service.run_job(db_session, job, adapters={acct(db_session, a).id: Scripted(lambda n: (200, ok_body(f"f{n}"))).adapter()})
     events = _sse(client, f"{B}/jobs/{key}/events", org["headers"])
@@ -89,8 +89,8 @@ def test_sse_streams_progress_until_terminal(client: TestClient, db_session, reg
     assert events[-1][1]["status"] == "completed"
 
 
-def test_sse_reports_cancellation(client: TestClient, db_session, register_org, no_background) -> None:
-    org = register_org()
+def test_sse_reports_cancellation(client: TestClient, db_session, funded_register_org, no_background) -> None:
+    org = funded_register_org()
     key, job, _, _ = _run_job(client, db_session, org, n=2)
     r = client.post(f"{B}/jobs/{key}/control", headers=org["headers"], json={"action": "cancel"})
     assert r.status_code == 202, r.text
@@ -98,16 +98,16 @@ def test_sse_reports_cancellation(client: TestClient, db_session, register_org, 
     assert events[0][1]["status"] == "cancelled" and events[-1] == ("end", {"status": "cancelled"})
 
 
-def test_sse_is_authenticated_and_tenant_scoped(client: TestClient, db_session, register_org, no_background) -> None:
-    a, b = register_org(), register_org()
+def test_sse_is_authenticated_and_tenant_scoped(client: TestClient, db_session, funded_register_org, no_background) -> None:
+    a, b = funded_register_org(), funded_register_org()
     key, _, _, _ = _run_job(client, db_session, a, n=1)
     assert client.get(f"{B}/jobs/{key}/events").status_code == 401
     assert client.get(f"{B}/jobs/{key}/events", headers=b["headers"]).status_code == 404
 
 
 # ---------------------------------------------------------------- memory export
-def test_memory_export_is_complete_and_audited(client: TestClient, db_session, register_org, no_background) -> None:
-    org = register_org()
+def test_memory_export_is_complete_and_audited(client: TestClient, db_session, funded_register_org, no_background) -> None:
+    org = funded_register_org()
     key, job, a, _ = _run_job(client, db_session, org, n=2)
     ai_job_service.run_job(db_session, job, adapters={acct(db_session, a).id: Scripted(lambda n: (200, ok_body(f"f{n}"))).adapter()})
     client.post("/api/v1/agent-network/memory-profiles", headers=org["headers"], json={"name": "Research Memory"})
@@ -123,8 +123,8 @@ def test_memory_export_is_complete_and_audited(client: TestClient, db_session, r
                               {"o": str(org["organization"]["id"])}).scalar_one() == 2
 
 
-def test_memory_export_is_tenant_isolated_and_admin_only(client: TestClient, db_session, register_org, no_background) -> None:
-    a, b = register_org(), register_org()
+def test_memory_export_is_tenant_isolated_and_admin_only(client: TestClient, db_session, funded_register_org, no_background) -> None:
+    a, b = funded_register_org(), funded_register_org()
     key, job, acc, _ = _run_job(client, db_session, a, n=1)
     ai_job_service.run_job(db_session, job, adapters={acct(db_session, acc).id: Scripted(lambda n: (200, ok_body("secret finding"))).adapter()})
     doc_b = client.get(f"{B}/memory/export", headers=b["headers"]).json()
@@ -146,9 +146,9 @@ SHORT = b"<html><body><h1>Article</h1><p>Please sign in to read this article.</p
 
 
 @pytest.fixture()
-def oa_source(client, register_org, monkeypatch):
+def oa_source(client, funded_register_org, monkeypatch):
     monkeypatch.setattr(fsvc, "default_providers", lambda transport=None: scholarly.default_providers(httpx.MockTransport(_handler())))
-    org = register_org()
+    org = funded_register_org()
     ko, kw = _ko(client, org)
     d = client.post("/api/v1/research/federated/keyword-search", headers=org["headers"], json={
         "knowledge_object_id": ko["id"], "keyword_ids": [kw["Taranjabin"]["id"]], "mode": "single"}).json()
@@ -199,9 +199,9 @@ def test_acquisition_passes_through_the_ssrf_guard(client: TestClient, oa_source
     assert r["acquired"] is False and r["reason"].startswith("blocked") and r["content_access"] == "abstract_only"
 
 
-def test_acquisition_is_tenant_scoped(client: TestClient, oa_source, register_org) -> None:
+def test_acquisition_is_tenant_scoped(client: TestClient, oa_source, funded_register_org) -> None:
     _, sid = oa_source
-    other = register_org()
+    other = funded_register_org()
     assert client.post(f"/api/v1/research/sources/{sid}/acquire-full-text", headers=other["headers"], json={"url": OA}).status_code == 404
 
 
@@ -260,14 +260,14 @@ def test_an_unparsed_or_tiny_upload_claims_nothing(client: TestClient, oa_source
     assert client.get(f"/api/v1/research/sources/{sid}/detail", headers=org["headers"]).json()["content_access"] == "abstract_only"
 
 
-def test_a_document_of_another_source_or_tenant_is_refused(client: TestClient, oa_source, register_org) -> None:
+def test_a_document_of_another_source_or_tenant_is_refused(client: TestClient, oa_source, funded_register_org) -> None:
     org, sid = oa_source
     other_source = client.post("/api/v1/sources", headers=org["headers"],
                                json={"title": "Other paper", "source_type": "scientific_paper"}).json()
     doc_id = _upload(client, org, other_source["id"], LONG_PDF_TEXT)
     assert client.post(f"/api/v1/research/sources/{sid}/attach-full-text", headers=org["headers"],
                        json={"document_id": doc_id}).status_code == 422
-    other_tenant = register_org()
+    other_tenant = funded_register_org()
     assert client.post(f"/api/v1/research/sources/{sid}/attach-full-text", headers=other_tenant["headers"],
                        json={"document_id": doc_id}).status_code == 404
 

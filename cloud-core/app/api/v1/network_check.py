@@ -47,7 +47,7 @@ def network_check(request: Request) -> dict:
         "signals": signals,
         "ip_reputation": "not_configured",
         "blocking": False,
-        "advice": ("It looks like you're using a VPN or proxy. For the most reliable sign-in and sign-up we recommend "
-                   "disconnecting it — you can still continue.") if signals else None,
+        "advice": ("Network signals suggest a VPN or proxy may be in use. Disconnecting it may improve sign-in "
+                   "reliability; you can still continue.") if signals else None,
         "limits": "Only proxy headers are checked; VPNs that add no header are not detectable without an IP-reputation service.",
     }

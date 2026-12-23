@@ -60,12 +60,15 @@ _NON_NULLABLE_UPDATABLE_FIELDS = frozenset(
 
 
 def _validate_references(
-    db: Session, *, organization_id: UUID, site_id: UUID | None, knowledge_object_id: UUID | None
+    db: Session, *, organization_id: UUID, user_id: UUID, site_id: UUID | None,
+    knowledge_object_id: UUID | None
 ) -> None:
     if site_id is not None:
         get_site_or_404(db, site_id=site_id, organization_id=organization_id)
     if knowledge_object_id is not None:
-        get_knowledge_object_or_404(db, object_id=knowledge_object_id, organization_id=organization_id)
+        get_knowledge_object_or_404(
+            db, object_id=knowledge_object_id, organization_id=organization_id, user_id=user_id
+        )
 
 
 # A product's best availability across its offers, most buyable first (V5-products-offer-summary).
@@ -123,6 +126,7 @@ def create_product(db: Session, *, organization_id: UUID, actor_user_id: UUID, *
     _validate_references(
         db,
         organization_id=organization_id,
+        user_id=actor_user_id,
         site_id=fields.get("site_id"),
         knowledge_object_id=fields.get("knowledge_object_id"),
     )
@@ -179,6 +183,7 @@ def update_product(db: Session, *, product: Product, actor_user_id: UUID, **fiel
         _validate_references(
             db,
             organization_id=product.organization_id,
+            user_id=actor_user_id,
             site_id=None,
             knowledge_object_id=fields["knowledge_object_id"],
         )

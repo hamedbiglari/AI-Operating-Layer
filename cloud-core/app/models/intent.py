@@ -29,6 +29,7 @@ engine's row in place, so the classification history is never lost.
 import uuid
 from datetime import datetime
 
+import sqlalchemy as sa
 from sqlalchemy import TIMESTAMP, Boolean, Enum as SAEnum, ForeignKey, Index, Numeric, Text, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -50,6 +51,10 @@ class Intent(UUIDPrimaryKeyMixin, Base):
             "query_id",
             unique=True,
             postgresql_where=text("is_primary"),
+        ),
+        sa.ForeignKeyConstraint(
+            ["product_id"], ["products.id"],
+            name="fk_intents_product_id_products", ondelete="SET NULL",
         ),
     )
 

@@ -18,6 +18,7 @@ Intent's model docstring).
 
 from uuid import UUID
 
+from fastapi import HTTPException
 from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
@@ -26,7 +27,7 @@ from app.schemas.common import SortDirection, SortParams, apply_sort
 from app.models.enums import IntentClassificationSource, IntentType, QueryStatus
 from app.models.intent import Intent
 from app.models.query import Query
-from app.services import intent_classifier
+from app.services import entity_service, intent_classifier
 from app.services.audit import record_audit_log
 
 
@@ -98,6 +99,13 @@ def create_manual_intent(
     is_primary: bool,
     actor_user_id: UUID,
 ) -> Intent:
+    if entity_id is not None:
+        resolved_entity_id = entity_service.resolve_entity_redirect(
+            db, entity_id=entity_id, organization_id=query.organization_id,
+        )
+        if resolved_entity_id is None:
+            raise HTTPException(status_code=404, detail="Entity not found")
+        entity_id = resolved_entity_id
     if is_primary:
         db.execute(
             Intent.__table__.update()

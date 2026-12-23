@@ -51,7 +51,7 @@ class _FakeProvider:
 
 
 def test_execute_with_no_provider_configured_fails_honestly(
-    client: TestClient, register_org, db_session: Session, monkeypatch
+    client: TestClient, funded_register_org, db_session: Session, monkeypatch
 ) -> None:
     """A task executed with no `provider` argument uses whatever
     get_research_provider() registers — today the federated scholarly
@@ -67,7 +67,7 @@ def test_execute_with_no_provider_configured_fails_honestly(
     monkeypatch.setattr(federated_research_service, "default_providers",
                         lambda transport=None: [scholarly.NotConfiguredWebProvider()])
 
-    org = register_org()
+    org = funded_register_org()
     task = _create_project_and_task(client, org["headers"])
     org_id, user_id = UUID(org["organization"]["id"]), UUID(org["user"]["id"])
     _queue_directly(db_session, task_id=UUID(task["id"]), organization_id=org_id, actor_user_id=user_id)

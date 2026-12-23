@@ -105,6 +105,91 @@ def set_budget(
     return budget
 
 
+def period_bounds(period_key: str) -> tuple[datetime, datetime]:
+    """Return the UTC half-open interval represented by a YYYY-MM key."""
+    try:
+        start = datetime.strptime(period_key, "%Y-%m").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("period_key must use the YYYY-MM format") from exc
+
+    if start.month == 12:
+        end = start.replace(year=start.year + 1, month=1)
+    else:
+        end = start.replace(month=start.month + 1)
+    return start, end
+
+
+def reconcile_budget(
+    db: Session,
+    *,
+    organization_id: UUID,
+    actor_user_id: UUID | None = None,
+    period_key: str | None = None,
+    reconciled_at: datetime | None = None,
+) -> VisibilityBudget:
+    """Rebuild one period's spend from committed observation rows.
+
+    Reservations remain the pre-probe guard. Reconciliation is the repair
+    path for a worker that reserved a cost and then failed before its
+    observation row was committed. The created_at column is used for the
+    period because it represents when the charge was recorded; tested_at may
+    intentionally describe an older imported observation.
+    """
+    key = period_key or current_period_key()
+    start, end = period_bounds(key)
+
+    # Lock the budget before reading its source rows. A concurrent reservation
+    # either commits before this lock is acquired or waits until reconciliation
+    # has committed, so the repair never races a budget update.
+    budget = db.execute(
+        select(VisibilityBudget)
+        .where(
+            VisibilityBudget.organization_id == organization_id,
+            VisibilityBudget.period_key == key,
+        )
+        .with_for_update()
+    ).scalar_one_or_none()
+    if budget is None:
+        # Keep the existing safe default (zero limit, zero spend) for a
+        # previously unseen period, then lock the newly-created row.
+        get_or_create_budget(db, organization_id=organization_id, period_key=key)
+        budget = db.execute(
+            select(VisibilityBudget)
+            .where(
+                VisibilityBudget.organization_id == organization_id,
+                VisibilityBudget.period_key == key,
+            )
+            .with_for_update()
+        ).scalar_one()
+
+    total = db.execute(
+        select(func.coalesce(func.sum(VisibilityTest.estimated_cost), 0)).where(
+            VisibilityTest.organization_id == organization_id,
+            VisibilityTest.created_at >= start,
+            VisibilityTest.created_at < end,
+            VisibilityTest.estimated_cost.is_not(None),
+        )
+    ).scalar_one()
+    total = total or 0
+    previous = float(budget.period_spent)
+    timestamp = reconciled_at or _now()
+    budget.period_spent = total
+    budget.last_reconciled_at = timestamp
+    record_audit_log(
+        db,
+        organization_id=organization_id,
+        user_id=actor_user_id,
+        action="visibility_budget.reconciled",
+        resource_type="visibility_budget",
+        resource_id=budget.id,
+        old_value={"period_key": key, "period_spent": previous},
+        new_value={"period_key": key, "period_spent": float(total)},
+    )
+    db.commit()
+    db.refresh(budget)
+    return budget
+
+
 def reserve_budget(
     db: Session, *, organization_id: UUID, estimated_cost: float
 ) -> VisibilityBudget:

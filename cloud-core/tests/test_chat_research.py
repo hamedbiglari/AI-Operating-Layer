@@ -22,6 +22,7 @@ from app.models.research_task import ResearchTask
 from app.models.research_task_reference import ResearchTaskReference
 from app.models.source import Source
 from app.models.user import User
+from app.models.user_preferences import UserPreferences
 from app.services import chat_research_service
 
 
@@ -58,6 +59,10 @@ def _user(db_session, org) -> User:
 def _enable(db_session, org) -> ChatSettings:
     row = ChatSettings(organization_id=uuid.UUID(org["organization"]["id"]), enabled=True)
     db_session.add(row)
+    db_session.add(UserPreferences(
+        organization_id=uuid.UUID(org["organization"]["id"]),
+        user_id=uuid.UUID(org["user"]["id"]), online_search_enabled=True,
+    ))
     db_session.flush()
     return row
 
@@ -143,6 +148,29 @@ def test_a_provider_failure_is_reported_not_swallowed(client, org, db_session):
     assert out.state == "failed" and out.error
 
 
+def test_revoking_online_consent_during_research_cancels_before_answering(client, org, db_session):
+    _enable(db_session, org)
+    req = _request(db_session, org)
+    source = _source(db_session, org)
+
+    class RevokeDuringResearch(Provider):
+        def run(self, *, task_type, query):
+            outcome = super().run(task_type=task_type, query=query)
+            response = client.put("/api/v1/users/me/preferences", headers=org["headers"],
+                                  json={"online_search_enabled": False})
+            assert response.status_code == 200, response.text
+            return outcome
+
+    out = chat_research_service.run(
+        db_session, req=req,
+        provider=RevokeDuringResearch(ResearchOutcomeStatus.RESULT_FOUND, sources=[source.id]),
+    )
+
+    assert out.state == "cancelled"
+    assert out.sources_added == 0
+    assert out.reanswer_message_id is None
+
+
 def test_a_failed_request_always_carries_a_reason(client, org, db_session):
     """The schema refuses `failed` with a null error; this is the service honouring it."""
     _enable(db_session, org)
@@ -185,6 +213,7 @@ def test_sources_are_counted_from_the_research_layer(client, org, db_session, mo
 
     def fake_ask(db, *, convo, user, question, **kw):
         answered["question"] = question
+        answered["allow_online_research"] = kw.get("allow_online_research")
         msg = ConversationMessage(organization_id=convo.organization_id, conversation_id=convo.id,
                                   position=99, role="assistant", text="now answerable",
                                   answer_state="ANSWERED_FROM_KNOWLEDGE")
@@ -205,6 +234,7 @@ def test_sources_are_counted_from_the_research_layer(client, org, db_session, mo
     assert out.state == "completed"
     assert out.reanswer_message_id is not None, "new sources must lead to a new answer"
     assert answered["question"] == req.question, "the re-answer must ask the original question"
+    assert answered["allow_online_research"] is False, "a completed run must not recursively trigger web research"
     task = db_session.scalar(select(ResearchTask).where(ResearchTask.origin_chat_request_id == req.id))
     task_id = task.id
     organization_id = task.organization_id

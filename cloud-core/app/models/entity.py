@@ -8,8 +8,9 @@ object_type/entity_type themselves).
 """
 
 import uuid
+from datetime import datetime
 
-from sqlalchemy import ForeignKey, String
+from sqlalchemy import DateTime, ForeignKey, ForeignKeyConstraint, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -18,6 +19,14 @@ from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 class Entity(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "entities"
+    __table_args__ = (
+        UniqueConstraint("id", "organization_id", "knowledge_object_id", name="uq_entities_id_org_ko"),
+        ForeignKeyConstraint(
+            ["merged_into_entity_id", "organization_id", "knowledge_object_id"],
+            ["entities.id", "entities.organization_id", "entities.knowledge_object_id"],
+            ondelete="RESTRICT", name="fk_entities_merged_into_same_topic",
+        ),
+    )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -44,6 +53,11 @@ class Entity(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     aliases: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     external_ids: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     language: Mapped[str] = mapped_column(String(10), nullable=False, default="en", server_default="en")
+    merged_into_entity_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
+    merged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    merged_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
+    )
 
     knowledge_object: Mapped["KnowledgeObject"] = relationship(back_populates="entities")  # noqa: F821
 

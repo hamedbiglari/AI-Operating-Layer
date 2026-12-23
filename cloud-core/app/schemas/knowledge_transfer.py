@@ -75,5 +75,7 @@ def instructions() -> str:
             '"finding_kind", "evidence": [{"source_id", "document_id", "quote" (verbatim from the source), '
             '"relation": "supports"|"contradicts", "directness": "direct"|"indirect", "about"}]}], '
             '"open_questions", "gaps", "assumptions", "rejected_interpretations", "processing_status"}. '
+            "Set processing_status to complete only after processing every supplied segment; otherwise state "
+            "what remains unprocessed. An incomplete package is kept for review and cannot update claims. "
             "Every claim needs at least one evidence item quoted verbatim. If evidence is about a different "
             "substance than the subject, mark it indirect and name it in `about`.")

@@ -24,6 +24,7 @@
 
 const path = require('path');
 const fs = require('fs');
+const { pathToFileURL } = require('url');
 
 const SCREENS = [
   'screen-dashboard', 'screen-sources', 'screen-add', 'screen-processing',
@@ -63,7 +64,7 @@ const reportPath = path.join(OUT, args.length ? `overflow-${args[1]}.json` : 'ov
 
   fs.mkdirSync(OUT, { recursive: true });
   const page = await browser.newPage();
-  const url = 'file://' + path.join(__dirname, 'index.html');
+  const url = pathToFileURL(path.join(__dirname, 'index.html')).href;
   const failures = [];
   const overflowDetails = [];
   let measured = 0;

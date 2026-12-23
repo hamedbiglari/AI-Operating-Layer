@@ -230,7 +230,7 @@ def run_task(session_id: UUID, task_id: UUID, body: RunIn, user: User = Editor, 
     s = _404(db, AgentSession, session_id, _org(user)); t = _404(db, AgentTask, task_id, _org(user))
     _404(db, AIRoutingPolicy, body.routing_policy_id, _org(user))
     h = _404(db, AgentHandoff, body.handoff_id, _org(user)) if body.handoff_id else None
-    svc = AgentExecutionService(db, _org(user))
+    svc = AgentExecutionService(db, _org(user), user.id)
     try:
         r = svc.run_task(s, t, body.agent_id, routing_policy_id=body.routing_policy_id, prompt=body.prompt, handoff=h)
     except MemoryAccessDenied as exc:
@@ -259,7 +259,7 @@ def handoff_task(session_id: UUID, task_id: UUID, body: HandoffIn, user: User = 
     result = AgentTaskResult(task_id=t.id, agent_id=body.from_agent_id, status=t.status,
                              findings=out.get("findings", {}), ai_execution_ids=t.ai_execution_ids or [])
     try:
-        h = AgentExecutionService(db, _org(user)).handoff(s, t, body.from_agent_id, body.to_agent_id, result,
+        h = AgentExecutionService(db, _org(user), user.id).handoff(s, t, body.from_agent_id, body.to_agent_id, result,
                                                           reason=body.reason)
     except IllegalTransition as exc:
         raise HTTPException(409, str(exc)) from None
@@ -273,7 +273,7 @@ def accept_handoff(handoff_id: UUID, body: dict, user: User = Editor, db: Sessio
     from app.services.agent_execution_service import AgentExecutionService, MemoryAccessDenied
     h = _404(db, AgentHandoff, handoff_id, _org(user))
     try:
-        AgentExecutionService(db, _org(user)).accept_handoff(h, UUID(str(body.get("agent_id"))))
+        AgentExecutionService(db, _org(user), user.id).accept_handoff(h, UUID(str(body.get("agent_id"))))
     except MemoryAccessDenied as exc:
         raise HTTPException(403, str(exc)) from None
     except (PermissionError, ValueError) as exc:

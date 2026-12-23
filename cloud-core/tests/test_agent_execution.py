@@ -57,8 +57,8 @@ def _world(client, org, script_a="test:ok", script_b="test:ok"):
     return {"h": h, "accts": accts, "pol": pol, "mem": mem, "ra": ra, "ev": ev, "s": s}
 
 
-def test_research_agent_hands_off_to_evidence_agent(client, db_session, register_org):
-    w = _world(client, register_org()); h, s = w["h"], w["s"]
+def test_research_agent_hands_off_to_evidence_agent(client, db_session, funded_register_org):
+    w = _world(client, funded_register_org()); h, s = w["h"], w["s"]
     t1 = _ok(client.post(f"{N}/sessions/{s['id']}/tasks", headers=h, json={"task_type": "research", "task_key": "analyze-x"}))
     assert t1["status"] == "created"
     r1 = _ok(client.post(f"{N}/sessions/{s['id']}/tasks/{t1['id']}/run", headers=h, json={
@@ -88,8 +88,8 @@ def test_research_agent_hands_off_to_evidence_agent(client, db_session, register
     assert tasks["analyze-x"]["status"] == "completed" and tasks["evidence-x"]["status"] == "completed"
 
 
-def test_handoff_package_references_memory_not_copies(client, db_session, register_org):
-    w = _world(client, register_org()); h, s = w["h"], w["s"]
+def test_handoff_package_references_memory_not_copies(client, db_session, funded_register_org):
+    w = _world(client, funded_register_org()); h, s = w["h"], w["s"]
     t1 = _ok(client.post(f"{N}/sessions/{s['id']}/tasks", headers=h, json={"task_type": "research", "task_key": "k"}))
     _ok(client.post(f"{N}/sessions/{s['id']}/tasks/{t1['id']}/run", headers=h, json={
         "agent_id": w["ra"]["id"], "routing_policy_id": w["pol"]["id"], "prompt": "p"}))
@@ -103,8 +103,8 @@ def test_handoff_package_references_memory_not_copies(client, db_session, regist
     assert len(pkg["previous_ai_execution_ids"]) == 1
 
 
-def test_agent_without_memory_binding_is_denied_and_audited(client, db_session, register_org):
-    org = register_org(); w = _world(client, org); h, s = w["h"], w["s"]
+def test_agent_without_memory_binding_is_denied_and_audited(client, db_session, funded_register_org):
+    org = funded_register_org(); w = _world(client, org); h, s = w["h"], w["s"]
     outsider = _ok(client.post(f"{N}/agents", headers=h, json={"name": "Unbound Agent", "agent_type": "content",
                    "allowed_ai_accounts": [w["accts"][0]["id"]]}))
     t = _ok(client.post(f"{N}/sessions/{s['id']}/tasks", headers=h, json={"task_type": "content", "task_key": "c"}))
@@ -118,8 +118,8 @@ def test_agent_without_memory_binding_is_denied_and_audited(client, db_session, 
                               uuid.UUID(str(org["organization"]["id"])))).scalars().first() is None
 
 
-def test_only_the_addressed_agent_can_accept(client, register_org):
-    w = _world(client, register_org()); h, s = w["h"], w["s"]
+def test_only_the_addressed_agent_can_accept(client, funded_register_org):
+    w = _world(client, funded_register_org()); h, s = w["h"], w["s"]
     t = _ok(client.post(f"{N}/sessions/{s['id']}/tasks", headers=h, json={"task_type": "research", "task_key": "k"}))
     _ok(client.post(f"{N}/sessions/{s['id']}/tasks/{t['id']}/run", headers=h, json={
         "agent_id": w["ra"]["id"], "routing_policy_id": w["pol"]["id"], "prompt": "p"}))
@@ -153,8 +153,8 @@ def test_agent_refuses_an_unlinked_reserved_job_key(client, db_session, register
     assert not db_session.scalars(select(AIExecution.id).where(AIExecution.ai_job_id == job.id)).all()
 
 
-def test_agent_persists_job_link_before_execution(client, db_session, register_org):
-    org = register_org()
+def test_agent_persists_job_link_before_execution(client, db_session, funded_register_org):
+    org = funded_register_org()
     w = _world(client, org); h, s = w["h"], w["s"]
     task_json = _ok(client.post(f"{N}/sessions/{s['id']}/tasks", headers=h,
                                 json={"task_type": "research", "task_key": "linked"}))
@@ -165,9 +165,10 @@ def test_agent_persists_job_link_before_execution(client, db_session, register_o
     job = db_session.scalars(select(AIJob).where(AIJob.job_key == response["findings"]["ai_job"])).one()
     assert task.output_ref["ai_job_id"] == str(job.id) and task.output_ref["findings"]
 
-def test_agent_cannot_use_ai_resources_it_does_not_declare(client, db_session, register_org):
+def test_agent_cannot_use_ai_resources_it_does_not_declare(client, db_session, funded_register_org):
+
     """Research Agent declares only acct-A; acct-A fails auth → it must NOT fall back to acct-B."""
-    w = _world(client, register_org(), script_a="test:auth_fail"); h, s = w["h"], w["s"]
+    w = _world(client, funded_register_org(), script_a="test:auth_fail"); h, s = w["h"], w["s"]
     t = _ok(client.post(f"{N}/sessions/{s['id']}/tasks", headers=h, json={"task_type": "research", "task_key": "k"}))
     r = _ok(client.post(f"{N}/sessions/{s['id']}/tasks/{t['id']}/run", headers=h, json={
         "agent_id": w["ra"]["id"], "routing_policy_id": w["pol"]["id"], "prompt": "p"}))

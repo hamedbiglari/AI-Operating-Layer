@@ -63,7 +63,7 @@ def test_the_meter_uses_the_same_monthly_spend_the_router_enforces_and_nudges_at
 def test_wallet_share_counts_consumed_and_held_credit(client, db_session, register_org):
     org = register_org()
     oid = uuid.UUID(org["organization"]["id"])
-    w = billing_service.wallet(db_session, oid)
+    w = billing_service.wallet(db_session, oid, user_id=uuid.UUID(org["user"]["id"]))
     billing_service._entry(db_session, w, "credit_granted", 10000, f"t-{uuid.uuid4().hex}")            # 100.00 credited
     billing_service._entry(db_session, w, "ai_usage_charge", -7000, f"t-{uuid.uuid4().hex}")  # 70.00 used
     db_session.commit()
@@ -100,7 +100,7 @@ def test_usage_is_tenant_scoped(client, db_session, register_org, monkeypatch):
 def test_moving_credit_on_and_off_hold_is_not_counted_as_new_credit(client, db_session, register_org):
     org = register_org()
     oid = uuid.UUID(org["organization"]["id"])
-    w = billing_service.wallet(db_session, oid)
+    w = billing_service.wallet(db_session, oid, user_id=uuid.UUID(org["user"]["id"]))
     billing_service._entry(db_session, w, "credit_granted", 5000, f"t-{uuid.uuid4().hex}")
     billing_service._entry(db_session, w, "reservation", -2000, f"t-{uuid.uuid4().hex}")
     billing_service._entry(db_session, w, "release", 2000, f"t-{uuid.uuid4().hex}")

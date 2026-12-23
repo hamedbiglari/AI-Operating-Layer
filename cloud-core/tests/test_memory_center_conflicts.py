@@ -186,6 +186,9 @@ def _conflicting_claim(client, org):
         e = client.post("/api/v1/evidence", headers=org["headers"],
                         json={"source_id": s["id"], "summary": f"Study {i}", "directness": "direct",
                               "evidence_strength": strength, "population": pop}).json()
+        reviewed = client.post(f"/api/v1/evidence/{e['id']}/review", headers=org["headers"],
+                               json={"status": "verified"})
+        assert reviewed.status_code == 200, reviewed.text
         evs.append(e)
     for e, rel in ((evs[0], "supports"), (evs[1], "contradicts")):
         r = client.post("/api/v1/claim-evidence", headers=org["headers"],
@@ -198,23 +201,28 @@ def test_a_conflict_is_recorded_with_its_comparison(client: TestClient, register
     org = register_org()
     ko, claim, evs = _conflicting_claim(client, org)
     d = client.post(f"{C}/detect/{claim['id']}", headers=org["headers"])
-    assert d.status_code == 201 and d.json()["created"] == 1
-    c = d.json()["conflicts"][0]
+    # Linking the second verified side detects and records the conflict automatically.
+    assert d.status_code == 201 and d.json()["created"] == 0
+    listed = client.get(C, params={"claim_id": claim["id"]}, headers=org["headers"]).json()
+    assert listed["total"] == 1
+    c = listed["items"][0]
     assert c["status"] == "unreviewed" and "does not choose" in c["note"]
     assert c["comparison"]["supporting"]["population"] == "adults"
     assert c["comparison"]["contradicting"]["population"] == "children"
     assert "population" in c["comparison"]["differs_on"]
     assert "dose" in c["comparison"]["not_recorded"]                 # honest about what is unknown
     assert client.post(f"{C}/detect/{claim['id']}", headers=org["headers"]).json()["created"] == 0   # idempotent
-    listed = client.get(f"{C}?status=unreviewed", headers=org["headers"]).json()
-    assert listed["total"] == 1 and listed["items"][0]["id"] == c["id"]
+    by_status = client.get(f"{C}?status=unreviewed", headers=org["headers"]).json()
+    assert by_status["total"] == 1 and by_status["items"][0]["id"] == c["id"]
     assert client.get(f"{C}?knowledge_object_id={ko['id']}", headers=org["headers"]).json()["total"] == 1
 
 
 def test_resolving_a_conflict_needs_a_reason(client: TestClient, register_org, db_session) -> None:
     org = register_org()
     _, claim, _ = _conflicting_claim(client, org)
-    cid = client.post(f"{C}/detect/{claim['id']}", headers=org["headers"]).json()["conflicts"][0]["id"]
+    detected = client.post(f"{C}/detect/{claim['id']}", headers=org["headers"])
+    assert detected.status_code == 201 and detected.json()["created"] == 0
+    cid = client.get(C, params={"claim_id": claim["id"]}, headers=org["headers"]).json()["items"][0]["id"]
     assert client.post(f"{C}/{cid}/review", headers=org["headers"], json={"status": "resolved"}).status_code == 422
     ok = client.post(f"{C}/{cid}/review", headers=org["headers"],
                      json={"status": "resolved", "note": "different populations; both findings stand for their own group"}).json()
@@ -230,7 +238,9 @@ def test_resolving_a_conflict_needs_a_reason(client: TestClient, register_org, d
 def test_conflicts_are_tenant_isolated(client: TestClient, register_org) -> None:
     a, b = register_org(), register_org()
     _, claim, _ = _conflicting_claim(client, a)
-    cid = client.post(f"{C}/detect/{claim['id']}", headers=a["headers"]).json()["conflicts"][0]["id"]
+    detected = client.post(f"{C}/detect/{claim['id']}", headers=a["headers"])
+    assert detected.status_code == 201 and detected.json()["created"] == 0
+    cid = client.get(C, params={"claim_id": claim["id"]}, headers=a["headers"]).json()["items"][0]["id"]
     assert client.get(C, headers=b["headers"]).json()["total"] == 0
     assert client.post(f"{C}/detect/{claim['id']}", headers=b["headers"]).status_code == 404
     assert client.post(f"{C}/{cid}/review", headers=b["headers"], json={"status": "under_review"}).status_code == 404

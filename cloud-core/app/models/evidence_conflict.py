@@ -30,6 +30,7 @@ class EvidenceConflict(UUIDPrimaryKeyMixin, TimestampMixin, Base):
                         name="a_decision_needs_a_reason"),
         UniqueConstraint("organization_id", "claim_id", "supporting_evidence_id", "contradicting_evidence_id",
                          name="uq_evidence_conflict"),
+        UniqueConstraint("id", "organization_id", "knowledge_object_id", name="uq_evidence_conflicts_id_org_topic"),
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     claim_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("claims.id", ondelete="CASCADE"), nullable=False, index=True)
