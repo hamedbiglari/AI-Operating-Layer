@@ -10,7 +10,7 @@ up every ORM model imported in app.models.
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import engine_from_config, pool, text
 
 from app.core.config import settings
 from app.db.base import Base
@@ -27,6 +27,37 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
+
+
+def _reflect_delete_columns(connection, impl):
+    """Recover PostgreSQL 15+ SET NULL column lists lost by SQLAlchemy 2.0.35."""
+    if connection.dialect.name != "postgresql" or connection.dialect.server_version_info < (15,):
+        return
+    original = impl.correct_for_autogen_foreignkeys
+    actions = None
+
+    def correct(conn_fks, metadata_fks):
+        nonlocal actions
+        original(conn_fks, metadata_fks)
+        if not any(fk.ondelete == "SET NULL" for fk in conn_fks):
+            return
+        if actions is None:
+            rows = connection.execute(text("""
+                SELECT r.relname, c.conname, string_agg(quote_ident(a.attname), ', ' ORDER BY k.pos)
+                FROM pg_catalog.pg_constraint c
+                JOIN pg_catalog.pg_class r ON r.oid = c.conrelid
+                CROSS JOIN LATERAL unnest(c.confdelsetcols) WITH ORDINALITY k(num, pos)
+                JOIN pg_catalog.pg_attribute a ON a.attrelid = r.oid AND a.attnum = k.num
+                WHERE c.contype = 'f' AND c.confdeltype = 'n'
+                  AND r.relnamespace = current_schema()::regnamespace
+                GROUP BY r.relname, c.conname
+            """))
+            actions = {(table, name): "SET NULL" for table, name, columns in rows}
+        for fk in conn_fks:
+            if fk.ondelete == "SET NULL" and fk.table.schema in (None, connection.dialect.default_schema_name):
+                fk.ondelete = actions.get((fk.table.name, fk.name), fk.ondelete)
+
+    impl.correct_for_autogen_foreignkeys = correct
 
 
 def run_migrations_offline() -> None:
@@ -56,6 +87,7 @@ def run_migrations_online() -> None:
             compare_type=True,
         )
         with context.begin_transaction():
+            _reflect_delete_columns(connection, context.get_context().impl)
             context.run_migrations()
 
 

@@ -254,10 +254,11 @@ def test_blocked_url_fails_permanently_and_does_not_retry(
 
     org = register_org()
     organization_id = _uuid.UUID(org["organization"]["id"])
+    owner_user_id = _uuid.UUID(org["user"]["id"])
     source_id = _uuid.UUID(_source(client, org["headers"]))
 
     job, _ = url_ingestion_service.create_url_ingestion_job(
-        db_session, organization_id=organization_id, source_id=source_id,
+        db_session, organization_id=organization_id, source_id=source_id, owner_user_id=owner_user_id,
         url="http://169.254.169.254/latest/meta-data/", title=None, language="en",
     )
     db_session.commit()
@@ -265,7 +266,7 @@ def test_blocked_url_fails_permanently_and_does_not_retry(
     ingestion_job_service.claim(db_session, job_id=job.id)
     with pytest.raises(UrlRejected):
         url_ingestion_service.fetch_and_ingest_url(
-            db_session, organization_id=organization_id, source_id=source_id,
+            db_session, organization_id=organization_id, source_id=source_id, owner_user_id=owner_user_id,
             url="http://169.254.169.254/latest/meta-data/",
         )
     ingestion_job_service.fail(db_session, job=job, error="URL rejected", retryable=False)

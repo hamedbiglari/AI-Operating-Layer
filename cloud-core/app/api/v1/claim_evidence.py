@@ -35,6 +35,7 @@ def list_claim_evidence(
     items, total = claim_evidence_service.list_claim_evidence_links(
         db,
         organization_id=current_user.organization_id,
+        user_id=current_user.id,
         claim_id=claim_id,
         evidence_id=evidence_id,
         sort=sort,
@@ -69,7 +70,7 @@ def get_claim_evidence_link(
     db: Session = Depends(get_db),
 ) -> ClaimEvidence:
     return claim_evidence_service.get_link_or_404(
-        db, link_id=link_id, organization_id=current_user.organization_id
+        db, link_id=link_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
 
 
@@ -81,7 +82,7 @@ def update_claim_evidence_link(
     db: Session = Depends(get_db),
 ) -> ClaimEvidence:
     link = claim_evidence_service.get_link_or_404(
-        db, link_id=link_id, organization_id=current_user.organization_id
+        db, link_id=link_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     provided = payload.model_fields_set
     return claim_evidence_service.update_claim_evidence_link(
@@ -103,6 +104,6 @@ def delete_claim_evidence_link(
     db: Session = Depends(get_db),
 ) -> None:
     link = claim_evidence_service.get_link_or_404(
-        db, link_id=link_id, organization_id=current_user.organization_id
+        db, link_id=link_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     claim_evidence_service.unlink_claim_evidence(db, link=link, actor_user_id=current_user.id)

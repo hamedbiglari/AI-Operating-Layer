@@ -18,6 +18,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
+import sqlalchemy as sa
 from sqlalchemy import JSON, TIMESTAMP, Boolean, CheckConstraint, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -103,6 +104,7 @@ class KnowledgeSection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint("status <> 'error' OR last_good_status IS NOT NULL", name="error_keeps_last_good"),
         CheckConstraint("status NOT IN ('not_applicable', 'no_evidence_found') OR rationale IS NOT NULL",
                         name="a_closed_cell_needs_a_reason"),
+        sa.Index("ix_knowledge_sections_status", "organization_id", "status"),
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     knowledge_object_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("knowledge_objects.id", ondelete="CASCADE"), nullable=False, index=True)

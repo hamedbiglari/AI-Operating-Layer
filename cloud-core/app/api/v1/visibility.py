@@ -188,6 +188,24 @@ def set_budget(
     )
 
 
+@router.post("/budget/reconcile", response_model=VisibilityBudgetRead)
+def reconcile_visibility_budget(
+    period_key: str | None = Query(
+        default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"
+    ),
+    current_user: User = Depends(require_roles(UserRole.OWNER, UserRole.ADMIN)),
+    db: Session = Depends(get_db),
+) -> VisibilityBudget:
+    """Repairs the period counter from committed observation rows."""
+    return visibility_service.reconcile_budget(
+        db,
+        organization_id=current_user.organization_id,
+        actor_user_id=current_user.id,
+        period_key=period_key,
+    )
+
+
+
 # =========================================================================
 # P12-18 Visibility infrastructure / P12-19 Search intelligence
 # (ADR-074, ADR-075)
@@ -263,7 +281,7 @@ def create_run(
     db.refresh(run)
 
     try:
-        execute_visibility_run.delay(str(run.id))
+        execute_visibility_run.delay(str(run.id), str(current_user.id))
     except Exception as exc:  # broker unavailable
         logger.warning("visibility run enqueue failed for %s: %s", run.id, exc)
 

@@ -20,8 +20,8 @@ from tests.test_ai_center import B, Scripted, _job, acct, cred_key, mk_account, 
 
 
 @pytest.fixture()
-def org(register_org):
-    return register_org()
+def org(funded_register_org):
+    return funded_register_org()
 
 
 @pytest.fixture(autouse=True)

@@ -37,6 +37,7 @@ from __future__ import annotations
 import ipaddress
 import socket
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from urllib.parse import urlparse, urlunparse
 
 ALLOWED_SCHEMES = {"http", "https"}
@@ -55,6 +56,7 @@ ALLOWED_CONTENT_TYPES = {
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "image/png", "image/jpeg", "image/gif", "image/bmp", "image/tiff",
 }
 
 # Cloud metadata endpoints. These are plain IPs that look unremarkable and
@@ -72,6 +74,13 @@ class UrlRejected(Exception):
     """Refusal with a reason. The reason is safe to log and safe to show a
     caller: it names the policy, never the resolved internal address."""
 
+    def __init__(self, message: str, *, state: str = "blocked", retryable: bool = False,
+                 status_code: int | None = None):
+        super().__init__(message)
+        self.state = state
+        self.retryable = retryable
+        self.status_code = status_code
+
 
 @dataclass
 class FetchedResource:
@@ -82,6 +91,11 @@ class FetchedResource:
     status_code: int
     redirects: list[str] = field(default_factory=list)
     resolved_ip: str = ""
+    etag: str | None = None
+    last_modified: str | None = None
+    cache_control: str | None = None
+    not_modified: bool = False
+    retrieved_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 
 def _is_forbidden_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | None:
@@ -138,23 +152,33 @@ def validate_url(url: str) -> tuple[str, int, str]:
     if not url or len(url) > 2048:
         raise UrlRejected("URL is empty or exceeds 2048 characters")
 
-    parsed = urlparse(url)
-    if parsed.scheme.lower() not in ALLOWED_SCHEMES:
+    try:
+        parsed = urlparse(url)
+        hostname = parsed.hostname
+        explicit_port = parsed.port
+    except ValueError:
+        # urlparse defers validation of bracketed IPv6 hosts and ports until
+        # these properties are read. Turn malformed input into a safe client
+        # error instead of leaking a ValueError as HTTP 500.
+        raise UrlRejected("URL is malformed") from None
+
+    scheme = parsed.scheme.lower()
+    if scheme not in ALLOWED_SCHEMES:
         raise UrlRejected(
             f"Scheme {parsed.scheme!r} is not permitted; only http and https are fetched"
         )
-    if not parsed.hostname:
+    if not hostname:
         raise UrlRejected("URL has no hostname")
     if parsed.username or parsed.password:
         # user:pass@host is a credential-leak vector and an easy way to
         # confuse host parsing.
         raise UrlRejected("URLs containing credentials are not accepted")
 
-    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    port = explicit_port or (443 if scheme == "https" else 80)
     if port not in ALLOWED_PORTS:
         raise UrlRejected(f"Port {port} is not permitted")
 
-    return parsed.hostname, port, parsed.scheme.lower()
+    return hostname, port, scheme
 
 
 def resolve_and_validate(hostname: str, port: int) -> str:
@@ -189,7 +213,14 @@ def resolve_and_validate(hostname: str, port: int) -> str:
     return resolved[0]
 
 
-def fetch_url(url: str, *, max_bytes: int = MAX_RESPONSE_BYTES) -> FetchedResource:
+def fetch_url(
+    url: str,
+    *,
+    max_bytes: int = MAX_RESPONSE_BYTES,
+    etag: str | None = None,
+    last_modified: str | None = None,
+    force_unconditional: bool = False,
+) -> FetchedResource:
     """Fetches a URL with every hop validated.
 
     Redirects are followed manually rather than by the HTTP client, because
@@ -201,6 +232,16 @@ def fetch_url(url: str, *, max_bytes: int = MAX_RESPONSE_BYTES) -> FetchedResour
 
     seen: list[str] = []
     current = url
+    conditional_headers: dict[str, str] = {}
+    if not force_unconditional:
+        # RFC 9110 permits both validators. If-None-Match takes precedence;
+        # retaining If-Modified-Since also supports intermediaries that only
+        # understand the date validator. Weak ETags are accepted here, while
+        # the caller decides whether they are strong enough to skip a body.
+        if etag:
+            conditional_headers["If-None-Match"] = etag
+        if last_modified:
+            conditional_headers["If-Modified-Since"] = last_modified
 
     for _ in range(MAX_REDIRECTS + 1):
         hostname, port, scheme = validate_url(current)
@@ -221,7 +262,7 @@ def fetch_url(url: str, *, max_bytes: int = MAX_RESPONSE_BYTES) -> FetchedResour
                 verify=scheme == "https",
                 # No cookies, no auth: nothing of the caller's is forwarded.
                 headers={"Host": parsed.netloc, "User-Agent": "AIOL-Ingestion/1.0",
-                         "Accept-Encoding": "identity"},
+                         "Accept-Encoding": "identity", **conditional_headers},
             ) as client:
                 # The socket goes to the pinned IP, but TLS must be verified against the NAME: without
                 # sni_hostname the certificate is checked against the IP and every real HTTPS site fails
@@ -234,10 +275,36 @@ def fetch_url(url: str, *, max_bytes: int = MAX_RESPONSE_BYTES) -> FetchedResour
                             raise UrlRejected("Redirect response carried no Location header")
                         seen.append(current)
                         current = httpx.URL(current).join(location).__str__()
+                        # Validators belong to the original representation;
+                        # never forward them to a redirect target. Each hop
+                        # remains independently SSRF-validated and is fetched
+                        # unconditionally.
+                        conditional_headers = {}
                         continue
 
+                    metadata = {
+                        "etag": response.headers.get("etag"),
+                        "last_modified": response.headers.get("last-modified"),
+                        "cache_control": response.headers.get("cache-control"),
+                    }
+                    if response.status_code == 304:
+                        return FetchedResource(
+                            url=url, final_url=current, content=b"",
+                            content_type=response.headers.get("content-type", "").split(";")[0].strip().lower(),
+                            status_code=304, redirects=seen, resolved_ip=ip,
+                            not_modified=True, **metadata,
+                        )
+
                     if response.status_code >= 400:
-                        raise UrlRejected(f"Upstream returned HTTP {response.status_code}")
+                        status_code = response.status_code
+                        state = "deleted" if status_code in (404, 410) else (
+                            "inaccessible" if status_code in (401, 403, 402) else "failed"
+                        )
+                        raise UrlRejected(
+                            f"Upstream returned HTTP {status_code}", state=state,
+                            retryable=status_code == 429 or status_code >= 500,
+                            status_code=status_code,
+                        )
 
                     content_type = (
                         response.headers.get("content-type", "").split(";")[0].strip().lower()
@@ -263,6 +330,7 @@ def fetch_url(url: str, *, max_bytes: int = MAX_RESPONSE_BYTES) -> FetchedResour
                         url=url, final_url=current, content=b"".join(chunks),
                         content_type=content_type or "application/octet-stream",
                         status_code=response.status_code, redirects=seen, resolved_ip=ip,
+                        **metadata,
                     )
         except UrlRejected:
             raise
@@ -285,6 +353,8 @@ def filename_for(resource: FetchedResource) -> str:
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+        "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif",
+        "image/bmp": ".bmp", "image/tiff": ".tiff",
     }.get(resource.content_type, ".bin")
     import hashlib
 

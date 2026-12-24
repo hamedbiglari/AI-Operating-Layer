@@ -26,6 +26,8 @@ _SEPARATOR = "."
 # person out for it would be a bug, not security. Long enough for a concurrent call and a network
 # retry, short enough that a replayed cookie is still caught.
 _ROTATION_GRACE = timedelta(seconds=30)
+_BROWSER_SESSION_LIFETIME = timedelta(hours=1)
+_BROWSER_REMEMBER_LIFETIME = timedelta(days=30)
 
 
 def _now() -> datetime:
@@ -40,7 +42,7 @@ def _hash(secret: str, session_id: uuid.UUID) -> str:
 
 @dataclass
 class Outcome:
-    kind: str                       # ok | invalid | expired | revoked | reuse_detected | user_inactive
+    kind: str                       # ok | invalid | expired | revoked | reuse_detected | user_inactive | already_decided
     cookie: str | None = None
     user: User | None = None
     session: AuthSession | None = None
@@ -76,15 +78,73 @@ def _trim(value: str | None, limit: int) -> str | None:
     return value[:limit] or None
 
 
-def start(db: Session, *, user: User, user_agent: str | None = None, ip: str | None = None) -> Outcome:
-    """Open a browser session for a user who has just proved who they are."""
+def _matches_cookie(session: AuthSession, secret: str, now: datetime) -> bool:
+    presented = _hash(secret, session.id)
+    current = hmac.compare_digest(session.token_hash, presented)
+    concurrent = (not current
+                  and session.previous_token_hash is not None
+                  and session.previous_until is not None
+                  and session.previous_until > now
+                  and hmac.compare_digest(session.previous_token_hash, presented))
+    return current or concurrent
+
+
+def _verified_session(db: Session, *, cookie: str | None, now: datetime, lock: bool = True) -> Outcome:
+    """Validate the rotating cookie without returning any account or session identifier to the caller."""
+    parsed = _split(cookie or "")
+    if parsed is None:
+        return Outcome("invalid")
+    session_id, secret = parsed
+    statement = select(AuthSession).where(AuthSession.id == session_id)
+    if lock:
+        statement = statement.with_for_update()
+    session = db.execute(statement).scalar_one_or_none()
+    if session is None:
+        return Outcome("invalid")
+    if session.revoked_at is not None:
+        return Outcome("revoked")
+    if session.expires_at <= now:
+        _revoke(db, session, "expired", now=now)
+        db.commit()
+        return Outcome("expired")
+    if not _matches_cookie(session, secret, now):
+        # A secret from a completed rotation is indistinguishable from a replay. End the session.
+        _revoke(db, session, "reuse_detected", now=now)
+        record_audit_log(db, organization_id=session.organization_id, user_id=session.user_id,
+                         action="auth.session_reuse_detected", resource_type="auth_session",
+                         resource_id=session.id)
+        db.commit()
+        return Outcome("reuse_detected")
+    return Outcome("ok", session=session)
+
+
+def _active_user(db: Session, session: AuthSession, *, now: datetime) -> User | None:
+    user = db.get(User, session.user_id)
+    organization = db.get(Organization, session.organization_id) if user is not None else None
+    if (user is None or user.status != UserStatus.ACTIVE or user.deleted_at is not None or organization is None
+            or organization.status not in (OrganizationStatus.ACTIVE, OrganizationStatus.PENDING)):
+        _revoke(db, session, "logout", now=now)
+        db.commit()
+        return None
+    return user
+
+
+def start(db: Session, *, user: User, user_agent: str | None = None, ip: str | None = None,
+          session_kind: str = "native") -> Outcome:
+    """Open a bounded browser or native session for a user who has just proved who they are."""
+    if session_kind not in {"browser", "native"}:
+        raise ValueError("session_kind must be 'browser' or 'native'")
     now = _now()
     session = AuthSession(
         id=uuid.uuid4(),
         organization_id=user.organization_id,
         user_id=user.id,
         token_hash="",  # replaced by _issue below, which needs the id
-        expires_at=now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+        expires_at=(now + _BROWSER_SESSION_LIFETIME if session_kind == "browser"
+                    else now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)),
+        session_kind=session_kind,
+        keep_signed_in=False,
+        persistence_decided_at=None,
         last_used_at=now,
         user_agent=_trim(user_agent, 200),
         ip=_trim(ip, 64),
@@ -102,53 +162,37 @@ def _revoke(db: Session, session: AuthSession, reason: str, *, now: datetime) ->
     session.revoked_reason = reason
 
 
-def rotate(db: Session, *, cookie: str | None, user_agent: str | None = None, ip: str | None = None) -> Outcome:
+def rotate(db: Session, *, cookie: str | None, user_agent: str | None = None, ip: str | None = None,
+           expected_kind: str | None = None) -> Outcome:
     """Exchange a session cookie for the next one. Every outcome other than `ok` means the caller must
     sign in again — the wording differs, the consequence does not."""
-    parsed = _split(cookie or "")
-    if parsed is None:
-        return Outcome("invalid")
-    session_id, secret = parsed
     now = _now()
-    session = db.execute(
-        select(AuthSession).where(AuthSession.id == session_id).with_for_update()
-    ).scalar_one_or_none()
-    if session is None:
-        return Outcome("invalid")
+    verified = _verified_session(db, cookie=cookie, now=now)
+    if verified.kind != "ok":
+        return verified
+    session = verified.session
 
-    presented = _hash(secret, session.id)
-    if session.revoked_at is not None:
-        return Outcome("revoked")
-    if session.expires_at <= now:
-        _revoke(db, session, "expired", now=now)
-        db.commit()
-        return Outcome("expired")
-    current = hmac.compare_digest(session.token_hash, presented)
-    # The secret the last rotation replaced, still inside its few-second window: a second tab, not
-    # a second party. It is rotated normally — both tabs share one cookie jar, so the newest cookie
-    # is the one that survives either way.
-    concurrent = (not current
-                  and session.previous_token_hash is not None
-                  and session.previous_until is not None
-                  and session.previous_until > now
-                  and hmac.compare_digest(session.previous_token_hash, presented))
-    if not current and not concurrent:
-        # A secret this session rotated away longer ago than that. Either the browser replayed an old
-        # cookie or someone else holds a copy; there is no way to tell them apart, so the session ends.
-        _revoke(db, session, "reuse_detected", now=now)
-        record_audit_log(db, organization_id=session.organization_id, user_id=session.user_id,
-                         action="auth.session_reuse_detected", resource_type="auth_session",
-                         resource_id=session.id)
-        db.commit()
-        return Outcome("reuse_detected")
+    if expected_kind not in (None, "browser", "native"):
+        return Outcome("invalid")
+    if expected_kind is not None:
+        if session.session_kind == "legacy":
+            # Existing rows cannot be reliably classified from user-agent data. Convert only after
+            # the cookie proves ownership. Legacy browser rows get the original one-hour deadline;
+            # native rows keep their existing absolute expiry.
+            session.session_kind = expected_kind
+            if expected_kind == "browser":
+                created_at = session.created_at or now
+                session.expires_at = min(session.expires_at, created_at + _BROWSER_SESSION_LIFETIME)
+                if session.expires_at <= now:
+                    _revoke(db, session, "expired", now=now)
+                    db.commit()
+                    return Outcome("expired")
+        elif session.session_kind != expected_kind:
+            return Outcome("invalid")
 
     # The session proves the cookie is current; it does not prove the account still is.
-    user = db.get(User, session.user_id)
-    organization = db.get(Organization, session.organization_id) if user is not None else None
-    if (user is None or user.status != UserStatus.ACTIVE or user.deleted_at is not None or organization is None
-            or organization.status not in (OrganizationStatus.ACTIVE, OrganizationStatus.PENDING)):
-        _revoke(db, session, "logout", now=now)
-        db.commit()
+    user = _active_user(db, session, now=now)
+    if user is None:
         return Outcome("user_inactive")
 
     cookie_value = _issue(session, now=now)
@@ -156,6 +200,60 @@ def rotate(db: Session, *, cookie: str | None, user_agent: str | None = None, ip
     session.last_used_at = now
     session.user_agent = _trim(user_agent, 200) or session.user_agent
     session.ip = _trim(ip, 64) or session.ip
+    db.commit()
+    return Outcome("ok", cookie=cookie_value, user=user, session=session)
+
+
+def read_persistence(db: Session, *, cookie: str | None) -> Outcome:
+    """Read the persistence choice for the currently authenticated browser session only."""
+    now = _now()
+    outcome = _verified_session(db, cookie=cookie, now=now)
+    if outcome.kind != "ok":
+        return outcome
+    session = outcome.session
+    if session.session_kind != "browser":
+        return Outcome("invalid")
+    user = _active_user(db, session, now=now)
+    if user is None:
+        return Outcome("user_inactive")
+    return Outcome("ok", user=user, session=session)
+
+
+def choose_persistence(db: Session, *, cookie: str | None, keep_signed_in: bool) -> Outcome:
+    """Record one explicit browser-session choice and rotate the cookie with its new expiry."""
+    now = _now()
+    outcome = _verified_session(db, cookie=cookie, now=now)
+    if outcome.kind != "ok":
+        return outcome
+    session = outcome.session
+    if session.session_kind != "browser":
+        return Outcome("invalid")
+    user = _active_user(db, session, now=now)
+    if user is None:
+        return Outcome("user_inactive")
+
+    if session.persistence_decided_at is not None:
+        if session.keep_signed_in != keep_signed_in:
+            return Outcome("already_decided", user=user, session=session)
+    else:
+        session.keep_signed_in = keep_signed_in
+        session.persistence_decided_at = now
+        created_at = session.created_at or now
+        if keep_signed_in:
+            session.expires_at = now + _BROWSER_REMEMBER_LIFETIME
+        else:
+            session.expires_at = min(session.expires_at, created_at + _BROWSER_SESSION_LIFETIME)
+        if session.expires_at <= now:
+            _revoke(db, session, "expired", now=now)
+            db.commit()
+            return Outcome("expired")
+        record_audit_log(db, organization_id=session.organization_id, user_id=session.user_id,
+                         action="auth.session_persistence_selected", resource_type="auth_session",
+                         resource_id=session.id)
+
+    cookie_value = _issue(session, now=now)
+    session.rotations += 1
+    session.last_used_at = now
     db.commit()
     return Outcome("ok", cookie=cookie_value, user=user, session=session)
 
@@ -173,14 +271,9 @@ def end(db: Session, *, cookie: str | None) -> None:
     if session is None or session.revoked_at is not None:
         return
     now = _now()
-    presented = _hash(secret, session.id)
     # The grace window applies here too: a tab holding the just-replaced cookie is still this user,
     # and "sign out" from it must actually sign them out.
-    accepted = (hmac.compare_digest(session.token_hash, presented)
-                or (session.previous_token_hash is not None
-                    and session.previous_until is not None
-                    and session.previous_until > now
-                    and hmac.compare_digest(session.previous_token_hash, presented)))
+    accepted = _matches_cookie(session, secret, now)
     if not accepted:
         # Signing out is not a reason to believe the caller; a wrong secret revokes nothing.
         return

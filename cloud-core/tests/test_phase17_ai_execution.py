@@ -20,6 +20,7 @@ from sqlalchemy import exc, func, select, text
 
 from app.ai.invocation import (
     BudgetGateNotCleared, InvocationContext, ModelTarget, ProviderNotConfigured,
+    WalletBillingConfigurationError,
     invoke_once, invoke_with_policy,
 )
 from app.ai.pricing import ConfiguredPricing
@@ -96,14 +97,16 @@ def make_run(client, db, org, platform=VisibilityPlatform.OTHER):
     client.put("/api/v1/visibility/budget", json={"period_limit": 5.0, "currency": "USD"}, headers=headers)
     run = visibility_run_service.create_run(
         db, organization_id=uuid.UUID(org["organization"]["id"]), project_id=uuid.UUID(proj["id"]),
-        platform=platform, provider_name="anthropic")
+        platform=platform, provider_name="anthropic", actor_user_id=uuid.UUID(org["user"]["id"]))
+    run._test_actor_user_id = uuid.UUID(org["user"]["id"])
     db.commit()
     return run
 
 
 def ctx_for(run, **kw):
     return InvocationContext(organization_id=run.organization_id, parent_type=AIParentType.VISIBILITY_RUN,
-                             parent_id=run.id, budget_cleared=True, **kw)
+                             parent_id=run.id, user_id=kw.pop("user_id", run._test_actor_user_id),
+                             budget_cleared=True, **kw)
 
 
 def req():
@@ -125,8 +128,8 @@ def raw_insert(db, **overrides):
 
 
 @pytest.fixture()
-def org(register_org):
-    return register_org()
+def org(funded_register_org):
+    return funded_register_org()
 
 
 @pytest.fixture()
@@ -205,16 +208,16 @@ def test_arc_cardinality_constraint_present(db_session):
     assert "num_nonnulls(visibility_run_id, ai_job_id) <= 1" in defn
 
 
-def test_cross_tenant_parent_rejected(db_session, client, register_org, run):
-    other = register_org()
+def test_cross_tenant_parent_rejected(db_session, client, funded_register_org, run):
+    other = funded_register_org()
     with pytest.raises(exc.IntegrityError):
         raw_insert(db_session, organization_id=uuid.UUID(other["organization"]["id"]),
                    visibility_run_id=run.id)
     db_session.rollback()
 
 
-def test_cross_tenant_knowledge_object_and_user_rejected(db_session, client, register_org, org, run):
-    other = register_org()
+def test_cross_tenant_knowledge_object_and_user_rejected(db_session, client, funded_register_org, org, run):
+    other = funded_register_org()
     ko = client.post("/api/v1/knowledge", headers=other["headers"],
                      json={"canonical_name": "Foreign KO", "object_type": "ingredient"}).json()
     with pytest.raises(exc.IntegrityError):
@@ -227,8 +230,8 @@ def test_cross_tenant_knowledge_object_and_user_rejected(db_session, client, reg
     db_session.rollback()
 
 
-def test_cross_tenant_previous_execution_rejected(db_session, register_org, client, run):
-    other = register_org()
+def test_cross_tenant_previous_execution_rejected(db_session, funded_register_org, client, run):
+    other = funded_register_org()
     other_run = make_run(client, db_session, other)
     foreign = svc.start_execution(db_session, organization_id=other_run.organization_id,
                                   parent_type=AIParentType.VISIBILITY_RUN, parent_id=other_run.id,
@@ -305,11 +308,12 @@ def test_usage_absent_stays_null(db_session, run):
     assert e.provider_request_id == "msg_test_1"   # body id used; never fabricated
 
 
-def test_unknown_price_is_null_not_zero(db_session, run):
+def test_unknown_price_blocks_provider_call(db_session, run):
     s = Script(db_session, [(200, ok_body(), {})])
-    e = invoke_once(db_session, ctx_for(run), ModelTarget("anthropic", MODEL), req(),
-                    adapter=adapter_for(s), pricing=ConfiguredPricing("{}")).execution
-    assert e.input_tokens == 10 and e.estimated_provider_cost is None and e.currency is None
+    with pytest.raises(WalletBillingConfigurationError, match="provider call was blocked"):
+        invoke_once(db_session, ctx_for(run), ModelTarget("anthropic", MODEL), req(),
+                    adapter=adapter_for(s), pricing=ConfiguredPricing("{}"))
+    assert s.calls == []
 
 
 @pytest.mark.parametrize("response,status,code", [
@@ -412,7 +416,7 @@ def test_not_configured_creates_no_execution(db_session, run):
 def test_budget_gate_required_before_any_call(db_session, run):
     s = Script(db_session, [(200, ok_body(), {})])
     ctx = InvocationContext(organization_id=run.organization_id, parent_type=AIParentType.VISIBILITY_RUN,
-                            parent_id=run.id, budget_cleared=False)
+                            parent_id=run.id, user_id=run._test_actor_user_id, budget_cleared=False)
     before = exec_count(db_session)
     with pytest.raises(BudgetGateNotCleared):
         invoke_once(db_session, ctx, ModelTarget("anthropic", MODEL), req(), adapter=adapter_for(s))
@@ -491,7 +495,7 @@ def _patch_provider(monkeypatch, db_session, responses):
 def test_visibility_run_links_observation_to_execution(db_session, client, org, run, monkeypatch):
     s = _patch_provider(monkeypatch, db_session, [(200, ok_body(), {})])
     audit_before = db_session.execute(select(func.count()).select_from(AuditLog)).scalar_one()
-    visibility_run_service.execute_run(db_session, run_id=run.id)
+    visibility_run_service.execute_run(db_session, run_id=run.id, actor_user_id=run._test_actor_user_id)
     test_row = db_session.execute(select(VisibilityTest).where(VisibilityTest.run_id == run.id)).scalar_one()
     execution = db_session.get(AIExecution, test_row.ai_execution_id)
     assert execution.visibility_run_id == run.id and execution.status == "succeeded"
@@ -511,7 +515,7 @@ def test_visibility_run_links_observation_to_execution(db_session, client, org, 
 
 def test_visibility_retry_links_terminal_execution(db_session, run, monkeypatch):
     _patch_provider(monkeypatch, db_session, [(429, {}, {}), (200, ok_body(), {})])
-    visibility_run_service.execute_run(db_session, run_id=run.id)
+    visibility_run_service.execute_run(db_session, run_id=run.id, actor_user_id=run._test_actor_user_id)
     test_row = db_session.execute(select(VisibilityTest).where(VisibilityTest.run_id == run.id)).scalar_one()
     execs = db_session.execute(select(AIExecution).where(AIExecution.visibility_run_id == run.id)
                                .order_by(AIExecution.started_at)).scalars().all()
@@ -522,7 +526,7 @@ def test_visibility_retry_links_terminal_execution(db_session, run, monkeypatch)
 def test_visibility_without_credential_records_no_execution(db_session, run):
     # The registered provider uses the real settings, which hold no key.
     assert settings.ANTHROPIC_API_KEY is None
-    visibility_run_service.execute_run(db_session, run_id=run.id)
+    visibility_run_service.execute_run(db_session, run_id=run.id, actor_user_id=run._test_actor_user_id)
     row = db_session.execute(select(VisibilityTest).where(VisibilityTest.run_id == run.id)).scalar_one()
     assert row.provider_outcome in (ProviderOutcome.NOT_CONFIGURED.value, ProviderOutcome.AUTH_REQUIRED.value)
     assert row.ai_execution_id is None
@@ -530,11 +534,11 @@ def test_visibility_without_credential_records_no_execution(db_session, run):
                               .where(AIExecution.visibility_run_id == run.id)).scalar_one() == 0
 
 
-def test_visibility_wrong_platform_is_not_faked(db_session, client, register_org, monkeypatch):
-    other = register_org()
+def test_visibility_wrong_platform_is_not_faked(db_session, client, funded_register_org, monkeypatch):
+    other = funded_register_org()
     run = make_run(client, db_session, other, platform=VisibilityPlatform.CHATGPT)
     s = _patch_provider(monkeypatch, db_session, [(200, ok_body(), {})])
-    visibility_run_service.execute_run(db_session, run_id=run.id)
+    visibility_run_service.execute_run(db_session, run_id=run.id, actor_user_id=run._test_actor_user_id)
     row = db_session.execute(select(VisibilityTest).where(VisibilityTest.run_id == run.id)).scalar_one()
     assert row.provider_outcome == ProviderOutcome.UNAVAILABLE.value and row.ai_execution_id is None
     assert s.calls == []   # asking Claude is not observing ChatGPT
@@ -548,9 +552,9 @@ def _one_execution(db_session, run):
                        adapter=adapter_for(s), pricing=PRICING).execution
 
 
-def test_api_tenant_isolation_and_read_only(db_session, client, register_org, org, run):
+def test_api_tenant_isolation_and_read_only(db_session, client, funded_register_org, org, run):
     e = _one_execution(db_session, run)
-    other = register_org()
+    other = funded_register_org()
     own = client.get(f"/api/v1/ai-executions/{e.id}", headers=org["headers"])
     assert own.status_code == 200
     assert own.json()["provider_cost_visible"] is True                     # registering user is OWNER
@@ -596,13 +600,13 @@ def test_no_call_means_no_budget_spend(db_session, run, monkeypatch):
     monkeypatch.setitem(fixture._REGISTRY, "anthropic",
                         LLMVisibilityProvider(adapters={"anthropic": AnthropicAdapter(api_key="")},
                                               pricing=PRICING))
-    visibility_run_service.execute_run(db_session, run_id=run.id)
+    visibility_run_service.execute_run(db_session, run_id=run.id, actor_user_id=run._test_actor_user_id)
     assert _budget_spent(db_session, run.organization_id) == 0
 
 
 def test_budget_settles_to_chain_estimated_cost(db_session, run, monkeypatch):
     _patch_provider(monkeypatch, db_session, [(200, ok_body(), {})])
-    visibility_run_service.execute_run(db_session, run_id=run.id)
+    visibility_run_service.execute_run(db_session, run_id=run.id, actor_user_id=run._test_actor_user_id)
     assert _budget_spent(db_session, run.organization_id) == Decimal("0.0001")  # 0.000110 at NUMERIC(10,4)
 
 
@@ -797,7 +801,7 @@ def test_reclaimed_mid_flight_is_not_overwritten_nor_reported_as_success(db_sess
 
 def test_observation_does_not_duplicate_provider_cost(db_session, client, org, run, monkeypatch):
     _patch_provider(monkeypatch, db_session, [(200, ok_body(), {})])
-    visibility_run_service.execute_run(db_session, run_id=run.id)
+    visibility_run_service.execute_run(db_session, run_id=run.id, actor_user_id=run._test_actor_user_id)
     obs = db_session.execute(select(VisibilityTest).where(VisibilityTest.run_id == run.id)).scalar_one()
     assert obs.estimated_cost is None                                  # cost lives on the execution
     assert db_session.get(AIExecution, obs.ai_execution_id).estimated_provider_cost == Decimal("0.000110")
@@ -834,7 +838,8 @@ def test_actor_delete_and_recreate_does_not_relink(db_session, run, actor):
         table, col = "installations", "installation_id"
     db_session.execute(text(insert), params)
     db_session.commit()
-    ctx = ctx_for(run, **({"user_id": actor_id} if actor == "user" else {"installation_id": actor_id}))
+    ctx = ctx_for(run, **({"user_id": actor_id, "wallet_user_id": run._test_actor_user_id}
+                          if actor == "user" else {"installation_id": actor_id}))
     s = Script(db_session, [(200, ok_body(), {})])
     e = invoke_once(db_session, ctx, ModelTarget("anthropic", MODEL), req(), adapter=adapter_for(s),
                     pricing=PRICING).execution
@@ -957,7 +962,7 @@ def test_when_every_provider_fails_the_failure_is_reported_not_disguised(client,
     assert all(PROMPT not in (r.error_message or "") for r in rows)
 
 
-def test_list_carries_counts_by_status(db_session, client, register_org, org, run):
+def test_list_carries_counts_by_status(db_session, client, funded_register_org, org, run):
     """Step 9A (Rule 17): the list page carries executions per status, so the
     screen's header needs no call per status. The counts ignore the status
     filter, list every status (0 if none) and stay inside the tenant."""
@@ -970,5 +975,5 @@ def test_list_carries_counts_by_status(db_session, client, register_org, org, ru
     assert (body["total"], body["counts_by_status"]) == (3, expected)
     filtered = client.get("/api/v1/ai-executions?status=failed", headers=org["headers"]).json()
     assert (filtered["total"], filtered["counts_by_status"]) == (2, expected)
-    other = client.get("/api/v1/ai-executions", headers=register_org()["headers"]).json()
+    other = client.get("/api/v1/ai-executions", headers=funded_register_org()["headers"]).json()
     assert other["counts_by_status"] == {st.value: 0 for st in AIExecutionStatus}

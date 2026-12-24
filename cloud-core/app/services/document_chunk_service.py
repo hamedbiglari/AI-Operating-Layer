@@ -46,9 +46,10 @@ def to_summary(chunk: DocumentChunk) -> DocumentChunkSummary:
 
 
 def list_chunks(
-    db: Session, *, document_id: UUID, organization_id: UUID, limit: int, offset: int, sort: SortParams | None = None
+    db: Session, *, document_id: UUID, organization_id: UUID, user_id: UUID,
+    limit: int, offset: int, sort: SortParams | None = None
 ) -> tuple[list[DocumentChunkSummary], int]:
-    get_document_or_404(db, document_id=document_id, organization_id=organization_id)
+    get_document_or_404(db, document_id=document_id, organization_id=organization_id, user_id=user_id)
 
     base = select(DocumentChunk).where(
         DocumentChunk.document_id == document_id,
@@ -78,12 +79,13 @@ def process_document(
     *,
     document_id: UUID,
     organization_id: UUID,
+    user_id: UUID,
     embedding_provider: EmbeddingProvider | None = None,
 ) -> tuple[Document, list[DocumentChunkSummary]]:
     """Chunk `document.content`, embed each chunk, and store them —
     replacing any chunks that already existed for this document (so
     calling this twice is safe and idempotent, not additive)."""
-    document = get_document_or_404(db, document_id=document_id, organization_id=organization_id)
+    document = get_document_or_404(db, document_id=document_id, organization_id=organization_id, user_id=user_id)
     provider = embedding_provider or get_embedding_provider()
 
     document.extraction_status = DocumentExtractionStatus.EXTRACTING

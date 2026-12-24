@@ -80,10 +80,10 @@ const ITEMS = [
 ];
 
 // The mock: answers /sources/overview with the items above, records every
-// query, and fakes a long list (window.__total), a slow reply (window.__delay),
+// query, and fakes a long list (window.__total), a held reply (window.__holdNext),
 // a failure (window.__fail = HTTP status) or an empty organization (window.__empty).
 function installMock(items) {
-  window.__requests = []; window.__total = 0; window.__delay = 0; window.__fail = 0; window.__empty = false;
+  window.__requests = []; window.__total = 0; window.__holdNext = false; window.__fail = 0; window.__empty = false;
   const respond = (body, status, delay) => new Promise((ok) => setTimeout(() => ok(new Response(JSON.stringify(body), { status: status || 200 })), delay || 0));
   window.fetch = (u, opt) => {
     u = String(u);
@@ -99,7 +99,7 @@ function installMock(items) {
     if (u.includes('/sources/overview?')) {
       const q = new URLSearchParams(u.slice(u.indexOf('?') + 1)); window.__requests.push(q.toString());
       const limit = Number(q.get('limit')), offset = Number(q.get('offset'));
-      if (window.__fail) return respond({}, window.__fail, window.__delay);
+      if (window.__fail) return respond({}, window.__fail);
       const search = q.get('search');
       let list = window.__empty ? [] : items.slice(), total = list.length;
       if (window.__total) {
@@ -107,11 +107,17 @@ function installMock(items) {
         list = Array.from({ length: Math.max(0, Math.min(limit, total - offset)) }, (_, i) =>
           Object.assign({}, items[i % items.length], { id: 'p' + (offset + i), title: 'Item ' + (offset + i) }));
       }
-      // A search returns one "<search>-result" row; search=slow answers late.
+      // A search returns one "<search>-result" row.
       if (search && !window.__empty) { list = [Object.assign({}, items[0], { id: 's-' + search, title: search + '-result' })]; total = 1; }
       if (q.get('include_archived') === 'true') list = list.map((x, i) => (i === 0 ? Object.assign({}, x, { is_archived: true }) : x));
       const byStatus = { failed: 1, processing: 1, completed: 1, abstract_only: 1, reference_only: 1 };
-      return respond({ items: list, total, limit, offset, counts_by_status: byStatus }, 200, search === 'slow' ? 600 : window.__delay);
+      const body = { items: list, total, limit, offset, counts_by_status: byStatus };
+      if (window.__holdNext) {
+        window.__holdNext = false;
+        const response = new Response(JSON.stringify(body));
+        return new Promise((resolve) => { window.__releaseOverview = () => resolve(response); });
+      }
+      return respond(body);
     }
     return respond({ items: [], total: 0, limit: 20, offset: 0 }, u.includes('/users/me/preferences') ? 404 : 200);
   };
@@ -127,6 +133,13 @@ function installMock(items) {
   const last = async () => (await requests()).slice(-1)[0];
   const lang = async (l) => { await page.selectOption('#pick-lang', l); await settle(); };
   const connect = () => page.evaluate(() => window.AIOL_LIVE_CONNECT('http://core.test', 'tok'));
+  const holdNext = () => page.evaluate(() => { window.__holdNext = true; });
+  const waitForPending = () => page.waitForFunction(() => !!window.__releaseOverview, null, { timeout: 5000 });
+  const releaseOverview = () => page.evaluate(async () => {
+    window.__releaseOverview();
+    window.__releaseOverview = null;
+    await new Promise(requestAnimationFrame);
+  });
   const badges = () => page.$$eval('#screen-sources tbody td[data-label="Status"] .badge', (b) => b.map((x) => [x.textContent.trim(), x.className.replace('badge ', '')]));
   const statusOf = () => page.$eval('#screen-sources .know-status', (s) => {
     const b = s.querySelector('button');
@@ -202,13 +215,13 @@ function installMock(items) {
 
   // ---------- First load ----------
   await page.evaluate(installMock, ITEMS);
-  await page.evaluate(() => { window.__delay = 300; });
+  await holdNext();
   await connect();
-  await settle(100);
+  await waitForPending();
   check('first load: sample rows gone, Loading where the rows go', await page.evaluate(() => [
     document.querySelectorAll('#screen-sources tbody tr').length]).then(async (r) => r.concat(await statusOf())),
   [0, 'loading', 'Loading' + String.fromCharCode(0x2026), null]);
-  await page.evaluate(() => { window.__delay = 0; });
+  await releaseOverview();
   await page.waitForSelector('#screen-sources tbody tr[data-source-id]');
   check('first request: newest first, 50 rows, page 1', await requests(), ['sort=updated&limit=50&offset=0']);
   check('Loading clears with the reply', await statusOf(), ['', '', null]);
@@ -216,7 +229,7 @@ function installMock(items) {
   // ---------- Rows ----------
   check('seven columns; the last is for screen readers only', await page.$$eval('#screen-sources thead th', (ths) => ths.map((th) =>
     [th.textContent.trim(), !!th.querySelector('.visually-hidden')])),
-  [['Source', false], ['Status', false], ['Knowledge', false], ['Claims', false], ['Evidence', false], ['Updated', false], ['Open', true]]);
+  [['Source', false], ['Status', false], ['Knowledge', false], ['Claims', false], ['Evidence', false], ['Updated', false], ['Actions', true]]);
   // Sample rows have no data-source-id and no hidden Open name: they read as null, so a mix fails a check instead of the run.
   const rows = () => page.$$eval('#screen-sources tbody tr', (trs) => trs.map((tr) => {
     const t = (l) => tr.querySelector('td[data-label="' + l + '"]').textContent.trim();
@@ -321,8 +334,11 @@ function installMock(items) {
   check('search: Enter sends at once, the debounced copy sends nothing more', (await requests()).filter((q) => q.includes('search=saff')).length, 1);
   await page.press('#src-search', 'Escape'); await settle();
   check('search: Escape clears it', [await page.$eval('#src-search', (i) => i.value), param(await last(), 'search')], ['', null]);
-  await page.fill('#src-search', 'slow'); await page.press('#src-search', 'Enter');
-  await page.fill('#src-search', 'fast'); await page.press('#src-search', 'Enter'); await settle(800);
+  await holdNext();
+  await page.fill('#src-search', 'slow'); await page.press('#src-search', 'Enter'); await waitForPending();
+  await page.fill('#src-search', 'fast'); await page.press('#src-search', 'Enter');
+  await page.locator('#screen-sources tbody').getByText('fast-result', { exact: true }).waitFor();
+  await releaseOverview();
   check('stale reply dropped: the slower, older request does not overwrite the newer one', await titles(), ['fast-result']);
   await page.press('#src-search', 'Escape'); await settle();
 
@@ -389,9 +405,9 @@ function installMock(items) {
     Array.from(tr.cells[6].querySelectorAll('button span[aria-hidden]')).map((s) => s.textContent).join('|')));
   const toast = () => page.evaluate(() => document.getElementById('save-toast-text').textContent);
   const closeToast = async () => { await page.evaluate(() => document.getElementById('save-toast-close').click()); await settle(); };
-  check('archive: a role that cannot archive sees no Archive', (await rowButtons()).every((x) => x === ''), true);
+  check('archive: a role that cannot archive sees no Archive', await rowButtons(), ITEMS.map(() => 'More actions'));
   await page.evaluate(() => { window.__role = 'admin'; window.AIOL_LIVE_CONNECT('http://core.test', 'tok'); }); await settle(); await settle();
-  check('archive: an admin gets Archive on each row', (await rowButtons())[0], 'Archive');
+  check('archive: an admin gets Archive on each row', await rowButtons(), ITEMS.map(() => 'Archive|More actions'));
   const archDialogs = []; page.on('dialog', (d) => { archDialogs.push(d.message()); d.accept(); });
   let archBefore = await count();
   await page.evaluate(() => document.querySelector('#screen-sources tbody tr').cells[6].querySelector('button').click()); await settle(); await settle();

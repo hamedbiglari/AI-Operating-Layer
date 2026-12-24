@@ -63,6 +63,9 @@ _TIMESTAMPS = {"created_at": "created_at", "updated_at": "updated_at"}
 _CREATED_ONLY = {"created_at": "created_at"}
 
 SORTABLE_FIELDS: dict[str, dict[str, str]] = {
+    "SupportTicket": {**_TIMESTAMPS, "subject": "subject", "category": "category", "priority": "priority",
+                       "status": "status", "language": "language", "last_message_at": "last_message_at",
+                       "closed_at": "closed_at"},
     # --- AI Center (REQ-AIC-*, REQ-KW-*)
     "AIProvider": {**_TIMESTAMPS, "name": "name", "verification_status": "verification_status"},
     "AIProviderAccount": {**_TIMESTAMPS, "label": "label", "health_status": "health_status",
@@ -116,10 +119,15 @@ SORTABLE_FIELDS: dict[str, dict[str, str]] = {
     "Relationship": {**_TIMESTAMPS, "predicate": "predicate", "status": "status"},
     "KnowledgeGap": {**_TIMESTAMPS, "gap_type": "gap_type", "priority": "priority",
                      "status": "status"},
+    "GraphSavedView": {**_CREATED_ONLY, "name": "name", "node_type": "node_type"},
+    "RelationshipEvidence": {**_CREATED_ONLY, "relation": "relation"},
     # --- Phase 3
     "Source": {**_TIMESTAMPS, "title": "title", "source_type": "source_type",
                "reliability_score": "reliability_score", "publication_date": "publication_date"},
     "Document": {**_TIMESTAMPS, "title": "title", "extraction_status": "extraction_status"},
+    "DocumentConversion": {**_TIMESTAMPS, "conversion_status": "conversion_status",
+                         "processing_state": "processing_state", "completed_at": "completed_at",
+                         "is_current": "is_current", "needs_review": "needs_review", "trigger": "trigger"},
     # chunk_index is the natural reading order of a document, so it is both
     # sortable and the default.
     "DocumentChunk": {**_CREATED_ONLY, "chunk_index": "chunk_index"},

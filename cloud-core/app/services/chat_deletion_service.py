@@ -15,7 +15,9 @@ from app.services.audit import record_audit_log
 logger = logging.getLogger(__name__)
 
 
-def delete_locked_conversation(db: Session, conversation: Conversation, *, actor_id: UUID | None) -> None:
+def delete_locked_conversation(
+    db: Session, conversation: Conversation, *, actor_id: UUID | None, actor_kind: str | None = None,
+) -> None:
     """Stage deletion and cleanup while the caller holds the conversation row lock."""
     scope = dict(organization_id=conversation.organization_id, user_id=conversation.user_id,
                  conversation_id=conversation.id)
@@ -26,7 +28,7 @@ def delete_locked_conversation(db: Session, conversation: Conversation, *, actor
         db, organization_id=conversation.organization_id, user_id=actor_id,
         action="chat.conversation_deleted", resource_type="conversation", resource_id=conversation.id,
         old_value={"message_count": conversation.message_count},
-        new_value={"reason": "retention" if actor_id is None else "user",
+        new_value={"reason": "retention" if actor_id is None else (actor_kind or "user"),
                    "research_tasks_cancelled": cancelled, "research_tasks_purged": research_purged,
                    "research_projects_redacted": redacted_projects, "ai_jobs_purged": purged_jobs},
     )

@@ -30,6 +30,7 @@ Offer row states facts about purchasability, nothing more.
 import uuid
 from datetime import datetime
 
+import sqlalchemy as sa
 from sqlalchemy import (
     TIMESTAMP,
     CheckConstraint,
@@ -58,6 +59,11 @@ class Offer(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "valid_from IS NULL OR valid_until IS NULL OR valid_until > valid_from",
             name="ck_offers_validity_window_ordered",
         ),
+        sa.UniqueConstraint("id", "organization_id", name="uq_offers_id_organization_id"),
+        sa.ForeignKeyConstraint(
+            ["product_id", "organization_id"], ["products.id", "products.organization_id"],
+            name="fk_offers_product_organization", ondelete="CASCADE",
+        ),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -68,7 +74,6 @@ class Offer(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     product_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("products.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )

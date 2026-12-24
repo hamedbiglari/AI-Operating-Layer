@@ -9,14 +9,33 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.integrations.llm.anthropic import AnthropicAdapter
+from app.integrations.llm.endpoints import (
+    ANTHROPIC_ENDPOINTS,
+    OPENAI_COMPATIBLE_ENDPOINTS,
+    PERPLEXITY_ENDPOINTS,
+    XAI_ENDPOINTS,
+    validated_provider_root,
+)
+from app.integrations.llm.openai import OpenAIAdapter
+from app.integrations.llm.perplexity import PerplexityAdapter
+from app.integrations.llm.xai import XAIResponsesAdapter
 from app.models.ai_center import AIHealthEvent, AIModel, AIProvider, AIProviderAccount
 from app.models.ai_execution import AIExecution
 from app.security import credential_crypto
 
-# Adapters actually implemented in app/integrations/llm/. A provider whose
-# adapter_key is not here can be registered and routed to, but routing will
-# skip it with the reason "no adapter implemented" — never a fake call.
-IMPLEMENTED_ADAPTERS = {"anthropic": AnthropicAdapter}
+IMPLEMENTED_ADAPTERS = {
+    "anthropic": AnthropicAdapter,
+    "claude": AnthropicAdapter,
+    "perplexity": PerplexityAdapter,
+    "perplexity_ai": PerplexityAdapter,
+    **{key: XAIResponsesAdapter for key in XAI_ENDPOINTS},
+    **{key: OpenAIAdapter for key in OPENAI_COMPATIBLE_ENDPOINTS},
+}
+
+
+def _adapter_key(value: str | None) -> str:
+    return ((value or "").strip().lower().replace("-", "_").replace(".", "_")
+            .replace("/", "_").replace(" ", "_"))
 
 
 def adapter_class(adapter_key: str | None):  # noqa: ANN201
@@ -25,7 +44,7 @@ def adapter_class(adapter_key: str | None):  # noqa: ANN201
     from app.integrations.llm import test_provider
     if adapter_key == test_provider.PROVIDER_KEY:
         return test_provider.TestProviderAdapter if test_provider.enabled() else None
-    return IMPLEMENTED_ADAPTERS.get(adapter_key or "")
+    return IMPLEMENTED_ADAPTERS.get(_adapter_key(adapter_key))
 
 # Execution stop reason -> account health + how long to avoid the account.
 HEALTH_FOR_STOP = {
@@ -69,6 +88,7 @@ def set_credential(db: Session, account: AIProviderAccount, secret: str) -> AIPr
 def adapter_for(db: Session, account: AIProviderAccount):  # noqa: ANN201
     """The adapter bound to THIS account's credential, or (None, reason)."""
     provider = db.get(AIProvider, account.provider_id)
+    key_name = _adapter_key(provider.adapter_key)
     cls = adapter_class(provider.adapter_key)
     if cls is None:
         return None, f"no adapter implemented for provider '{provider.name}'"
@@ -78,6 +98,35 @@ def adapter_for(db: Session, account: AIProviderAccount):  # noqa: ANN201
         key = credential_crypto.decrypt(account.credential_ciphertext)
     except credential_crypto.CredentialKeyMissing as exc:
         return None, str(exc)
+    if cls is OpenAIAdapter:
+        endpoint = OPENAI_COMPATIBLE_ENDPOINTS[key_name]
+        root = validated_provider_root(provider.api_base_url, endpoint)
+        if root is None:
+            return None, "configured provider URL is not an approved HTTPS endpoint"
+        origin, prefix = root
+        return OpenAIAdapter(api_key=key, api_base_url=origin, api_prefix=prefix,
+                             max_tokens_field=endpoint.max_tokens_field), None
+    if cls is XAIResponsesAdapter:
+        endpoint = XAI_ENDPOINTS[key_name]
+        root = validated_provider_root(provider.api_base_url, endpoint)
+        if root is None:
+            return None, "configured provider URL is not an approved HTTPS endpoint"
+        origin, prefix = root
+        return XAIResponsesAdapter(api_key=key, api_base_url=f"{origin}{prefix}"), None
+    if cls is AnthropicAdapter:
+        endpoint = ANTHROPIC_ENDPOINTS[key_name]
+        root = validated_provider_root(provider.api_base_url, endpoint)
+        if root is None:
+            return None, "configured provider URL is not an approved HTTPS endpoint"
+        origin, prefix = root
+        return AnthropicAdapter(api_key=key, api_base_url=origin, api_prefix=prefix), None
+    if cls is PerplexityAdapter:
+        endpoint = PERPLEXITY_ENDPOINTS[key_name]
+        root = validated_provider_root(provider.api_base_url, endpoint)
+        if root is None:
+            return None, "configured provider URL is not an approved HTTPS endpoint"
+        origin, prefix = root
+        return PerplexityAdapter(api_key=key, api_base_url=f"{origin}{prefix}"), None
     return cls(api_key=key), None
 
 

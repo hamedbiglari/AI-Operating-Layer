@@ -50,6 +50,8 @@ def get_current_user(
     user = db.get(User, user_id)
     if user is None or user.deleted_at is not None:   # a deleted user's tokens stop working (V5-admin-trash)
         raise _CREDENTIALS_EXCEPTION
+    if payload.get("av", 0) != user.auth_version:  # every protected request sees an admin revocation immediately
+        raise _CREDENTIALS_EXCEPTION
 
     if user.status != UserStatus.ACTIVE:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User account is not active")

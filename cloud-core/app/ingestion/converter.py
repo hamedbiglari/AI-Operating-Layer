@@ -136,20 +136,23 @@ class MarkItDownConverter(DocumentConverter):
         started = time.monotonic()
         source_hash = sha256_file(path)
         size = path.stat().st_size
+        converter_name = self.name
+        converter_version = self.version
+        conversion_options = {"enable_plugins": self._enable_plugins}
 
         def result(status: ConversionStatus, markdown: str | None, error: str | None = None):
             return ConversionResult(
                 status=status,
                 markdown=markdown,
-                converter_name=self.name,
-                converter_version=self.version,
+                converter_name=converter_name,
+                converter_version=converter_version,
                 source_hash=source_hash,
                 source_size_bytes=size,
                 source_mime_type=mime_type,
                 output_size_bytes=len(markdown or ""),
                 duration_seconds=round(time.monotonic() - started, 4),
                 error=error,
-                conversion_options={"enable_plugins": self._enable_plugins},
+                conversion_options=dict(conversion_options),
             )
 
         if not self.supports(path.name, mime_type):
@@ -164,10 +167,36 @@ class MarkItDownConverter(DocumentConverter):
             converted = MarkItDown(enable_plugins=self._enable_plugins).convert(str(path))
             text = converted.text_content
         except Exception as exc:
-            # A failed conversion is a recorded outcome, never an exception
-            # escaping into the caller - ingestion must be able to store the
-            # failure and move on.
-            return result(ConversionStatus.FAILED, None, f"{type(exc).__name__}: {exc}"[:500])
+            # MarkItDown 0.1.7's DOCX preprocessor round-trips document.xml
+            # through BeautifulSoup even when no math needs rewriting. That
+            # drops the Word namespace prefixes before Mammoth parses the
+            # document. Retry the original bytes through Mammoth only for
+            # this known signature; unrelated or malformed files still fail.
+            if path.suffix.lower() == ".docx" and "Could not find the body element" in str(exc):
+                try:
+                    from importlib.metadata import version
+
+                    import mammoth
+
+                    with path.open("rb") as handle:
+                        text = mammoth.convert_to_markdown(handle).value
+                    converter_name = "mammoth"
+                    try:
+                        converter_version = version("mammoth")
+                    except Exception:  # pragma: no cover - defensive metadata lookup
+                        converter_version = "unknown"
+                    conversion_options["fallback"] = "mammoth_after_markitdown_docx_namespace_error"
+                except Exception as fallback_error:
+                    return result(
+                        ConversionStatus.FAILED,
+                        None,
+                        f"MarkItDown DOCX conversion failed; Mammoth fallback failed ({type(fallback_error).__name__})",
+                    )
+            else:
+                # A failed conversion is a recorded outcome, never an exception
+                # escaping into the caller - ingestion must be able to store the
+                # failure and move on.
+                return result(ConversionStatus.FAILED, None, f"{type(exc).__name__}: {exc}"[:500])
 
         # THE GUARD. Measured: a malformed PDF returns the string "None".
         # Without this, a Document would be created whose entire content is

@@ -33,7 +33,7 @@ class TokenError(Exception):
 
 
 def create_access_token(
-    *, user_id: str, organization_id: str, role: str, expires_delta: timedelta | None = None
+    *, user_id: str, organization_id: str, role: str, auth_version: int = 0, expires_delta: timedelta | None = None
 ) -> str:
     expire = datetime.now(timezone.utc) + (
         expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -42,6 +42,7 @@ def create_access_token(
         "sub": user_id,
         "org": organization_id,
         "role": role,
+        "av": int(auth_version),
         "type": TOKEN_TYPE_ACCESS,
         "exp": expire,
         "iat": datetime.now(timezone.utc),

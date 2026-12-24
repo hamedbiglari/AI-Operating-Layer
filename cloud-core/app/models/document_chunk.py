@@ -25,6 +25,7 @@ import uuid
 from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
+import sqlalchemy as sa
 from sqlalchemy import TIMESTAMP, ForeignKey, Integer, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -37,6 +38,7 @@ class DocumentChunk(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "document_chunks"
     __table_args__ = (
         UniqueConstraint("document_id", "chunk_index", name="uq_document_chunks_document_chunk_index"),
+        sa.Index("ix_document_chunks_embedding_hnsw_cosine", "embedding", postgresql_using="hnsw", postgresql_ops={"embedding": "vector_cosine_ops"}),
     )
 
     # No TimestampMixin here: section 15's literal field list has only

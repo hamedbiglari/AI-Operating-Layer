@@ -53,7 +53,8 @@ def _v(x):  # enum or str → str
 # ---------------------------------------------------------------------- collecting units
 def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UUID, section_key: str | None = None,
                   claim_ids: list[UUID] | None = None, directness: str | None = None,
-                  terms: list[str] | None = None, include_unverified: bool = True) -> tuple[list[ca.Unit], dict]:
+                  terms: list[str] | None = None, include_unverified: bool = True,
+                  source_owner_user_id: UUID | None = None) -> tuple[list[ca.Unit], dict]:
     """Every claim in scope becomes a unit with ALL of its evidence — supporting and contradicting — and
     the location each piece was read from. `terms` and `directness` narrow which claims are in scope; the
     filters applied are returned so the scope is explicit (§52)."""
@@ -65,14 +66,27 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
         stmt = stmt.where(Claim.id.in_(claim_ids))
     claims = db.execute(stmt.order_by(Claim.created_at)).scalars().all()
     entities = {e.id: e for e in db.execute(select(Entity).where(
-        Entity.organization_id == organization_id, Entity.knowledge_object_id == knowledge_object_id)).scalars()}
+        Entity.organization_id == organization_id, Entity.knowledge_object_id == knowledge_object_id,
+        Entity.merged_into_entity_id.is_(None))).scalars()}
     links = db.execute(select(ClaimEvidence).where(
         ClaimEvidence.organization_id == organization_id,
         ClaimEvidence.claim_id.in_([c.id for c in claims] or [None]))).scalars().all()
     ev_ids = {l.evidence_id for l in links}
-    evidence = {e.id: e for e in db.execute(select(Evidence).where(Evidence.id.in_(ev_ids or [None]))).scalars()}
-    sources = {s.id: s for s in db.execute(select(Source).where(
-        Source.id.in_({e.source_id for e in evidence.values()} or [None]))).scalars()}
+    evidence_query = select(Evidence).where(
+        Evidence.organization_id == organization_id, Evidence.id.in_(ev_ids or [None]))
+    if source_owner_user_id is not None:
+        evidence_query = evidence_query.join(Source, Source.id == Evidence.source_id).where(
+            Source.organization_id == organization_id,
+            Source.owner_user_id == source_owner_user_id,
+        )
+    evidence = {e.id: e for e in db.execute(evidence_query).scalars()}
+    source_query = select(Source).where(
+        Source.organization_id == organization_id,
+        Source.id.in_({e.source_id for e in evidence.values()} or [None]),
+    )
+    if source_owner_user_id is not None:
+        source_query = source_query.where(Source.owner_user_id == source_owner_user_id)
+    sources = {s.id: s for s in db.execute(source_query).scalars()}
     conflicts = db.execute(select(EvidenceConflict).where(
         EvidenceConflict.organization_id == organization_id,
         EvidenceConflict.claim_id.in_([c.id for c in claims] or [None]),
@@ -99,7 +113,7 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
         return p.text
 
     units: list[ca.Unit] = []
-    excluded = {"by_terms": 0, "by_directness": 0}
+    excluded = {"by_terms": 0, "by_directness": 0, "without_visible_owner_evidence": 0}
     for c in claims:
         subject = entities.get(c.subject_entity_id)
         obj = c.object_value or (entities[c.object_entity_id].canonical_name
@@ -114,6 +128,8 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
             if not include_unverified and _v(e.status) != "verified":
                 continue
             src = sources.get(e.source_id)
+            if src is None:
+                continue
             evs.append({"evidence_id": str(e.id), "source_id": str(e.source_id), "relation": _v(l.relation),
                         "summary": _safe(e.summary, claim=c, field="evidence.summary", evidence_id=str(e.id)),
                         "directness": _v(e.directness),
@@ -123,7 +139,12 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
                         "status": _v(e.status),
                         "evidence_strength": _v(e.evidence_strength), "basis": e.basis,
                         "evidence_route": e.evidence_route, "page": e.page_number,
-                        "access": src.content_access if src else None})
+                        "access": src.content_access})
+        # Chat retrieval passes an explicit source owner. Do not let a bare Claim row become answer
+        # material when its evidence belongs to another user or is otherwise outside that owner's scope.
+        if source_owner_user_id is not None and not evs:
+            excluded["without_visible_owner_evidence"] += 1
+            continue
         haystack = (text + " " + " ".join((e["summary"] or "") + " " + (e["population"] or "") for e in evs)).lower()
         if term_set and not any(t in haystack for t in term_set):
             excluded["by_terms"] += 1
@@ -484,3 +505,4 @@ def unit_out(u: SynthesisUnit) -> dict:
             "scores": u.scores, "contested": u.contested, "status": u.status,
             "merged_into_key": u.merged_into_key, "omission_reason": u.omission_reason,
             "status_reason": u.status_reason, "evidence_ids": u.evidence_ids, "source_ids": u.source_ids}
+

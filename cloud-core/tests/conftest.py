@@ -29,6 +29,7 @@ testing task code — not a mock or stub of
 same function a real worker process would run.
 """
 
+import json
 import uuid
 
 import pytest
@@ -43,6 +44,26 @@ from app.db.base import Base
 from app.db.session import CONNECT_ARGS, get_db
 from app.main import app
 from app.security.tokens import create_access_token
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _test_model_prices():
+    """Known deterministic fake-model prices for provider-path tests.
+
+    This lets tests exercise reservation and settlement while preserving
+    the production rule that unknown prices block provider calls. Tests
+    for unknown pricing inject an empty resolver explicitly.
+    """
+    original = settings.AI_MODEL_PRICING_JSON
+    settings.AI_MODEL_PRICING_JSON = json.dumps({
+        "anthropic/m": {"input_per_mtok": "10", "output_per_mtok": "10", "currency": "USD"},
+        "anthropic/model-m": {"input_per_mtok": "10", "output_per_mtok": "10", "currency": "USD"},
+        "anthropic/claude-x": {"input_per_mtok": "10", "output_per_mtok": "10", "currency": "USD"},
+        "openai/gpt-x": {"input_per_mtok": "10", "output_per_mtok": "10", "currency": "USD"},
+        "test_provider/test-model": {"input_per_mtok": "10", "output_per_mtok": "10", "currency": "USD"},
+    })
+    yield
+    settings.AI_MODEL_PRICING_JSON = original
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -155,6 +176,29 @@ def register_org(client: TestClient):
         body = response.json()
         body["password"] = password
         body["headers"] = {"Authorization": f"Bearer {body['token']['access_token']}"}
+        return body
+
+    return _register
+
+
+@pytest.fixture()
+def funded_register_org(register_org, db_session):
+    """Register an org with explicit test-only ledger credit for provider tests.
+
+    Wallet enforcement remains active; billing tests use the unfunded factory.
+    """
+    def _register(*args, **kwargs):
+        body = register_org(*args, **kwargs)
+        from app.services import billing_service
+
+        organization_id = uuid.UUID(body["organization"]["id"])
+        user_id = uuid.UUID(body["user"]["id"])
+        wallet = billing_service.wallet(db_session, organization_id, user_id)
+        billing_service._entry(
+            db_session, wallet, "credit_granted", 1_000_000,
+            f"test-funding:{uuid.uuid4()}:{user_id}",
+        )
+        db_session.flush()
         return body
 
     return _register

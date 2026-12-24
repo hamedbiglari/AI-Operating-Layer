@@ -133,4 +133,3 @@ const required = [...new Set(args('--require').join(',').split(',').filter(Boole
 const incomplete = required.filter((id) => { const s = screens.find((x) => x.id === id); return !s || s.missing.length > 0; });
 incomplete.forEach((id) => console.log('FAIL  screen missing or not fully translated: ' + id));
 process.exit(badTemplates.length || incomplete.length ? 1 : 0);
-

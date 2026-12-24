@@ -19,13 +19,15 @@ from sqlalchemy import select
 from app.integrations.llm.anthropic import AnthropicAdapter
 from app.models.ai_center import AIJob, AIJobItem
 from app.models.audit_log import AuditLog
+from app.core.config import settings
+from app.services import billing_service
 from app.services import ai_job_service
 from tests.test_ai_center import B, SECRET, acct, cred_key, mk_account, mk_policy, mk_provider, ok_body  # noqa: F401
 
 
 @pytest.fixture()
-def org(register_org):
-    return register_org()
+def org(funded_register_org):
+    return funded_register_org()
 
 
 @pytest.fixture(autouse=True)
@@ -90,9 +92,9 @@ def test_invalid_limits_are_refused(client, org, body):
     assert client.patch(f"{B}/models/{m['id']}", headers=h, json=body).status_code == 422
 
 
-def test_limits_cannot_be_changed_in_another_tenant(client, register_org, org):
+def test_limits_cannot_be_changed_in_another_tenant(client, funded_register_org, org):
     _, _, m = _setup(client, org["headers"])
-    other = register_org()
+    other = funded_register_org()
     r = client.patch(f"{B}/models/{m['id']}", headers=other["headers"], json={"max_input_tokens": 5})
     assert r.status_code == 404
 
@@ -124,7 +126,11 @@ def test_an_output_reserve_above_the_model_maximum_is_refused(client, db_session
     assert items["doc"].failure_reason.startswith("OUTPUT_EXCEEDS_MODEL_LIMIT") and counter.calls == 0
 
 
-def test_unknown_limits_block_nothing(client, db_session, org):
+def test_unknown_limits_block_nothing(client, db_session, org, monkeypatch):
+    monkeypatch.setattr(
+        settings, "AI_MODEL_PRICING_JSON",
+        '{"anthropic/unregistered":{"input_per_mtok":"10","output_per_mtok":"10","currency":"USD"}}',
+    )
     h = org["headers"]
     p = mk_provider(client, h)
     a = mk_account(client, h, p["id"], "A")
