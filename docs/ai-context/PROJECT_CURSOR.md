@@ -1,11 +1,18 @@
 # AIOL Project Cursor — Cross-Agent Continuity
 
-**Last updated:** 2026-12-27 (Asia/Tehran)
+**Last updated:** 2026-12-28 (Asia/Tehran)
 **Purpose:** the short, current handoff for Codex and Claude. This file records the latest known work and must be updated at each meaningful handoff. It does not replace the historical memory, debt register, ADRs, or phase gates.
 
 ## Start every continuation here
 
-## AIOL consolidation continuation — 2026-12-27
+## Final consolidation — 2026-12-28
+
+- Continue in the independent clone at D:AIOLAIOL-MASTER on integration/aiol-final-20261228. The integration source commit consolidates coverage and feature recovery on GitHub integration parent fe344b9296b1788bda266924ece0d6edfa6bc6b5, which includes the protected main baseline.
+- Authoritative local reconciliation, acceptance, and recovery records are under D:AIOLconsolidation-release-20261228. Check RELEASE-REPORT.md, FILE-PROVENANCE.csv, ACCEPTANCE.md, GITHUB-INTEGRATION.md, CLEANUP.csv, and the Graphify SOURCE.json before resuming.
+- The earlier isolated coverage receipt recorded 6,726 passing tests, 99.5966% line coverage, and 99.4545% branch coverage. Use the acceptance report for current results. Preserve the historical acceptance evidence and defer coverage optimization.
+- Keep the remote main branch and old workspaces intact. Review branch checks, provenance, Windows runtime evidence, and the remaining feature traceability gaps before seeking merge or cleanup authorization.
+
+## Historical consolidation checkpoint — 2026-12-27
 
 - Continue in `D:\AIOL\AIOL-CONSOLIDATION-20261226` on `consolidation/preserve-20261226` at base commit `b77b8a3c7bbe962923e85d746221773984a6cf2f`. Preserve all current tracked and untracked changes; do not reset, stash, delete, push, merge, or restart Coverage Controller V2.
 - Current evidence and exact recovery locations are in `D:\AIOL\consolidation-evidence-20261226\STATUS.md`, `component-source-map.csv`, `47-section-traceability.csv`, `ci-python-differences-premerge.csv`, and `controller-754-function-reconciliation.csv`. The standalone original 47-section prompt text has not been located; do not invent its missing sections.
