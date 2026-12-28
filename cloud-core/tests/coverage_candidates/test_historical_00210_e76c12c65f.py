@@ -92,7 +92,7 @@ def test_element_location_absence_and_provenance_errors(db_session, records, ele
     cases = [
         (None, element.id, 422, 'document_element_id requires document_id to also be provided'),
         (document_id, uuid4(), 404, 'Document element not found'),
-        (UUID(sibling['id']), element.id, 422, 'Document element does not belong to the given document'),
+        (UUID(sibling['id']), element.id, 422, 'document_element_id does not belong to the given document_id'),
     ]
     for doc_id, element_id, code, detail in cases:
         with pytest.raises(HTTPException) as exc:

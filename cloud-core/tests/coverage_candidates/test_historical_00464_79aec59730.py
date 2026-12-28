@@ -47,6 +47,7 @@ def test_create_knowledge_object_delegates_to_service(monkeypatch, actor, payloa
 
     result = knowledge_api.create_knowledge_object(
         payload=payload,
+        reject_equivalent=False,
         current_user=actor,
         db=db,
     )
@@ -85,6 +86,7 @@ def test_create_knowledge_object_maps_slug_conflict_to_409(
     with pytest.raises(HTTPException) as exc_info:
         knowledge_api.create_knowledge_object(
             payload=payload,
+            reject_equivalent=False,
             current_user=actor,
             db=db,
         )

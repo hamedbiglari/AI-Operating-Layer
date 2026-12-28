@@ -106,7 +106,7 @@ def test_collect_units_applies_scope_and_filters_in_order(client, db_session, or
     assert scope['terms'] == ['aromatic']
     assert scope['units'] == 1
     assert scope['claims_excluded_by_filters'] == {
-        'by_terms': 0, 'by_directness': 1, 'without_visible_owner_evidence': 1,
+        'by_terms': 0, 'by_directness': 1, 'by_publication_integrity': 0, 'without_visible_owner_evidence': 1,
     }
 
     units, scope = svc.collect_units(db_session, **query, claim_ids=[ids['draft']],
@@ -115,7 +115,7 @@ def test_collect_units_applies_scope_and_filters_in_order(client, db_session, or
     assert scope['claims_in_topic_scope'] == 1
     assert scope['claim_ids'] == [str(ids['draft'])]
     assert scope['claims_excluded_by_filters'] == {
-        'by_terms': 1, 'by_directness': 0, 'without_visible_owner_evidence': 0,
+        'by_terms': 1, 'by_directness': 0, 'by_publication_integrity': 0, 'without_visible_owner_evidence': 0,
     }
     units, _ = svc.collect_units(db_session, **query, claim_ids=[ids['draft']])
     assert len(units) == 1

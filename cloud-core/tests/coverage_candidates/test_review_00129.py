@@ -304,13 +304,25 @@ def test_finalize_versions_completed_documents_and_backfills_audit_on_replay(
     db_session.refresh(run)
     db_session.refresh(audit)
     assert version.version == topic.version == initial_version + 1
-    assert version.snapshot['source_update'] == {
+    expected_audit = {
         'job_id': str(job.id), 'job_key': job.job_key, 'source_ids': [str(source.id)],
         'document_ids': sorted([str(complete.id), str(inconsistent.id)]),
         'source_fingerprints': {str(complete.id): 'a' * 64}, 'package_ids': [str(package.id)],
         'claim_ids': sorted([new_claim, equivalent_claim]), 'accepted_claims': 1, 'new_claims': 1,
         'evidence_created': 3, 'evidence_links_created': 3, 'models': ['fixture-provider/fixture-model'],
     }
+    source_update = version.snapshot['source_update']
+    assert {key: source_update[key] for key in expected_audit} == expected_audit
+    assert source_update['previous_version'] == initial_version
+    assert source_update['new_version'] == version.version
+    assert source_update['processing_status'] == job.status
+    assert source_update['added_source_ids'] == [str(source.id)]
+    assert source_update['evidence_changes'] == {
+        'claims_accepted': 1, 'claims_new_or_variant': 1,
+        'changed_claim_ids': sorted([new_claim, equivalent_claim]),
+        'evidence_created': 3, 'evidence_links_created': 3,
+    }
+
     assert audit.knowledge_version_id == version.id
     assert (run.knowledge_update_status, run.knowledge_version_id) == ('completed_version', version.id)
     view, = updates.list_updates(db_session, **scope, limit=1, offset=0)['items']

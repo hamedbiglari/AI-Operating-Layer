@@ -1,7 +1,6 @@
-"""Provider-agnostic AI gateway: OpenAI-compatible adapters incl. GapGPT-like gateways (section 12).
+"""AI gateway adapter registration and approved endpoint routing.
 
-One OpenAI-compatible adapter, parameterised by the provider's configured api_base_url, serves
-direct OpenAI and authorised intermediary gateways. Adapters are only reported as implemented when
+The shared OpenAI-compatible adapter serves providers with approved API endpoints. Adapters are only reported as implemented when
 one really exists; credentials never appear in API responses.
 """
 from __future__ import annotations
@@ -54,26 +53,26 @@ def _account_row(db_session, account_id):
 
 def test_openai_compatible_and_anthropic_adapters_are_implemented():
     assert ai_center_service.IMPLEMENTED_ADAPTERS["openai"] is OpenAIAdapter
-    assert ai_center_service.IMPLEMENTED_ADAPTERS["gapgpt"] is OpenAIAdapter
+    assert ai_center_service.adapter_class("gapgpt") is None
     assert ai_center_service.IMPLEMENTED_ADAPTERS["anthropic"] is AnthropicAdapter
     # A provider with no implemented adapter stays honest: routing skips it, never fakes a call.
-    assert ai_center_service.adapter_class("google") is None
+    assert ai_center_service.adapter_class("google") is OpenAIAdapter
     assert ai_center_service.adapter_class("azure") is None
 
 
 def test_adapter_for_binds_the_providers_configured_endpoint(client, db_session, funded_register_org):
     org = funded_register_org()
-    provider = _provider(client, org["headers"], "GapGPT", "gapgpt", "https://gapgpt.example/v1")
+    provider = _provider(client, org["headers"], "Mistral", "mistral", "https://api.mistral.ai/openai/v1")
     account = _account(client, org["headers"], provider["id"])
     adapter, why = ai_center_service.adapter_for(db_session, _account_row(db_session, account["id"]))
     assert adapter is not None and why is None
-    assert adapter._url("/chat/completions") == "https://gapgpt.example/v1/chat/completions"
-    assert adapter._url("/models") == "https://gapgpt.example/v1/models"
+    assert adapter._endpoint_url("chat/completions") == "https://api.mistral.ai/openai/v1/chat/completions"
+    assert adapter._endpoint_url("models") == "https://api.mistral.ai/openai/v1/models"
 
 
 def test_base_url_without_v1_is_not_doubled():
-    assert OpenAIAdapter(api_key=KEY)._url("/chat/completions") == "https://api.openai.com/v1/chat/completions"
-    assert OpenAIAdapter(api_key=KEY, api_base_url="https://x.example/v1/")._url("/models") == "https://x.example/v1/models"
+    assert OpenAIAdapter(api_key=KEY)._endpoint_url("chat/completions") == "https://api.openai.com/v1/chat/completions"
+    assert OpenAIAdapter(api_key=KEY, api_base_url="https://api.mistral.ai", api_prefix="/openai/v1")._endpoint_url("models") == "https://api.mistral.ai/openai/v1/models"
 
 
 def test_openai_compatible_adapter_calls_the_configured_endpoint(monkeypatch):
@@ -88,31 +87,33 @@ def test_openai_compatible_adapter_calls_the_configured_endpoint(monkeypatch):
             "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
 
     adapter = OpenAIAdapter(transport=httpx.MockTransport(handler), api_key=KEY,
-                            api_base_url="https://gapgpt.example/v1")
+                            api_base_url="https://api.mistral.ai", api_prefix="/openai/v1")
     result = adapter.invoke(ModelRequest(prompt="hi", max_output_tokens=8), model="gpt-x", execution=object())
     assert result.text == "ok"
-    assert seen["url"] == "https://gapgpt.example/v1/chat/completions"
+    assert seen["url"] == "https://api.mistral.ai/openai/v1/chat/completions"
     assert seen["auth"] == f"Bearer {KEY}"
 
 
 def test_connection_test_uses_the_providers_configured_endpoint(client, funded_register_org, monkeypatch):
     org = funded_register_org()
-    provider = _provider(client, org["headers"], "GapGPT", "gapgpt", "https://gapgpt.example/v1")
+    provider = _provider(client, org["headers"], "Mistral", "mistral", "https://api.mistral.ai/openai/v1")
     account = _account(client, org["headers"], provider["id"])
-    captured = {}
+    original_test_connection = OpenAIAdapter.test_connection
 
-    def factory(api_key, api_base_url=None):
-        captured["api_base_url"] = api_base_url
+    def handler(request):
+        assert str(request.url) == "https://api.mistral.ai/openai/v1/models"
+        assert request.headers["authorization"] == f"Bearer {KEY}"
+        return httpx.Response(200, json={"data": [{"id": "a"}, {"id": "b"}, {"id": "c"}]})
 
-        def handler(request):
-            assert str(request.url) == "https://gapgpt.example/v1/models"
-            return httpx.Response(200, json={"data": [{"id": "a"}, {"id": "b"}, {"id": "c"}]})
-        return OpenAIAdapter(transport=httpx.MockTransport(handler), api_key=api_key, api_base_url=api_base_url)
+    def test_connection(adapter):
+        adapter._transport = httpx.MockTransport(handler)
+        return original_test_connection(adapter)
 
-    monkeypatch.setitem(ai_center_service.IMPLEMENTED_ADAPTERS, "gapgpt", factory)
-    result = client.post(f"{B}/accounts/{account['id']}/test", headers=org["headers"]).json()
+    monkeypatch.setattr(OpenAIAdapter, "test_connection", test_connection)
+    response = client.post(f"{B}/accounts/{account['id']}/test", headers=org["headers"])
+    assert response.status_code == 200
+    result = response.json()
     assert result["result"] == "PASS" and "3 models" in result["message"]
-    assert captured["api_base_url"] == "https://gapgpt.example/v1"
 
 
 def test_provider_api_reports_whether_an_adapter_is_implemented(client, funded_register_org):
@@ -121,8 +122,8 @@ def test_provider_api_reports_whether_an_adapter_is_implemented(client, funded_r
     gapgpt = _provider(client, org["headers"], "GapGPT", "gapgpt", "https://gapgpt.example/v1")
     google = _provider(client, org["headers"], "Google", "google")
     assert openai["adapter_implemented"] is True
-    assert gapgpt["adapter_implemented"] is True
-    assert google["adapter_implemented"] is False
+    assert gapgpt["adapter_implemented"] is False
+    assert google["adapter_implemented"] is True
 
 
 def test_credentials_never_leak_through_provider_or_account_responses(client, funded_register_org):

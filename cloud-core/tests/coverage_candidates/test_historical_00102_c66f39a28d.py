@@ -211,8 +211,6 @@ def test_document_element_conversion_provenance_is_matched_to_evidence_document(
         'requested_url': 'https://example.com/paper?utm=1',
         'normalized_url': 'https://example.com/paper',
         'final_url': 'https://example.com/paper?download=1',
-        'redirect_chain': None, 'status_code': None,
-        'content_type': None, 'retrieved_bytes': None,
     }
     assert mismatched_payload['document_element_id'] == str(mismatched_element.id)
     assert mismatched_payload['url_provenance'] is None
