@@ -8,6 +8,8 @@ What these tests are actually defending:
 """
 import re
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from http.cookies import SimpleCookie
 
 import pytest
 from sqlalchemy import select
@@ -69,6 +71,70 @@ def _use_cookie(client, value):
 
 def _last_session(db_session):
     return db_session.execute(select(AuthSession)).scalars().all()[-1]
+
+
+@pytest.fixture()
+def secure_session_client(client, monkeypatch):
+    monkeypatch.setattr(settings, "APP_ENV", "staging")
+    monkeypatch.setattr(settings, "SESSION_COOKIE_DOMAIN", "example.test")
+    monkeypatch.setattr(settings, "SESSION_COOKIE_SAMESITE", "lax")
+    client.base_url = "https://app.example.test"
+    return client
+
+
+def test_persistence_reads_the_https_cookie_without_rotating_it(
+        secure_session_client, register_org, outbox, db_session):
+    client = secure_session_client
+    _open(client, register_org, outbox)
+    row = _last_session(db_session)
+    response = client.get(f"{PATH}/persistence")
+    assert response.status_code == 200
+    data = response.json()
+    assert set(data) == {"keep_signed_in", "decision_recorded", "expires_at"}
+    assert data["keep_signed_in"] is row.keep_signed_in
+    assert data["decision_recorded"] is (row.persistence_decided_at is not None)
+    assert datetime.fromisoformat(data["expires_at"]) == row.expires_at
+    assert row.rotations == 0
+    assert "set-cookie" not in response.headers
+    assert client.get(f"http://app.example.test{PATH}/persistence").status_code == 401
+    assert client.get("/api/v1/auth/me").status_code == 401
+
+
+@pytest.mark.parametrize("condition", ["missing", "malformed", "expired", "revoked"])
+@pytest.mark.parametrize("method,route", [
+    ("GET", "persistence"), ("PUT", "persistence"), ("POST", "refresh"),
+])
+def test_browser_session_errors_expire_unusable_cookies(
+        condition, method, route, secure_session_client, register_org, outbox, db_session):
+    client = secure_session_client
+    if condition == "malformed":
+        client.cookies.set(COOKIE, "malformed", domain=f".{settings.SESSION_COOKIE_DOMAIN}", path=PATH)
+    if condition in {"expired", "revoked"}:
+        _open(client, register_org, outbox)
+        row = _last_session(db_session)
+        if condition == "expired":
+            row.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        else:
+            row.revoked_at = datetime.now(timezone.utc)
+            row.revoked_reason = "logout"
+        db_session.flush()
+
+    sessions = set(db_session.scalars(select(AuthSession.id)))
+    request_options = {"json": {"keep_signed_in": True}} if method == "PUT" else {}
+    response = client.request(method, f"{PATH}/{route}", **request_options)
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "UNAUTHORIZED"
+    [header] = response.headers.get_list("set-cookie")
+    deleted = SimpleCookie(header)[COOKIE]
+    assert deleted.value == ""
+    assert deleted["max-age"] == "0"
+    assert parsedate_to_datetime(deleted["expires"]) <= datetime.now(timezone.utc)
+    assert deleted["path"] == PATH
+    assert deleted["domain"] == settings.SESSION_COOKIE_DOMAIN
+    assert deleted["secure"] and deleted["httponly"]
+    assert deleted["samesite"] == settings.SESSION_COOKIE_SAMESITE
+    assert not _cookie(client)
+    assert set(db_session.scalars(select(AuthSession.id))) == sessions
 
 
 # --- opening a session ------------------------------------------------------------

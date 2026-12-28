@@ -72,6 +72,8 @@ def test_schedule_api_is_owner_scoped_and_pause_resume_cancel(client, register_o
     owner, other = register_org(), register_org()
     knowledge_id = _knowledge(client, owner)
     path = f"/api/v1/knowledge-web-search/schedules/{knowledge_id}"
+    missing = client.post(path + "/pause", headers=owner["headers"])
+    assert missing.status_code == 404 and missing.json()["error"]["message"] == "Refresh schedule not found"
     expiry = datetime.now(UTC) + timedelta(days=30)
     created = client.put(path, headers=owner["headers"],
                          json=_schedule_body(auto_process_authorized=True,

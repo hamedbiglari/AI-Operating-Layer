@@ -122,6 +122,29 @@ def test_cannot_verify_trust_record_on_unverified_evidence(client: TestClient, r
     assert response.status_code == 422
 
 
+def test_trust_record_filters_preserve_tenant_scoping(client: TestClient, register_org) -> None:
+    org, foreign = register_org(), register_org()
+    product = _product(client, org["headers"])
+    evidence = _evidence(client, org["headers"])
+    route = "/api/v1/trust-records"
+    payload = {
+        "subject_type": "product", "subject_id": product["id"], "trust_type": "quality",
+        "claim": "Origin covered by this record", "evidence_id": evidence["id"],
+    }
+    created = client.post(route, json=payload, headers=org["headers"])
+    assert created.status_code == 201, created.text
+    record = created.json()
+    filters = {"subject_type": "product", "subject_id": product["id"], "trust_type": "quality",
+               "verification_status": record["verification_status"]}
+    own = client.get(route, params=filters, headers=org["headers"])
+    assert own.status_code == 200 and own.json()["total"] == 1
+    assert own.json()["items"][0]["id"] == record["id"]
+    pending = client.get(route, params={**filters, "verification_status": "verified"}, headers=org["headers"])
+    assert pending.status_code == 200 and pending.json()["total"] == 0
+    hidden = client.get(route, params=filters, headers=foreign["headers"])
+    assert hidden.status_code == 200 and hidden.json()["items"] == []
+
+
 # --- Layer 2: read-time (revocation after the fact) --------------------------
 
 

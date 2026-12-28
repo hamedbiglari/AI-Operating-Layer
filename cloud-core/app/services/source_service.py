@@ -98,6 +98,16 @@ def create_source(
         new_value={"source_type": source.source_type, "title": source.title,
                     "owner_user_id": str(source.owner_user_id) if source.owner_user_id else None},
     )
+
+    # Master prompt section 20: manual source registration must not bypass
+    # publication integrity verification. An unauthorized/unavailable check is
+    # recorded as VERIFICATION_PENDING (not evidence-eligible), never skipped.
+    from app.services import publication_integrity_service
+
+    publication_integrity_service.verify_source_integrity(
+        db, source=source, actor_user_id=actor_user_id, commit=False,
+    )
+
     if commit:
         db.commit()
         db.refresh(source)

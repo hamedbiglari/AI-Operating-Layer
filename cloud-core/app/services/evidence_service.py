@@ -131,15 +131,11 @@ def _element_location(db: Session, *, organization_id: UUID, user_id: UUID, docu
     if document_id is None:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                             detail="document_element_id requires document_id to also be provided")
-    document = db.execute(select(Document).join(Source, Source.id == Document.source_id).where(
-        Document.id == document_id, Document.organization_id == organization_id,
-        Source.organization_id == organization_id, Source.owner_user_id == user_id,
-    )).scalar_one_or_none()
-    if document is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    document = get_document_or_404(
+        db, document_id=document_id, organization_id=organization_id, user_id=user_id,
+    )
     el = db.execute(select(DocumentElement).where(
         DocumentElement.id == document_element_id,
-        DocumentElement.document_id == document.id,
         DocumentElement.organization_id == organization_id)).scalar_one_or_none()
     if el is None:
         owned_element = db.execute(select(DocumentElement).join(
@@ -155,6 +151,9 @@ def _element_location(db: Session, *, organization_id: UUID, user_id: UUID, docu
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                                 detail="Document element does not belong to the given document")
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document element not found")
+    if el.document_id != document.id:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            detail="document_element_id does not belong to the given document_id")
     source = db.execute(select(Source).where(
         Source.id == document.source_id, Source.organization_id == organization_id,
         Source.owner_user_id == user_id,
@@ -272,6 +271,29 @@ def get_evidence_or_404(db: Session, *, evidence_id: UUID, organization_id: UUID
     return evidence
 
 
+def _assert_source_evidence_eligible(db: Session, *, organization_id: UUID, source_id: UUID) -> None:
+    """Publication-integrity eligibility gate (master prompt section 20.5).
+
+    A source whose publication is formally retracted (retracted, partially
+    retracted or withdrawn) may never contribute scientific evidence. Checked
+    on create and on the transition to VERIFIED, so a retraction recorded after
+    the evidence was drafted still blocks it.
+    """
+    from app.services.publication_integrity_service import source_excluded_from_scientific_use
+
+    source = db.get(Source, source_id)
+    if source is None or source.organization_id != organization_id:
+        return
+    if source_excluded_from_scientific_use(source):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                f"Source publication integrity status '{source.publication_integrity_status}' excludes "
+                "scientific evidence: retracted publications cannot contribute reported findings."
+            ),
+        )
+
+
 def create_evidence(
     db: Session,
     *,
@@ -297,6 +319,7 @@ def create_evidence(
         document_id=document_id,
         document_chunk_id=document_chunk_id,
     )
+    _assert_source_evidence_eligible(db, organization_id=organization_id, source_id=source_id)
     location = _element_location(db, organization_id=organization_id, user_id=actor_user_id, document_id=document_id,
                                  document_element_id=document_element_id)
 
@@ -418,6 +441,11 @@ def review_evidence(
     recompute_claim_aggregate uses to decide which links count."""
     from app.services.claim_evidence_service import recompute_claim_aggregate
     from app.services import knowledge_graph_version_service as graph_versions
+
+    if status == EvidenceStatus.VERIFIED:
+        _assert_source_evidence_eligible(
+            db, organization_id=evidence.organization_id, source_id=evidence.source_id,
+        )
 
     evidence_before = graph_versions.snapshot_evidence(evidence)
     old_value = {"status": evidence.status.value, "human_reviewed": evidence.human_reviewed}

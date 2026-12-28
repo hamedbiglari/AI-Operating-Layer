@@ -23,6 +23,7 @@ from app.api.v1.health import router as health_router
 from app.api.v1.integrations import router as integrations_router
 from app.api.v1.knowledge import router as knowledge_router
 from app.api.v1.knowledge_gaps import router as knowledge_gaps_router
+from app.api.v1.knowledge_links import router as knowledge_links_router
 from app.api.v1.knowledge_web_search import router as knowledge_web_search_router
 from app.api.v1.organizations import router as organizations_router
 from app.api.v1.queries import router as queries_router
@@ -32,6 +33,7 @@ from app.api.v1.research import router as research_router
 from app.api.v1.sites import router as sites_router
 from app.api.v1.sources import router as sources_router
 from app.api.v1.telemetry import router as telemetry_router
+from app.api.v1.processing import router as processing_router
 from app.api.v1.users import router as users_router
 from app.api.v1.visibility import router as visibility_router
 from app.api.v1.ai_executions import router as ai_executions_router
@@ -48,6 +50,7 @@ api_router.include_router(entities_router)
 api_router.include_router(claims_router)
 api_router.include_router(relationships_router)
 api_router.include_router(knowledge_gaps_router)
+api_router.include_router(knowledge_links_router)
 api_router.include_router(knowledge_web_search_router)
 api_router.include_router(sources_router)
 # v4: registered first so its two-segment literal paths are matched before `/documents/{document_id}/...`
@@ -67,6 +70,7 @@ api_router.include_router(ai_executions_router)
 # AI Center (REQ-AIC-*, REQ-KW-*).
 api_router.include_router(ai_center_router)
 api_router.include_router(knowledge_keywords_router)
+api_router.include_router(processing_router)
 # ADR-096 — Agent Network / Orchestration Layer.
 from app.api.v1.agent_network import router as agent_network_router
 from app.api.v1.keyword_trace import router as keyword_trace_router

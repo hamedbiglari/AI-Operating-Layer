@@ -18,10 +18,11 @@ Honesty rules enforced by the schema:
       — nothing is ACTIVE unless verified.
 """
 import uuid
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 
 from sqlalchemy import (
-    TIMESTAMP, Boolean, CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, Integer,
+    TIMESTAMP, Boolean, CheckConstraint, Date, ForeignKey, ForeignKeyConstraint, Index, Integer,
     Numeric, String, Text, UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
@@ -30,6 +31,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 ROUTING_MODES = ("manual_single", "manual_chain", "stage_manual", "auto_pool", "priority_pool", "hybrid")
+# Section 16: reasons the adaptive escalation engine may escalate a task.
+ESCALATION_TRIGGERS = ("invalid_output", "reasoning_failure", "validation_failed", "unsupported_capability",
+                       "high_risk_scientific_synthesis", "complex_coding", "provider_failure")
 HEALTH_STATES = ("healthy", "degraded", "rate_limited", "quota_exhausted", "auth_failed",
                  "unavailable", "timeout", "unknown", "disconnected")
 MEMORY_KINDS = ("job_state", "ai_handoff", "intermediate_finding", "open_question", "current_synthesis",
@@ -126,6 +130,7 @@ class AIModel(UUIDPrimaryKeyMixin, TimestampMixin, Base):
                         "(max_output_tokens IS NULL OR max_output_tokens > 0) AND "
                         "(rpm_limit IS NULL OR rpm_limit > 0) AND (tpm_limit IS NULL OR tpm_limit > 0)",
                         name="limits_positive"),
+        CheckConstraint("approval_status IN ('pending','approved','rejected')", name="approval_status"),
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     provider_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
@@ -147,6 +152,28 @@ class AIModel(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     supports_tools: Mapped[bool | None] = mapped_column(Boolean)
     # Where the figures came from: official_docs | provider_api | operator | conservative_estimate.
     capability_source: Mapped[str | None] = mapped_column(String(40))
+    # --- Global model registry (master prompt section 14). Descriptive only; NULL = not published/verified. ---
+    model_identifier: Mapped[str | None] = mapped_column(String(160))
+    release_date: Mapped[date | None] = mapped_column(Date)
+    release_info: Mapped[str | None] = mapped_column(String(500))
+    output_modalities: Mapped[list[str]] = mapped_column(
+        ARRAY(String(20)), nullable=False, default=list, server_default="{}")
+    supports_reasoning: Mapped[bool | None] = mapped_column(Boolean)
+    categories: Mapped[list[str]] = mapped_column(
+        ARRAY(String(30)), nullable=False, default=list, server_default="{}")
+    input_price_per_million: Mapped[Decimal | None] = mapped_column(Numeric(14, 6))
+    output_price_per_million: Mapped[Decimal | None] = mapped_column(Numeric(14, 6))
+    price_currency: Mapped[str | None] = mapped_column(String(3))
+    price_source: Mapped[str | None] = mapped_column(String(300))
+    price_verified_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True))
+    availability: Mapped[str | None] = mapped_column(String(30))
+    official_source_url: Mapped[str | None] = mapped_column(String(500))
+    approval_status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending", server_default="pending")
+    performance_score: Mapped[Decimal | None] = mapped_column(Numeric(8, 3))
+    performance_source: Mapped[str | None] = mapped_column(String(300))
+    popularity_score: Mapped[Decimal | None] = mapped_column(Numeric(14, 3))
+    popularity_source: Mapped[str | None] = mapped_column(String(300))
 
 
 class AIHealthEvent(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -174,12 +201,53 @@ class AIRoutingPolicy(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         UniqueConstraint("id", "organization_id", name="uq_ai_routing_policies_id_organization_id"),
         UniqueConstraint("organization_id", "name", name="uq_ai_routing_policies_name"),
         CheckConstraint(f"mode IN ({_in(ROUTING_MODES)})", name="mode"),
+        ForeignKeyConstraint(
+            ["escalation_policy_id", "organization_id"],
+            ["ai_escalation_policies.id", "ai_escalation_policies.organization_id"],
+            name="fk_ai_routing_policies_escalation", ondelete="SET NULL",
+        ),
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     mode: Mapped[str] = mapped_column(String(30), nullable=False)
     max_cost_per_job: Mapped[float | None] = mapped_column(Numeric(12, 4))
     currency: Mapped[str | None] = mapped_column(String(3))
+    # Section 16: optional escalation policy applied when this routing policy's task fails validation.
+    escalation_policy_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+
+
+class AIEscalationPolicy(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Section 16: the tenant's configurable escalation policy data (ordered rules per trigger)."""
+    __tablename__ = "ai_escalation_policies"
+    __table_args__ = (
+        UniqueConstraint("id", "organization_id", name="uq_ai_escalation_policies_id_organization_id"),
+        UniqueConstraint("organization_id", "name", name="uq_ai_escalation_policies_name"),
+        CheckConstraint("max_escalations >= 0 AND max_escalations <= 20", name="max_escalations_range"),
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    max_escalations: Mapped[int] = mapped_column(Integer, nullable=False, default=3, server_default="3")
+    allow_paid_escalation: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    max_cost_per_job: Mapped[float | None] = mapped_column(Numeric(12, 4))
+    rules: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+
+
+class AIEscalationEvent(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Section 16: one recorded escalation — trigger, reason, previous model, selected model."""
+    __tablename__ = "ai_escalation_events"
+    __table_args__ = (Index("ix_ai_escalation_events_job", "organization_id", "job_key"),)
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    policy_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    job_key: Mapped[str | None] = mapped_column(String(200))
+    trigger: Mapped[str] = mapped_column(String(60), nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    previous_model: Mapped[str | None] = mapped_column(String(160))
+    previous_account_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    selected_model: Mapped[str | None] = mapped_column(String(160))
+    selected_account_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    escalation_index: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    detail: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
 
 
 class AIRoutingStep(UUIDPrimaryKeyMixin, TimestampMixin, Base):

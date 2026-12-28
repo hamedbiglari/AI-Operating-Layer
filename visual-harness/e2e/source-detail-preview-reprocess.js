@@ -120,6 +120,7 @@ function installMock(arg) {
   await connect();
 
   // Text preview
+  await page.locator('#screen-detail .src-detail-docs .src-doc-actions button').first().waitFor();
   let r = await row(0);
   check('each row: Show text, named after the document', [r.show, r.expanded], [['Show text', 'Show text of ' + iso('Report')], 'false']);
   await press(0, 'show');

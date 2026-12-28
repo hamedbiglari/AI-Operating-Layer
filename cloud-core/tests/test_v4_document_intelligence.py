@@ -389,6 +389,20 @@ def test_worker_persists_the_canonical_representation(client, register_org, db_s
     for fmt in ("html", "mmd", "latex", "json"):
         assert client.get(f"{D}/{doc_id}/render/{fmt}", headers=h).status_code == 200
     assert client.get(f"{D}/{doc_id}/render/docx", headers=h).status_code == 501
+    absent = client.get(f"{D}/{doc_id}/render/provider-mmd", headers=h)
+    assert absent.status_code == 404
+    assert absent.json()["error"]["message"] == "This extraction has no verbatim provider output."
+    missing_conversion = client.get(f"{D}/{doc_id}/elements", headers=h,
+                                    params={"conversion_id": str(uuid.uuid4())})
+    assert missing_conversion.status_code == 404
+    assert missing_conversion.json()["error"]["message"] == "No extraction exists for this document."
+    conv = db_session.get(DocumentConversion, uuid.UUID(c["id"]))
+    conv.provider_raw_output = "# Verbatim extraction\n\nProvider text.\n"
+    db_session.flush()
+    upstream = client.get(f"{D}/{doc_id}/render/provider-mmd", headers=h)
+    assert upstream.status_code == 200 and upstream.text == conv.provider_raw_output
+    assert upstream.headers["content-type"].startswith("text/markdown")
+    assert upstream.headers["x-content-type-options"] == "nosniff"
 
 
 def test_reprocess_supersedes_but_never_deletes_the_previous_extraction(client, register_org, db_session):
@@ -511,6 +525,13 @@ def test_extraction_produced_by_older_technology_is_listed(client, register_org,
     stale = client.get(f"{D}/extraction/stale", headers=h).json()
     hit = next(s for s in stale["items"] if s["document_id"] == body["document_id"])
     assert "pdfplumber-0.0.1" in hit["reason"]
+    filtered = client.get(f"{D}/extraction/stale", headers=h, params={"provider": "mathpix"})
+    assert filtered.status_code == 200 and filtered.json()["total"] == 0
+    db_session.execute(text("UPDATE document_conversions SET layout_provider = NULL WHERE id = :i"),
+                       {"i": body["conversion_id"]})
+    legacy = client.get(f"{D}/extraction/stale", headers=h).json()
+    hit = next(s for s in legacy["items"] if s["document_id"] == body["document_id"])
+    assert hit["layout_provider"] is None and "no canonical representation" in hit["reason"]
     providers = client.get(f"{D}/extraction/providers", headers=h).json()
     by = {p["name"]: p for p in providers["providers"]}
     assert by["mathpix"]["available"] is False and by["mathpix"]["capabilities"]["runs_locally"] is False

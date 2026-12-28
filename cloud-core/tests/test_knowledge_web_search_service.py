@@ -406,6 +406,60 @@ def test_search_api_scopes_runs_manages_schedules_and_reports_dispatch_failures(
     assert client.post(f"{base}/schedules/{uuid.uuid4()}/pause", headers=headers).status_code == 404
 
 
+def test_search_run_validates_gap_ownership_mode_and_queries(
+    client, db_session, register_org, monkeypatch,
+):
+    from app.workers import tasks
+
+    account, knowledge = _session(client, db_session, register_org)
+    headers = account["headers"]
+    other_topic = client.post("/api/v1/knowledge", headers=headers, json={
+        "canonical_name": "Tea chemistry", "object_type": "topic",
+    })
+    assert other_topic.status_code == 201, other_topic.text
+    gap = client.post("/api/v1/knowledge-gaps", headers=headers, json={
+        "knowledge_object_id": str(knowledge.id),
+        "gap_type": "source_gap",
+        "description": "Reliable measurements of caffeine extraction are missing.",
+    })
+    assert gap.status_code == 201, gap.text
+    gap_id = gap.json()["id"]
+    dispatched = []
+    monkeypatch.setattr(tasks.execute_knowledge_web_search, "delay", dispatched.append)
+    route = "/api/v1/knowledge-web-search/runs"
+    for topic_id, mode, queries, status, message in (
+        (other_topic.json()["id"], "gap_auto", [], 404, "Knowledge gap not found"),
+        (str(knowledge.id), "manual_update", ["Caffeine"], 422,
+         "Knowledge update searches cannot be attached to a gap"),
+        (str(knowledge.id), "gap_manual", [], 422, "Enter at least one search query"),
+    ):
+        response = client.post(route, headers=headers, json={
+            "knowledge_object_id": topic_id, "gap_id": gap_id, "mode": mode, "queries": queries,
+        })
+        assert response.status_code == status, response.text
+        assert response.json()["error"]["message"] == message
+    assert dispatched == []
+    assert db_session.scalars(select(KnowledgeWebSearchRun).where(
+        KnowledgeWebSearchRun.organization_id == knowledge.organization_id,
+    )).all() == []
+
+    queued = client.post(route, headers=headers, json={
+        "knowledge_object_id": str(knowledge.id), "gap_id": gap_id,
+        "mode": "gap_manual", "queries": ["Caffeine extraction measurements"],
+    })
+    assert queued.status_code == 202, queued.text
+    assert queued.json()["gap_id"] == gap_id
+    assert queued.json()["queries"] == ["Caffeine extraction measurements"]
+    assert dispatched == [queued.json()["id"]]
+    params = {"knowledge_object_id": str(knowledge.id), "gap_id": gap_id}
+    listed = client.get(route, headers=headers, params=params)
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["total"] == 1
+    assert [item["id"] for item in listed.json()["items"]] == dispatched
+    isolated = client.get(route, headers=register_org()["headers"], params=params)
+    assert isolated.status_code == 404, isolated.text
+
+
 def test_search_provider_credentials_and_connection_test_never_expose_secret(
     client, db_session, register_org, monkeypatch,
 ):

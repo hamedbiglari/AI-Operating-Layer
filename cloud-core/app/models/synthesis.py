@@ -16,7 +16,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import JSON, TIMESTAMP, CheckConstraint, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -100,3 +100,41 @@ class SynthesisUnit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     status_reason: Mapped[str | None] = mapped_column(Text)
     evidence_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     source_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+
+
+# ---------------------------------------------------------------------- section 19: synthesis methods
+SYNTHESIS_METHODS = ("narrative_review", "systematic_review", "umbrella_review", "meta_analysis", "other")
+# Methods that require a documented protocol (search strategy, inclusion/exclusion criteria).
+SYSTEMATIC_SYNTHESIS_METHODS = ("systematic_review", "umbrella_review", "meta_analysis")
+SCREENING_DECISIONS = ("include", "exclude")
+SCREENING_STAGES = ("title_abstract", "full_text")
+
+
+class SynthesisReviewProtocol(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Review protocol and PRISMA record for a scientific synthesis (master prompt section 19).
+
+    The protocol is the auditable record of HOW a review was scoped: search strategy,
+    inclusion/exclusion criteria, screening decisions, duplicate handling and the
+    retraction-related exclusions. PRISMA counts are never accepted from a client —
+    they are computed from the live knowledge base and the recorded screening decisions.
+    """
+    __tablename__ = "synthesis_review_protocols"
+    __table_args__ = (
+        CheckConstraint(f"method IN ({_q(SYNTHESIS_METHODS)})", name="method"),
+        Index("ix_synthesis_review_protocols_org_ko", "organization_id", "knowledge_object_id"),
+    )
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    knowledge_object_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("knowledge_objects.id", ondelete="CASCADE"), index=True)
+    synthesis_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("synthesis_runs.id", ondelete="SET NULL"))
+    method: Mapped[str] = mapped_column(String(40), nullable=False)
+    title: Mapped[str | None] = mapped_column(String(300))
+    search_strategy: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    inclusion_criteria: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    exclusion_criteria: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    duplicate_handling: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    screening_decisions: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    retraction_exclusions: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    prisma: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    statistical_method: Mapped[str | None] = mapped_column(String(200))
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))

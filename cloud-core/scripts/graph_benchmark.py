@@ -69,6 +69,7 @@ def seed(client, label, size):
     }))
     headers = {"Authorization": f"Bearer {account['token']['access_token']}"}
     organization = UUID(account["organization"]["id"])
+    owner = UUID(account["user"]["id"])
     topic = created(client.post("/api/v1/knowledge", headers=headers, json={
         "canonical_name": "Synthetic graph", "object_type": "topic",
     }))
@@ -86,7 +87,7 @@ def seed(client, label, size):
     def add_edge(left, right, linked=False):
         edge = uuid4()
         edges.append({
-            "id": edge, "organization_id": organization, "subject_type": "entity",
+            "id": edge, "organization_id": organization, "owner_user_id": owner, "subject_type": "entity",
             "subject_id": nodes[left], "predicate": "related_to", "object_type": "entity",
             "object_id": nodes[right], "source_id": UUID(source["id"]) if linked else None,
         })
@@ -206,10 +207,16 @@ async def verify_isolation(client, large, small, member_headers):
         response = await client.get(ROOT + path, params=params, headers=headers)
         require(response.status_code == 200 and check(response.json()), f"Isolation: incorrect response for {path}")
 
+    # The audit is owner-private even for a viewer in the same organization.
+    member_audit = ("/audit/summary", {}, lambda body: all(body[key] == 0 for key in (
+        "total_relationships", "supporting_evidence_links", "relationships_with_evidence",
+        "relationships_without_evidence", "without_source_reference",
+    )))
     for _ in range(3):
         await asyncio.gather(*(denied(*row) for row in checks),
                              owned(large_cases["search"], large.headers), owned(small_cases["search"], small.headers),
-                             owned(large_cases["audit"], member_headers), owned(small_cases["audit"], small.headers),
+                             owned(large_cases["audit"], large.headers), owned(member_audit, member_headers),
+                             owned(small_cases["audit"], small.headers),
                              owned(large_cases["saved_view"], large.headers))
     for graph, name in ((large, "dense"), (small, "foreign")):
         response = await client.get(ROOT + "/paths", headers=large.headers, params={

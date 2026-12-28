@@ -45,9 +45,10 @@ from app.schemas.relationship import RelationshipRead
 from app.security.dependencies import get_current_user, require_roles
 from app.services import entity_service, knowledge_gap_service, knowledge_service, knowledge_representation
 from app.services import claim_service, knowledge_overview_service, provenance_service
-from app.services import knowledge_graph_version_service, knowledge_restore_service
+from app.services import knowledge_consistency_service, knowledge_graph_version_service, knowledge_restore_service
 from app.services import knowledge_sharing_service, knowledge_update_service, knowledge_web_search_service
 from app.services import knowledge_transfer_job_service
+from app.services import knowledge_equivalence_service
 from app.services.relationship_service import list_relationships_for_node
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
@@ -263,12 +264,39 @@ def knowledge_overview(
     return KnowledgeOverviewPage(items=items, total=total, limit=limit, offset=offset, finished_visible=include_finished)
 
 
+# Registered before /{object_id}, which would otherwise match "equivalents".
+@router.get("/equivalents")
+def knowledge_equivalents(
+    name: str = Query(min_length=1, max_length=500),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Section 21: is this concept already covered (possibly in another language or under an alias)?"""
+    matches = knowledge_equivalence_service.find_equivalents(
+        db, organization_id=current_user.organization_id, name=name)
+    return knowledge_equivalence_service.equivalents_out(name, matches)
+
+
 @router.post("", response_model=KnowledgeObjectRead, status_code=status.HTTP_201_CREATED)
 def create_knowledge_object(
     payload: KnowledgeObjectCreate,
+    reject_equivalent: bool = Query(default=False),
     current_user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
     db: Session = Depends(get_db),
 ) -> KnowledgeObject:
+    """`reject_equivalent=true` refuses to create a redundant page for a concept that already
+    exists in this tenant under another language or an alias (section 21)."""
+    if reject_equivalent:
+        matches = knowledge_equivalence_service.find_equivalents(
+            db, organization_id=current_user.organization_id, name=payload.canonical_name)
+        if matches:
+            first = matches[0]
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+                "code": "equivalent_knowledge_object_exists",
+                "message": (f"An equivalent knowledge object already exists: '{first['canonical_name']}' "
+                            f"({first['language']}, matched on {first['matched_on']})."),
+                "equivalents": matches,
+            })
     try:
         return knowledge_service.create_knowledge_object(
             db,
@@ -356,7 +384,7 @@ def list_entities_for_knowledge_object(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Page[EntityRead]:
-    knowledge_service.get_knowledge_object_or_404(
+    knowledge_service.get_readable_knowledge_object_or_404(
         db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id
     )
     items, total = entity_service.list_entities(
@@ -393,7 +421,7 @@ def list_claims_for_knowledge_object(
     return Page(items=items, total=total, limit=pagination.limit, offset=pagination.offset)
 
 
-@router.get("/{object_id}/provenance", response_model=ProvenanceRead)
+@router.get("/{object_id}/provenance", response_model=ProvenanceRead, response_model_exclude_unset=True)
 def get_provenance_for_knowledge_object(
     object_id: UUID,
     pagination: PaginationParams = Depends(),
@@ -574,6 +602,33 @@ def restore_knowledge_history_point(
         db, knowledge_object_id=object_id, organization_id=current_user.organization_id,
         user_id=current_user.id, **payload.model_dump(),
     )
+
+
+@router.get("/{object_id}/equivalents")
+def knowledge_object_equivalents(
+    object_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    obj = knowledge_service.get_knowledge_object_or_404(
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id)
+    matches = knowledge_equivalence_service.find_equivalents(
+        db, organization_id=current_user.organization_id, knowledge_object_id=obj.id, exclude_id=obj.id)
+    return knowledge_equivalence_service.equivalents_out(obj.canonical_name, matches)
+
+
+@router.get("/{object_id}/consistency")
+def knowledge_object_consistency(
+    object_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Section 22: verify knowledge content, citations, reference lists, graph data,
+    internal links, source inventories and current scientific evidence eligibility."""
+    knowledge_service.get_knowledge_object_or_404(
+        db, object_id=object_id, organization_id=current_user.organization_id, user_id=current_user.id)
+    return knowledge_consistency_service.verify_knowledge_consistency(
+        db, organization_id=current_user.organization_id, knowledge_object_id=object_id)
 
 
 @router.get("/{object_id}/gaps", response_model=Page[KnowledgeGapRead])

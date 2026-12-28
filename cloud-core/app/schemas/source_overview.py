@@ -3,6 +3,7 @@ list shows per row. Plain counts only; no composite score (ADR-024)."""
 
 from datetime import datetime
 from enum import Enum
+from uuid import UUID
 
 from pydantic import BaseModel
 
@@ -27,6 +28,15 @@ class SourceOverviewSort(str, Enum):
     EVIDENCE = "evidence"
 
 
+class SourceProcessingReportStatus(str, Enum):
+    # Whether the source's findings are used in the knowledge base, per the
+    # publication-integrity status (master prompt section 20.7).
+    USED = "used"
+    NOT_USED_RETRACTED = "not_used_retracted"
+    NOT_USED_REVIEW_REQUIRED = "not_used_review_required"
+    NOT_USED_VERIFICATION_PENDING = "not_used_verification_pending"
+
+
 class SourceCounts(BaseModel):
     documents: int
     # Distinct knowledge objects and claims behind the source's evidence
@@ -39,6 +49,11 @@ class SourceCounts(BaseModel):
 class SourceOverviewItem(SourceRead):
     counts: SourceCounts
     derived_status: SourceDerivedStatus
+    # Publication-integrity report status (section 20.7): a retracted source is
+    # NOT_USED_RETRACTED even when its documents were fully processed.
+    report_status: SourceProcessingReportStatus
+    publication_integrity_status: str
+    scientific_evidence_eligible: bool
     # The later of the source's own updated_at and its newest document's.
     last_activity_at: datetime
     # Sum over the source's documents; null when none has a size.
@@ -56,3 +71,35 @@ class SourceOverviewPage(BaseModel):
     # Per derived status, after search and source_type but before the status
     # filter and paging, so the filter can show what each choice would return.
     counts_by_status: dict[SourceDerivedStatus, int]
+
+
+class SourceProcessingReportItem(BaseModel):
+    """One source's processing report (master prompt section 20.7): processing
+    status plus publication status, exclusion reason, verification source and
+    verification timestamp."""
+
+    source_id: UUID
+    title: str
+    source_type: str
+    processing_status: SourceDerivedStatus
+    report_status: SourceProcessingReportStatus
+    exclusion_reason: str | None
+    publication_integrity_status: str
+    scientific_evidence_eligible: bool
+    verification_source: str | None
+    verification_sources: list[str]
+    verification_timestamp: datetime | None
+    retraction_reason: str | None
+    retraction_notice_url: str | None
+    restricted_contextual_use: bool
+    restricted_methodological_use: bool
+    evidence: int
+    last_activity_at: datetime
+
+
+class SourceProcessingReportPage(BaseModel):
+    items: list[SourceProcessingReportItem]
+    total: int
+    limit: int
+    offset: int
+    counts_by_report_status: dict[SourceProcessingReportStatus, int]

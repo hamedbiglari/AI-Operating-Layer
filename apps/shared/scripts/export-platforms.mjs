@@ -64,6 +64,9 @@ export function platformFiles(name) {
     if (statSync(full).isDirectory()) for (const rel of filesUnder(full)) files[`src-tauri/icons/${icon}/${rel}`] = readFileSync(join(full, rel));
     else files[`src-tauri/icons/${icon}`] = readFileSync(full);
   }
+  if (name === 'windows') {
+    for (const rel of ['installer-hooks.nsh', 'wix/main.wxs']) files[`src-tauri/${rel}`] = read(`src-tauri/${rel}`);
+  }
   // Platform-specific shell configuration: only this platform's bundles and icons.
   const conf = JSON.parse(read('src-tauri/tauri.conf.json'));
   conf.productName = 'AIOL';

@@ -5,9 +5,14 @@ polymorphic subject/object node resolution.
 
 from uuid import UUID
 
+import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.models.entity import Entity
+from app.models.enums import GraphNodeType
+from app.services.knowledge_graph_version_service import evidence_is_in_topic
+from app.services.relationship_service import create_relationship
 
 
 def _setup_two_entities(client: TestClient, headers: dict) -> dict:
@@ -52,6 +57,31 @@ def test_saved_graph_view_is_private_and_resolves_current_tenant_nodes(client: T
     assert client.get(path + "/nodes", headers=owner["headers"]).status_code == 404
     assert client.post("/api/v1/relationships/views", headers=owner["headers"],
                        json={"name": "  ", "query": "Mannitol"}).status_code == 422
+
+
+def test_relationship_creation_rejects_self_reference(client, db_session, register_org):
+    owner = register_org()
+    nodes = _setup_two_entities(client, owner["headers"])
+    route = "/api/v1/relationships"
+    payload = {
+        "subject_type": "entity", "subject_id": nodes["e1"]["id"],
+        "object_type": "entity", "object_id": nodes["e1"]["id"], "predicate": "part_of",
+    }
+    rejected = client.post(route, headers=owner["headers"], json=payload)
+    assert rejected.status_code == 422
+    assert rejected.json()["error"]["message"] == "Request validation failed"
+    with pytest.raises(HTTPException) as exc_info:
+        create_relationship(
+            db_session, organization_id=UUID(owner["organization"]["id"]),
+            actor_user_id=UUID(owner["user"]["id"]),
+            subject_type=GraphNodeType.ENTITY, subject_id=UUID(nodes["e1"]["id"]),
+            predicate="part_of", object_type=GraphNodeType.ENTITY, object_id=UUID(nodes["e1"]["id"]),
+            confidence=None, source_id=None,
+        )
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.detail == "Predicate 'part_of' cannot connect a node to itself."
+    accepted = client.post(route, headers=owner["headers"], json={**payload, "object_id": nodes["e2"]["id"]})
+    assert accepted.status_code == 201
 
 
 def test_relationship_predicate_registry_exposes_governance_metadata(client: TestClient, register_org) -> None:
@@ -201,7 +231,7 @@ def test_relationship_source_must_belong_to_same_organization(client: TestClient
     assert created.json()["source_id"] == own_source.json()["id"]
 
 
-def test_relationship_evidence_is_independent_and_tenant_scoped(client: TestClient, register_org) -> None:
+def test_relationship_evidence_is_independent_and_tenant_scoped(client: TestClient, db_session, register_org) -> None:
     owner = register_org()
     other = register_org()
     ctx = _setup_two_entities(client, owner["headers"])
@@ -235,6 +265,10 @@ def test_relationship_evidence_is_independent_and_tenant_scoped(client: TestClie
     })
     assert linked.status_code == 201, linked.text
     assert linked.json()["relation"] == "contradicts"
+    other_topic = _setup_two_entities(client, other["headers"])["ko"]["id"]
+    evidence_id = UUID(own_evidence["id"])
+    assert evidence_is_in_topic(db_session, evidence_id=evidence_id, knowledge_object_id=UUID(ctx["ko"]["id"]))
+    assert not evidence_is_in_topic(db_session, evidence_id=evidence_id, knowledge_object_id=UUID(other_topic))
     assert client.post(endpoint, headers=owner["headers"], json={
         "evidence_id": own_evidence["id"], "relation": "supports",
     }).status_code == 409

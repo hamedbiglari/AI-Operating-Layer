@@ -65,3 +65,87 @@ def test_platform_coupon_uses_each_wallet_currency_and_user_limit(client, db_ses
     _reserve(db_session, owner)
     assert _quote(client, owner["headers"]).status_code == 409
     assert _quote(client, headers).status_code == 200
+
+def test_quote_coupon_rejects_nonpositive_and_below_minimum_amount(db_session, register_org):
+    account = register_org()
+    org_id = UUID(account["organization"]["id"])
+    user_id = UUID(account["user"]["id"])
+    _coupon(db_session, org_id)
+    coupon = db_session.scalar(select(Coupon).where(Coupon.code == "SAVE"))
+    coupon.min_amount_cents = 500
+    db_session.flush()
+
+    for amount in (0, -1):
+        with pytest.raises(HTTPException) as error:
+            coupon_service.quote_coupon(
+                db_session, code="SAVE", amount_cents=amount,
+                user_id=user_id, organization_id=org_id,
+            )
+        assert error.value.status_code == 422
+
+    with pytest.raises(HTTPException) as error:
+        coupon_service.quote_coupon(
+            db_session, code="SAVE", amount_cents=499,
+            user_id=user_id, organization_id=org_id,
+        )
+    assert error.value.status_code == 422
+
+
+def test_quote_coupon_global_limit_and_limit_bypass_are_explicit(db_session, register_org):
+    account = register_org()
+    org_id = UUID(account["organization"]["id"])
+    user_id = UUID(account["user"]["id"])
+    _coupon(db_session, org_id)
+    coupon = db_session.scalar(select(Coupon).where(Coupon.code == "SAVE"))
+    coupon.max_redemptions = 1
+    db_session.flush()
+
+    _reserve(db_session, account)
+    with pytest.raises(HTTPException) as error:
+        coupon_service.quote_coupon(
+            db_session, code="SAVE", amount_cents=1000,
+            user_id=user_id, organization_id=org_id,
+        )
+    assert error.value.status_code == 409
+
+    quote = coupon_service.quote_coupon(
+        db_session, code="SAVE", amount_cents=1000,
+        user_id=user_id, organization_id=org_id, check_limits=False,
+    )
+    assert quote["discount_cents"] == 100
+    assert quote["payment_amount_cents"] == 900
+
+
+def test_quote_coupon_allows_redemptions_below_global_limit(db_session, register_org):
+    account = register_org()
+    org_id = UUID(account["organization"]["id"])
+    user_id = UUID(account["user"]["id"])
+    _coupon(db_session, org_id)
+    coupon = db_session.scalar(select(Coupon).where(Coupon.code == "SAVE"))
+    coupon.max_redemptions = 2
+    coupon.per_user_limit = 2
+    db_session.flush()
+
+    _reserve(db_session, account)
+    quote = coupon_service.quote_coupon(
+        db_session, code="SAVE", amount_cents=1000,
+        user_id=user_id, organization_id=org_id,
+    )
+    assert quote["discount_cents"] == 100
+
+
+def test_quote_coupon_rejects_discount_that_rounds_to_zero(db_session, register_org):
+    account = register_org()
+    org_id = UUID(account["organization"]["id"])
+    user_id = UUID(account["user"]["id"])
+    _coupon(db_session, org_id)
+    coupon = db_session.scalar(select(Coupon).where(Coupon.code == "SAVE"))
+    coupon.discount_value = 1
+    db_session.flush()
+
+    with pytest.raises(HTTPException) as error:
+        coupon_service.quote_coupon(
+            db_session, code="SAVE", amount_cents=1,
+            user_id=user_id, organization_id=org_id, lock=True,
+        )
+    assert error.value.status_code == 422

@@ -17,6 +17,46 @@ def _identity(account):
     return UUID(account["organization"]["id"]), UUID(account["user"]["id"])
 
 
+def test_wallet_request_api_preserves_scope_idempotency_and_balance(client, db_session, register_org):
+    account, other = register_org(), register_org()
+    org_id, _ = _identity(account)
+    headers = account["headers"]
+    billing = "/api/v1/billing/wallet"
+    payload = {"amount_cents": 1250, "idempotency_key": "api-topup-request-001"}
+    opened = client.post(f"{billing}/top-up-requests", headers=headers, json=payload)
+    assert opened.status_code == 201, opened.text
+    entry = opened.json()
+    assert entry["status"] == "pending" and entry["amount_cents"] == payload["amount_cents"]
+    again = client.post(f"{billing}/top-up-requests", headers=headers, json=payload)
+    assert again.status_code == 201 and again.json()["id"] == entry["id"]
+    conflict = client.post(f"{billing}/top-up-requests", headers=headers, json={**payload, "amount_cents": 1300})
+    assert conflict.status_code == 409, conflict.text
+
+    route = f"{billing}/finance-requests/{entry['id']}"
+    assert client.post(route + "/cancel", headers=other["headers"]).status_code == 404
+    assert client.post(route + "/review", headers=other["headers"], json={"action": "reject"}).status_code == 404
+    cancelled = client.post(route + "/cancel", headers=headers)
+    assert cancelled.status_code == 200 and cancelled.json()["status"] == "cancelled"
+    newer = client.post(f"{billing}/top-up-requests", headers=headers,
+                        json={**payload, "idempotency_key": "api-topup-request-002"})
+    assert newer.status_code == 201, newer.text
+    reviewed = client.post(f"{billing}/finance-requests/{newer.json()['id']}/review", headers=headers,
+                           json={"action": "reject", "note": "The payer withdrew the request"})
+    assert reviewed.status_code == 200 and reviewed.json()["status"] == "rejected", reviewed.text
+    assert db_session.scalars(select(WalletLedgerEntry).where(
+        WalletLedgerEntry.organization_id == org_id, WalletLedgerEntry.entry_type == "payment_captured",
+    )).all() == []
+
+    notices = client.get(f"{billing}/notifications", headers=headers)
+    assert notices.status_code == 200 and notices.json()["total"] >= 2
+    notification_id = notices.json()["items"][0]["id"]
+    notification = f"{billing}/notifications/{notification_id}/read"
+    assert client.post(notification, headers=other["headers"]).status_code == 404
+    read = client.post(notification, headers=headers)
+    assert read.status_code == 200 and read.json()["read_at"]
+    assert client.post(notification, headers=headers).json()["read_at"] == read.json()["read_at"]
+
+
 def test_finance_request_idempotency_scope_notifications_and_read_access(db_session, register_org):
     account, other = register_org(), register_org()
     org_id, user_id = _identity(account)

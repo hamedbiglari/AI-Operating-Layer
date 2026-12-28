@@ -10,7 +10,7 @@ manual lifecycle (open -> in_progress -> resolved/dismissed).
 import uuid
 
 from sqlalchemy import CheckConstraint, Enum as SAEnum, ForeignKey, ForeignKeyConstraint, Index, String, Text, UniqueConstraint
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -69,6 +69,15 @@ class KnowledgeGap(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         SAEnum(GapRecommendedAction, name="gap_recommended_action", values_callable=lambda e: [m.value for m in e]),
         nullable=True,
     )
+
+    # Section 23: a gap records why it exists, what evidence exists, what is missing,
+    # the suggested resolution, and the full resolution history.
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    existing_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    missing_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    suggested_resolution: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolution_history: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    metadata_: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True)
 
     knowledge_object: Mapped["KnowledgeObject"] = relationship(back_populates="gaps")  # noqa: F821
 

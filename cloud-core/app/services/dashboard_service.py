@@ -19,7 +19,9 @@ from app.models.evidence import Evidence
 from app.models.knowledge_gap import KnowledgeGap
 from app.models.knowledge_object import KnowledgeObject
 from app.models.source import Source
+from app.schemas.source_overview import SourceProcessingReportStatus
 from app.security.chat_ownership import readable_knowledge_gap_clause
+from app.services.source_overview_service import processing_report_status
 
 # processing_state (ADR-122) split into disjoint groups. A partial or flagged
 # extraction is never a success: it is counted under review only.
@@ -99,6 +101,21 @@ def get_summary(db: Session, *, organization_id: UUID, user_id: UUID) -> dict:
         readable_knowledge_gap_clause(user_id),
     )).scalar_one()
 
+    # Publication integrity (master prompt section 20.7/20.8): the same report
+    # statuses as the source-processing report, over the same source scope.
+    integrity = {"retracted_excluded": 0, "review_required": 0, "verification_pending": 0}
+    for integrity_status, count in db.execute(
+        select(Source.publication_integrity_status, func.count()).where(*source_scope)
+        .group_by(Source.publication_integrity_status)
+    ).all():
+        report_status = processing_report_status(integrity_status)
+        if report_status is SourceProcessingReportStatus.NOT_USED_RETRACTED:
+            integrity["retracted_excluded"] += count
+        elif report_status is SourceProcessingReportStatus.NOT_USED_REVIEW_REQUIRED:
+            integrity["review_required"] += count
+        elif report_status is SourceProcessingReportStatus.NOT_USED_VERIFICATION_PENDING:
+            integrity["verification_pending"] += count
+
     return {
         "sources": {"total": sources_total, "added_last_30d": sources_recent},
         "conversions": {
@@ -113,6 +130,7 @@ def get_summary(db: Session, *, organization_id: UUID, user_id: UUID) -> dict:
             "claims_conflicting": claims_conflicting,
             "gaps_open": gaps_open,
         },
+        "publication_integrity": integrity,
         # Not tracked anywhere yet. null means "no data", never zero.
         "duplicate_decisions": None,
         "generated_at": now,

@@ -19,6 +19,9 @@ from app.schemas.source_overview import (
     SourceOverviewItem,
     SourceOverviewPage,
     SourceOverviewSort,
+    SourceProcessingReportItem,
+    SourceProcessingReportPage,
+    SourceProcessingReportStatus,
 )
 from app.security.dependencies import get_current_user, require_roles
 from app.services import document_service, source_overview_service, source_service
@@ -90,6 +93,7 @@ def sources_overview(
             **SourceRead.model_validate(r["source"]).model_dump(),
             counts=r["counts"],
             derived_status=r["derived_status"],
+            report_status=r["report_status"],
             last_activity_at=r["last_activity_at"],
             file_size=r["file_size"],
             mime_type=r["mime_type"],
@@ -98,6 +102,61 @@ def sources_overview(
     ]
     return SourceOverviewPage(
         items=items, total=total, limit=limit, offset=offset, counts_by_status=counts_by_status
+    )
+
+
+# Registered before /{source_id}, which would otherwise match "processing-report".
+@router.get("/processing-report", response_model=SourceProcessingReportPage)
+def sources_processing_report(
+    source_id: UUID | None = Query(default=None, alias="id"),
+    report_status: SourceProcessingReportStatus | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> SourceProcessingReportPage:
+    """Mandatory source-processing report (master prompt section 20.7): every
+    source with its processing status, publication-integrity status and report
+    status, exclusion reason, verification source and verification timestamp.
+    Retracted articles are listed as NOT_USED_RETRACTED."""
+    if source_id:
+        source_service.get_source_or_404(db, source_id=source_id, organization_id=current_user.organization_id,
+                                         user_id=current_user.id)
+        offset = 0
+        report_status = None
+    rows, total, counts = source_overview_service.get_processing_report(
+        db,
+        organization_id=current_user.organization_id,
+        user_id=current_user.id,
+        limit=limit,
+        offset=offset,
+        source_id=source_id,
+        report_status=report_status,
+    )
+    items = [
+        SourceProcessingReportItem(
+            source_id=r["source"].id,
+            title=r["source"].title,
+            source_type=r["source"].source_type,
+            processing_status=r["derived_status"],
+            report_status=SourceProcessingReportStatus(r["report_status"]),
+            exclusion_reason=r["exclusion_reason"],
+            publication_integrity_status=r["publication_integrity_status"],
+            scientific_evidence_eligible=r["scientific_evidence_eligible"],
+            verification_source=r["verification_source"],
+            verification_sources=r["verification_sources"],
+            verification_timestamp=r["verification_timestamp"],
+            retraction_reason=r["retraction_reason"],
+            retraction_notice_url=r["retraction_notice_url"],
+            restricted_contextual_use=r["restricted_contextual_use"],
+            restricted_methodological_use=r["restricted_methodological_use"],
+            evidence=r["counts"]["evidence"],
+            last_activity_at=r["last_activity_at"],
+        )
+        for r in rows
+    ]
+    return SourceProcessingReportPage(
+        items=items, total=total, limit=limit, offset=offset, counts_by_report_status=counts,
     )
 
 

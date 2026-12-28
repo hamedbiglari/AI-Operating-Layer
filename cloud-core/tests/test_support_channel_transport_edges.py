@@ -99,6 +99,16 @@ def test_media_download_revalidates_redirect_target_and_closes_response(monkeypa
     assert blocked.value.blocked is True and len(bad_redirect.requests) == 1
 
 
+def test_media_download_rejects_the_fourth_same_host_redirect(monkeypatch):
+    domain = "https://api.telegram.org"
+    opener = _Opener([_http_error(f"{domain}/hop-{i}", 302, location=f"/hop-{i + 1}") for i in range(4)])
+    monkeypatch.setattr(channels.urllib.request, "build_opener", lambda *_: opener)
+    with pytest.raises(channels.ChannelDeliveryError, match="media redirect was rejected") as blocked:
+        channels._download_provider_bytes(f"{domain}/hop-0", channel="telegram")
+    assert blocked.value.blocked
+    assert [request.full_url for request, _ in opener.requests] == [f"{domain}/hop-{i}" for i in range(4)]
+
+
 @pytest.mark.parametrize(
     "outcome,headers,max_bytes,match,blocked",
     [

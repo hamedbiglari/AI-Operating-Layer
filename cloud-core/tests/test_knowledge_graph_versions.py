@@ -64,3 +64,62 @@ def test_graph_history_is_scoped_to_organization(client: TestClient, register_or
     })
     response = client.get(f"/api/v1/knowledge/{ko['id']}/graph-versions", headers=other["headers"])
     assert response.status_code == 404
+
+
+def test_entity_merge_revisions_every_topic_touched_by_cross_topic_edges(client: TestClient, register_org) -> None:
+    owner = register_org()
+    headers = owner["headers"]
+    first_topic = client.post("/api/v1/knowledge", headers=headers, json={
+        "canonical_name": "Merge source topic", "object_type": "plant",
+    }).json()
+    second_topic = client.post("/api/v1/knowledge", headers=headers, json={
+        "canonical_name": "Connected topic", "object_type": "plant",
+    }).json()
+    source = client.post("/api/v1/entities", headers=headers, json={
+        "knowledge_object_id": first_topic["id"], "entity_type": "compound", "canonical_name": "Mannitol A",
+    }).json()
+    target = client.post("/api/v1/entities", headers=headers, json={
+        "knowledge_object_id": first_topic["id"], "entity_type": "compound", "canonical_name": "Mannitol B",
+    }).json()
+    connected = client.post("/api/v1/entities", headers=headers, json={
+        "knowledge_object_id": second_topic["id"], "entity_type": "compound", "canonical_name": "Alhagi",
+    }).json()
+    edge = client.post("/api/v1/relationships", headers=headers, json={
+        "subject_type": "entity", "subject_id": source["id"], "predicate": "related_to",
+        "object_type": "entity", "object_id": connected["id"],
+    })
+    assert edge.status_code == 201, edge.text
+
+    def latest_version(topic_id: str) -> dict:
+        response = client.get(f"/api/v1/knowledge/{topic_id}/graph-versions", headers=headers)
+        assert response.status_code == 200, response.text
+        versions = response.json()["items"]
+        assert versions
+        return max(versions, key=lambda item: item["version"])
+
+    first_topic_before = latest_version(first_topic["id"])["version"]
+    second_topic_before = latest_version(second_topic["id"])["version"]
+    preview = client.get(
+        f"/api/v1/entities/{source['id']}/merge-preview", headers=headers,
+        params={"target_entity_id": target["id"]},
+    )
+    assert preview.status_code == 200, preview.text
+    merged = client.post(f"/api/v1/entities/{source['id']}/merge", headers=headers, json={
+        "target_entity_id": target["id"], "preview_token": preview.json()["preview_token"],
+        "confirm_merge": True, "notes": "Reviewed duplicate compound identity.",
+    })
+    assert merged.status_code == 201, merged.text
+
+    first_topic_after = latest_version(first_topic["id"])
+    assert first_topic_after["version"] > first_topic_before
+    assert any(change["kind"] == "entity" and change["record_id"] == source["id"]
+               for change in first_topic_after["changes"])
+
+    second_topic_after = latest_version(second_topic["id"])
+    assert second_topic_after["version"] > second_topic_before
+    assert all(change["kind"] == "relationship" for change in second_topic_after["changes"])
+    assert any(
+        change["kind"] == "relationship" and change["record_id"] == edge.json()["id"]
+        and change["after"]["subject_id"] == target["id"]
+        for change in second_topic_after["changes"]
+    )

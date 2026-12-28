@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
-from app.models.enums import SearchDemandSource
+from app.models.enums import ActorType, SearchDemandSource
 from app.services import search_demand_service
 
 D = "/api/v1/demand"
@@ -45,6 +45,32 @@ def test_internal_search_becomes_real_signals(client: TestClient, db_session, re
     assert again["created"] == 0 and again["updated"] == 2
 
 
+def test_top_terms_apply_actor_and_zero_result_filters_before_aggregation(db_session, register_org):
+    org, other = register_org(), register_org()
+    _searches(db_session, org, "mannitol price", 2, zero=True)
+    _searches(db_session, org, "mannitol price", 1)
+    _searches(db_session, org, "mannitol source", 1)
+    _searches(db_session, other, "mannitol price", 4, zero=True)
+    crawler = search_demand_service.record_search(
+        db_session, organization_id=_org_id(org), site_id=None, event_key="crawler-search",
+        search_text="mannitol price", demand_source=SearchDemandSource.ONSITE_SEARCH,
+        occurred_at=datetime.now(timezone.utc), user_agent="GPTBot/1.0", result_count=0,
+    )
+    assert crawler.actor_type == ActorType.AI_CRAWLER
+
+    all_terms, total = search_demand_service.top_terms(db_session, organization_id=_org_id(org))
+    assert total == 2
+    assert [(row["query_text"], row["search_count"], row["zero_result_count"]) for row in all_terms] == [
+        ("mannitol price", 4, 3), ("mannitol source", 1, 0),
+    ]
+    human_misses, filtered_total = search_demand_service.top_terms(
+        db_session, organization_id=_org_id(org), actor_type=ActorType.HUMAN, zero_results_only=True,
+    )
+    assert filtered_total == 1
+    (row,) = human_misses
+    assert (row["query_text"], row["search_count"], row["zero_result_count"]) == ("mannitol price", 2, 2)
+
+
 def test_gsc_export_import_normalises_and_keeps_the_raw_row(client: TestClient, register_org) -> None:
     org = register_org()
     r = client.post(f"{D}/import/gsc-export", headers=org["headers"], files={"file": ("q.csv", GSC_CSV, "text/csv")},
@@ -60,6 +86,51 @@ def test_gsc_export_import_normalises_and_keeps_the_raw_row(client: TestClient, 
     again = client.post(f"{D}/import/gsc-export", headers=org["headers"], files={"file": ("q.csv", GSC_CSV, "text/csv")},
                         data={"period_label": "2026-08"}).json()
     assert again["created"] == 0 and again["updated"] == 2
+
+
+def test_demand_rejects_unknown_sources_and_oversized_imports(client, register_org, monkeypatch):
+    from app.api.v1 import demand
+
+    headers = register_org()["headers"]
+    invalid = client.get(f"{D}/signals", headers=headers, params={"source_type": "unknown"})
+    assert invalid.status_code == 422 and invalid.json()["error"]["message"].startswith("source_type must be")
+
+    monkeypatch.setattr(demand, "MAX_UPLOAD", len(GSC_CSV) - 1)
+    too_large = client.post(f"{D}/import/gsc-export", headers=headers, files={"file": ("q.csv", GSC_CSV)})
+    assert too_large.status_code == 413 and "File larger" in too_large.json()["error"]["message"]
+    assert client.get(f"{D}/signals", headers=headers).json()["total"] == 0
+
+
+def test_gsc_export_rejects_an_extra_row_and_rolls_back_the_import(client, db_session, register_org, monkeypatch):
+    from sqlalchemy.orm import sessionmaker
+
+    from app.db import session as database
+    from app.main import app
+    from app.services import demand_service
+
+    headers = register_org()["headers"]
+    limit = demand_service.MAX_IMPORT_ROWS
+    csv_at_limit = b"Query,Clicks\n,0\n" + b",0\n" * (limit - 1)
+    accepted = client.post(f"{D}/import/gsc-export", headers=headers, files={"file": ("queries.csv", csv_at_limit)})
+    assert accepted.status_code == 201
+    assert accepted.json()["skipped_empty"] == limit
+    over_limit = client.post(f"{D}/import/gsc-export", headers=headers,
+                             files={"file": ("queries.csv", csv_at_limit + b",0\n")})
+    assert over_limit.status_code == 413
+    assert over_limit.json()["error"]["message"] == f"More than {limit} rows."
+
+    # Keep the fixture's outer transaction, while giving each request the production session lifetime.
+    monkeypatch.setattr(database, "SessionLocal", sessionmaker(
+        bind=db_session.connection(), autoflush=False, join_transaction_mode="create_savepoint",
+    ))
+    monkeypatch.delitem(app.dependency_overrides, database.get_db)
+    monkeypatch.setattr(demand_service, "MAX_IMPORT_ROWS", 2)
+    partially_valid = b"Query,Clicks\nfirst term,1\nsecond term,2\nextra query,3\n"
+    rejected = client.post(f"{D}/import/gsc-export", headers=headers,
+                           files={"file": ("queries.csv", partially_valid)})
+    assert rejected.status_code == 413
+    assert rejected.json()["error"]["message"] == "More than 2 rows."
+    assert client.get(f"{D}/signals", headers=headers, params={"source_type": "gsc_export"}).json()["total"] == 0
 
 
 def test_live_connectors_are_honestly_blocked_without_oauth(client: TestClient, register_org, monkeypatch) -> None:

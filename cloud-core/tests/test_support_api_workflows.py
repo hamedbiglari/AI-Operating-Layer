@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from app.models.platform_admin import PlatformAdmin
 from app.models.support_channel import SupportChannelLink, SupportChannelOutbox
-from app.models.support_ticket import SupportTicket, SupportTicketMessage
+from app.models.support_ticket import SupportTicket, SupportTicketAttachment, SupportTicketMessage
 from app.models.user import User
 from app.services import support_channel_service as channels
 
@@ -97,7 +97,15 @@ def test_ticket_owner_admin_and_inbound_email_lifecycle(client, db_session, regi
     changed = client.patch(f"/api/v1/admin/support/tickets/{ticket_id}", headers=admin_headers,
                            json={"status": "waiting_on_user", "priority": "high"})
     assert changed.status_code == 200 and changed.json()["priority"] == "high"
+    unchanged_priority = client.patch(f"/api/v1/admin/support/tickets/{ticket_id}", headers=admin_headers,
+                                      json={"status": "waiting_on_user"})
+    assert unchanged_priority.status_code == 200 and unchanged_priority.json()["priority"] == "high"
     assert client.post(f"/api/v1/support/tickets/{ticket_id}/close", headers=owner["headers"]).status_code == 200
+    closed = client.post(f"/api/v1/support/tickets/{ticket_id}/close", headers=owner["headers"])
+    assert closed.status_code == 200 and closed.json()["status"] == "closed"
+    assert client.delete(
+        f"/api/v1/admin/support/tickets/{ticket_id}/messages/{uuid.uuid4()}", headers=admin_headers,
+    ).status_code == 404
 
     address = f"support+{ticket_id}@example.dev"
     payload = {
@@ -107,7 +115,19 @@ def test_ticket_owner_admin_and_inbound_email_lifecycle(client, db_session, regi
     endpoint = "/api/v1/support/inbound/email"
     assert client.post(endpoint, json=payload).status_code == 401
     headers = {"X-Aiol-Inbound-Token": "mail-secret"}
-    assert client.post(endpoint, headers=headers, json={**payload, "to": "support@example.test"}).status_code == 422
+    for update, expected in (
+        ({"to": f"support+{ticket_id}@other.example.dev"},
+         "Recipient must use support+<ticket UUID>@ the configured support domain."),
+        ({"to": "support+invalid@example.dev"}, "Ticket recipient address is invalid."),
+        ({"message_id": "invalid\r\nmessage-id"}, "The inbound Message-ID is invalid."),
+    ):
+        rejected = client.post(endpoint, headers=headers, json={**payload, **update})
+        assert rejected.status_code == 422
+        assert rejected.json()["error"]["message"] == expected
+    missing = client.post(endpoint, headers=headers, json={**payload, "to": f"support+{uuid.uuid4()}@example.dev"})
+    assert missing.status_code == 404
+    assert missing.json()["error"]["message"] == "Support conversation not found."
+
     received = client.post(endpoint, headers=headers, json=payload)
     assert received.status_code == 201, received.text
     assert received.json()["source"] == "email"
@@ -116,10 +136,52 @@ def test_ticket_owner_admin_and_inbound_email_lifecycle(client, db_session, regi
     mismatch = client.post(endpoint, headers=headers, json={**payload, "from_email": other["user"]["email"],
                                                            "message_id": "<wrong-owner@example.test>"})
     assert mismatch.status_code == 403
+    other_ticket = client.post("/api/v1/support/tickets", headers=other["headers"], json={
+        "subject": "Another tenant", "category": "technical", "priority": "normal",
+        "language": "en", "message": "My ticket must remain isolated.",
+    })
+    assert other_ticket.status_code == 201
+    other_id = other_ticket.json()["id"]
+    conflict = client.post(endpoint, headers=headers, json={
+        **payload, "to": f"support+{other_id}@example.dev", "from_email": other["user"]["email"],
+    })
+    assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "CONFLICT"
+    row = db_session.scalars(select(SupportTicketMessage).where(
+        SupportTicketMessage.provider == "webhook", SupportTicketMessage.external_message_id == payload["message_id"],
+    )).one()
+    assert str(row.id) == received.json()["id"] and str(row.ticket_id) == ticket_id
+    assert str(row.organization_id) == owner["organization"]["id"]
+    assert client.get(f"/api/v1/support/tickets/{other_id}", headers=owner["headers"]).status_code == 404
+
+
+def test_admin_pending_upload_limit_and_removal(client, db_session, register_org, monkeypatch, tmp_path):
+    from app.api.v1 import support
+    from app.services import support_attachment_storage
+
+    owner, platform = register_org(), register_org()
+    _admin(db_session, platform)
+    monkeypatch.setattr(support, "_MAX_SUPPORT_PENDING_ATTACHMENTS", 1)
+    store = support_attachment_storage.SupportAttachmentStore(tmp_path)
+    monkeypatch.setattr(support_attachment_storage, "get_support_attachment_store", lambda: store)
+    created = client.post("/api/v1/support/tickets", headers=owner["headers"], json={
+        "subject": "Attachment limit", "category": "technical", "priority": "normal",
+        "language": "en", "message": "Store one pending attachment.",
+    })
+    assert created.status_code == 201
+    ticket_id = created.json()["id"]
+    endpoint = f"/api/v1/admin/support/tickets/{ticket_id}/attachments"
+    files = {"file": ("details.txt", b"support details", "text/plain")}
+    uploaded = client.post(endpoint, headers=platform["headers"], files=files)
+    assert uploaded.status_code == 201
+    attachment_id = uuid.UUID(uploaded.json()["id"])
+    assert client.post(endpoint, headers=platform["headers"], files=files).status_code == 429
+    assert client.delete(f"{endpoint}/{attachment_id}", headers=owner["headers"]).status_code == 403
+    assert client.delete(f"{endpoint}/{attachment_id}", headers=platform["headers"]).status_code == 204
+    assert db_session.get(SupportTicketAttachment, attachment_id) is None
+    assert client.delete(f"{endpoint}/{attachment_id}", headers=platform["headers"]).status_code == 404
 
 
 def test_ticket_and_durable_outbox_survive_dispatch_queue_outages(client, db_session, register_org, monkeypatch):
-    from app.models.support_ticket import SupportTicket
     from app.workers import tasks
 
     owner = register_org()
@@ -139,6 +201,58 @@ def test_ticket_and_durable_outbox_survive_dispatch_queue_outages(client, db_ses
     assert row is not None and row.subject == "Persistent ticket"
     transcript = client.get(f"/api/v1/support/tickets/{ticket_id}", headers=owner["headers"])
     assert transcript.status_code == 200 and transcript.json()["message_total"] == 1
+
+
+def test_inbound_email_rolls_back_message_and_ticket_when_audit_write_fails(
+    client, db_session, register_org, monkeypatch,
+):
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import Session
+
+    from app.api.v1 import support
+    from app.db.session import get_db
+
+    owner = register_org()
+    monkeypatch.setattr(support.settings, "INBOUND_EMAIL_WEBHOOK_SECRET", SecretStr("inbound-fixture"))
+    monkeypatch.setattr(support.settings, "SUPPORT_EMAIL", "support@example.dev")
+    created = client.post("/api/v1/support/tickets", headers=owner["headers"], json={
+        "subject": "Original state", "category": "technical", "priority": "normal",
+        "language": "en", "message": "Keep the original transcript if the transaction fails.",
+    })
+    assert created.status_code == 201
+    ticket_id = uuid.UUID(created.json()["id"])
+    ticket = db_session.get(SupportTicket, ticket_id)
+    original_state = ticket.status, ticket.last_message_at
+    message_id = "<transaction-fixture@example.dev>"
+    audit_actions = []
+
+    def unavailable_audit(*_args, **kwargs):
+        audit_actions.append(kwargs["action"])
+        raise RuntimeError("Simulated audit write failure")
+
+    monkeypatch.setattr(support, "record_audit_log", unavailable_audit)
+    connection = db_session.connection()
+
+    def request_session():
+        with Session(bind=connection, join_transaction_mode="create_savepoint") as session:
+            yield session
+
+    with monkeypatch.context() as patch:
+        patch.setitem(client.app.dependency_overrides, get_db, request_session)
+        failing_request = TestClient(client.app, raise_server_exceptions=False)
+        failed = failing_request.post("/api/v1/support/inbound/email", headers={
+            "X-Aiol-Inbound-Token": "inbound-fixture",
+        }, json={
+            "to": f"support+{ticket_id}@example.dev", "from_email": owner["user"]["email"],
+            "message_id": message_id, "text": "Roll back this inbound reply.",
+        })
+    assert failed.status_code == 500
+    assert audit_actions == ["support_ticket.email_reply_received"]
+    db_session.refresh(ticket)
+    assert (ticket.status, ticket.last_message_at) == original_state
+    assert db_session.scalar(select(SupportTicketMessage).where(
+        SupportTicketMessage.external_message_id == message_id,
+    )) is None
 
 
 def test_telegram_link_webhook_and_admin_delivery_views(client, db_session, register_org, monkeypatch):
@@ -185,6 +299,23 @@ def test_telegram_link_webhook_and_admin_delivery_views(client, db_session, regi
     outbox = client.get("/api/v1/admin/support/channels/outbox?status=pending", headers=platform["headers"])
     assert outbox.status_code == 200 and outbox.json()["items"] == []
     assert client.get("/api/v1/admin/support/channels/outbox?status=bad", headers=platform["headers"]).status_code == 422
+
+    from app.workers import tasks
+
+    wakes = []
+    monkeypatch.setattr(tasks.dispatch_support_channel_outbox, "delay", lambda: wakes.append(True))
+    ticket = db_session.scalars(select(SupportTicket).where(SupportTicket.channel_link_id == paired.id)).one()
+    reply = client.post(f"/api/v1/admin/support/tickets/{ticket.id}/messages", headers=platform["headers"],
+                        json={"body": "We received your request."})
+    assert reply.status_code == 201 and reply.json()["channel_delivery"] == "queued"
+    assert wakes == [True]
+    pending = client.get("/api/v1/admin/support/channels/outbox?status=pending", headers=platform["headers"])
+    assert pending.status_code == 200
+    [item] = pending.json()["items"]
+    assert item["provider"] == "telegram" and item["status"] == "pending"
+    stored = db_session.get(SupportChannelOutbox, uuid.UUID(item["id"]))
+    assert stored.message_id == uuid.UUID(reply.json()["id"])
+    assert stored.organization_id == ticket.organization_id
 
 
 def test_whatsapp_webhook_verification_and_signed_event_processing(client, db_session, register_org, monkeypatch):
@@ -405,6 +536,11 @@ def test_vacation_support_controls_normalize_answers_and_queue_only_configured_f
     from app.services.support_dialogue import pending_message
     assert pending.body == pending_message("en")
     assert len(email_kicks) == 2
+    previous_generation = client.get(endpoint, headers=platform["headers"]).json()["generation"]
+    disabled = client.put(endpoint, headers=platform["headers"], json={"enabled": False, "answers": []})
+    assert disabled.status_code == 200
+    current = client.get(endpoint, headers=platform["headers"]).json()
+    assert current["policy_id"] is None and current["generation"] == previous_generation + 1
 
 
 def test_platform_admin_can_remove_only_messages_and_tickets_in_selected_support_thread(

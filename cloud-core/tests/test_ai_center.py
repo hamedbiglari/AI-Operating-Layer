@@ -249,6 +249,28 @@ def test_capability_spend_and_adapter_gates_are_explained(client, db_session, or
     assert "no adapter implemented" in reasons["G"] and "lacks capability 'vision'" in reasons["A"] and "spend limit" in reasons["B"]
 
 
+def test_priority_pool_filters_failed_credentials_and_unregistered_models(client, db_session, org):
+    headers = org["headers"]
+    provider, (first, second, third) = _setup_three(client, headers)
+    registered = client.post(f"{B}/models", headers=headers, json={
+        "provider_id": provider["id"], "name": "registered", "capabilities": ["text"],
+    })
+    assert registered.status_code == 201, registered.text
+    disabled = acct(db_session, first)
+    disabled.health_status = "auth_failed"
+    db_session.flush()
+    policy = _pol(db_session, mk_policy(client, headers, "priority_pool", [
+        {"account_id": first["id"], "model": "registered", "required_capability": "text"},
+        {"account_id": second["id"], "model": "unregistered", "required_capability": "text"},
+        {"account_id": third["id"], "model": "registered", "required_capability": "text"},
+    ]))
+    decision = decide(db_session, organization_id=policy.organization_id, policy=policy)
+    assert _chosen(decision) == "C"
+    reasons = {item["account"]: item["reason"] for item in decision.explanation}
+    assert reasons["A"] == "health is auth_failed"
+    assert reasons["B"] == "capability 'text' unknown: model 'unregistered' is not registered"
+
+
 def test_preview_endpoint_explains_and_decisions_are_audited(client, db_session, org):
     h = org["headers"]; _, (a, b, c) = _setup_three(client, h)
     pol = mk_policy(client, h, "priority_pool", [{"account_id": x["id"], "model": "m"} for x in (a, b, c)])
@@ -277,6 +299,8 @@ def test_quota_switch_after_50_of_100_preserves_all_progress(client, db_session,
     h = org["headers"]; _, (a, b, _c) = _setup_three(client, h)
     pol = mk_policy(client, h, "manual_chain", [{"account_id": a["id"], "model": "m"}, {"account_id": b["id"], "model": "m"}])
     job = _job(client, db_session, h, pol, 100, key="docs-100")
+    pending = client.get(f"{B}/jobs/docs-100/handoff", headers=h)
+    assert pending.status_code == 404 and pending.json()["error"]["message"] == "No checkpoint yet"
     A = Scripted(lambda n: (200, ok_body(f"A{n}")) if n <= 50 else (402, {}))
     Bs = Scripted(lambda n: (200, ok_body(f"B{n}")))
     res = ai_job_service.run_job(db_session, job, adapters={acct(db_session, a).id: A.adapter(), acct(db_session, b).id: Bs.adapter()})
@@ -549,6 +573,27 @@ def test_an_admin_can_rename_a_policy_and_change_its_ceiling(client, org):
     assert len(r.json()["steps"]) == 1
 
 
+def test_policy_name_conflicts_do_not_mutate_either_policy(client, org):
+    headers = org["headers"]
+    provider = mk_provider(client, headers)
+    account = mk_account(client, headers, provider["id"], "Routing account")
+    endpoint = f"{B}/routing-policies"
+    body = {"name": "Primary route", "mode": "manual_single",
+            "steps": [{"account_id": account["id"], "model": "m"}]}
+    primary = client.post(endpoint, headers=headers, json=body)
+    assert primary.status_code == 201, primary.text
+    duplicate = client.post(endpoint, headers=headers, json=body)
+    assert duplicate.status_code == 409, duplicate.text
+    backup = client.post(endpoint, headers=headers, json={**body, "name": "Backup route"})
+    assert backup.status_code == 201, backup.text
+    backup_url = f"{endpoint}/{backup.json()['id']}"
+    rename = client.patch(backup_url, headers=headers, json={"name": "Primary route"})
+    assert rename.status_code == 409, rename.text
+    retained = client.get(backup_url, headers=headers)
+    assert retained.status_code == 200 and retained.json()["name"] == "Backup route"
+    assert retained.json()["steps"] == backup.json()["steps"]
+
+
 def test_the_order_of_steps_is_what_an_admin_sets(client, org):
     """This is the priority: position 0 is tried first."""
     h = org["headers"]
@@ -559,6 +604,8 @@ def test_the_order_of_steps_is_what_an_admin_sets(client, org):
     r = client.post(f"{B}/routing-policies/{pol['id']}/steps", headers=h, json={"account_id": a["id"], "model": "third"})
     assert r.status_code == 201
     assert [s[1] for s in _steps(r.json())] == ["first", "second", "third"]
+    missing = client.delete(f"{B}/routing-policies/{pol['id']}/steps/9", headers=h)
+    assert missing.status_code == 404 and missing.json()["error"]["message"] == "No step at that position"
     # promote the last to the front: everything between shifts by one, positions stay 0..n-1
     r = client.post(f"{B}/routing-policies/{pol['id']}/steps/2/move", headers=h, json={"position": 0})
     assert r.status_code == 200

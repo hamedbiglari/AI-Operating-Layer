@@ -40,6 +40,7 @@ from app.models.claim_evidence import ClaimEvidence
 from app.models.enums import ClaimEvidenceStrength, ClaimStatus, EvidenceRelation, EvidenceStatus, EvidenceStrength
 from app.models.evidence import Evidence
 from app.models.source import Source
+from app.models.publication_integrity import RETRACTED_STATUS_VALUES
 from app.security.tenant import get_tenant_scoped_or_404
 from app.services.audit import record_audit_log
 from app.services.claim_service import get_claim_or_404
@@ -352,6 +353,7 @@ def recompute_claim_aggregate(db: Session, *, claim_id: UUID, actor_user_id: UUI
             owner_user_id is not None,
             Source.owner_user_id == owner_user_id,
             Evidence.status == EvidenceStatus.VERIFIED,
+            Source.publication_integrity_status.notin_(RETRACTED_STATUS_VALUES),
         )
     ).all()
 

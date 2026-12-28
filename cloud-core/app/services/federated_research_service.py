@@ -226,6 +226,12 @@ def upsert_source(
     src.acquisition_paths = _acquisition_paths(rec, src.acquisition_paths)
     _classify(src, rec)
     db.flush()
+    if matched == "new":
+        # Sections 18/20: discovery registration must not bypass publication integrity verification.
+        # Without authorized external verification this records VERIFICATION_PENDING (not evidence-eligible).
+        from app.services import publication_integrity_service
+        publication_integrity_service.verify_source_integrity(
+            db, source=src, actor_user_id=owner_user_id, commit=False)
     return src, matched
 
 

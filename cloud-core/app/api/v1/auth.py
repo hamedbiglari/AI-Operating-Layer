@@ -385,7 +385,8 @@ def refresh_session(request: Request, response: Response, db: Session = Depends(
     if outcome.kind != "ok":
         _clear_session_cookie(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
-                            detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]))
+                            detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]),
+                            headers={"Set-Cookie": response.headers["set-cookie"]})
     _set_session_cookie(response, outcome.cookie, outcome.session.expires_at)
     return _browser_token(outcome.user, outcome.session.expires_at)
 
@@ -409,8 +410,12 @@ def read_session_persistence(response: Response, db: Session = Depends(get_db),
     outcome = auth_session_service.read_persistence(db, cookie=session_cookie)
     if outcome.kind != "ok":
         _clear_session_cookie(response)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
-                            detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]))
+        # The exception handler builds a separate response for the error envelope.
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]),
+            headers={"Set-Cookie": response.headers["set-cookie"]},
+        )
     session = outcome.session
     return BrowserSessionPersistenceRead(
         keep_signed_in=session.keep_signed_in,
@@ -435,7 +440,8 @@ def choose_session_persistence(payload: BrowserSessionPersistenceUpdate, respons
     if outcome.kind != "ok":
         _clear_session_cookie(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
-                            detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]))
+                            detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]),
+                            headers={"Set-Cookie": response.headers["set-cookie"]})
     _set_session_cookie(response, outcome.cookie, outcome.session.expires_at)
     return _browser_token(outcome.user, outcome.session.expires_at)
 

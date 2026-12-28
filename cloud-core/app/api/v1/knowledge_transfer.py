@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.models.enums import KNOWLEDGE_EDITOR_ROLES
 from app.models.knowledge_object import KnowledgeObject
+from app.models.knowledge_component_audit import KnowledgeComponentAudit
 from app.models.knowledge_transfer import KnowledgeTransferRecord
 from app.models.user import User
 from app.schemas.common import Page, PaginationParams, SortDirection, SortParams, apply_sort
@@ -32,6 +33,7 @@ from app.schemas.entity_resolution import (
 from app.security.dependencies import get_current_user, is_platform_admin, require_roles
 from app.services import entity_resolution_service, knowledge_reconciliation_service as svc
 from app.services import ai_job_service, knowledge_transfer_job_service
+from app.services import knowledge_component_audit_service
 
 router = APIRouter(prefix="/knowledge-transfer", tags=["knowledge-transfer"])
 
@@ -80,6 +82,21 @@ class PackageOut(BaseModel):
     validation: dict; reconciliation: dict; reprocessed_from_id: UUID | None; created_at: datetime
 
 
+class ComponentAuditReviewIn(BaseModel):
+    disposition: Literal["represented", "duplicate", "contradictory", "irrelevant"]
+    reason: str = Field(min_length=1, max_length=2000)
+    claim_ids: list[UUID] = Field(default_factory=list, max_length=100)
+    evidence_ids: list[UUID] = Field(default_factory=list, max_length=100)
+
+
+class ComponentAuditRetryIn(BaseModel):
+    policy_id: UUID
+
+
+class ComponentAuditSemanticReviewIn(BaseModel):
+    policy_id: UUID
+
+
 class PackageDetail(PackageOut):
     raw: str = Field(description="The package exactly as received")
 
@@ -90,6 +107,108 @@ def submit(body: PackageIn, user: User = Depends(require_roles(*KNOWLEDGE_EDITOR
     rec = svc.ingest(db, organization_id=user.organization_id, knowledge_object_id=body.knowledge_object_id, raw=raw,
                      submitted_by=f"user:{user.id}", actor_user_id=user.id)
     return PackageOut.model_validate(rec)
+
+
+@router.get("/packages/{package_id}/completeness-audit")
+def read_completeness_audit(
+    package_id: UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    package = _require_package_access(db, package_id=package_id, user=user)
+    from fastapi.encoders import jsonable_encoder
+
+    result = knowledge_component_audit_service.package_summary(
+        db, organization_id=user.organization_id, package_id=package.id,
+    )
+    return jsonable_encoder(result)
+
+
+@router.post("/packages/{package_id}/completeness-audit/{audit_id}/review")
+def review_completeness_component(
+    package_id: UUID,
+    audit_id: UUID,
+    body: ComponentAuditReviewIn,
+    user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    from fastapi.encoders import jsonable_encoder
+
+    package = _require_package_access(db, package_id=package_id, user=user)
+    item = db.execute(select(KnowledgeComponentAudit).where(
+        KnowledgeComponentAudit.id == audit_id,
+        KnowledgeComponentAudit.organization_id == user.organization_id,
+        KnowledgeComponentAudit.package_id == package.id,
+    )).scalar_one_or_none()
+    if item is None:
+        raise HTTPException(status_code=404, detail="Completeness audit component not found")
+    reviewed = knowledge_component_audit_service.review_component(
+        db, organization_id=user.organization_id, user_id=user.id, audit_id=audit_id,
+        disposition=body.disposition, reason=body.reason,
+        claim_ids=body.claim_ids, evidence_ids=body.evidence_ids,
+    )
+    return jsonable_encoder({"item": reviewed, "audit": knowledge_component_audit_service.package_summary(
+        db, organization_id=user.organization_id, package_id=package.id,
+    )})
+
+
+@router.post("/packages/{package_id}/completeness-audit/{audit_id}/reprocess", status_code=202)
+def reprocess_completeness_component(
+    package_id: UUID,
+    audit_id: UUID,
+    body: ComponentAuditRetryIn,
+    user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    package = _require_package_access(db, package_id=package_id, user=user)
+    item = db.execute(select(KnowledgeComponentAudit).where(
+        KnowledgeComponentAudit.id == audit_id,
+        KnowledgeComponentAudit.organization_id == user.organization_id,
+        KnowledgeComponentAudit.package_id == package.id,
+    )).scalar_one_or_none()
+    if item is None:
+        raise HTTPException(status_code=404, detail="Completeness audit component not found")
+    job, created = knowledge_component_audit_service.requeue_component(
+        db, organization_id=user.organization_id, user_id=user.id,
+        audit_id=audit_id, policy_id=body.policy_id,
+    )
+    return {"job_key": job.job_key, "status": job.status, "created": created,
+            "attempt": item.attempt + 1, "max_attempts": 3,
+            "coverage_complete": False}
+
+
+@router.post("/packages/{package_id}/completeness-audit/{audit_id}/semantic-review", status_code=202)
+def request_component_semantic_review(
+    package_id: UUID,
+    audit_id: UUID,
+    body: ComponentAuditSemanticReviewIn,
+    background: BackgroundTasks,
+    user: User = Depends(require_roles(*KNOWLEDGE_EDITOR_ROLES)),
+    db: Session = Depends(get_db),
+) -> dict:
+    package = _require_package_access(db, package_id=package_id, user=user)
+    item = db.execute(select(KnowledgeComponentAudit).where(
+        KnowledgeComponentAudit.id == audit_id,
+        KnowledgeComponentAudit.organization_id == user.organization_id,
+        KnowledgeComponentAudit.package_id == package.id,
+    )).scalar_one_or_none()
+    if item is None:
+        raise HTTPException(status_code=404, detail="Completeness audit component not found")
+    job, created = knowledge_component_audit_service.request_semantic_review(
+        db, organization_id=user.organization_id, user_id=user.id,
+        audit_id=audit_id, policy_id=body.policy_id,
+    )
+    # Dispatching a queued idempotent job is safe if a prior HTTP response was
+    # lost before its background task was submitted; the worker lease prevents
+    # concurrent providers from processing the same job.
+    if job.status == "queued":
+        from app.api.v1.ai_center import _run_in_background
+        background.add_task(_run_in_background, job.id)
+    return {
+        "job_id": str(job.id), "job_key": job.job_key, "status": job.status,
+        "created": created, "semantic_review": (item.processing_outcome or {}).get("semantic_review", "queued"),
+        "coverage_complete": False,
+    }
 
 
 @router.post("/documents/{document_id}/extract-claims", status_code=202)

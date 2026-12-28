@@ -52,6 +52,7 @@ from app.models.knowledge_transfer import KnowledgeTransferRecord
 from app.models.source import Source
 from app.schemas.knowledge_transfer import EVIDENCE_ROUTES, KnowledgeTransferPackage, KTPClaim, KTPEvidence
 from app.services import claim_evidence_service, conflict_service, relationship_service
+from app.services import knowledge_component_audit_service
 from app.services.audit import record_audit_log
 from app.services.evidence_service import _element_location, _validate_provenance_chain
 from app.services.knowledge_service import get_knowledge_object_or_404
@@ -415,6 +416,8 @@ def ingest(db: Session, *, organization_id: UUID, knowledge_object_id: UUID, raw
     def invalid(reason: str, details: dict | None = None) -> KnowledgeTransferRecord:
         rec.status, rec.invalid_reason, rec.validation = "invalid", reason[:500], details or {}
         db.add(rec)
+        db.flush()
+        knowledge_component_audit_service.audit_package_input(db, record=rec, output_truncated=truncated)
         db.commit()
         return rec
 
@@ -427,6 +430,10 @@ def ingest(db: Session, *, organization_id: UUID, knowledge_object_id: UUID, raw
         errors = exc.errors(include_input=False) if isinstance(exc, ValidationError) else [{"msg": str(exc)[:300]}]
         return invalid("MALFORMED: not a valid Knowledge Transfer Package v1",
                        {"errors": json.loads(json.dumps(errors, default=str))[:50]})
+    if pkg.processing_status.strip().casefold() != "complete":
+        # A syntactically valid partial package can omit source segments. Preserve its raw
+        # output for review, but do not reconcile a subset as a completed extraction item.
+        return invalid(f"OUTPUT_INCOMPLETE: {pkg.processing_status.strip()}")
     claims_by_local_id = {claim.local_id: claim for claim in pkg.claims}
     for (local_id, role), override in entity_resolution_overrides.items():
         claim = claims_by_local_id.get(local_id)
@@ -578,6 +585,7 @@ def ingest(db: Session, *, organization_id: UUID, knowledge_object_id: UUID, raw
                           "open_questions": pkg.open_questions, "gaps": pkg.gaps, "assumptions": pkg.assumptions,
                           "rejected_interpretations": pkg.rejected_interpretations,
                           "processing_status": pkg.processing_status}
+    knowledge_component_audit_service.audit_package_input(db, record=rec, output_truncated=False)
     record_audit_log(db, organization_id=organization_id, user_id=actor_user_id, action="knowledge_transfer.reconciled",
                      resource_type="knowledge_transfer_package", resource_id=rec.id,
                      new_value={"status": rec.status, "accepted_claims": accepted_n, "submitted_by": submitted_by,

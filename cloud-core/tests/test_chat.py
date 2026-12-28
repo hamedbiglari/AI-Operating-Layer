@@ -174,9 +174,9 @@ def test_a_malformed_bearer_token_is_also_401(client) -> None:
     assert r.status_code == 401
 
 
-def test_only_owners_and_admins_can_read_or_change_chat_settings(client, register_org,
+def test_only_owners_and_admins_can_read_or_change_chat_settings(client, funded_register_org,
                                                                  viewer_headers) -> None:
-    org = register_org()
+    org = funded_register_org()
     assert client.get(f"{C}/settings", headers=org["headers"]).status_code == 200
     assert client.get(f"{C}/settings", headers=viewer_headers).status_code == 403
     assert client.put(f"{C}/settings", headers=viewer_headers,
@@ -184,16 +184,16 @@ def test_only_owners_and_admins_can_read_or_change_chat_settings(client, registe
 
 
 # ============================================================ settings (§14)
-def test_the_chat_is_off_until_someone_turns_it_on(client, register_org) -> None:
-    org = register_org()
+def test_the_chat_is_off_until_someone_turns_it_on(client, funded_register_org) -> None:
+    org = funded_register_org()
     cfg = client.get(f"{C}/config", headers=org["headers"]).json()
     assert cfg["enabled"] is False and cfg["model_configured"] is False
     # and a disabled chat refuses to open a conversation rather than half-working
     assert client.post(f"{C}/conversations", headers=org["headers"], json={}).status_code == 403
 
 
-def test_settings_refuse_another_organizations_topic(client, register_org, db_session) -> None:
-    mine, theirs = register_org(), register_org()
+def test_settings_refuse_another_organizations_topic(client, funded_register_org, db_session) -> None:
+    mine, theirs = funded_register_org(), funded_register_org()
     other_topic = _topic(client, theirs["headers"], db_session, n=1, name="Saffron")
     r = client.put(f"{C}/settings", headers=mine["headers"],
                    json={"enabled": True, "allowed_knowledge_object_ids": [other_topic["id"]]})
@@ -201,16 +201,16 @@ def test_settings_refuse_another_organizations_topic(client, register_org, db_se
     assert svc.get_settings(db_session, uuid.UUID(mine["organization"]["id"])) is None
 
 
-def test_settings_refuse_another_organizations_routing_policy(client, register_org, db_session) -> None:
-    mine, theirs = register_org(), register_org()
+def test_settings_refuse_another_organizations_routing_policy(client, funded_register_org, db_session) -> None:
+    mine, theirs = funded_register_org(), funded_register_org()
     pol, _ = _policy(client, theirs["headers"])
     r = client.put(f"{C}/settings", headers=mine["headers"],
                    json={"enabled": True, "routing_policy_id": pol["id"]})
     assert r.status_code == 404
 
 
-def test_saving_settings_is_audited(client, register_org, db_session) -> None:
-    org = register_org()
+def test_saving_settings_is_audited(client, funded_register_org, db_session) -> None:
+    org = funded_register_org()
     _enable(client, org["headers"], max_output_tokens=900)
     rows = db_session.execute(text(
         "SELECT action FROM audit_logs WHERE organization_id = :o AND action = 'chat.settings_saved'"),
@@ -218,15 +218,39 @@ def test_saving_settings_is_audited(client, register_org, db_session) -> None:
     assert rows == ["chat.settings_saved"]
 
 
-def test_an_unknown_setting_is_refused_rather_than_ignored(client, register_org) -> None:
-    org = register_org()
+def test_an_unknown_setting_is_refused_rather_than_ignored(client, funded_register_org) -> None:
+    org = funded_register_org()
     r = client.put(f"{C}/settings", headers=org["headers"], json={"enabled": True, "nonsense": 1})
     assert r.status_code == 422
+    empty = client.put(f"{C}/settings", headers=org["headers"], json={})
+    assert empty.status_code == 422 and empty.json()["error"]["message"] == "No settings were supplied."
+
+
+def test_stream_sanitizes_internal_failures_and_leaves_no_turn(client, register_org, db_session, monkeypatch):
+    headers = register_org()["headers"]
+    _enable(client, headers)
+    convo = _convo(db_session, client, headers)
+
+    def failed(*args, **kwargs):
+        raise RuntimeError("Private state from a failed chat backend")
+
+    monkeypatch.setattr(svc, "ask", failed)
+    response = client.post(f"{C}/conversations/{convo.id}/messages/stream", headers=headers,
+                           json={"question": "Show my evidence."})
+    assert response.status_code == 200 and response.headers["content-type"].startswith("text/event-stream")
+    event, data = response.text.strip().splitlines()
+    assert event == "event: error"
+    assert json.loads(data.removeprefix("data: ")) == {
+        "status": 500, "reason": None, "message": "Something went wrong on the server.",
+    }
+    assert db_session.scalar(select(ConversationMessage.id).where(
+        ConversationMessage.conversation_id == convo.id,
+    )) is None
 
 
 # ============================================================ isolation (§13.3)
-def test_conversations_are_private_to_their_author(client, register_org, db_session) -> None:
-    a, b = register_org(), register_org()
+def test_conversations_are_private_to_their_author(client, funded_register_org, db_session) -> None:
+    a, b = funded_register_org(), funded_register_org()
     _enable(client, a["headers"])
     _enable(client, b["headers"])
     mine = client.post(f"{C}/conversations", headers=a["headers"], json={"title": "mine"}).json()
@@ -242,11 +266,11 @@ def test_conversations_are_private_to_their_author(client, register_org, db_sess
 
 
 def test_a_second_user_in_the_same_organization_cannot_read_the_first_users_thread(
-        client, register_org, db_session) -> None:
+        client, funded_register_org, db_session) -> None:
     """Tenant isolation is not enough here — §13.8 requires per-USER isolation inside one tenant."""
     from tests.conftest import bearer_header
 
-    org = register_org()
+    org = funded_register_org()
     _enable(client, org["headers"])
     mine = client.post(f"{C}/conversations", headers=org["headers"], json={"title": "mine"}).json()
     other = client.post("/api/v1/users", headers=org["headers"],
@@ -259,9 +283,9 @@ def test_a_second_user_in_the_same_organization_cannot_read_the_first_users_thre
     assert client.get(f"{C}/conversations", headers=h2).json()["total"] == 0
 
 
-def test_a_message_belonging_to_another_user_is_not_addressable(client, register_org,
+def test_a_message_belonging_to_another_user_is_not_addressable(client, funded_register_org,
                                                                 db_session) -> None:
-    a, b = register_org(), register_org()
+    a, b = funded_register_org(), funded_register_org()
     _enable(client, a["headers"])
     _enable(client, b["headers"])
     convo = _convo(db_session, client, a["headers"], title="t")
@@ -444,9 +468,9 @@ def test_units_that_do_not_fit_one_answer_are_reported_never_dropped(client, fun
     assert "did not fit" in msg.limitation
 
 
-def test_nothing_retrieved_asks_for_research_instead_of_inventing(client, register_org,
+def test_nothing_retrieved_asks_for_research_instead_of_inventing(client, funded_register_org,
                                                                   db_session) -> None:
-    org = register_org()
+    org = funded_register_org()
     pol, acct = _policy(client, org["headers"])
     topic = _topic(client, org["headers"], db_session, n=2)
     _enable(client, org["headers"], routing_policy_id=pol["id"])
@@ -468,8 +492,8 @@ def test_nothing_retrieved_asks_for_research_instead_of_inventing(client, regist
     assert req.knowledge_gap_id is not None, "the gap was recorded in the knowledge layer"
 
 
-def test_with_research_disabled_an_empty_result_is_unknown(client, register_org, db_session) -> None:
-    org = register_org()
+def test_with_research_disabled_an_empty_result_is_unknown(client, funded_register_org, db_session) -> None:
+    org = funded_register_org()
     pol, acct = _policy(client, org["headers"])
     topic = _topic(client, org["headers"], db_session, n=2)
     _enable(client, org["headers"], routing_policy_id=pol["id"], online_research="disabled")
@@ -485,9 +509,9 @@ def test_with_research_disabled_an_empty_result_is_unknown(client, register_org,
         ConversationResearchRequest.conversation_id == convo.id)).scalars().all() == []
 
 
-def test_no_library_topics_returns_the_settings_guidance_without_calling_a_model(client, register_org,
+def test_no_library_topics_returns_the_settings_guidance_without_calling_a_model(client, funded_register_org,
                                                                                    db_session) -> None:
-    org = register_org()
+    org = funded_register_org()
     policy, account = _policy(client, org["headers"])
     _enable(client, org["headers"], routing_policy_id=policy["id"])
     convo = _convo(db_session, client, org["headers"])
@@ -504,9 +528,9 @@ def test_no_library_topics_returns_the_settings_guidance_without_calling_a_model
         ConversationResearchRequest.conversation_id == convo.id)).scalars().all() == []
 
 
-def test_workspace_preauthorization_does_not_override_the_users_opt_out(client, register_org,
+def test_workspace_preauthorization_does_not_override_the_users_opt_out(client, funded_register_org,
                                                                         db_session) -> None:
-    org = register_org()
+    org = funded_register_org()
     policy, account = _policy(client, org["headers"])
     topic = _topic(client, org["headers"], db_session, n=1)
     _enable(client, org["headers"], routing_policy_id=policy["id"], online_research="preauthorized")
@@ -524,9 +548,9 @@ def test_workspace_preauthorization_does_not_override_the_users_opt_out(client, 
         ConversationResearchRequest.conversation_id == convo.id)).scalars().all() == []
 
 
-def test_insufficient_model_output_is_not_shown_before_user_approval(client, register_org,
+def test_insufficient_model_output_is_not_shown_before_user_approval(client, funded_register_org,
                                                                       db_session) -> None:
-    org = register_org()
+    org = funded_register_org()
     policy, account = _policy(client, org["headers"])
     topic = _topic(client, org["headers"], db_session, n=1)
     _enable(client, org["headers"], routing_policy_id=policy["id"])
@@ -591,9 +615,9 @@ def test_online_research_waits_until_all_matching_local_evidence_is_consulted(cl
         ConversationResearchRequest.conversation_id == convo.id)).scalars().all() == []
 
 
-def test_preauthorized_research_still_records_its_authorization(client, register_org,
+def test_preauthorized_research_still_records_its_authorization(client, funded_register_org,
                                                                  db_session, monkeypatch) -> None:
-    org = register_org()
+    org = funded_register_org()
     pol, acct = _policy(client, org["headers"])
     topic = _topic(client, org["headers"], db_session, n=2)
     _enable(client, org["headers"], routing_policy_id=pol["id"], online_research="preauthorized")
@@ -619,9 +643,9 @@ def test_preauthorized_research_still_records_its_authorization(client, register
             f"the wording must not claim research produced anything: {claim!r}")
 
 
-def test_without_a_routing_policy_the_chat_says_so_instead_of_guessing(client, register_org,
+def test_without_a_routing_policy_the_chat_says_so_instead_of_guessing(client, funded_register_org,
                                                                        db_session) -> None:
-    org = register_org()
+    org = funded_register_org()
     topic = _topic(client, org["headers"], db_session, n=2)
     _enable(client, org["headers"])                       # enabled, but no model configured
     convo = _convo(db_session, client, org["headers"], knowledge_object_id=topic["id"])
@@ -682,8 +706,8 @@ def test_the_allow_list_keeps_the_chat_out_of_other_topics(client, funded_regist
     assert searched == {allowed["id"]}
 
 
-def test_pinning_a_topic_the_allow_list_excludes_is_refused(client, register_org, db_session) -> None:
-    org = register_org()
+def test_pinning_a_topic_the_allow_list_excludes_is_refused(client, funded_register_org, db_session) -> None:
+    org = funded_register_org()
     allowed = _topic(client, org["headers"], db_session, n=1, name="Taranjabin")
     other = _topic(client, org["headers"], db_session, n=1, name="Saffron")
     _enable(client, org["headers"], allowed_knowledge_object_ids=[allowed["id"]])
@@ -692,8 +716,8 @@ def test_pinning_a_topic_the_allow_list_excludes_is_refused(client, register_org
     assert r.status_code == 403
 
 
-def test_with_no_topic_in_scope_the_chat_asks_for_sources(client, register_org, db_session) -> None:
-    org = register_org()
+def test_with_no_topic_in_scope_the_chat_asks_for_sources(client, funded_register_org, db_session) -> None:
+    org = funded_register_org()
     _enable(client, org["headers"])                        # enabled, but the org has no knowledge objects
     convo = _convo(db_session, client, org["headers"])
 
@@ -739,8 +763,8 @@ def test_knowledge_reaches_the_model_fenced_as_untrusted_data(client, funded_reg
 
 
 # ============================================================ limits (§13.9)
-def test_the_daily_limit_is_enforced(client, register_org, db_session) -> None:
-    org = register_org()
+def test_the_daily_limit_is_enforced(client, funded_register_org, db_session) -> None:
+    org = funded_register_org()
     _enable(client, org["headers"], messages_per_user_per_day=1)
     convo = _convo(db_session, client, org["headers"])
     user = _user(db_session, org)
@@ -751,8 +775,8 @@ def test_the_daily_limit_is_enforced(client, register_org, db_session) -> None:
     assert getattr(exc.value, "status_code", None) == 429
 
 
-def test_config_reports_the_remaining_allowance(client, register_org, db_session) -> None:
-    org = register_org()
+def test_config_reports_the_remaining_allowance(client, funded_register_org, db_session) -> None:
+    org = funded_register_org()
     _enable(client, org["headers"], messages_per_user_per_day=5)
     cfg = client.get(f"{C}/config", headers=org["headers"]).json()
     assert cfg["enabled"] is True
@@ -760,8 +784,8 @@ def test_config_reports_the_remaining_allowance(client, register_org, db_session
 
 
 # ============================================================ thread management
-def test_an_archived_conversation_refuses_new_questions(client, register_org, db_session) -> None:
-    org = register_org()
+def test_an_archived_conversation_refuses_new_questions(client, funded_register_org, db_session) -> None:
+    org = funded_register_org()
     _enable(client, org["headers"])
     convo = client.post(f"{C}/conversations", headers=org["headers"], json={}).json()
     assert client.post(f"{C}/conversations/{convo['id']}/archive",
@@ -773,8 +797,8 @@ def test_an_archived_conversation_refuses_new_questions(client, register_org, db
                        headers=org["headers"]).status_code == 200
 
 
-def test_a_conversation_is_titled_from_its_first_question(client, register_org, db_session) -> None:
-    org = register_org()
+def test_a_conversation_is_titled_from_its_first_question(client, funded_register_org, db_session) -> None:
+    org = funded_register_org()
     _enable(client, org["headers"])
     convo = _convo(db_session, client, org["headers"])
     assert convo.title is None
@@ -784,9 +808,9 @@ def test_a_conversation_is_titled_from_its_first_question(client, register_org, 
     assert convo.title == "What is known about mannitol?"
 
 
-def test_search_finds_a_thread_by_the_text_of_one_of_its_turns(client, register_org,
+def test_search_finds_a_thread_by_the_text_of_one_of_its_turns(client, funded_register_org,
                                                                db_session) -> None:
-    org = register_org()
+    org = funded_register_org()
     _enable(client, org["headers"])
     convo = _convo(db_session, client, org["headers"], title="Untitled thread")
     svc._add_message(db_session, convo, role="user", text="a question about chromatography")
@@ -798,8 +822,8 @@ def test_search_finds_a_thread_by_the_text_of_one_of_its_turns(client, register_
     assert miss["total"] == 0
 
 
-def test_messages_are_listed_in_reading_order_by_default(client, register_org, db_session) -> None:
-    org = register_org()
+def test_messages_are_listed_in_reading_order_by_default(client, funded_register_org, db_session) -> None:
+    org = funded_register_org()
     _enable(client, org["headers"])
     convo = _convo(db_session, client, org["headers"])
     for i in range(3):
@@ -814,8 +838,8 @@ def test_messages_are_listed_in_reading_order_by_default(client, register_org, d
     assert [m["position"] for m in desc] == [3, 2, 1]
 
 
-def test_stale_conversation_cannot_persist_a_late_answer(client, register_org, db_session) -> None:
-    org = register_org()
+def test_stale_conversation_cannot_persist_a_late_answer(client, funded_register_org, db_session) -> None:
+    org = funded_register_org()
     _enable(client, org["headers"])
     convo = _convo(db_session, client, org["headers"])
     db_session.execute(
@@ -829,8 +853,8 @@ def test_stale_conversation_cannot_persist_a_late_answer(client, register_org, d
     assert error.value.status_code == 404
 
 
-def test_deleting_a_conversation_removes_its_turns(client, register_org, db_session) -> None:
-    org = register_org()
+def test_deleting_a_conversation_removes_its_turns(client, funded_register_org, db_session) -> None:
+    org = funded_register_org()
     _enable(client, org["headers"])
     convo = _convo(db_session, client, org["headers"])
     svc._add_message(db_session, convo, role="user", text="x")
@@ -842,8 +866,8 @@ def test_deleting_a_conversation_removes_its_turns(client, register_org, db_sess
         ConversationMessage.conversation_id == cid)).scalars().all() == []
 
 
-def test_deletion_purges_linked_ai_job_payload_and_prevents_rerun(client, register_org, db_session):
-    org = register_org()
+def test_deletion_purges_linked_ai_job_payload_and_prevents_rerun(client, funded_register_org, db_session):
+    org = funded_register_org()
     headers = org["headers"]
     _enable(client, headers)
     convo = _convo(db_session, client, headers)
@@ -872,11 +896,11 @@ def test_deletion_purges_linked_ai_job_payload_and_prevents_rerun(client, regist
 
 
 def test_chat_retention_uses_latest_activity_and_preserves_saved_knowledge(
-    register_org, db_session, monkeypatch,
+    funded_register_org, db_session, monkeypatch,
 ):
     from sqlalchemy.exc import SQLAlchemyError
 
-    enabled, disabled = register_org(), register_org()
+    enabled, disabled = funded_register_org(), funded_register_org()
     now = datetime(2026, 11, 19, 12, tzinfo=timezone.utc)
     old = now - timedelta(days=8)
     recent = now - timedelta(days=1)
@@ -951,8 +975,8 @@ def test_chat_retention_uses_latest_activity_and_preserves_saved_knowledge(
     assert all(entry.user_id is None and entry.new_value["reason"] == "retention" for entry in audits)
 
 
-def test_private_upload_is_owner_scoped_and_cascades_with_conversation(client, register_org, db_session):
-    org, other = register_org(), register_org()
+def test_private_upload_is_owner_scoped_and_cascades_with_conversation(client, funded_register_org, db_session):
+    org, other = funded_register_org(), funded_register_org()
     headers = org["headers"]
     _enable(client, headers)
     cid = _convo(db_session, client, headers).id
@@ -966,6 +990,8 @@ def test_private_upload_is_owner_scoped_and_cascades_with_conversation(client, r
     download = f"{endpoint}/{upload['id']}"
     assert client.get(endpoint, headers=headers).json() == [upload]
     assert client.get(download, headers=other["headers"]).status_code == 404
+    missing = client.get(f"{endpoint}/{uuid.uuid4()}", headers=headers)
+    assert missing.status_code == 404 and missing.json()["error"]["message"] == "File not found."
     downloaded = client.get(download, headers=headers)
     assert downloaded.content == b"private bytes"
     assert downloaded.headers["content-disposition"].startswith("attachment;")
@@ -984,8 +1010,8 @@ def test_private_upload_is_owner_scoped_and_cascades_with_conversation(client, r
     assert client.get(download, headers=headers).status_code == 404
 
 
-def test_saved_knowledge_survives_chat_and_source_deletion(client, register_org, db_session):
-    org, other = register_org(), register_org()
+def test_saved_knowledge_survives_chat_and_source_deletion(client, funded_register_org, db_session):
+    org, other = funded_register_org(), funded_register_org()
     headers = org["headers"]
     _enable(client, headers)
     convo = _convo(db_session, client, headers)
@@ -1021,8 +1047,8 @@ def test_saved_knowledge_survives_chat_and_source_deletion(client, register_org,
     assert client.get(f"{C}/saved-knowledge", headers=other["headers"]).json()["total"] == 0
 
 
-def test_saved_knowledge_sorting_applies_before_pagination(client, register_org, db_session):
-    org = register_org()
+def test_saved_knowledge_sorting_applies_before_pagination(client, funded_register_org, db_session):
+    org = funded_register_org()
     now = datetime.now(timezone.utc)
     older_id, lower_id, higher_id = sorted(uuid.uuid4() for _ in range(3))
     for item_id, created_at in ((lower_id, now), (older_id, now - timedelta(days=1)), (higher_id, now)):
@@ -1047,8 +1073,8 @@ def test_saved_knowledge_sorting_applies_before_pagination(client, register_org,
 
 
 # ============================================================ feedback & research
-def test_feedback_is_recorded_once_per_user_per_answer(client, register_org, db_session) -> None:
-    org = register_org()
+def test_feedback_is_recorded_once_per_user_per_answer(client, funded_register_org, db_session) -> None:
+    org = funded_register_org()
     _enable(client, org["headers"])
     convo = _convo(db_session, client, org["headers"])
     msg = svc._add_message(db_session, convo, role="assistant", text="an answer",
@@ -1066,8 +1092,8 @@ def test_feedback_is_recorded_once_per_user_per_answer(client, register_org, db_
     assert count == 1
 
 
-def test_feedback_rejects_a_rating_outside_the_vocabulary(client, register_org, db_session) -> None:
-    org = register_org()
+def test_feedback_rejects_a_rating_outside_the_vocabulary(client, funded_register_org, db_session) -> None:
+    org = funded_register_org()
     _enable(client, org["headers"])
     convo = _convo(db_session, client, org["headers"])
     msg = svc._add_message(db_session, convo, role="assistant", text="a", answer_state="UNKNOWN")
@@ -1076,9 +1102,9 @@ def test_feedback_rejects_a_rating_outside_the_vocabulary(client, register_org, 
                        json={"rating": "brilliant"}).status_code == 422
 
 
-def test_a_research_request_can_be_approved_then_not_approved_twice(client, register_org,
+def test_a_research_request_can_be_approved_then_not_approved_twice(client, funded_register_org,
                                                                     db_session, monkeypatch) -> None:
-    org = register_org()
+    org = funded_register_org()
     pol, acct = _policy(client, org["headers"])
     topic = _topic(client, org["headers"], db_session, n=1)
     _enable(client, org["headers"], routing_policy_id=pol["id"])
@@ -1099,9 +1125,9 @@ def test_a_research_request_can_be_approved_then_not_approved_twice(client, regi
     assert again.status_code == 409
 
 
-def test_a_user_can_reject_online_research_without_starting_it(client, register_org,
+def test_a_user_can_reject_online_research_without_starting_it(client, funded_register_org,
                                                                db_session, monkeypatch) -> None:
-    org = register_org()
+    org = funded_register_org()
     policy, account = _policy(client, org["headers"])
     topic = _topic(client, org["headers"], db_session, n=1)
     _enable(client, org["headers"], routing_policy_id=policy["id"])
@@ -1122,9 +1148,9 @@ def test_a_user_can_reject_online_research_without_starting_it(client, register_
     assert started == []
 
 
-def test_approval_is_denied_after_the_user_revokes_online_consent(client, register_org,
+def test_approval_is_denied_after_the_user_revokes_online_consent(client, funded_register_org,
                                                                    db_session, monkeypatch) -> None:
-    org = register_org()
+    org = funded_register_org()
     policy, account = _policy(client, org["headers"])
     topic = _topic(client, org["headers"], db_session, n=1)
     _enable(client, org["headers"], routing_policy_id=policy["id"])
@@ -1147,8 +1173,8 @@ def test_approval_is_denied_after_the_user_revokes_online_consent(client, regist
     assert started == []
 
 
-def test_a_research_request_can_be_cancelled(client, register_org, db_session) -> None:
-    org = register_org()
+def test_a_research_request_can_be_cancelled(client, funded_register_org, db_session) -> None:
+    org = funded_register_org()
     pol, acct = _policy(client, org["headers"])
     topic = _topic(client, org["headers"], db_session, n=1)
     _enable(client, org["headers"], routing_policy_id=pol["id"])
@@ -1161,10 +1187,17 @@ def test_a_research_request_can_be_cancelled(client, register_org, db_session) -
 
     r = client.post(f"{C}/research-requests/{req.id}/cancel", headers=org["headers"])
     assert r.status_code == 200 and r.json()["state"] == "cancelled"
+    repeated = client.post(f"{C}/research-requests/{req.id}/cancel", headers=org["headers"])
+    assert repeated.status_code == 409 and repeated.json()["error"]["message"] == "This request is already cancelled."
+    cancelled = client.get(f"{C}/research-requests", headers=org["headers"], params={"state": "cancelled", "limit": 1})
+    assert cancelled.status_code == 200 and cancelled.json()["total"] == 1
+    assert [row["id"] for row in cancelled.json()["items"]] == [str(req.id)]
+    pending = client.get(f"{C}/research-requests", headers=org["headers"], params={"state": "pending_approval"})
+    assert pending.status_code == 200 and pending.json()["total"] == 0
 
 
-def test_another_users_research_request_is_not_decidable(client, register_org, db_session) -> None:
-    a, b = register_org(), register_org()
+def test_another_users_research_request_is_not_decidable(client, funded_register_org, db_session) -> None:
+    a, b = funded_register_org(), funded_register_org()
     pol, acct = _policy(client, a["headers"])
     topic = _topic(client, a["headers"], db_session, n=1)
     _enable(client, a["headers"], routing_policy_id=pol["id"])
@@ -1183,12 +1216,12 @@ def test_another_users_research_request_is_not_decidable(client, register_org, d
 
 # ============================================================ schema invariants
 def test_an_assistant_turn_without_an_answer_state_is_refused_by_the_database(
-        client, register_org, db_session) -> None:
+        client, funded_register_org, db_session) -> None:
     """The §13.5 rule is enforced in the schema, not only in the service: no answer can be stored
     without declaring what kind of answer it is."""
     from sqlalchemy import exc
 
-    org = register_org()
+    org = funded_register_org()
     _enable(client, org["headers"])
     convo = _convo(db_session, client, org["headers"])
     db_session.add(ConversationMessage(organization_id=convo.organization_id, conversation_id=convo.id,
@@ -1198,10 +1231,10 @@ def test_an_assistant_turn_without_an_answer_state_is_refused_by_the_database(
     db_session.rollback()
 
 
-def test_a_user_turn_may_not_carry_an_answer_state(client, register_org, db_session) -> None:
+def test_a_user_turn_may_not_carry_an_answer_state(client, funded_register_org, db_session) -> None:
     from sqlalchemy import exc
 
-    org = register_org()
+    org = funded_register_org()
     _enable(client, org["headers"])
     convo = _convo(db_session, client, org["headers"])
     db_session.add(ConversationMessage(organization_id=convo.organization_id, conversation_id=convo.id,
@@ -1231,8 +1264,8 @@ def test_citations_keep_every_evidence_row_not_only_the_one_displayed(client, fu
     assert cite.location["knowledge_object_id"] == topic["id"]
 
 
-def test_chat_settings_are_one_row_per_organization(client, register_org, db_session) -> None:
-    org = register_org()
+def test_chat_settings_are_one_row_per_organization(client, funded_register_org, db_session) -> None:
+    org = funded_register_org()
     _enable(client, org["headers"], max_output_tokens=500)
     _enable(client, org["headers"], max_output_tokens=700)
     rows = db_session.execute(select(ChatSettings).where(

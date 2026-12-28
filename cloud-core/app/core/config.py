@@ -262,6 +262,12 @@ class Settings(BaseSettings):
     # derived from SECRET_KEY when unset.
     DEVICE_PSEUDONYM_KEY: SecretStr | None = None
     DEVICE_PSEUDONYM_KEY_VERSION: int = 1
+    # --- Publication integrity (master prompt section 20) ---
+    # External publication-status verification (Crossref / Europe PMC / PubMed)
+    # requires explicit authorization. Default False: sources are recorded as
+    # VERIFICATION_PENDING and are not scientific-evidence eligible until a
+    # verification runs. Never silently treat "not checked" as "not retracted".
+    PUBLICATION_INTEGRITY_EXTERNAL_VERIFICATION: bool = False
 
     # --- Embeddings ---
     # Kept configurable so the vector dimension is never hard-coded into

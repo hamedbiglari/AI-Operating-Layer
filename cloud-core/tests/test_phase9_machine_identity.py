@@ -182,6 +182,27 @@ def test_rotation_issues_a_new_token_and_retires_the_old(client: TestClient, reg
     assert client.get("/api/v1/adapter/identity", headers=_machine(old_token)).status_code == 401
     assert client.get("/api/v1/adapter/identity", headers=_machine(new_token)).status_code == 200
 
+    repeated = client.post(f"/api/v1/credentials/{credential['id']}/rotate", headers=org["headers"])
+    assert repeated.status_code == 422
+    assert repeated.json()["error"]["message"] == "Only an active credential can be rotated (this one is 'rotated')."
+    credentials = client.get(f"/api/v1/installations/{inst['id']}/credentials", headers=org["headers"])
+    assert credentials.status_code == 200
+    assert sorted(item["status"] for item in credentials.json()["items"]) == ["active", "rotated"]
+
+
+def test_installation_listing_filters_by_adapter_without_crossing_tenants(client, register_org):
+    org, foreign = register_org(), register_org()
+    installation = _installation(client, org["headers"])
+    _installation(client, foreign["headers"])
+    path = "/api/v1/installations"
+    response = client.get(path, headers=org["headers"], params={"adapter_type": "wordpress", "limit": 1})
+    assert response.status_code == 200 and response.json()["total"] == 1
+    assert response.json()["items"][0]["id"] == installation["id"]
+    empty_page = client.get(path, headers=org["headers"],
+                            params={"adapter_type": "wordpress", "limit": 1, "offset": 1})
+    assert empty_page.status_code == 200 and empty_page.json()["total"] == 1
+    assert empty_page.json()["items"] == []
+
 
 def test_expired_credential_is_rejected(client: TestClient, register_org) -> None:
     org = register_org()
@@ -270,10 +291,19 @@ def test_adapter_mapping_list_never_shows_another_orgs_mappings(client: TestClie
         )
         if org is org_a:
             token_a = token
+            site_a = site
 
     listing = client.get("/api/v1/adapter/mappings", headers=_machine(token_a)).json()
     assert listing["total"] == 1
     assert listing["items"][0]["wordpress_post_id"] == 11
+
+    mapping = listing["items"][0]
+    filters = {"site_id": site_a["id"], "object_type": "knowledge_object", "sync_status": mapping["sync_status"]}
+    filtered = client.get("/api/v1/mappings", headers=org_a["headers"], params=filters)
+    assert filtered.status_code == 200 and filtered.json()["total"] == 1
+    assert filtered.json()["items"][0]["id"] == mapping["id"]
+    foreign = client.get("/api/v1/mappings", headers=org_b["headers"], params=filters)
+    assert foreign.status_code == 200 and foreign.json()["total"] == 0
 
 
 def test_user_cannot_see_another_orgs_installations(client: TestClient, register_org) -> None:

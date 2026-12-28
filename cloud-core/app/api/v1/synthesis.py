@@ -24,11 +24,19 @@ from app.ai.context_assembly import Budgets
 from app.db.session import get_db
 from app.models.ai_center import AIJob
 from app.models.enums import ADMIN_ROLES, KNOWLEDGE_EDITOR_ROLES
-from app.models.synthesis import SynthesisRun, SynthesisUnit
+from app.models.synthesis import (
+    SCREENING_DECISIONS,
+    SCREENING_STAGES,
+    SYSTEMATIC_SYNTHESIS_METHODS,
+    SYNTHESIS_METHODS,
+    SynthesisReviewProtocol,
+    SynthesisRun,
+    SynthesisUnit,
+)
 from app.models.user import User
-from app.schemas.common import Page, PaginationParams, SortParams, apply_sort
+from app.schemas.common import Page, PaginationParams, SortDirection, SortParams, apply_sort
 from app.security.dependencies import get_current_user, require_roles
-from app.services import ai_job_service, synthesis_service as svc
+from app.services import ai_job_service, synthesis_protocol_service as proto_svc, synthesis_service as svc
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/synthesis", tags=["synthesis"])
@@ -172,3 +180,97 @@ def publish(run_id: UUID, title: str | None = None, security_reviewed: bool = Fa
             raise HTTPException(403, "Only an owner or admin can confirm a prompt-safety review.")
         reviewer = user
     return svc.to_publication(db, run, title=title, security_reviewed_by=reviewer)
+
+
+# ---------------------------------------------------------------------- section 19: synthesis methods + PRISMA
+class ProtocolIn(BaseModel):
+    knowledge_object_id: UUID | None = None
+    synthesis_run_id: UUID | None = None
+    method: str
+    title: str | None = Field(default=None, max_length=300)
+    search_strategy: dict = Field(default_factory=dict)
+    inclusion_criteria: list[str] = Field(default_factory=list)
+    exclusion_criteria: list[str] = Field(default_factory=list)
+    duplicate_handling: dict = Field(default_factory=dict)
+    statistical_method: str | None = Field(default=None, max_length=200)
+    notes: str | None = None
+
+
+class ScreeningIn(BaseModel):
+    source_id: UUID
+    decision: str
+    reason: str | None = None
+    stage: str = "title_abstract"
+
+
+def _get_protocol(db: Session, org: UUID, protocol_id: UUID) -> SynthesisReviewProtocol:
+    protocol = db.execute(select(SynthesisReviewProtocol).where(
+        SynthesisReviewProtocol.id == protocol_id,
+        SynthesisReviewProtocol.organization_id == org)).scalar_one_or_none()
+    if protocol is None:
+        raise HTTPException(404, "Synthesis protocol not found.")
+    return protocol
+
+
+@router.get("/methods")
+def synthesis_methods(user: User = Reader) -> dict:
+    """Supported synthesis methods (section 19) and the protocol vocabulary."""
+    return {
+        "methods": [{"key": m, "label": proto_svc.METHOD_LABELS[m]} for m in SYNTHESIS_METHODS],
+        "systematic_methods": list(SYSTEMATIC_SYNTHESIS_METHODS),
+        "screening_decisions": list(SCREENING_DECISIONS),
+        "screening_stages": list(SCREENING_STAGES),
+    }
+
+
+@router.post("/protocols", status_code=201)
+def create_protocol(body: ProtocolIn, user: User = Editor, db: Session = Depends(get_db)) -> dict:
+    protocol = proto_svc.create_protocol(
+        db, organization_id=user.organization_id, user_id=user.id, method=body.method,
+        knowledge_object_id=body.knowledge_object_id, synthesis_run_id=body.synthesis_run_id,
+        title=body.title, search_strategy=body.search_strategy, inclusion_criteria=body.inclusion_criteria,
+        exclusion_criteria=body.exclusion_criteria, duplicate_handling=body.duplicate_handling,
+        statistical_method=body.statistical_method, notes=body.notes)
+    return proto_svc.protocol_out(protocol)
+
+
+@router.get("/protocols", response_model=Page[dict])
+def list_protocols(knowledge_object_id: UUID | None = None, method: str | None = None,
+                   p: PaginationParams = Depends(), sort: SortParams = Depends(),
+                   user: User = Reader, db: Session = Depends(get_db)):
+    stmt = select(SynthesisReviewProtocol).where(SynthesisReviewProtocol.organization_id == user.organization_id)
+    if knowledge_object_id:
+        stmt = stmt.where(SynthesisReviewProtocol.knowledge_object_id == knowledge_object_id)
+    if method:
+        stmt = stmt.where(SynthesisReviewProtocol.method == method)
+    total = db.execute(select(func.count()).select_from(stmt.subquery())).scalar_one()
+    rows = db.execute(apply_sort(stmt, SynthesisReviewProtocol, sort, default_field="created_at",
+                                 default_dir=SortDirection.DESC).limit(p.limit).offset(p.offset)).scalars().all()
+    return Page(items=[proto_svc.protocol_out(r) for r in rows], total=total, limit=p.limit, offset=p.offset)
+
+
+@router.get("/protocols/{protocol_id}")
+def get_protocol(protocol_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> dict:
+    return proto_svc.protocol_out(_get_protocol(db, user.organization_id, protocol_id))
+
+
+@router.post("/protocols/{protocol_id}/screening-decisions", status_code=201)
+def add_screening_decision(protocol_id: UUID, body: ScreeningIn, user: User = Editor,
+                           db: Session = Depends(get_db)) -> dict:
+    protocol = _get_protocol(db, user.organization_id, protocol_id)
+    protocol = proto_svc.record_screening_decision(
+        db, protocol=protocol, source_id=body.source_id, decision=body.decision,
+        reason=body.reason, stage=body.stage, user_id=user.id)
+    return proto_svc.protocol_out(protocol)
+
+
+@router.get("/protocols/{protocol_id}/prisma")
+def get_prisma(protocol_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> dict:
+    """Live PRISMA counts recomputed from the knowledge base and the recorded screening decisions."""
+    protocol = _get_protocol(db, user.organization_id, protocol_id)
+    if protocol.knowledge_object_id is None:
+        return {"protocol_id": str(protocol.id), "prisma": protocol.prisma or {}}
+    prisma = proto_svc.compute_prisma(
+        db, organization_id=protocol.organization_id, knowledge_object_id=protocol.knowledge_object_id,
+        screening_decisions=protocol.screening_decisions or [])
+    return {"protocol_id": str(protocol.id), "prisma": prisma}

@@ -26,6 +26,7 @@ from app.models.audit_log import ArchivedAuditLog, AuditLog
 from app.models.document import Document
 from app.models.document_artifact import DocumentConversion
 from app.models.knowledge_object import KnowledgeObject
+from app.models.publication_integrity import RETRACTED_STATUS_VALUES
 from app.models.source import Source
 from app.models.billing_wallet import SETTLEMENT_RELEASE_NOTE, Wallet, WalletLedgerEntry, WalletReservation
 from app.models.enums import OrganizationStatus, SyncJobStatus, UserStatus
@@ -165,6 +166,8 @@ class AdminOverview(BaseModel):
     # Background sync jobs that failed or were dead-lettered, and AI jobs that finished with failures, in 24 h.
     failed_sync_jobs_24h: int
     failed_ai_jobs_24h: int
+    # Sources whose findings are excluded because the publication is retracted (master prompt 20.7/20.8).
+    retracted_sources_excluded: int
     as_of: datetime
 
 
@@ -212,6 +215,8 @@ def overview(_: User = PlatformAdmin, db: Session = Depends(get_db)) -> AdminOve
             SyncJob.status.in_((SyncJobStatus.FAILED, SyncJobStatus.DEAD_LETTER)), SyncJob.updated_at >= day)),
         failed_ai_jobs_24h=_count(db, select(AIJob.id).where(
             AIJob.status == "completed_with_failures", AIJob.updated_at >= day)),
+        retracted_sources_excluded=_count(db, select(Source.id).where(
+            Source.publication_integrity_status.in_(RETRACTED_STATUS_VALUES))),
         as_of=now,
     )
 
@@ -1574,5 +1579,3 @@ def allocate_legacy_wallet_balance(
             "source_wallet_id": str(source.id), "wallet_id": str(destination.id),
             "user_id": str(target.id), "amount_cents": body.amount_cents,
             "currency": destination.currency}
-
-

@@ -187,6 +187,20 @@ def test_list_document_conversions_is_scoped_filtered_and_paginated(
     assert queue.json()["total"] == 1
     assert queue.json()["items"][0]["processing_state"] == "queued"
 
+    history = client.get(
+        "/api/v1/documents/conversions", headers=org_a["headers"],
+        params={
+            "source_id": source_a["id"], "document_id": document_a["id"],
+            "processing_state": ", ,", "needs_review": "false", "status": "succeeded",
+        },
+    )
+    assert history.status_code == 200, history.text
+    assert history.json()["total"] == 1
+    assert history.json()["items"][0]["is_current"] is False
+    inaccessible = client.get("/api/v1/documents/conversions", headers=org_a["headers"],
+                              params={"source_id": source_b["id"], "document_id": document_b["id"]})
+    assert inaccessible.status_code == 200 and inaccessible.json()["total"] == 0
+
     other = client.get("/api/v1/documents/conversions", headers=org_b["headers"])
     assert other.status_code == 200, other.text
     assert other.json()["total"] == 1

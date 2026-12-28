@@ -62,6 +62,26 @@ def test_native_sign_in_with_a_code_returns_both_tokens_in_the_body_and_sets_no_
     assert me.status_code == 200 and me.json()["user"]["email"] == org["user"]["email"]
 
 
+def test_native_invalid_code_with_current_terms_creates_no_session(client, register_org, outbox, db_session):
+    account = register_org()
+    email = account["user"]["email"]
+    challenge = client.post("/api/v1/auth/login-code/request", json={"email": email})
+    assert challenge.status_code == 202
+    correct = _code(outbox)
+    invalid = ("1" if correct[0] == "0" else "0") + correct[1:]
+    sessions_before = set(db_session.scalars(select(AuthSession.id)))
+
+    response = client.post(N, json={
+        **TERMS, "grant": "login_code", "email": email,
+        "challenge": challenge.json()["challenge"], "code": invalid,
+    })
+
+    assert response.status_code == 401
+    assert response.json()["error"] == {"code": "UNAUTHORIZED", "message": "Invalid or expired code."}
+    assert "set-cookie" not in response.headers
+    assert set(db_session.scalars(select(AuthSession.id))) == sessions_before
+
+
 def test_native_sign_in_with_a_password(client, register_org):
     org = register_org()
     r = client.post(N, json={"grant": "password", "email": org["user"]["email"], "password": org["password"], **TERMS})

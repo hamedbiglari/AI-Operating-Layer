@@ -30,7 +30,7 @@ from app.models.customer_context import CustomerContext
 from app.models.document import Document
 from app.models.document_artifact import DocumentAsset, DocumentConversion, DocumentTable
 from app.models.document_element import DocumentElement
-from app.models.synthesis import SynthesisRun, SynthesisUnit
+from app.models.synthesis import SynthesisReviewProtocol, SynthesisRun, SynthesisUnit
 from app.models.workspace import WorkspaceCommand, WorkspaceCommandVersion
 from app.models.knowledge_transfer import KnowledgeTransferRecord
 from app.models.knowledge_component_audit import KnowledgeComponentAudit
@@ -62,6 +62,10 @@ from app.models.support_access_grant import SupportAccessGrant
 from app.models.support_ticket import SupportTicket, SupportTicketMessage, SupportTicketAttachment
 from app.models.support_attachment_publish import SupportAttachmentPublishOp
 from app.models.original_source_publish import OriginalSourcePublishOp
+from app.models.publication_integrity import PublicationIntegrityRecord
+from app.models.processing_plan import ProcessingPlan, ProcessingTask
+from app.models.processing_telemetry import ProcessingProgressEvent
+from app.models.knowledge_internal_link import KnowledgeInternalLink
 from app.models.support_channel import SupportChannelLink, SupportChannelLinkToken, SupportChannelOutbox
 from app.models.offer import Offer
 from app.models.organization import Organization
@@ -95,7 +99,7 @@ from app.models.search_demand_event import SearchDemandEvent
 from app.models.search_observation import SearchObservation
 from app.models.visibility import VisibilityTest
 from app.models.ai_execution import AIExecution
-from app.models.ai_center import (AIDiscoveryEntry, AIHealthEvent, AIModel, AIProvider, AIProviderAccount,
+from app.models.ai_center import (AIEscalationEvent, AIEscalationPolicy, AIDiscoveryEntry, AIHealthEvent, AIModel, AIProvider, AIProviderAccount,
                                   AIRoutingDecision, AIRoutingPolicy, AIRoutingStep, AIWorkingMemory, KnowledgeKeyword,
                                   AIJob, AIJobItem)
 from app.models.login_code import LoginCode, LoginCodeThrottle
@@ -219,4 +223,12 @@ __all__ = [
     "PageView",
     "ContentViewDaily",
     "SearchDemandEvent",
+    "PublicationIntegrityRecord",
+    "ProcessingPlan",
+    "ProcessingTask",
+    "ProcessingProgressEvent",
+    "KnowledgeInternalLink",
+    "SynthesisReviewProtocol",
+    "AIEscalationEvent",
+    "AIEscalationPolicy",
 ]

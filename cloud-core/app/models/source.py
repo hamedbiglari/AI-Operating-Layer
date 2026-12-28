@@ -96,6 +96,21 @@ class Source(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     archive_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     access_blocked_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     reliability_score: Mapped[float | None] = mapped_column(Numeric(4, 3), nullable=True)
+    # --- Publication integrity (master prompt section 20). Tracked independently
+    # from document-processing status: a fully extracted document can still be
+    # scientifically ineligible because the article was retracted.
+    publication_integrity_status: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="verification_pending", server_default="verification_pending"
+    )
+    scientific_evidence_eligible: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    restricted_contextual_use: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    restricted_methodological_use: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
 
     metadata_: Mapped[dict] = mapped_column(
         "metadata", JSONB, nullable=False, default=dict, server_default="{}"

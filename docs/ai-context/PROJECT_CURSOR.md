@@ -1,9 +1,18 @@
 # AIOL Project Cursor — Cross-Agent Continuity
 
-**Last updated:** 2026-12-08 (Asia/Tehran)
+**Last updated:** 2026-12-27 (Asia/Tehran)
 **Purpose:** the short, current handoff for Codex and Claude. This file records the latest known work and must be updated at each meaningful handoff. It does not replace the historical memory, debt register, ADRs, or phase gates.
 
 ## Start every continuation here
+
+## AIOL consolidation continuation — 2026-12-27
+
+- Continue in `D:\AIOL\AIOL-CONSOLIDATION-20261226` on `consolidation/preserve-20261226` at base commit `b77b8a3c7bbe962923e85d746221773984a6cf2f`. Preserve all current tracked and untracked changes; do not reset, stash, delete, push, merge, or restart Coverage Controller V2.
+- Current evidence and exact recovery locations are in `D:\AIOL\consolidation-evidence-20261226\STATUS.md`, `component-source-map.csv`, `47-section-traceability.csv`, `ci-python-differences-premerge.csv`, and `controller-754-function-reconciliation.csv`. The standalone original 47-section prompt text has not been located; do not invent its missing sections.
+- C: recovery has the initial consolidated checkpoint, Git bundle, controller copy, and hashed deltas 01–15. A separate restored application under `D:\AIOL\restore-test\consolidation-20261226` passed the 14 focused source integrity, tenant isolation, and federated gap tests after those deltas. The restored controller under `D:\AIOL\restore-test\controller-v2-20261226` passed 37,864 file hashes, 754-task checkpoint identity, and 517 referenced test and coverage hashes. C: and D: are partitions of the same physical disk.
+- The live eight-digit login keeps the `/auth/session` HttpOnly-cookie flow. CI success and failure feedback was adapted into `website/dashboard/otp-feedback.js` using the original user-provided MP3 files. `visual-harness/e2e/auth-website.js` passed in consolidation and restored workspaces with mocked API and screenshot checks. Live cookie integration and reduced-motion review remain open.
+- CI source-processing report and dashboard integration are merged. Focused consolidated tests passed 13/13 and a separate federated privacy test passed 1/1. A full diagnostic pass first failed from Windows pytest temporary-path length; a rerun with short `--basetemp` is in progress. Do not call the combined suite or coverage verified from these focused results.
+- The master gate is open. `D:\AIOL\AIOL-MASTER` has not been created, KPAIE has not started, and no original directory is a removal candidate. The owner prohibits deletion, controller restart, production DB changes, push, main merge, and deployment.
 
 For December 1–10 mobile work, start with [the mobile handoff](MOBILE_HANDOFF_FA.md) on `handoff/mobile-2026-12-01`. It includes the current test evidence and the laptop verification queue.
 

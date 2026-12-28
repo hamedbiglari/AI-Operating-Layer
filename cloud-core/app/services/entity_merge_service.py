@@ -244,6 +244,10 @@ def merge_entities(
         str(edge.id): knowledge_graph_version_service.snapshot_relationship(edge)
         for edge in graph_edges_before_rows
     }
+    graph_edge_topics_before = {
+        str(edge.id): knowledge_graph_version_service.relationship_topic_ids(db, edge)
+        for edge in graph_edges_before_rows
+    }
     for claim in claims:
         old_subject, old_object = claim.subject_entity_id, claim.object_entity_id
         if claim.subject_entity_id == source.id:
@@ -345,38 +349,57 @@ def merge_entities(
                    "impact_summary": preview["impact"], "notes": request.notes},
     )
     graph_claims_after = {str(claim.id): knowledge_graph_version_service.snapshot_claim(claim) for claim in claims}
-    graph_edges_after = {}
+    edge_filters = []
     if graph_edges_before:
-        current_edges = db.scalars(select(Relationship).where(
-            Relationship.id.in_([UUID(key) for key in graph_edges_before]),
-            Relationship.organization_id == organization_id,
-        )).all()
-        graph_edges_after = {str(edge.id): knowledge_graph_version_service.snapshot_relationship(edge)
-                             for edge in current_edges}
-    graph_changes = [
-        knowledge_graph_version_service.change(
-            "entity", source.id, graph_source_before, knowledge_graph_version_service.snapshot_entity(source),
-        ),
-        knowledge_graph_version_service.change(
-            "entity", target.id, graph_target_before, knowledge_graph_version_service.snapshot_entity(target),
-        ),
-    ]
-    graph_changes.extend(knowledge_graph_version_service.changes_from_maps(
-        "claim", graph_claims_before, graph_claims_after,
-    ))
-    graph_changes.extend(knowledge_graph_version_service.changes_from_maps(
-        "relationship", graph_edges_before, graph_edges_after,
-    ))
-    graph_changes.extend(knowledge_graph_version_service.change(
+        edge_filters.append(Relationship.id.in_([UUID(key) for key in graph_edges_before]))
+    if affected_claim_ids:
+        # Claim projection sync may create a relationship that did not exist in
+        # the pre-merge snapshot; include it in the same atomic graph revision.
+        edge_filters.append(Relationship.source_claim_id.in_(affected_claim_ids))
+    current_edges = db.scalars(select(Relationship).where(
+        Relationship.organization_id == organization_id,
+        or_(*edge_filters),
+    ).order_by(Relationship.id)).all() if edge_filters else []
+    graph_edges_after = {str(edge.id): knowledge_graph_version_service.snapshot_relationship(edge)
+                         for edge in current_edges}
+    current_edges_by_id = {str(edge.id): edge for edge in current_edges}
+
+    graph_changes_by_topic: dict[UUID, list[dict]] = {
+        source.knowledge_object_id: [
+            knowledge_graph_version_service.change(
+                "entity", source.id, graph_source_before, knowledge_graph_version_service.snapshot_entity(source),
+            ),
+            knowledge_graph_version_service.change(
+                "entity", target.id, graph_target_before, knowledge_graph_version_service.snapshot_entity(target),
+            ),
+        ],
+    }
+    graph_changes_by_topic[source.knowledge_object_id].extend(
+        knowledge_graph_version_service.changes_from_maps("claim", graph_claims_before, graph_claims_after)
+    )
+    graph_changes_by_topic[source.knowledge_object_id].extend(knowledge_graph_version_service.change(
         "entity_alias_event", alias_event.id, None,
         {"entity_id": str(alias_event.entity_id), "alias_label": alias_event.alias_label,
          "event_type": alias_event.event_type, "origin": alias_event.origin,
          "source_entity_id": str(alias_event.source_entity_id)},
     ) for alias_event in inherited_alias_events)
-    knowledge_graph_version_service.record_graph_revision(
-        db, organization_id=organization_id, knowledge_object_ids={source.knowledge_object_id},
-        actor_user_id=actor_user_id, change_summary="Entities merged", changes=graph_changes,
-    )
+    for edge_change in knowledge_graph_version_service.changes_from_maps(
+        "relationship", graph_edges_before, graph_edges_after,
+    ):
+        edge_id = edge_change["record_id"]
+        topic_ids = graph_edge_topics_before.get(edge_id)
+        if topic_ids is None:
+            edge = current_edges_by_id.get(edge_id)
+            topic_ids = (knowledge_graph_version_service.relationship_topic_ids(db, edge)
+                         if edge is not None else set())
+        for topic_id in topic_ids:
+            graph_changes_by_topic.setdefault(topic_id, []).append(edge_change)
+    for topic_id in sorted(graph_changes_by_topic, key=str):
+        knowledge_graph_version_service.record_graph_revision(
+            db, organization_id=organization_id, knowledge_object_ids={topic_id},
+            actor_user_id=actor_user_id, change_summary="Entities merged",
+            changes=graph_changes_by_topic[topic_id],
+        )
     db.commit()
     db.refresh(event)
     return event

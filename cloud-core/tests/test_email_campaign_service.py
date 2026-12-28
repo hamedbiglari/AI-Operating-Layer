@@ -9,6 +9,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import delete, select
 
+from app.models.coupon import Coupon
 from app.models.enums import UserStatus
 from app.models.lifecycle_email import EmailCampaign, EmailOutbox
 from app.models.support_ticket import SupportTicket, SupportTicketMessage
@@ -121,6 +122,32 @@ def test_marketing_campaign_requires_optin_coupon_and_eligibility(db_session, re
     user.last_login_at = datetime.now(timezone.utc)
     manual = campaigns.enqueue_manual_campaign(db_session, user=user, key="inactive_90d", language="en")
     assert manual.kind == "marketing" and manual.language == "en"
+
+
+def test_scheduled_reactivation_enforces_cutoff_and_opt_out(db_session, register_org, monkeypatch):
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(campaigns, "_now", lambda: now)
+    monkeypatch.setattr(campaigns.settings, "PUBLIC_BASE_URL", "https://aiol.example")
+    eligible, recent, never, opted_out = [
+        db_session.get(User, uuid.UUID(register_org()["user"]["id"])) for _ in range(4)
+    ]
+    for user in (eligible, recent, never, opted_out):
+        user.marketing_optin_at = now - timedelta(days=100)
+    eligible.last_login_at = now - timedelta(days=90)
+    recent.last_login_at = eligible.last_login_at + timedelta(seconds=1)
+    never.last_login_at = None
+    opted_out.last_login_at = now - timedelta(days=100)
+    opted_out.marketing_optout_at = now - timedelta(days=1)
+    db_session.add(Coupon(code="REACTIVATE90", name="Reactivation", discount_type="percent",
+                          discount_value=15, starts_at=now - timedelta(days=1)))
+    db_session.flush()
+    campaigns.save_campaign(db_session, key="inactive_90d",
+                            values={"coupon_code": "REACTIVATE90", "inactivity_days": 90}, actor=eligible)
+    assert campaigns.schedule_due_lifecycle_emails(db_session)["inactive_90d"] == 1
+    [message] = db_session.scalars(select(EmailOutbox).where(EmailOutbox.campaign_key == "inactive_90d")).all()
+    assert message.user_id == eligible.id and message.triggered_login_at == eligible.last_login_at
+    assert "REACTIVATE90" in message.text_body
+    assert campaigns.schedule_due_lifecycle_emails(db_session)["inactive_90d"] == 0
 
 
 def test_support_notification_routing_idempotency_and_deletion_scrubbing(db_session, register_org, monkeypatch):

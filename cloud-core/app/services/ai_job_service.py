@@ -27,11 +27,12 @@ from app.services.audit import record_audit_log
 from app.ai.invocation import InvocationContext, ModelTarget, invoke_once
 from app.ai.pricing import ConfiguredPricing, reservation_upper_bound
 from app.integrations.llm.base import ModelRequest
-from app.models.ai_center import AIJob, AIJobItem, AIProvider, AIProviderAccount, AIRoutingPolicy, AIRoutingStep, AIWorkingMemory
+from app.models.ai_center import (AIEscalationEvent, AIJob, AIJobItem, AIProvider, AIProviderAccount,
+                                  AIRoutingDecision, AIRoutingPolicy, AIRoutingStep, AIWorkingMemory)
 from app.models.ai_execution import AIExecution
 from app.models.enums import AIAttemptReason, AIParentType
-from app.services import ai_center_service, ai_memory_service as memory, knowledge_update_service
-from app.services.ai_routing_service import decide, request_fit
+from app.services import ai_center_service, ai_escalation_service, ai_memory_service as memory, knowledge_update_service
+from app.services.ai_routing_service import Decision, decide, request_fit
 from app.ai.context_assembly import estimate_tokens
 
 # A stop that means "this resource can't continue" -> checkpoint, handoff, switch.
@@ -126,6 +127,39 @@ def validate_dependencies(items: list[dict]) -> None:
             ds.difference_update(ready)
     if remaining:
         raise ValueError(f"item dependencies form a cycle among {sorted(remaining)}")
+
+
+
+def _try_escalation(db: Session, *, job: AIJob, policy: AIRoutingPolicy, trigger: str,
+                    previous_model: str, previous_account_id: UUID, forbidden: set | None):
+    """Section 16: escalate to a more capable authorized model after a validation failure.
+
+    Returns a routing Candidate for the escalated model, or None when the policy does not allow it
+    (no escalation policy, rule unresolved in the verified registry, limit reached, paid not authorized)."""
+    esc_policy = ai_escalation_service.escalation_policy_for(db, job.organization_id, policy)
+    if esc_policy is None or not esc_policy.enabled:
+        return None
+    attempted = {e.selected_model for e in db.execute(select(AIEscalationEvent).where(
+        AIEscalationEvent.organization_id == job.organization_id,
+        AIEscalationEvent.job_key == job.job_key)).scalars()}
+    result = ai_escalation_service.evaluate(
+        db, organization_id=job.organization_id, policy=esc_policy, trigger=trigger,
+        previous_model=previous_model, previous_account_id=previous_account_id, job_key=job.job_key,
+        job_cost_so_far=_job_cost(db, job), forbidden=forbidden, attempted_models=attempted)
+    if not result["should_escalate"]:
+        return None
+    ai_escalation_service.record(db, organization_id=job.organization_id, policy=esc_policy, result=result,
+                                 job_key=job.job_key, previous_model=previous_model,
+                                 previous_account_id=previous_account_id, commit=False)
+    db.add(AIRoutingDecision(
+        organization_id=job.organization_id, policy_id=policy.id, job_key=job.job_key, stage=job.stage,
+        mode="escalation", chosen_account_id=UUID(result["selected_account_id"]),
+        chosen_model=result["selected_model"], trigger=f"escalation:{trigger}",
+        explanation=[{"trigger": trigger, "reason": result["reason"], "previous_model": previous_model,
+                      "selected_model": result["selected_model"],
+                      "escalation_index": result["escalation_index"]}]))
+    return ai_escalation_service.build_candidate(db, organization_id=job.organization_id, policy=policy,
+                                                 result=result)
 
 
 def _next_item(db: Session, job: AIJob) -> AIJobItem | None:
@@ -557,6 +591,17 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
                                         actor_user_id=job.created_by_user_id)
                 if rec.status == "invalid":
                     item.status, item.failure_reason = "failed", f"OUTPUT_INVALID: {rec.invalid_reason}"[:300]
+                    # Section 16: a failed validation may escalate to a more capable authorized model.
+                    escalated = _try_escalation(db, job=job, policy=policy, trigger="validation_failed",
+                                                previous_model=c.step.model, previous_account_id=c.account.id,
+                                                forbidden=forbidden)
+                    if escalated is not None:
+                        item.status, item.failure_reason = "pending", None
+                        decision = Decision(chosen=escalated, explanation=[
+                            {"trigger": "validation_failed", "verdict": "chosen", "model": escalated.step.model,
+                             "reason": escalated.reason}])
+                        db.commit()
+                        continue
                 elif rec.status in ("reconciled", "partially_reconciled") and finding.status == "created":
                     memory.transition(db, finding, "validated", actor="system:validator", commit=False,
                                       reason=f"knowledge transfer package {rec.id}: {rec.status}")

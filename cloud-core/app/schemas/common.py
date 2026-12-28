@@ -71,7 +71,11 @@ SORTABLE_FIELDS: dict[str, dict[str, str]] = {
     "AIProviderAccount": {**_TIMESTAMPS, "label": "label", "health_status": "health_status",
                           "failure_count": "failure_count", "last_used_at": "last_used_at"},
     "AIHealthEvent": {**_TIMESTAMPS, "observed_at": "observed_at", "status": "status"},
-    "AIModel": {**_TIMESTAMPS, "name": "name", "status": "status", "context_window": "context_window"},
+    "AIModel": {**_TIMESTAMPS, "name": "name", "status": "status", "context_window": "context_window",
+                "approval_status": "approval_status", "availability": "availability",
+                "input_price_per_million": "input_price_per_million", "output_price_per_million": "output_price_per_million",
+                "price_verified_at": "price_verified_at", "performance_score": "performance_score",
+                "popularity_score": "popularity_score", "release_date": "release_date"},
     "AIRoutingPolicy": {**_TIMESTAMPS, "name": "name", "mode": "mode"},
     "AIWorkingMemory": {**_TIMESTAMPS, "kind": "kind", "version": "version"},
     "AIDiscoveryEntry": {**_TIMESTAMPS, "name": "name", "status": "status", "last_verified_at": "last_verified_at"},
@@ -234,6 +238,13 @@ SORTABLE_FIELDS: dict[str, dict[str, str]] = {
     "SearchDemandEvent": {**_CREATED_ONLY, "occurred_at": "occurred_at",
                           "demand_source": "demand_source", "actor_type": "actor_type",
                           "result_count": "result_count", "geo_country": "geo_country"},
+    # --- Phase 16/19 additions (47-section master prompt)
+    "AIEscalationPolicy": {**_TIMESTAMPS, "name": "name", "enabled": "enabled",
+                           "max_escalations": "max_escalations",
+                           "allow_paid_escalation": "allow_paid_escalation",
+                           "max_cost_per_job": "max_cost_per_job"},
+    "SynthesisReviewProtocol": {**_TIMESTAMPS, "method": "method", "title": "title",
+                                "knowledge_object_id": "knowledge_object_id"},
 }
 
 

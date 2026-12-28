@@ -205,6 +205,24 @@ def test_acquisition_is_tenant_scoped(client: TestClient, oa_source, funded_regi
     assert client.post(f"/api/v1/research/sources/{sid}/acquire-full-text", headers=other["headers"], json={"url": OA}).status_code == 404
 
 
+def test_acquisition_transport_failure_preserves_existing_access(client, oa_source, monkeypatch, db_session):
+    from app.models.document import Document
+
+    org, sid = oa_source
+    source_id = uuid.UUID(sid)
+    def unavailable(*args, **kwargs):
+        raise TimeoutError("fixture transport deadline")
+
+    monkeypatch.setattr(url_source, "fetch_url", unavailable)
+    response = client.post(f"/api/v1/research/sources/{sid}/acquire-full-text",
+                           headers=org["headers"], json={"url": OA})
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "acquired": False, "reason": "TimeoutError: fixture transport deadline", "content_access": "abstract_only",
+    }
+    assert db_session.query(Document).filter_by(source_id=source_id).count() == 0
+
+
 # ---------------------------------------------------------------- user-supplied full text (ADR-107)
 LONG_PDF_TEXT = ("Taranjabin in functional constipation: a randomised controlled trial. " * 40 +
                  "Methods: adults received taranjabin syrup or placebo for four weeks. " * 40).encode()
@@ -267,6 +285,9 @@ def test_a_document_of_another_source_or_tenant_is_refused(client: TestClient, o
     doc_id = _upload(client, org, other_source["id"], LONG_PDF_TEXT)
     assert client.post(f"/api/v1/research/sources/{sid}/attach-full-text", headers=org["headers"],
                        json={"document_id": doc_id}).status_code == 422
+    missing = client.post(f"/api/v1/research/sources/{sid}/attach-full-text", headers=org["headers"],
+                          json={"document_id": str(uuid.uuid4())})
+    assert missing.status_code == 404 and missing.json()["error"]["message"] == "Document not found."
     other_tenant = funded_register_org()
     assert client.post(f"/api/v1/research/sources/{sid}/attach-full-text", headers=other_tenant["headers"],
                        json={"document_id": doc_id}).status_code == 404

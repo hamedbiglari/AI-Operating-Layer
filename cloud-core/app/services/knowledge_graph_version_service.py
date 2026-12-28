@@ -133,6 +133,8 @@ def snapshot_gap(row: KnowledgeGap | None) -> dict | None:
         "priority": row.priority, "status": row.status,
         "recommended_action": row.recommended_action,
         "source_evidence_conflict_id": row.source_evidence_conflict_id,
+        "reason": row.reason, "existing_evidence": row.existing_evidence,
+        "missing_evidence": row.missing_evidence, "suggested_resolution": row.suggested_resolution,
     })
 
 

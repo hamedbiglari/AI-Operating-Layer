@@ -39,6 +39,7 @@ from app.models.claim_evidence import ClaimEvidence
 from app.models.evidence import Evidence
 from app.models.graph_saved_view import GraphSavedView
 from app.models.knowledge_object import KnowledgeObject
+from app.models.publication_integrity import RETRACTED_STATUS_VALUES
 from app.models.relationship import Relationship
 from app.models.relationship_review_event import RelationshipReviewEvent
 from app.graph.relationship_predicates import validate_relationship_endpoints
@@ -130,6 +131,7 @@ def _relationship_evidence_rollup_query(
         Evidence.organization_id == organization_id,
         Source.organization_id == organization_id,
         Source.owner_user_id == user_id,
+        Source.publication_integrity_status.notin_(RETRACTED_STATUS_VALUES),
     )
     projected = (
         select(
@@ -152,6 +154,7 @@ def _relationship_evidence_rollup_query(
             Evidence.organization_id == organization_id,
             Source.organization_id == organization_id,
             Source.owner_user_id == user_id,
+            Source.publication_integrity_status.notin_(RETRACTED_STATUS_VALUES),
             ~select(RelationshipEvidence.id).where(
                 RelationshipEvidence.organization_id == organization_id,
                 RelationshipEvidence.relationship_id == Relationship.id,
@@ -1069,13 +1072,15 @@ def reopen_validated_relationships_for_evidence_change(
             Relationship.validation_status == RelationshipValidationStatus.VALIDATED,
         )
     ).all())
+    reopened = 0
     for relationship_id in direct_ids | claim_ids:
         relationship = db.scalar(
             select(Relationship).where(
                 Relationship.id == relationship_id,
                 Relationship.organization_id == organization_id,
                 Relationship.owner_user_id == actor_user_id,
-            ).with_for_update()
+                Relationship.validation_status == RelationshipValidationStatus.VALIDATED,
+            ).with_for_update().execution_options(populate_existing=True)
         )
         if relationship is None:
             continue
@@ -1087,7 +1092,8 @@ def reopen_validated_relationships_for_evidence_change(
         )
         _record_graph_change(db, relationship=relationship, before=before, actor_user_id=actor_user_id,
                              summary="Evidence change reopened relationship review")
-    return len(direct_ids | claim_ids)
+        reopened += 1
+    return reopened
 
 
 def reopen_validated_relationships_for_claim_change(

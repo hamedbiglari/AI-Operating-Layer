@@ -34,6 +34,13 @@ from app.models.entity import Entity
 from app.models.evidence import Evidence
 from app.models.evidence_conflict import EvidenceConflict
 from app.models.knowledge_object import KnowledgeObject
+from app.models.publication_integrity import is_retracted
+from app.services.publication_integrity_service import (
+    ELIGIBILITY_EXCLUDED,
+    ELIGIBILITY_PENDING,
+    ELIGIBILITY_REVIEW,
+    synthesis_eligibility,
+)
 from app.models.source import Source
 from app.models.synthesis import SynthesisRun, SynthesisUnit
 from app.services import ai_job_service, ai_memory_service as memory
@@ -113,7 +120,9 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
         return p.text
 
     units: list[ca.Unit] = []
-    excluded = {"by_terms": 0, "by_directness": 0, "without_visible_owner_evidence": 0}
+    excluded = {"by_terms": 0, "by_directness": 0, "without_visible_owner_evidence": 0,
+                "by_publication_integrity": 0}
+    eligibility_counts = {"eligible": 0, "pending_verification": 0, "review_required": 0, "excluded": 0}
     for c in claims:
         subject = entities.get(c.subject_entity_id)
         obj = c.object_value or (entities[c.object_entity_id].canonical_name
@@ -130,6 +139,15 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
             src = sources.get(e.source_id)
             if src is None:
                 continue
+            # Section 20.5: findings from a retracted publication never enter synthesis.
+            # Section 19: only scientifically eligible evidence may contribute to scientific
+            # conclusions. A source whose integrity status requires human review is withheld too;
+            # a not-yet-verified source stays usable only as explicitly pending material.
+            eligibility = synthesis_eligibility(src)
+            eligibility_counts[eligibility] += 1
+            if eligibility in (ELIGIBILITY_EXCLUDED, ELIGIBILITY_REVIEW):
+                excluded["by_publication_integrity"] += 1
+                continue
             evs.append({"evidence_id": str(e.id), "source_id": str(e.source_id), "relation": _v(l.relation),
                         "summary": _safe(e.summary, claim=c, field="evidence.summary", evidence_id=str(e.id)),
                         "directness": _v(e.directness),
@@ -139,7 +157,7 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
                         "status": _v(e.status),
                         "evidence_strength": _v(e.evidence_strength), "basis": e.basis,
                         "evidence_route": e.evidence_route, "page": e.page_number,
-                        "access": src.content_access})
+                        "access": src.content_access, "eligibility": eligibility})
         # Chat retrieval passes an explicit source owner. Do not let a bare Claim row become answer
         # material when its evidence belongs to another user or is otherwise outside that owner's scope.
         if source_owner_user_id is not None and not evs:
@@ -162,6 +180,15 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
              "claim_ids": [str(c) for c in (claim_ids or [])], "directness": directness, "terms": term_set,
              "include_unverified": include_unverified, "claims_in_topic_scope": len(claims),
              "claims_excluded_by_filters": excluded, "units": len(units),
+             "evidence_eligibility": eligibility_counts,
+             "evidence_distinctions": {
+                 "verified_evidence": sum(1 for u in units if any(e["status"] == "verified" for e in u.evidence)),
+                 "pending_verification_evidence": sum(
+                     1 for u in units if any(e["eligibility"] == ELIGIBILITY_PENDING for e in u.evidence)),
+                 "conflicting_evidence": sum(1 for u in units if u.contradicted),
+                 "unsupported_claims": sum(1 for u in units if not u.evidence),
+                 "retracted_or_review_excluded": excluded["by_publication_integrity"],
+             },
              "prompt_safety": {"policy": prompt_safety.POLICY_VERSION, "quarantine": quarantine,
                                "flagged": flagged, "withheld": sum(1 for x in flagged if x["withheld"])}}
     return units, scope
@@ -505,4 +532,3 @@ def unit_out(u: SynthesisUnit) -> dict:
             "scores": u.scores, "contested": u.contested, "status": u.status,
             "merged_into_key": u.merged_into_key, "omission_reason": u.omission_reason,
             "status_reason": u.status_reason, "evidence_ids": u.evidence_ids, "source_ids": u.source_ids}
-

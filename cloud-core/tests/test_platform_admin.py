@@ -39,6 +39,21 @@ def test_admin_routes_are_for_platform_admins_only(client, register_org):
     assert client.get("/api/v1/auth/me", headers=org["headers"]).json()["is_platform_admin"] is False
 
 
+def test_admin_archive_reports_missing_records_after_authorization(client, db_session, register_org):
+    admin, tenant = register_org(), register_org()
+    _grant(db_session, admin)
+    missing = uuid.uuid4()
+    for path, message in (
+        (f"/ai-executions/{missing}/error-message", "AI execution not found"),
+        (f"/wallet-ledger/{missing}/note", "Ledger entry not found"),
+        (f"/audit-logs/{missing}", "Audit log not found"),
+    ):
+        assert client.delete(A + path, headers=tenant["headers"]).status_code == 403
+        response = client.delete(A + path, headers=admin["headers"])
+        assert response.status_code == 404, response.text
+        assert response.json()["error"]["message"] == message
+
+
 def test_only_platform_admin_can_archive_audit_log(client, db_session, register_org):
     from app.models.audit_log import ArchivedAuditLog, AuditLog
     from app.services.audit import record_audit_log
@@ -294,3 +309,14 @@ def test_platform_billing_wallet_directory_is_read_only_scoped_and_currency_safe
     assert filtered["items"][0]["wallet_id"] is None
     assert filtered["items"][0]["balance_cents"] == 0
     assert client.post(url, headers=admin["headers"]).status_code == 405
+
+    ledger_url = f"{A}/billing/organizations/{wa.organization_id}/ledger"
+    assert client.get(ledger_url, headers=alpha["headers"]).status_code == 403
+    ledger = client.get(ledger_url, headers=admin["headers"])
+    assert ledger.status_code == 200, ledger.text
+    assert ledger.json()["total"] == 3
+    assert {(item["entry_type"], item["amount_cents"]) for item in ledger.json()["items"]} == {
+        ("payment_captured", 10000), ("ai_usage_charge", -1200), ("reservation", -3000),
+    }
+    assert {item["wallet_id"] for item in ledger.json()["items"]} == {str(wa.id)}
+    assert client.get(ledger_url, headers=admin["headers"], params={"wallet_id": str(wb.id)}).status_code == 404

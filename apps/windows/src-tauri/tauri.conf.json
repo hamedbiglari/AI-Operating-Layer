@@ -42,7 +42,11 @@
     ],
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "installer-hooks.nsh"
+      },
+      "wix": {
+        "template": "wix/main.wxs"
       },
       "webviewInstallMode": {
         "type": "downloadBootstrapper"

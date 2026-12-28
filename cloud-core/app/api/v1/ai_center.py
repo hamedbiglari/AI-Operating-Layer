@@ -4,7 +4,8 @@ member. Writes to the resource registry / routing / credentials: OWNER/ADMIN.
 Credentials are write-only: no response model contains the secret or its
 ciphertext — only `credential_set`, `credential_last4` and timestamps.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
@@ -17,7 +18,8 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.integrations.memory import walrus
 from app.models.ai_center import (
-    CAPABILITY_SOURCES, DISCOVERY_STATUSES, ROUTING_MODES, AIDiscoveryEntry, AIHealthEvent, AIJob, AIJobItem, AIModel, AIProvider,
+    CAPABILITY_SOURCES, DISCOVERY_STATUSES, ESCALATION_TRIGGERS, ROUTING_MODES, AIDiscoveryEntry, AIEscalationEvent,
+    AIEscalationPolicy, AIHealthEvent, AIJob, AIJobItem, AIModel, AIProvider,
     AIProviderAccount, AIRoutingDecision, AIRoutingPolicy, AIRoutingStep, AIWorkingMemory, KnowledgeKeyword,
 )
 from app.models.enums import ADMIN_ROLES, KNOWLEDGE_EDITOR_ROLES
@@ -31,7 +33,9 @@ from app.security.chat_ownership import (
 )
 from app.security.dependencies import get_current_user, require_roles
 from app.services import ai_center_service as svc
-from app.services import ai_job_service, ai_memory_service, keyword_service
+from app.services import ai_job_service, ai_memory_service, ai_model_registry as registry, keyword_service
+from app.services import ai_escalation_service as escalation_service
+from app.services import model_selection_service
 from app.services.ai_discovery_seed import BASIS, ENTRIES, SOURCE
 from app.services.ai_routing_service import decide
 from app.services.audit import record_audit_log
@@ -277,6 +281,7 @@ def account_usage(account_id: UUID, period: Literal["today", "7d", "30d", "all"]
 
 # ---------------- models ----------------
 class ModelIn(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
     provider_id: UUID
     name: str = Field(min_length=1, max_length=160)
     version: str | None = None
@@ -292,9 +297,29 @@ class ModelIn(BaseModel):
     supports_structured_output: bool | None = None
     supports_tools: bool | None = None
     capability_source: Literal[CAPABILITY_SOURCES] | None = None  # type: ignore[valid-type]
+    # --- Global model registry (section 14). Descriptive only; null = not published/verified. ---
+    model_identifier: str | None = Field(default=None, max_length=160)
+    release_date: date | None = None
+    release_info: str | None = Field(default=None, max_length=500)
+    output_modalities: list[str] = Field(default_factory=list, max_length=10)
+    supports_reasoning: bool | None = None
+    categories: list[str] = Field(default_factory=list, max_length=20)
+    input_price_per_million: Decimal | None = Field(default=None, ge=0)
+    output_price_per_million: Decimal | None = Field(default=None, ge=0)
+    price_currency: str | None = Field(default=None, max_length=3)
+    price_source: str | None = Field(default=None, max_length=300)
+    price_verified_at: datetime | None = None
+    availability: Literal["available", "limited", "unavailable", "unknown"] | None = None
+    official_source_url: str | None = Field(default=None, max_length=500)
+    approval_status: Literal["pending", "approved", "rejected"] = "pending"
+    performance_score: Decimal | None = None
+    performance_source: str | None = Field(default=None, max_length=300)
+    popularity_score: Decimal | None = None
+    popularity_source: str | None = Field(default=None, max_length=300)
 
 
 class ModelPatch(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
     context_window: int | None = Field(default=None, ge=1)
     max_input_tokens: int | None = Field(default=None, ge=1)
     max_output_tokens: int | None = Field(default=None, ge=1)
@@ -303,6 +328,24 @@ class ModelPatch(BaseModel):
     supports_structured_output: bool | None = None
     supports_tools: bool | None = None
     capability_source: Literal[CAPABILITY_SOURCES] | None = None  # type: ignore[valid-type]
+    model_identifier: str | None = Field(default=None, max_length=160)
+    release_date: date | None = None
+    release_info: str | None = Field(default=None, max_length=500)
+    output_modalities: list[str] | None = Field(default=None, max_length=10)
+    supports_reasoning: bool | None = None
+    categories: list[str] | None = Field(default=None, max_length=20)
+    input_price_per_million: Decimal | None = Field(default=None, ge=0)
+    output_price_per_million: Decimal | None = Field(default=None, ge=0)
+    price_currency: str | None = Field(default=None, max_length=3)
+    price_source: str | None = Field(default=None, max_length=300)
+    price_verified_at: datetime | None = None
+    availability: Literal["available", "limited", "unavailable", "unknown"] | None = None
+    official_source_url: str | None = Field(default=None, max_length=500)
+    approval_status: Literal["pending", "approved", "rejected"] | None = None
+    performance_score: Decimal | None = None
+    performance_source: str | None = Field(default=None, max_length=300)
+    popularity_score: Decimal | None = None
+    popularity_source: str | None = Field(default=None, max_length=300)
 
 
 class ModelOut(_Out):
@@ -311,11 +354,30 @@ class ModelOut(_Out):
     max_input_tokens: int | None = None; max_output_tokens: int | None = None; rpm_limit: int | None = None
     tpm_limit: int | None = None; supports_structured_output: bool | None = None; supports_tools: bool | None = None
     capability_source: str | None = None
+    model_identifier: str | None = None; release_date: date | None = None; release_info: str | None = None
+    output_modalities: list[str] = Field(default_factory=list); supports_reasoning: bool | None = None
+    categories: list[str] = Field(default_factory=list)
+    input_price_per_million: Decimal | None = None; output_price_per_million: Decimal | None = None
+    price_currency: str | None = None; price_source: str | None = None; price_verified_at: datetime | None = None
+    availability: str | None = None; official_source_url: str | None = None
+    approval_status: str = "pending"
+    performance_score: Decimal | None = None; performance_source: str | None = None
+    popularity_score: Decimal | None = None; popularity_source: str | None = None
+    provider_health: str | None = None
+
+
+@router.get("/models/registry-labels")
+def model_registry_labels(user: User = Depends(get_current_user)):
+    """Section 14: bilingual (fa/en) labels for registry categories, capability filters and sort keys."""
+    return registry.labels()
 
 
 @router.get("/models", response_model=Page[ModelOut])
 def list_models(p: PaginationParams = Depends(), sort: SortParams = Depends(), provider_id: UUID | None = None, capability: str | None = None,
-                search: str | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+                search: str | None = None, category: str | None = None, capability_filter: str | None = None,
+                sort_by: str | None = None, sort_dir: Literal["asc", "desc"] | None = None,
+                approval_status: str | None = None, availability: str | None = None,
+                user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     q = select(AIModel).where(AIModel.organization_id == user.organization_id)
     if provider_id:
         q = q.where(AIModel.provider_id == provider_id)
@@ -323,9 +385,36 @@ def list_models(p: PaginationParams = Depends(), sort: SortParams = Depends(), p
         q = q.where(AIModel.capabilities.any(capability))
     if search:
         q = q.where(AIModel.name.ilike(f"%{search}%"))
+    if approval_status:
+        q = q.where(AIModel.approval_status == approval_status)
+    if availability:
+        q = q.where(AIModel.availability == availability)
+    if category:
+        try:
+            clause = registry.category_clause(category)
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+        if clause is not None:
+            q = q.where(clause)
+    if capability_filter:
+        try:
+            q = q.where(registry.capability_filter_clause(capability_filter))
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
     total = db.execute(select(func.count()).select_from(q.subquery())).scalar_one()
-    rows = db.execute(apply_sort(q, AIModel, sort, default_field="name", default_dir=SortDirection.ASC).limit(p.limit).offset(p.offset)).scalars().all()
-    return Page[ModelOut](items=[ModelOut.model_validate(r) for r in rows], total=total, limit=p.limit, offset=p.offset)
+    if sort_by:
+        if sort_by not in registry.REGISTRY_SORT_KEYS:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                f"Unknown sort_by; expected one of {list(registry.REGISTRY_SORT_KEYS)}")
+        q = registry.order_by_registry_sort(q, sort_by, sort_dir)
+    else:
+        q = apply_sort(q, AIModel, sort, default_field="name", default_dir=SortDirection.ASC)
+    rows = db.execute(q.limit(p.limit).offset(p.offset)).scalars().all()
+    health = registry.provider_health_map(db, organization_id=user.organization_id,
+                                          provider_ids={r.provider_id for r in rows})
+    items = [ModelOut.model_validate(r).model_copy(update={"provider_health": health.get(r.provider_id)})
+             for r in rows]
+    return Page[ModelOut](items=items, total=total, limit=p.limit, offset=p.offset)
 
 
 @router.post("/models", response_model=ModelOut, status_code=201)
@@ -375,6 +464,198 @@ def delete_model(model_id: UUID, user: User = Admin, db: Session = Depends(get_d
     return Response(status_code=204)
 
 
+# ---------------- task-based model selection (section 15) ----------------
+class SelectionAnalyzeIn(BaseModel):
+    description: str = Field(min_length=1, max_length=4000)
+
+
+class SelectionCompareIn(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    description: str = Field(min_length=1, max_length=4000)
+    model_ids: list[UUID] | None = Field(default=None, max_length=50)
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+class SelectionSelectIn(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    description: str = Field(min_length=1, max_length=4000)
+    mode: Literal["auto", "manual"] = "auto"
+    model_id: UUID | None = None
+
+
+@router.post("/model-selection/analyze")
+def analyze_model_selection(body: SelectionAnalyzeIn, user: User = Depends(get_current_user)):
+    """Section 15: analyse a Persian/English task description into explicit model requirements."""
+    from dataclasses import asdict
+    return asdict(model_selection_service.analyze_task(body.description))
+
+
+@router.get("/model-selection/scoring-method")
+def model_selection_scoring_method(user: User = Depends(get_current_user)):
+    """Section 15: the documented scoring method and evidence classes behind every comparison."""
+    return model_selection_service.SCORING_METHOD
+
+
+@router.post("/model-selection/compare")
+def compare_models_for_task(body: SelectionCompareIn, user: User = Depends(get_current_user),
+                            db: Session = Depends(get_db)):
+    """Section 15: compare the tenant's registered models for a task description (verified data only)."""
+    return model_selection_service.compare_models(db, organization_id=user.organization_id,
+                                                  description=body.description, model_ids=body.model_ids,
+                                                  limit=body.limit)
+
+
+@router.post("/model-selection/select")
+def select_model_for_task(body: SelectionSelectIn, user: User = Depends(get_current_user),
+                          db: Session = Depends(get_db)):
+    """Section 15: manual (operator names the model) or automatic (highest estimated suitability) selection."""
+    try:
+        return model_selection_service.select_model(db, organization_id=user.organization_id,
+                                                    description=body.description, mode=body.mode,
+                                                    model_id=body.model_id)
+    except LookupError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Model not found") from None
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+
+
+
+# ---------------- adaptive escalation (section 16) ----------------
+class EscalationRuleIn(BaseModel):
+    trigger: Literal[ESCALATION_TRIGGERS]  # type: ignore[valid-type]
+    model: str = Field(min_length=1, max_length=160)
+    account_id: UUID | None = None
+    reason: str | None = Field(default=None, max_length=300)
+
+
+class EscalationPolicyIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    enabled: bool = True
+    max_escalations: int = Field(default=3, ge=0, le=20)
+    allow_paid_escalation: bool = False
+    max_cost_per_job: Decimal | None = Field(default=None, ge=0)
+    rules: list[EscalationRuleIn] = Field(default_factory=list, max_length=50)
+
+
+class EscalationPolicyPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    enabled: bool | None = None
+    max_escalations: int | None = Field(default=None, ge=0, le=20)
+    allow_paid_escalation: bool | None = None
+    max_cost_per_job: Decimal | None = Field(default=None, ge=0)
+    rules: list[EscalationRuleIn] | None = Field(default=None, max_length=50)
+
+
+class EscalationPolicyOut(_Out):
+    id: UUID; name: str; enabled: bool; max_escalations: int; allow_paid_escalation: bool
+    max_cost_per_job: Decimal | None = None; rules: list[dict] = []
+    created_at: datetime; updated_at: datetime
+
+
+class EscalationEvaluateIn(BaseModel):
+    policy_id: UUID
+    trigger: Literal[ESCALATION_TRIGGERS]  # type: ignore[valid-type]
+    previous_model: str | None = Field(default=None, max_length=160)
+    previous_account_id: UUID | None = None
+    job_key: str | None = Field(default=None, max_length=200)
+    job_cost_so_far: Decimal | None = Field(default=None, ge=0)
+    attempted_models: list[str] | None = Field(default=None, max_length=50)
+    apply: bool = False
+
+
+@router.post("/escalation-policies", response_model=EscalationPolicyOut, status_code=201)
+def create_escalation_policy(body: EscalationPolicyIn, user: User = Admin, db: Session = Depends(get_db)):
+    row = AIEscalationPolicy(organization_id=user.organization_id, name=body.name, enabled=body.enabled,
+                             max_escalations=body.max_escalations,
+                             allow_paid_escalation=body.allow_paid_escalation,
+                             max_cost_per_job=body.max_cost_per_job,
+                             rules=[r.model_dump(mode="json") for r in body.rules])
+    db.add(row)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="An escalation policy with this name already exists") from None
+    return EscalationPolicyOut.model_validate(row)
+
+
+@router.get("/escalation-policies", response_model=Page[EscalationPolicyOut])
+def list_escalation_policies(p: PaginationParams = Depends(), sort: SortParams = Depends(),
+                             user: User = Depends(get_current_user),
+                             db: Session = Depends(get_db)):
+    q = select(AIEscalationPolicy).where(AIEscalationPolicy.organization_id == user.organization_id)
+    total = db.execute(select(func.count()).select_from(q.subquery())).scalar_one()
+    rows = db.execute(apply_sort(q, AIEscalationPolicy, sort, default_field="name",
+                                 default_dir=SortDirection.ASC).limit(p.limit).offset(p.offset)).scalars().all()
+    return Page[EscalationPolicyOut](items=[EscalationPolicyOut.model_validate(r) for r in rows],
+                                     total=total, limit=p.limit, offset=p.offset)
+
+
+@router.patch("/escalation-policies/{policy_id}", response_model=EscalationPolicyOut)
+def update_escalation_policy(policy_id: UUID, body: EscalationPolicyPatch, user: User = Admin,
+                             db: Session = Depends(get_db)):
+    row = svc.get_or_404(db, AIEscalationPolicy, policy_id, user.organization_id)
+    data = body.model_dump(exclude_unset=True)
+    if "rules" in data and data["rules"] is not None:
+        data["rules"] = [r.model_dump(mode="json") if hasattr(r, "model_dump") else r for r in data["rules"]]
+    for k, v in data.items():
+        if v is not None:
+            setattr(row, k, v)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="An escalation policy with this name already exists") from None
+    return EscalationPolicyOut.model_validate(row)
+
+
+@router.delete("/escalation-policies/{policy_id}", status_code=204)
+def delete_escalation_policy(policy_id: UUID, user: User = Admin, db: Session = Depends(get_db)) -> Response:
+    row = svc.get_or_404(db, AIEscalationPolicy, policy_id, user.organization_id)
+    refs = db.execute(select(func.count()).select_from(AIRoutingPolicy).where(
+        AIRoutingPolicy.organization_id == user.organization_id,
+        AIRoutingPolicy.escalation_policy_id == row.id)).scalar_one()
+    if refs:
+        raise HTTPException(status_code=409, detail="Escalation policy is referenced by routing policies")
+    db.delete(row)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/escalation/evaluate")
+def evaluate_escalation(body: EscalationEvaluateIn, user: User = Depends(get_current_user),
+                        db: Session = Depends(get_db)) -> dict:
+    """Section 16 dry run: explains the proposed escalation without executing a model.
+
+    With ``apply=true`` the escalation is recorded (previous model, selected model, reason)."""
+    pol = svc.get_or_404(db, AIEscalationPolicy, body.policy_id, user.organization_id)
+    try:
+        result = escalation_service.evaluate(
+            db, organization_id=user.organization_id, policy=pol, trigger=body.trigger,
+            previous_model=body.previous_model, previous_account_id=body.previous_account_id,
+            job_key=body.job_key, job_cost_so_far=body.job_cost_so_far,
+            attempted_models=set(body.attempted_models or ()))
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+    if body.apply and result["should_escalate"]:
+        ev = escalation_service.record(db, organization_id=user.organization_id, policy=pol, result=result,
+                                       job_key=body.job_key, previous_model=body.previous_model,
+                                       previous_account_id=body.previous_account_id)
+        result["event_id"] = str(ev.id)
+    return result
+
+
+@router.get("/escalation/events")
+def list_escalation_events(job_key: str | None = None, limit: int = Query(default=100, ge=1, le=500),
+                           user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[dict]:
+    rows = escalation_service.list_events(db, organization_id=user.organization_id, job_key=job_key, limit=limit)
+    return [{"id": str(r.id), "job_key": r.job_key, "trigger": r.trigger, "reason": r.reason,
+             "previous_model": r.previous_model, "selected_model": r.selected_model,
+             "escalation_index": r.escalation_index, "detail": r.detail,
+             "at": r.created_at.isoformat()} for r in rows]
+
+
+
 # ---------------- routing ----------------
 class StepIn(BaseModel):
     account_id: UUID
@@ -389,6 +670,7 @@ class PolicyIn(BaseModel):
     steps: list[StepIn] = Field(min_length=1, max_length=50)
     max_cost_per_job: float | None = Field(default=None, ge=0)
     currency: str | None = Field(default=None, min_length=3, max_length=3)
+    escalation_policy_id: UUID | None = None
 
 
 class StepOut(_Out):
@@ -397,6 +679,7 @@ class StepOut(_Out):
 
 class PolicyOut(_Out):
     id: UUID; name: str; mode: str; max_cost_per_job: float | None; currency: str | None; steps: list[StepOut] = []
+    escalation_policy_id: UUID | None = None
 
 
 def _policy_out(db: Session, pol: AIRoutingPolicy) -> PolicyOut:
@@ -441,8 +724,11 @@ def create_policy(body: PolicyIn, user: User = Admin, db: Session = Depends(get_
     _validate_policy(body.mode, body.steps)
     for s in body.steps:
         svc.get_or_404(db, AIProviderAccount, s.account_id, user.organization_id)
+    if body.escalation_policy_id is not None:
+        svc.get_or_404(db, AIEscalationPolicy, body.escalation_policy_id, user.organization_id)
     pol = AIRoutingPolicy(organization_id=user.organization_id, name=body.name, mode=body.mode,
-                          max_cost_per_job=body.max_cost_per_job, currency=body.currency)
+                          max_cost_per_job=body.max_cost_per_job, currency=body.currency,
+                          escalation_policy_id=body.escalation_policy_id)
     db.add(pol)
     try:
         db.flush()
@@ -471,6 +757,8 @@ class PolicyPatch(BaseModel):
     max_cost_per_job: float | None = Field(default=None, ge=0)
     currency: str | None = Field(default=None, min_length=3, max_length=3)
     clear_max_cost: bool = False
+    escalation_policy_id: UUID | None = None
+    clear_escalation_policy: bool = False
 
 
 class StepMove(BaseModel):
@@ -487,6 +775,12 @@ def update_policy(policy_id: UUID, body: PolicyPatch, user: User = Admin, db: Se
     pol = svc.get_or_404(db, AIRoutingPolicy, policy_id, user.organization_id)
     data = body.model_dump(exclude_unset=True)
     clear = data.pop("clear_max_cost", False)
+    clear_esc = data.pop("clear_escalation_policy", False)
+    if "escalation_policy_id" in data and data["escalation_policy_id"] is not None:
+        svc.get_or_404(db, AIEscalationPolicy, data["escalation_policy_id"], user.organization_id)
+        pol.escalation_policy_id = data["escalation_policy_id"]
+    if clear_esc:
+        pol.escalation_policy_id = None
     if "mode" in data and data["mode"] is not None:
         _validate_policy(data["mode"], _steps_of(db, pol.id))     # the new mode must fit the steps it already has
         pol.mode = data["mode"]
@@ -578,12 +872,28 @@ def delete_step(policy_id: UUID, position: int, user: User = Admin, db: Session 
 
 @router.get("/routing-policies/{policy_id}/preview")
 def preview(policy_id: UUID, stage: str | None = None, capability: str | None = None,
+            escalation_trigger: str | None = None, previous_model: str | None = None,
             user: User = Admin, db: Session = Depends(get_db)) -> dict:
-    """Why would this policy pick what it picks right now? (not persisted)"""
+    """Why would this policy pick what it picks right now? (not persisted)
+
+    With ``escalation_trigger`` the section-16 escalation dry run is included: it explains the proposed
+    escalation without executing a model."""
     pol = svc.get_or_404(db, AIRoutingPolicy, policy_id, user.organization_id)
     d = decide(db, organization_id=user.organization_id, policy=pol, stage=stage, capability=capability, persist=False)
-    return {"mode": pol.mode, "stage": stage, "chosen": next((e for e in d.explanation if e["verdict"] == "chosen"), None),
-            "stop_reason": d.stop_reason, "candidates": d.explanation}
+    out = {"mode": pol.mode, "stage": stage, "chosen": next((e for e in d.explanation if e["verdict"] == "chosen"), None),
+           "stop_reason": d.stop_reason, "candidates": d.explanation}
+    if escalation_trigger:
+        esc_pol = escalation_service.escalation_policy_for(db, user.organization_id, pol)
+        if esc_pol is None:
+            out["escalation"] = {"should_escalate": False, "reason": "routing policy has no escalation policy"}
+        else:
+            try:
+                out["escalation"] = escalation_service.evaluate(
+                    db, organization_id=user.organization_id, policy=esc_pol, trigger=escalation_trigger,
+                    previous_model=previous_model)
+            except ValueError as exc:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+    return out
 
 
 @router.get("/routing-decisions")

@@ -231,6 +231,9 @@ def reserve_budget(
             (VisibilityBudget.period_spent + estimated_cost) <= VisibilityBudget.period_limit,
         )
         .values(period_spent=VisibilityBudget.period_spent + estimated_cost)
+        # The database checks the limit. Avoid re-evaluating Decimal + float on
+        # loaded ORM rows. _load_budget refreshes the row after success.
+        .execution_options(synchronize_session=False)
     )
 
     if result.rowcount == 0:

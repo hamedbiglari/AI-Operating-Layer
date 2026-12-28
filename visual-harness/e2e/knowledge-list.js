@@ -585,13 +585,16 @@ function installMock(items) {
 
   // ---------- Part C3: quiet reloads ----------
   // A reload dims the rows in place; nothing above the list moves and focus stays put.
-  await page.evaluate(() => { window.__total = 120; window.__delay = 300; });
-  await page.selectOption('#screen-knowledge .know-list-pager select', '25'); await settle(450);
+  await page.evaluate(() => { window.__total = 120; window.__delay = 0; });
+  await page.selectOption('#screen-knowledge .know-list-pager select', '25');
+  await page.waitForFunction(() => document.querySelector('#screen-knowledge .know-list-pager .btn:nth-of-type(2)')?.getAttribute('aria-disabled') !== 'true');
   const nextSel = '#screen-knowledge .know-list-pager .btn >> nth=1';
   const tableTop = () => page.$eval('#know-view-table', (t) => Math.round(t.getBoundingClientRect().top));
   await page.focus(nextSel);                       // focusing scrolls the pager into view; measure after that
   const topBefore = await tableTop();
-  await page.keyboard.press('Enter'); await settle(100);
+  await page.evaluate(() => { window.__heldOverview = []; });
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.__heldOverview.length === 1);
   check('reload: the rows stay, dimmed and busy, while the request is out', await page.evaluate(() => {
     const t = document.querySelector('#know-view-table table');
     return [t.querySelectorAll('tbody tr').length, t.getAttribute('aria-busy'), getComputedStyle(t.tBodies[0]).opacity];
@@ -600,7 +603,12 @@ function installMock(items) {
     (await statusOf())[0], await tableTop()], [true, '', topBefore]);
   check('reload: focus stays on Next, which is off but still focusable', await page.evaluate(() => {
     const b = document.activeElement; return [b.textContent, b.getAttribute('aria-disabled'), b.disabled]; }), ['Next', 'true', false]);
-  await settle(450);
+  await page.evaluate(() => {
+    const [reply] = window.__heldOverview;
+    window.__heldOverview = null;
+    reply();
+  });
+  await page.waitForFunction(() => document.querySelector('#know-view-table table')?.getAttribute('aria-busy') !== 'true');
   check('reply: rows at full strength, focus still on Next', [await page.$eval('#know-view-table tbody', (b) => getComputedStyle(b).opacity),
     await page.evaluate(() => document.activeElement.textContent), (await pager())[0]], ['1', 'Next', 'Showing 26 to 50 of 120']);
   for (let i = 0; i < 3; i++) { await page.keyboard.press('Enter'); await settle(450); }

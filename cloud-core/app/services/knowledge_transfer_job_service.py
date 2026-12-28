@@ -65,11 +65,15 @@ def _split_text(text: str, *, token_limit: int = _MAX_FRAGMENT_TOKENS) -> list[s
         if end <= start:
             end = min(len(text), start + 1)
 
-        # Prefer a paragraph/word boundary near the end of the safe prefix.
-        floor = start + max(1, (end - start) * 3 // 4)
-        boundary = max(text.rfind("\n", floor, end), text.rfind(" ", floor, end))
-        if boundary > start:
-            end = boundary + 1
+        # Keep a fitting tail intact. Cutting the final sub-limit remainder at
+        # an arbitrary word boundary can strand a number/date in a tiny fragment
+        # and leave no single excerpt with the complete factual sentence.
+        if end < len(text):
+            # Prefer a paragraph/word boundary near the end of the safe prefix.
+            floor = start + max(1, (end - start) * 3 // 4)
+            boundary = max(text.rfind("\n", floor, end), text.rfind(" ", floor, end))
+            if boundary > start:
+                end = boundary + 1
         part = text[start:end]
         if part.strip():
             parts.append(part)

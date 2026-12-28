@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.integrations.llm import test_provider
-from app.models.agent_network import AgentMessage, AgentTask
+from app.models.agent_network import AgentHandoff, AgentMemoryBinding, AgentMessage, AgentTask
 from app.models.ai_execution import AIExecution
 from app.models.audit_log import AuditLog
 
@@ -116,6 +116,47 @@ def test_agent_without_memory_binding_is_denied_and_audited(client, db_session, 
     assert audit, "memory denial must leave an audit event"
     assert db_session.execute(select(AIExecution).where(AIExecution.organization_id ==
                               uuid.UUID(str(org["organization"]["id"])))).scalars().first() is None
+
+
+def test_pending_handoff_rechecks_the_addressed_agents_memory_access(
+        client, db_session, funded_register_org, register_org):
+    world = _world(client, funded_register_org())
+    headers, session = world["h"], world["s"]
+    recipient_id = world["ev"]["id"]
+    profile_id = world["mem"]["id"]
+    tasks_url = f"{N}/sessions/{session['id']}/tasks"
+    task = _ok(client.post(tasks_url, headers=headers, json={"task_type": "research", "task_key": "handoff"}))
+    _ok(client.post(f"{tasks_url}/{task['id']}/run", headers=headers, json={
+        "agent_id": world["ra"]["id"], "routing_policy_id": world["pol"]["id"], "prompt": "Summarize evidence",
+    }))
+    created = _ok(client.post(f"{tasks_url}/{task['id']}/handoff", headers=headers, json={
+        "from_agent_id": world["ra"]["id"], "to_agent_id": recipient_id,
+    }))
+    handoff = db_session.get(AgentHandoff, uuid.UUID(created["id"]))
+    assert handoff.package["memory_profile_id"] == profile_id
+    binding = db_session.scalars(select(AgentMemoryBinding).where(
+        AgentMemoryBinding.agent_definition_id == uuid.UUID(recipient_id),
+        AgentMemoryBinding.memory_profile_id == uuid.UUID(profile_id),
+    )).one()
+    db_session.delete(binding)
+    db_session.flush()
+
+    accept_url = f"{N}/handoffs/{handoff.id}/accept"
+    payload = {"agent_id": recipient_id}
+    assert client.post(accept_url, headers=register_org()["headers"], json=payload).status_code == 404
+    denied = client.post(accept_url, headers=headers, json=payload)
+    assert denied.status_code == 403
+    assert denied.json()["error"]["code"] == "FORBIDDEN"
+    db_session.refresh(handoff)
+    assert handoff.status == "pending" and handoff.accepted_at is None
+    messages = _ok(client.get(f"{N}/sessions/{session['id']}/messages", headers=headers))
+    assert messages[0]["type"] == "handoff" and messages[0]["acknowledged_at"] is None
+
+    _ok(client.put(f"{N}/agents/{recipient_id}/memory-bindings", headers=headers, json={
+        "memory_profile_id": profile_id, "access_level": "read",
+    }))
+    accepted = _ok(client.post(accept_url, headers=headers, json=payload))
+    assert accepted["status"] == "accepted"
 
 
 def test_only_the_addressed_agent_can_accept(client, funded_register_org):

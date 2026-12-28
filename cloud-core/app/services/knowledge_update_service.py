@@ -6,6 +6,7 @@ The canonical claims/evidence are created only by KTP validation and reconciliat
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import and_, func, select, update
@@ -13,15 +14,24 @@ from sqlalchemy.orm import Session
 
 from app.models.ai_center import AIJob, AIJobItem, AIWorkingMemory
 from app.models.ai_execution import AIExecution
+from app.models.claim import Claim
+from app.models.claim_evidence import ClaimEvidence
 from app.models.document import Document
 from app.models.document_artifact import DocumentConversion
+from app.models.evidence import Evidence
 from app.models.knowledge_object import KnowledgeObject
 from app.models.knowledge_component_audit import KnowledgeComponentAudit
 from app.models.knowledge_transfer import KnowledgeTransferRecord
 from app.models.knowledge_version import KnowledgeVersion
 from app.models.knowledge_web_search import KnowledgeWebSearchResult, KnowledgeWebSearchRun
+from app.models.publication_integrity import is_retracted
 from app.models.source import Source
-from app.services import knowledge_service, knowledge_update_tracking, knowledge_web_search_service
+from app.services import (
+    knowledge_service,
+    knowledge_update_tracking,
+    knowledge_web_search_service,
+    publication_integrity_service,
+)
 from app.services.audit import record_audit_log
 
 _DB_ID_BATCH_SIZE = 5_000
@@ -384,12 +394,60 @@ def list_updates(
     return {"items": result_items, "total": total, "limit": limit, "offset": offset}
 
 
+def _prior_source_state(
+    db: Session, *, organization_id: UUID, knowledge_object_id: UUID,
+) -> tuple[set[str], dict[str, str]]:
+    """Source ids and document fingerprints recorded in earlier versions of this object."""
+    versions = db.scalars(select(KnowledgeVersion).where(
+        KnowledgeVersion.organization_id == organization_id,
+        KnowledgeVersion.knowledge_object_id == knowledge_object_id,
+    ).order_by(KnowledgeVersion.version)).all()
+    source_ids: set[str] = set()
+    fingerprints: dict[str, str] = {}
+    for version in versions:
+        snapshot = version.snapshot or {}
+        update_block = snapshot.get("source_update") or {}
+        source_ids.update(str(value) for value in (update_block.get("source_ids") or []))
+        fingerprints.update({
+            str(key): str(value)
+            for key, value in (update_block.get("source_fingerprints") or {}).items()
+            if value is not None
+        })
+        correction = snapshot.get("retraction_correction") or {}
+        source_ids.update(str(value) for value in (correction.get("retracted_source_ids") or []))
+    return source_ids, fingerprints
+
+
+def _execution_mode(db: Session, *, job: AIJob) -> str:
+    """Manual vs automatic: a run created by a refresh schedule is automatic (section 22)."""
+    options = db.scalar(select(KnowledgeWebSearchRun.refresh_options).where(
+        KnowledgeWebSearchRun.organization_id == job.organization_id,
+        KnowledgeWebSearchRun.knowledge_update_job_id == job.id,
+    ).limit(1))
+    if isinstance(options, dict) and options.get("schedule_id"):
+        return "automatic"
+    return "manual"
+
+
 def finalize_source_update(db: Session, *, job: AIJob) -> KnowledgeVersion | None:
     """Append one content-linked KnowledgeVersion after a completed KTP update job."""
     if job.output_contract != "ktp_v1" or job.knowledge_object_id is None:
         return None
     if job.status not in ("completed", "completed_with_failures"):
         return None
+
+    # Master prompt section 20.9: a knowledge refresh re-checks publication
+    # integrity, assesses which claims/evidence depend on a now-retracted source
+    # and appends a corrective version when the retraction affects this object.
+    revalidation = revalidate_source_integrity(db, job=job)
+    if revalidation["retracted"]:
+        impact = assess_retraction_impact(
+            db,
+            organization_id=job.organization_id,
+            knowledge_object_id=job.knowledge_object_id,
+            retracted_source_ids=[UUID(source_id) for source_id in revalidation["retracted"]],
+        )
+        record_retraction_correction(db, job=job, impact=impact, revalidation=revalidation)
 
     packages = db.execute(select(
         KnowledgeTransferRecord.id,
@@ -480,31 +538,76 @@ def finalize_source_update(db: Session, *, job: AIJob) -> KnowledgeVersion | Non
     evidence_created = sum(int(outcome.get("evidence_created") or 0) for outcome in changed_outcomes)
     evidence_links_created = sum(int(outcome.get("links_created") or 0) for outcome in changed_outcomes)
 
+    previous_version = topic.version
     topic.version += 1
     db.flush()
     snapshot = knowledge_service._serialize_snapshot(topic)
+    prior_source_ids, prior_fingerprints = _prior_source_state(
+        db, organization_id=job.organization_id, knowledge_object_id=job.knowledge_object_id,
+    )
+    added_source_ids = sorted(set(source_ids) - prior_source_ids)
+    updated_document_ids = sorted(
+        document_id for document_id, fingerprint in source_fingerprints.items()
+        if document_id in prior_fingerprints and prior_fingerprints[document_id] != fingerprint
+    )
+    updated_source_ids = sorted({
+        str(item.source_id) for item in completed_items
+        if item.source_id is not None and str(item.document_id) in updated_document_ids
+    })
+    removed_source_ids = sorted(prior_source_ids - set(source_ids))
+    excluded_source_ids = sorted(set(revalidation["retracted"]))
+    newly_retracted_source_ids = sorted(set(revalidation["newly_retracted"]))
+    recorded_at = datetime.now(timezone.utc)
+    change_summary = (f"Updated from {len(document_ids)} source document(s): "
+                      f"{len(new_claim_ids)} new or variant claim(s), {evidence_created} new evidence item(s)")
     snapshot["source_update"] = {
         "job_id": str(job.id),
         "job_key": job.job_key,
+        "previous_version": previous_version,
+        "new_version": topic.version,
+        "timestamp": recorded_at.isoformat(),
+        "execution_mode": _execution_mode(db, job=job),
+        "processing_status": job.status,
+        "stop_reason": job.stop_reason,
         "source_ids": source_ids,
         "document_ids": document_ids,
         "source_fingerprints": source_fingerprints,
+        "added_source_ids": added_source_ids,
+        "updated_source_ids": updated_source_ids,
+        "removed_or_excluded_source_ids": sorted(set(removed_source_ids) | set(excluded_source_ids)),
+        "newly_identified_retracted_source_ids": newly_retracted_source_ids,
         "package_ids": [str(package.id) for package in packages],
         "claim_ids": claim_ids,
         "accepted_claims": accepted_claims,
         "new_claims": len(new_claim_ids),
         "evidence_created": evidence_created,
         "evidence_links_created": evidence_links_created,
+        "evidence_changes": {
+            "claims_accepted": accepted_claims,
+            "claims_new_or_variant": len(new_claim_ids),
+            "changed_claim_ids": claim_ids,
+            "evidence_created": evidence_created,
+            "evidence_links_created": evidence_links_created,
+        },
+        "content_changes": {
+            "summary": change_summary,
+            "previous_version": previous_version,
+            "new_version": topic.version,
+        },
         "models": models,
+        "model_information": {
+            "models": models,
+            "execution_ids": [str(execution.id) for execution in executions],
+        },
     }
     version = KnowledgeVersion(
         organization_id=job.organization_id,
         knowledge_object_id=topic.id,
         version=topic.version,
         snapshot=snapshot,
-        change_summary=(f"Updated from {len(document_ids)} source document(s): "
-                        f"{len(new_claim_ids)} new or variant claim(s), {evidence_created} new evidence item(s)"),
+        change_summary=change_summary,
         created_by=job.created_by_user_id,
+        created_at=recorded_at,
     )
     db.add(version)
     record_audit_log(
@@ -532,4 +635,169 @@ def finalize_source_update(db: Session, *, job: AIJob) -> KnowledgeVersion | Non
     knowledge_web_search_service.finalize_linked_update(
         db, organization_id=job.organization_id, job_id=job.id, version_id=version.id,
     )
+    return version
+
+
+def _job_source_ids(db: Session, *, job: AIJob) -> list[UUID]:
+    rows = db.scalars(select(AIJobItem.source_id).where(
+        AIJobItem.organization_id == job.organization_id,
+        AIJobItem.job_id == job.id,
+        AIJobItem.source_id.is_not(None),
+    )).all()
+    return sorted(set(rows))
+
+
+def revalidate_source_integrity(db: Session, *, job: AIJob, providers: list | None = None) -> dict:
+    """Re-check publication integrity of the sources in a knowledge refresh (20.9).
+
+    A refresh re-reads sources that may have been retracted since they were first
+    verified. Without verification providers the existing status is kept: a
+    refresh must never downgrade a verified source to pending.
+    """
+    source_ids = _job_source_ids(db, job=job)
+    result: dict = {"checked": [], "retracted": [], "newly_retracted": [], "skipped": []}
+    if not source_ids:
+        return result
+    resolved = list(providers) if providers is not None else publication_integrity_service.default_providers()
+    sources = db.scalars(select(Source).where(
+        Source.organization_id == job.organization_id,
+        Source.id.in_(source_ids),
+    )).all()
+    for source in sources:
+        if not resolved:
+            result["skipped"].append(str(source.id))
+            continue
+        was_retracted = is_retracted(source.publication_integrity_status)
+        record = publication_integrity_service.verify_source_integrity(
+            db, source=source, providers=resolved, actor_user_id=job.created_by_user_id, commit=False,
+        )
+        result["checked"].append(str(source.id))
+        if is_retracted(record.status):
+            result["retracted"].append(str(source.id))
+            if not was_retracted:
+                result["newly_retracted"].append(str(source.id))
+    return result
+
+
+def assess_retraction_impact(
+    db: Session, *, organization_id: UUID, knowledge_object_id: UUID, retracted_source_ids: list[UUID],
+) -> dict:
+    """Claims and evidence of one knowledge object that depend on retracted sources (20.9)."""
+    if not retracted_source_ids:
+        return {"claim_ids": [], "evidence_ids": [], "claim_count": 0, "evidence_count": 0}
+    rows = db.execute(
+        select(Claim.id, Evidence.id)
+        .join(ClaimEvidence, ClaimEvidence.claim_id == Claim.id)
+        .join(Evidence, Evidence.id == ClaimEvidence.evidence_id)
+        .where(
+            Claim.organization_id == organization_id,
+            Claim.knowledge_object_id == knowledge_object_id,
+            Evidence.organization_id == organization_id,
+            Evidence.source_id.in_(retracted_source_ids),
+        )
+    ).all()
+    claim_ids = sorted({str(claim_id) for claim_id, _ in rows})
+    evidence_ids = sorted({str(evidence_id) for _, evidence_id in rows})
+    return {
+        "claim_ids": claim_ids,
+        "evidence_ids": evidence_ids,
+        "claim_count": len(claim_ids),
+        "evidence_count": len(evidence_ids),
+    }
+
+
+def record_retraction_correction(
+    db: Session, *, job: AIJob, impact: dict, revalidation: dict,
+) -> KnowledgeVersion | None:
+    """Append a corrective KnowledgeVersion when a refresh finds retracted sources (20.9)."""
+    if not impact["claim_ids"] and not impact["evidence_ids"]:
+        return None
+    topic = db.scalar(select(KnowledgeObject).where(
+        KnowledgeObject.id == job.knowledge_object_id,
+        KnowledgeObject.organization_id == job.organization_id,
+    ).with_for_update())
+    if topic is None:
+        return None
+    already_recorded = db.scalar(select(KnowledgeVersion.id).where(
+        KnowledgeVersion.organization_id == job.organization_id,
+        KnowledgeVersion.knowledge_object_id == job.knowledge_object_id,
+        KnowledgeVersion.snapshot["retraction_correction"]["job_id"].as_string() == str(job.id),
+    ).limit(1))
+    if already_recorded is not None:
+        return None
+    previous_version = topic.version
+    topic.version += 1
+    db.flush()
+    snapshot = knowledge_service._serialize_snapshot(topic)
+    recorded_at = datetime.now(timezone.utc)
+    correction_summary = (
+        f"Corrective version: {impact['claim_count']} claim(s) and {impact['evidence_count']} "
+        "evidence item(s) affected by retracted source(s); retracted findings are excluded from scientific use"
+    )
+    snapshot["retraction_correction"] = {
+        "job_id": str(job.id),
+        "job_key": job.job_key,
+        "previous_version": previous_version,
+        "new_version": topic.version,
+        "timestamp": recorded_at.isoformat(),
+        "execution_mode": _execution_mode(db, job=job),
+        "processing_status": job.status,
+        "stop_reason": job.stop_reason,
+        "retracted_source_ids": revalidation["retracted"],
+        "newly_retracted_source_ids": revalidation["newly_retracted"],
+        "newly_identified_retracted_source_ids": revalidation["newly_retracted"],
+        "affected_claim_ids": impact["claim_ids"],
+        "affected_evidence_ids": impact["evidence_ids"],
+        "evidence_changes": {
+            "affected_claim_ids": impact["claim_ids"],
+            "affected_evidence_ids": impact["evidence_ids"],
+            "claim_count": impact["claim_count"],
+            "evidence_count": impact["evidence_count"],
+        },
+        "content_changes": {
+            "summary": correction_summary,
+            "previous_version": previous_version,
+            "new_version": topic.version,
+        },
+    }
+    version = KnowledgeVersion(
+        organization_id=job.organization_id,
+        knowledge_object_id=topic.id,
+        version=topic.version,
+        snapshot=snapshot,
+        change_summary=correction_summary,
+        created_by=job.created_by_user_id,
+        created_at=recorded_at,
+    )
+    db.add(version)
+    record_audit_log(
+        db,
+        organization_id=job.organization_id,
+        user_id=job.created_by_user_id,
+        action="knowledge.retraction_correction",
+        resource_type="knowledge_object",
+        resource_id=topic.id,
+        new_value={
+            "version": topic.version,
+            "job_id": str(job.id),
+            "retracted_source_ids": revalidation["retracted"],
+            "newly_retracted_source_ids": revalidation["newly_retracted"],
+            "affected_claim_ids": impact["claim_ids"],
+            "affected_evidence_ids": impact["evidence_ids"],
+        },
+    )
+    from app.services import knowledge_gap_service
+
+    knowledge_gap_service.record_retraction_gap(
+        db,
+        organization_id=job.organization_id,
+        knowledge_object_id=job.knowledge_object_id,
+        retracted_source_ids=list(revalidation["retracted"]),
+        affected_claim_ids=list(impact["claim_ids"]),
+        affected_evidence_ids=list(impact["evidence_ids"]),
+        actor_user_id=job.created_by_user_id,
+        job_id=job.id,
+        commit=False,
+    )
+    db.flush()
     return version

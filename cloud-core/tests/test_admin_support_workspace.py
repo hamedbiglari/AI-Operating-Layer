@@ -5,9 +5,16 @@ import io
 import json
 import uuid
 import zipfile
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select
 
 from app.ingestion.storage import OriginalSourceStore
+from app.models.document_artifact import DocumentConversion
 from app.models.platform_admin import PlatformAdmin
+from app.models.user import User
+from app.services import auth_session_service
+from app.services.ingestion_service import process_pending_conversion
 
 
 A = "/api/v1/admin"
@@ -72,6 +79,15 @@ def test_admin_support_owner_source_document_knowledge_and_backup_workflow(
     assert original.headers["x-content-type-options"] == "nosniff"
     assert client.get(f"{root}/sources/{source_id}/documents/{document_id}/markdown",
                       headers=operator_headers).status_code == 404
+    doc_id = uuid.UUID(document_id)
+    conversion_id = db_session.scalar(select(DocumentConversion.id).where(DocumentConversion.document_id == doc_id))
+    process_pending_conversion(
+        db_session, document_id=doc_id, conversion_id=conversion_id, enable_ocr=False,
+        organization_id=uuid.UUID(target["organization"]["id"]),
+    )
+    markdown = client.get(f"{root}/sources/{source_id}/documents/{document_id}/markdown", headers=operator_headers)
+    assert markdown.status_code == 200 and markdown.headers["content-type"].startswith("text/markdown")
+    assert "Admin support retained original bytes." in markdown.text
     assert client.get(f"{A}/support/users/{other['user']['id']}/sources/{source_id}/documents",
                       headers=operator_headers).status_code == 404
 
@@ -94,6 +110,21 @@ def test_admin_support_owner_source_document_knowledge_and_backup_workflow(
     assert updated_gap.json()["description"] == "Source review has started."
     listing = client.get(f"{root}/knowledge", headers=operator_headers)
     assert listing.status_code == 200 and listing.json()["items"][0]["canonical_name"] == "Owner private notes"
+    duplicate = client.post(f"{root}/knowledge", headers=operator_headers, json={
+        "canonical_name": "Duplicate owner's notes", "slug": knowledge.json()["slug"], "object_type": "topic",
+    })
+    assert duplicate.status_code == 201, duplicate.text
+    assert duplicate.json()["slug"] == f'{knowledge.json()["slug"]}-2'
+    assert duplicate.json()["id"] != knowledge_id
+    other_topic = client.post(f"{root}/knowledge", headers=operator_headers, json={
+        "canonical_name": "Another owner topic", "object_type": "topic",
+    })
+    assert other_topic.status_code == 201, other_topic.text
+    wrong_parent = client.patch(
+        f"{root}/knowledge/{other_topic.json()['id']}/gaps/{gap.json()['id']}",
+        headers=operator_headers, json={"description": "Attempt to edit through an unrelated topic"},
+    )
+    assert wrong_parent.status_code == 404 and wrong_parent.json()["error"]["message"] == "Knowledge gap not found."
     updated = client.patch(f"{root}/knowledge/{knowledge_id}", headers=operator_headers, json={
         "canonical_name": "Owner private notes v2", "change_summary": "Support correction",
     })
@@ -132,8 +163,16 @@ def test_admin_support_owner_source_document_knowledge_and_backup_workflow(
     audit = client.get(f"{root}/audit?limit=100", headers=operator_headers)
     scopes = {item["scope"] for item in audit.json()["items"]}
     assert audit.status_code == 200 and {"profile_read", "source_created", "document_uploaded", "knowledge_created"} <= scopes
+    member = db_session.get(User, uuid.UUID(user_id))
+    active = auth_session_service.start(db_session, user=member, session_kind="browser").session
+    expired = auth_session_service.start(db_session, user=member, session_kind="native").session
+    expired.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    db_session.flush()
     sessions = client.get(f"{root}/sessions", headers=operator_headers)
-    assert sessions.status_code == 200 and all("refresh_token_hash" not in row for row in sessions.json()["items"])
+    assert sessions.status_code == 200, sessions.text
+    listed = {row["id"]: row for row in sessions.json()["items"]}
+    assert listed[str(active.id)]["state"] == "active" and listed[str(expired.id)]["state"] == "expired"
+    assert all("refresh_token_hash" not in row for row in listed.values())
     revoked = client.post(f"{root}/sessions/revoke", headers=operator_headers)
     assert revoked.status_code == 200 and revoked.json()["access_tokens_invalidated"] is True
     assert client.post(f"{A}/support/users/{operator['user']['id']}/sessions/revoke",
@@ -280,6 +319,7 @@ def test_platform_admin_conversation_review_is_scoped_audited_and_cleans_private
     assert download.headers["x-content-type-options"] == "nosniff"
     assert client.get(f"{root}/{conversation.id}/uploads/{uuid.uuid4()}", headers=headers).status_code == 404
     assert client.get(f"{root}/{uuid.uuid4()}/uploads", headers=headers).status_code == 404
+    assert client.get(f"{root}/{uuid.uuid4()}/uploads/{upload.id}", headers=headers).status_code == 404
 
     audit_scopes = set(db_session.scalars(select(AuditLog.new_value["scope"].as_string()).where(
         AuditLog.action.like("support_access.%"),
