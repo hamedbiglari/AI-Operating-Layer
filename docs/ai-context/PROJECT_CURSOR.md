@@ -7,8 +7,8 @@
 
 ## Final consolidation — 2026-12-28
 
-- Continue in the independent clone at D:AIOLAIOL-MASTER on integration/aiol-final-20261228. The integration source commit consolidates coverage and feature recovery on GitHub integration parent fe344b9296b1788bda266924ece0d6edfa6bc6b5, which includes the protected main baseline.
-- Authoritative local reconciliation, acceptance, and recovery records are under D:AIOLconsolidation-release-20261228. Check RELEASE-REPORT.md, FILE-PROVENANCE.csv, ACCEPTANCE.md, GITHUB-INTEGRATION.md, CLEANUP.csv, and the Graphify SOURCE.json before resuming.
+- Continue in the independent clone at D:/AIOL/AIOL-MASTER on integration/aiol-final-20261228. The integration source commit consolidates coverage and feature recovery on GitHub integration parent fe344b9296b1788bda266924ece0d6edfa6bc6b5, which includes the protected main baseline.
+- Authoritative local reconciliation, acceptance, and recovery records are under D:/AIOL/consolidation-release-20261228. Check RELEASE-REPORT.md, FILE-PROVENANCE.csv, ACCEPTANCE.md, GITHUB-INTEGRATION.md, CLEANUP.csv, and the Graphify SOURCE.json before resuming.
 - The earlier isolated coverage receipt recorded 6,726 passing tests, 99.5966% line coverage, and 99.4545% branch coverage. Use the acceptance report for current results. Preserve the historical acceptance evidence and defer coverage optimization.
 - Keep the remote main branch and old workspaces intact. Review branch checks, provenance, Windows runtime evidence, and the remaining feature traceability gaps before seeking merge or cleanup authorization.
 
