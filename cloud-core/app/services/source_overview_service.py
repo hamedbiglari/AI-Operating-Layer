@@ -94,6 +94,7 @@ def _report_status():
             Evidence.status == EvidenceStatus.VERIFIED,
             ClaimEvidence.relation.in_((EvidenceRelation.SUPPORTS, EvidenceRelation.CONTRADICTS,
                                        EvidenceRelation.MIXED)),
+            ClaimEvidence.weight.is_(None) | (ClaimEvidence.weight > 0),
         )
         .correlate(Source)
         .exists()
@@ -101,7 +102,8 @@ def _report_status():
     return case(
         *((Source.publication_integrity_status.in_(values), literal(status.value))
           for status, values in REPORT_EXCLUSION_INTEGRITY_STATUSES.items()),
-        (and_(Source.scientific_evidence_eligible, linked_finding), literal(SourceProcessingReportStatus.USED.value)),
+        (and_(Source.publication_integrity_status == PublicationIntegrityStatus.NOT_RETRACTED.value,
+              Source.scientific_evidence_eligible, linked_finding), literal(SourceProcessingReportStatus.USED.value)),
         else_=literal(SourceProcessingReportStatus.NOT_USED.value),
     )
 

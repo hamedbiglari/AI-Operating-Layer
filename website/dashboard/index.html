@@ -1902,6 +1902,7 @@ th[data-no-sort] { text-align: start; }
    cannot accidentally expose it through a timing bug in whatever code
    would otherwise have to insert it. */
 .nav--admin-only { display: none; }
+#platform-admin-entry:not([hidden]) { display: flex; }
 .app:has(.admin-screen.is-active) .nav--admin-only { display: flex; }
 
 
@@ -3484,7 +3485,7 @@ button.card { color: inherit; font: inherit; }
           <div role="menu" id="user-menu" hidden style="position:absolute;inset-inline-end:0;top:calc(100% + 6px);min-width:220px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);box-shadow:var(--shadow-md);z-index:20;padding:var(--space-2)">
             <div style="padding:var(--space-2) var(--space-3);color:var(--text-subtle);font-size:var(--text-sm);border-block-end:1px solid var(--border)" title="sample-contact-5@example.test">sample-contact-5@example.test</div>
             <a role="menuitem" href="#screen-settings" style="display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3)"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9.6a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.14.6.6 1.07 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Settings</span></a>
-            <a role="menuitem" href="#screen-admin-overview" style="display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3)" title="A separate, privileged surface — shown here only because this fixture has no real authorization boundary to hide it behind"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V6a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 14 6v15M14 10h4.5A1.5 1.5 0 0 1 20 11.5V21M2.5 21h19M7 8h4M7 11.5h4M7 15h4M16.5 13.5h1M16.5 17h1"/></svg><span>Admin console</span></a>
+            <a id="platform-admin-entry" role="menuitem" href="#screen-admin-overview" hidden style="align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3)"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V6a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 14 6v15M14 10h4.5A1.5 1.5 0 0 1 20 11.5V21M2.5 21h19M7 8h4M7 11.5h4M7 15h4M16.5 13.5h1M16.5 17h1"/></svg><span>Admin console</span></a>
             <a role="menuitem" href="#" style="display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3)"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z"/><path d="M3 12h18M12 3c2.5 2.5 3.8 6 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-6-3.8-9s1.3-6.5 3.8-9z"/></svg><span>Language</span></a>
             <a role="menuitem" href="#" style="display:flex;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3)"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z"/><path d="M9.5 9a2.5 2.5 0 1 1 3.7 2.2c-.7.5-1.2.9-1.2 1.8M12 17h.01"/></svg><span>Get help</span></a>
             <div style="border-block-end:1px solid var(--border);margin:var(--space-2) 0"></div>
@@ -6493,16 +6494,7 @@ button.card { color: inherit; font: inherit; }
 
 <section class="screen admin-screen" id="screen-admin-overview" aria-labelledby="h-admin-overview">
   <div class="page-header">
-    <div><h1 id="h-admin-overview"><svg class="icon icon--heading" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V6a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 14 6v15M14 10h4.5A1.5 1.5 0 0 1 20 11.5V21M2.5 21h19M7 8h4M7 11.5h4M7 15h4M16.5 13.5h1M16.5 17h1"/></svg> Platform overview</h1><div class="callout page-intro" role="note"><span class="callout__icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8.2h.01"/></svg></span><div><p>Illustrative fixture — a real admin overview reads <code>DashboardHealth</code>/<code>DashboardBillingSummary</code> read models (<code>docs/billing/BILLING_ARCHITECTURE.md</code>), not this static data.</p></div></div></div>
-  </div>
-  <div class="stat-grid">
-    <div class="stat"><span class="stat__label"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V6a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 14 6v15M14 10h4.5A1.5 1.5 0 0 1 20 11.5V21M2.5 21h19M7 8h4M7 11.5h4M7 15h4M16.5 13.5h1M16.5 17h1"/></svg>Organizations</span><span class="stat__value">312</span></div>
-    <div class="stat"><span class="stat__label"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/><path d="M4 20c0-3.3 3.6-6 8-6s8 2.7 8 6"/></svg>Active users (30d)</span><span class="stat__value">1,204</span></div>
-    <div class="stat"><span class="stat__label"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM14.8 9.2 9.2 14.8M9.2 9.2l5.6 5.6"/></svg>Failed jobs (24h)</span><span class="stat__value">3</span></div>
-    <div class="stat"><span class="stat__label"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><circle cx="17" cy="13" r="1.3"/></svg>Platform AI spend (30d)</span><span class="stat__value">$2,840</span></div>
-  </div>
-  <div class="callout" style="margin-top:var(--space-4)"><span class="callout__icon"><svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" data-icon-size="default" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16.5v-5M12 8.2h.01"/></svg></span>
-    <div><p>This surface is authorization-separated from the merchant dashboard by design — an ordinary user account has no route into anything under <code>screen-admin-*</code>, the same boundary the real backend must enforce server-side (never a frontend-only check).</p></div>
+    <div><h1 id="h-admin-overview"><svg class="icon icon--heading" aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="var(--icon-stroke,1.75)" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V6a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 14 6v15M14 10h4.5A1.5 1.5 0 0 1 20 11.5V21M2.5 21h19M7 8h4M7 11.5h4M7 15h4M16.5 13.5h1M16.5 17h1"/></svg> Platform overview</h1></div>
   </div>
 </section>
 
@@ -9096,8 +9088,20 @@ button.card { color: inherit; font: inherit; }
    in memory only; unknown values show "—", never invented numbers. */
 (function () {
   var LIVE = null;
+  var sourceReportLabels = document.documentElement.lang === 'fa' ? {
+    '': 'همه', used: 'استفاده شده', not_used: 'استفاده نشده',
+    not_used_retracted: 'استفاده نشده — مقاله پس‌گرفته‌شده',
+    not_used_review_required: 'استفاده نشده — نیازمند بازبینی',
+    not_used_verification_pending: 'استفاده نشده — در انتظار تأیید'
+  } : {
+    '': 'All', used: 'Used', not_used: 'Not used',
+    not_used_retracted: 'Not used — retracted article',
+    not_used_review_required: 'Not used — review required',
+    not_used_verification_pending: 'Not used — verification pending'
+  };
   var SCREENS = {
     'screen-dashboard': { kind: 'overview', title: 'Live overview (Cloud Core)' },
+    'screen-admin-overview': { kind: 'platform-overview', title: 'Platform activity' },
     'screen-knowledge': { kind: 'table', title: 'Knowledge objects (Cloud Core)', endpoint: '/knowledge', search: 'search',
       cols: [['Name', 'canonical_name'], ['Type', 'object_type'], ['Status', 'status', 'badge'], ['Version', 'version'], ['Updated', 'updated_at', 'date']],
       detail: 'knowledge' },
@@ -9111,14 +9115,7 @@ button.card { color: inherit; font: inherit; }
       exportCsv: 'source-processing-report.csv',
       filter: ['report_status', ['', 'used', 'not_used', 'not_used_retracted', 'not_used_review_required', 'not_used_verification_pending']],
       filterLabel: 'Report status',
-      filterLabels: {
-        '': 'All',
-        'used': 'Used',
-        'not_used': 'Not used',
-        'not_used_retracted': 'Not used — retracted',
-        'not_used_review_required': 'Not used — review required',
-        'not_used_verification_pending': 'Not used — verification pending'
-      } },
+      filterLabels: sourceReportLabels },
     'screen-processing': { kind: 'table', title: 'Document conversion queue (Cloud Core)', endpoint: '/documents/conversions',
       cols: [['File', 'original_filename'], ['Processing', 'processing_state', 'badge'], ['Conversion', 'conversion_status', 'badge'],
         ['Review', 'needs_review', 'bool'], ['Updated', 'updated_at', 'date']],
@@ -9503,7 +9500,11 @@ button.card { color: inherit; font: inherit; }
         var r = el('tr');
         cfg.cols.forEach(function (c) {
           var td = el('td'); td.setAttribute('data-label', c[0]);
-          if (c[2] === 'badge' && it[c[1]]) td.appendChild(el('span', 'badge ' + (BADGE[it[c[1]]] || 'badge--unknown'), it[c[1]]));
+          if (c[2] === 'badge' && it[c[1]]) {
+            var value = it[c[1]];
+            var label = c[1] === 'report_status' ? sourceReportLabels[value] || value : value;
+            td.appendChild(el('span', 'badge ' + (BADGE[value] || 'badge--unknown'), label));
+          }
           else { var b = el('bdi'); b.textContent = fmt(it[c[1]], c[2]); td.appendChild(b); }
           r.appendChild(td);
         });
@@ -10377,6 +10378,41 @@ button.card { color: inherit; font: inherit; }
       state(panel, 'error', e.message);
     });
   }
+  function platformOverview(panel) {
+    var body = panel.querySelector('.live-body'); body.textContent = '';
+    var entry = document.getElementById('platform-admin-entry');
+    if (entry) entry.hidden = true;
+    var fa = document.documentElement.lang === 'fa';
+    var text = fa ? {
+      loading: 'در حال بارگیری…', denied: 'این بخش فقط برای مدیران پلتفرم در دسترس است.',
+      error: 'بارگیری نمای کلی پلتفرم انجام نشد.', labels: [
+        'سازمان‌ها', 'سازمان‌های فعال', 'کاربران', 'کاربران فعال (۳۰ روز)',
+        'همگام‌سازی ناموفق (۲۴ ساعت)', 'کارهای ناموفق هوش مصنوعی (۲۴ ساعت)', 'منابع پس‌گرفته‌شدهٔ حذف‌شده از شواهد'
+      ]
+    } : {
+      loading: 'Loading…', denied: 'This section is available to platform administrators.',
+      error: 'Could not load the platform overview.', labels: [
+        'Organizations', 'Active organizations', 'Users', 'Active users (30 days)',
+        'Failed sync jobs (24 hours)', 'AI jobs with failures (24 hours)', 'Retracted sources excluded from evidence'
+      ]
+    };
+    state(panel, 'loading', text.loading);
+    return api('/admin/overview').then(function (overview) {
+      if (entry) entry.hidden = false;
+      var values = [overview.organizations.total, overview.organizations.active, overview.users.total,
+        overview.users.active, overview.failed_sync_jobs_24h, overview.failed_ai_jobs_24h, overview.retracted_sources_excluded];
+      var number = new Intl.NumberFormat(fa ? 'fa-IR' : 'en');
+      var grid = body.appendChild(el('div', 'stat-grid'));
+      text.labels.forEach(function (label, index) {
+        var card = grid.appendChild(el('div', 'stat'));
+        card.appendChild(el('span', 'stat__label', label));
+        card.appendChild(el('span', 'stat__value', number.format(values[index])));
+      });
+      state(panel, 'ready');
+    }).catch(function (error) {
+      state(panel, 'error', error.denied ? text.denied : text.error);
+    });
+  }
   function org(panel) {
     var body = panel.querySelector('.live-body'); body.textContent = '';
     state(panel, 'loading', 'Loading…');
@@ -10449,7 +10485,10 @@ button.card { color: inherit; font: inherit; }
       note.textContent = 'Connected to ' + LIVE.base + '. Showing real Cloud Core data; the sample content of this screen is hidden.';
       panel.querySelector('.live-connect').hidden = true;
       var tb = panel.querySelector('.live-toolbar'); if (tb) tb.hidden = false;
-      if (cfg.kind === 'overview') overview(panel); else if (cfg.kind === 'org') org(panel); else table(panel, cfg, st);
+      if (cfg.kind === 'overview') overview(panel);
+      else if (cfg.kind === 'platform-overview') platformOverview(panel);
+      else if (cfg.kind === 'org') org(panel);
+      else table(panel, cfg, st);
     });
   });
   // Platform-admin workspace. All reads and writes go through the audited support API.
