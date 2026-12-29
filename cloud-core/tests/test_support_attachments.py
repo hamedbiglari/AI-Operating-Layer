@@ -7,7 +7,7 @@ import uuid
 import zipfile
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 import pytest
 
@@ -351,7 +351,8 @@ def test_retention_worker_removes_expired_private_files_and_rows(
     assert uploaded.status_code == 201, uploaded.text
     attachment_id = uuid.UUID(uploaded.json()["id"])
     row = db_session.get(SupportTicketAttachment, attachment_id)
-    row.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    # The worker compares expiry with PostgreSQL's transaction timestamp.
+    row.expires_at = db_session.scalar(select(func.now())) - timedelta(seconds=1)
     db_session.flush()
 
     from app.workers import tasks
