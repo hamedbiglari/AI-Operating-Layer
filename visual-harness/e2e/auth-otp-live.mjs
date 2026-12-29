@@ -187,7 +187,12 @@ try {
   const results = await Promise.all([verify(alice.email, concurrentChallenge, concurrentCode),
     verify(alice.email, concurrentChallenge, concurrentCode)]);
   assert.deepEqual(results.map(result => result.status).sort(), [200, 401]);
-  assert.equal((await post('/auth/login-code/request', { email: alice.email })).status, 429);
+  // Start one burst within the rate window regardless of how long the browser flows took.
+  // These addresses belong to no test account, so the limiter check sends no email.
+  const burst = await Promise.all(Array.from({ length: 6 }, (_, index) =>
+    post('/auth/login-code/request', { email: `unregistered-otp-${index}@example.dev` })));
+  assert(burst.every(response => response.status === 202 || response.status === 429));
+  assert(burst.some(response => response.status === 429 && Number(response.headers.get('retry-after')) > 0));
   assert.equal(errors.length, 0, 'No page errors');
   pass('server expiration, atomic concurrent redemption, and Redis request rate limit');
 } finally {
