@@ -43,7 +43,7 @@ def outbox(monkeypatch):
 
 
 def _code(outbox):
-    return re.search(r"\b(\\d{6})\b", outbox[-1]["body"]).group(1)
+    return re.search(r"\b([0-9]{6})\b", outbox[-1]["body"]).group(1)
 
 
 def _open(client, register_org, outbox):

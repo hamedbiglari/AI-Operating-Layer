@@ -131,14 +131,11 @@ def test_a_sign_in_cancels_the_other_live_codes(client, register_org, outbox, db
 def test_at_most_five_codes_per_address_per_hour(client, register_org, outbox, db_session, monkeypatch):
     # Throttle email without exposing the account through status or the shape of the response.
     # Keep the per-IP limiter from preempting the per-address limit in this test.
-    monkeypatch.setattr(settings, "LOGIN_CODE_REQUEST_IP_LIMIT_PER_MINUTE", 7)
+    monkeypatch.setattr(settings, "LOGIN_CODE_REQUEST_IP_LIMIT_PER_MINUTE", 10)
     _, email = _user(register_org)
     for _ in range(5):
-        db_session.execute(text("UPDATE login_code_throttles SET resend_available_at = NULL")); db_session.flush()
         assert client.post(REQUEST, json={"email": email}).status_code == 202
     assert len(outbox) == 5
-    # The old 5-minute wait is cleared here too, so against the old rule this sixth request is sent (unlimited).
-    db_session.execute(text("UPDATE login_code_throttles SET resend_available_at = NULL")); db_session.flush()
     r = client.post(REQUEST, json={"email": email})
     unknown = client.post(REQUEST, json={"email": "never-registered@example.com"})
     assert r.status_code == unknown.status_code == 202 and len(outbox) == 5
