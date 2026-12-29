@@ -21,7 +21,7 @@ from app.models.knowledge_object import KnowledgeObject
 from app.models.source import Source
 from app.schemas.source_overview import SourceProcessingReportStatus
 from app.security.chat_ownership import readable_knowledge_gap_clause
-from app.services.source_overview_service import processing_report_status
+from app.services.source_overview_service import processing_exclusion_status
 
 # processing_state (ADR-122) split into disjoint groups. A partial or flagged
 # extraction is never a success: it is counted under review only.
@@ -108,7 +108,7 @@ def get_summary(db: Session, *, organization_id: UUID, user_id: UUID) -> dict:
         select(Source.publication_integrity_status, func.count()).where(*source_scope)
         .group_by(Source.publication_integrity_status)
     ).all():
-        report_status = processing_report_status(integrity_status)
+        report_status = processing_exclusion_status(integrity_status)
         if report_status is SourceProcessingReportStatus.NOT_USED_RETRACTED:
             integrity["retracted_excluded"] += count
         elif report_status is SourceProcessingReportStatus.NOT_USED_REVIEW_REQUIRED:

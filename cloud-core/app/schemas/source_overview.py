@@ -29,9 +29,10 @@ class SourceOverviewSort(str, Enum):
 
 
 class SourceProcessingReportStatus(str, Enum):
-    # Whether the source's findings are used in the knowledge base, per the
-    # publication-integrity status (master prompt section 20.7).
+    # Whether the source's findings are used in the knowledge base under the
+    # current publication-integrity policy (master prompt section 20.7).
     USED = "used"
+    NOT_USED = "not_used"
     NOT_USED_RETRACTED = "not_used_retracted"
     NOT_USED_REVIEW_REQUIRED = "not_used_review_required"
     NOT_USED_VERIFICATION_PENDING = "not_used_verification_pending"

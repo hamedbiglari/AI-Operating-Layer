@@ -12,6 +12,7 @@ from app.integrations.publication_integrity.base import ProviderOutcome
 from app.models.publication_integrity import PublicationIntegrityStatus as S
 from app.models.source import Source
 from app.services import publication_integrity_service
+from tests.test_claim_evidence import _setup_claim
 
 REPORT = "/api/v1/sources/processing-report"
 
@@ -69,15 +70,46 @@ def test_report_lists_retracted_source_as_not_used_retracted(client, register_or
     assert body["counts_by_report_status"]["not_used_retracted"] == 1
 
 
-def test_report_lists_not_retracted_source_as_used(client, register_org, db_session):
-    org = register_org()
-    source_id = _source(client, org["headers"])
+def test_report_distinguishes_eligibility_from_recorded_evidence_use(client, register_org, db_session):
+    headers = register_org()["headers"]
+    source_id = _source(client, headers, "Eligible study")
     _verify(db_session, source_id, S.NOT_RETRACTED)
 
-    item = client.get(REPORT, headers=org["headers"]).json()["items"][0]
-    assert item["report_status"] == "used"
+    item = client.get(REPORT, headers=headers).json()["items"][0]
+    assert item["report_status"] == "not_used"
     assert item["exclusion_reason"] is None
     assert item["scientific_evidence_eligible"] is True
+
+    claim = _setup_claim(client, headers)
+    evidence = client.post("/api/v1/evidence", headers=headers, json={
+        "source_id": source_id, "summary": "The study records a controlled comparison.",
+    })
+    assert evidence.status_code == 201, evidence.text
+    evidence_id = evidence.json()["id"]
+
+    link = client.post("/api/v1/claim-evidence", headers=headers, json={
+        "claim_id": claim["id"], "evidence_id": evidence_id, "relation": "neutral",
+    })
+    assert link.status_code == 201, link.text
+    link_url = f"/api/v1/claim-evidence/{link.json()['id']}"
+    review = client.post(f"/api/v1/evidence/{evidence_id}/review", headers=headers, json={"status": "verified"})
+    assert review.status_code == 200, review.text
+    unused = client.get(REPORT, headers=headers, params={"report_status": "not_used"}).json()
+    assert unused["total"] == 1 and unused["items"][0]["evidence"] == 1
+    changed = client.patch(link_url, headers=headers, json={"relation": "supports"})
+    assert changed.status_code == 200, changed.text
+
+    used = client.get(REPORT, headers=headers, params={"report_status": "used"}).json()
+    assert [row["source_id"] for row in used["items"]] == [source_id]
+    assert used["total"] == used["counts_by_report_status"]["used"] == 1
+    assert used["counts_by_report_status"]["not_used"] == 0
+    overview = client.get("/api/v1/sources/overview", headers=headers).json()
+    assert overview["items"][0]["report_status"] == "used"
+
+    _verify(db_session, source_id, S.RETRACTED, "unreliable results")
+    retracted = client.get(REPORT, headers=headers).json()
+    assert retracted["items"][0]["report_status"] == "not_used_retracted"
+    assert retracted["counts_by_report_status"]["used"] == 0
 
 
 def test_report_defaults_to_verification_pending(client, register_org):

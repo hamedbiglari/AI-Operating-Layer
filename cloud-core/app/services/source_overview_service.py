@@ -29,13 +29,11 @@ from app.models.claim import Claim
 from app.models.claim_evidence import ClaimEvidence
 from app.models.document import Document
 from app.models.document_artifact import DocumentConversion
-from app.models.enums import DocumentConversionStatus, DocumentExtractionStatus
+from app.models.enums import DocumentConversionStatus, DocumentExtractionStatus, EvidenceRelation, EvidenceStatus
 from app.models.evidence import Evidence
 from app.models.publication_integrity import (
     PublicationIntegrityRecord,
     PublicationIntegrityStatus,
-    is_evidence_eligible,
-    is_retracted,
 )
 from app.models.source import Source
 from app.models.knowledge_object import KnowledgeObject
@@ -56,13 +54,13 @@ REVIEW_REQUIRED_INTEGRITY_STATUSES = frozenset({
 
 EXCLUSION_REASONS = {
     SourceProcessingReportStatus.USED: None,
+    SourceProcessingReportStatus.NOT_USED: None,
     SourceProcessingReportStatus.NOT_USED_RETRACTED: "retracted_publication",
     SourceProcessingReportStatus.NOT_USED_REVIEW_REQUIRED: "publication_integrity_requires_review",
     SourceProcessingReportStatus.NOT_USED_VERIFICATION_PENDING: "publication_integrity_verification_pending",
 }
 
-REPORT_STATUS_INTEGRITY_STATUSES = {
-    SourceProcessingReportStatus.USED: (PublicationIntegrityStatus.NOT_RETRACTED.value,),
+REPORT_EXCLUSION_INTEGRITY_STATUSES = {
     SourceProcessingReportStatus.NOT_USED_RETRACTED: tuple(s.value for s in (
         PublicationIntegrityStatus.RETRACTED, PublicationIntegrityStatus.PARTIALLY_RETRACTED,
         PublicationIntegrityStatus.WITHDRAWN)),
@@ -72,25 +70,40 @@ REPORT_STATUS_INTEGRITY_STATUSES = {
 }
 
 
-def processing_report_status(integrity_status: str) -> SourceProcessingReportStatus:
-    """Whether a source's findings are used, from its publication-integrity status (20.7).
-
-    Retraction always wins: a retracted source is NOT_USED_RETRACTED even when
-    its documents were fully extracted and processed.
-    """
-    status = PublicationIntegrityStatus(integrity_status)
-    if is_retracted(status):
-        return SourceProcessingReportStatus.NOT_USED_RETRACTED
-    if is_evidence_eligible(status):
-        return SourceProcessingReportStatus.USED
-    if status in REVIEW_REQUIRED_INTEGRITY_STATUSES:
-        return SourceProcessingReportStatus.NOT_USED_REVIEW_REQUIRED
-    return SourceProcessingReportStatus.NOT_USED_VERIFICATION_PENDING
+def processing_exclusion_status(integrity_status: str) -> SourceProcessingReportStatus | None:
+    """Return the report's integrity exclusion independently of evidence use."""
+    return next((status for status, values in REPORT_EXCLUSION_INTEGRITY_STATUSES.items()
+                 if integrity_status in values), None)
 
 
-def processing_exclusion_reason(integrity_status: str) -> str | None:
-    """Why the source's findings are not used, or None when they are used."""
-    return EXCLUSION_REASONS[processing_report_status(integrity_status)]
+def _report_status():
+    # This matches recorded use of a verified finding in the owner's claims.
+    # Neutral links, drafts, foreign links and mere evidence extraction do not qualify.
+    linked_finding = (
+        select(Evidence.id)
+        .join(ClaimEvidence, ClaimEvidence.evidence_id == Evidence.id)
+        .join(Claim, Claim.id == ClaimEvidence.claim_id)
+        .join(KnowledgeObject, KnowledgeObject.id == Claim.knowledge_object_id)
+        .where(
+            Evidence.source_id == Source.id,
+            Evidence.organization_id == Source.organization_id,
+            ClaimEvidence.organization_id == Source.organization_id,
+            Claim.organization_id == Source.organization_id,
+            KnowledgeObject.organization_id == Source.organization_id,
+            KnowledgeObject.owner_user_id == Source.owner_user_id,
+            Evidence.status == EvidenceStatus.VERIFIED,
+            ClaimEvidence.relation.in_((EvidenceRelation.SUPPORTS, EvidenceRelation.CONTRADICTS,
+                                       EvidenceRelation.MIXED)),
+        )
+        .correlate(Source)
+        .exists()
+    )
+    return case(
+        *((Source.publication_integrity_status.in_(values), literal(status.value))
+          for status, values in REPORT_EXCLUSION_INTEGRITY_STATUSES.items()),
+        (and_(Source.scientific_evidence_eligible, linked_finding), literal(SourceProcessingReportStatus.USED.value)),
+        else_=literal(SourceProcessingReportStatus.NOT_USED.value),
+    )
 
 
 def _latest_integrity_records(
@@ -124,7 +137,7 @@ def get_overview(
     status: SourceDerivedStatus | None = None,
     sort: SourceOverviewSort = SourceOverviewSort.UPDATED,
     include_archived: bool = False,
-    integrity_statuses: tuple[str, ...] | None = None,
+    report_status: SourceProcessingReportStatus | None = None,
 ) -> tuple[list[dict], int, dict[SourceDerivedStatus, int]]:
     # At most one current conversion per document (uq_document_conversions_one_current),
     # so the outer join cannot duplicate documents.
@@ -185,6 +198,7 @@ def get_overview(
     # GREATEST ignores NULL, so a source without documents keeps its own updated_at.
     last_activity_at = func.greatest(Source.updated_at, docs.c.updated_at)
     mime_type = case((docs.c.documents == 1, docs.c.mime_type), else_=None)
+    report_status_column = _report_status()
 
     query = (
         select(Source)
@@ -194,6 +208,7 @@ def get_overview(
         .add_columns(
             *(col[name].label(name) for name in COUNT_NAMES),
             derived_status.label("derived_status"),
+            report_status_column.label("report_status"),
             last_activity_at.label("last_activity_at"),
             docs.c.file_size.label("file_size"),
             mime_type.label("mime_type"),
@@ -211,8 +226,8 @@ def get_overview(
         )
     if source_type:
         query = query.where(Source.source_type == source_type)
-    if integrity_statuses is not None:
-        query = query.where(Source.publication_integrity_status.in_(integrity_statuses))
+    if report_status is not None:
+        query = query.where(report_status_column == report_status.value)
 
     by_status = query.subquery()
     found = dict(db.execute(
@@ -240,7 +255,7 @@ def get_overview(
             "source": row[0],
             "counts": {name: getattr(row, name) for name in COUNT_NAMES},
             "derived_status": row.derived_status,
-            "report_status": processing_report_status(row[0].publication_integrity_status).value,
+            "report_status": row.report_status,
             "publication_integrity_status": row[0].publication_integrity_status,
             "scientific_evidence_eligible": bool(row[0].scientific_evidence_eligible),
             "last_activity_at": row.last_activity_at,
@@ -270,12 +285,9 @@ def get_processing_report(
     source and timestamp. Retracted articles are always listed, as
     NOT_USED_RETRACTED, never hidden.
     """
-    integrity_statuses = None
-    if report_status is not None:
-        integrity_statuses = REPORT_STATUS_INTEGRITY_STATUSES[SourceProcessingReportStatus(report_status)]
     rows, total, _ = get_overview(
         db, organization_id=organization_id, user_id=user_id, limit=limit, offset=offset, source_id=source_id,
-        integrity_statuses=integrity_statuses, include_archived=True,
+        report_status=report_status, include_archived=True,
     )
     latest = _latest_integrity_records(
         db, organization_id=organization_id, source_ids=[r["source"].id for r in rows],
@@ -289,7 +301,7 @@ def get_processing_report(
             "counts": row["counts"],
             "derived_status": row["derived_status"],
             "report_status": row["report_status"],
-            "exclusion_reason": processing_exclusion_reason(source.publication_integrity_status),
+            "exclusion_reason": EXCLUSION_REASONS[SourceProcessingReportStatus(row["report_status"])],
             "publication_integrity_status": source.publication_integrity_status,
             "scientific_evidence_eligible": bool(source.scientific_evidence_eligible),
             "verification_source": record.verification_source if record else None,
@@ -303,14 +315,15 @@ def get_processing_report(
             "last_activity_at": row["last_activity_at"],
         })
 
+    report_status_column = _report_status()
     grouped = db.execute(
-        select(Source.publication_integrity_status, func.count())
+        select(report_status_column, func.count()).select_from(Source)
         .where(Source.organization_id == organization_id, Source.owner_user_id == user_id)
-        .group_by(Source.publication_integrity_status)
+        .group_by(report_status_column)
     ).all()
     counts = {status: 0 for status in SourceProcessingReportStatus}
-    for integrity_status, count in grouped:
-        counts[processing_report_status(integrity_status)] += count
+    for status_value, count in grouped:
+        counts[SourceProcessingReportStatus(status_value)] = count
     return items, total, counts
 
 

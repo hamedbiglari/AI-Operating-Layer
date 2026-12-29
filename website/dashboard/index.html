@@ -9109,11 +9109,12 @@ button.card { color: inherit; font: inherit; }
         ['Exclusion reason', 'exclusion_reason'], ['Verification source', 'verification_source'],
         ['Verified', 'verification_timestamp', 'date'], ['Evidence', 'evidence']],
       exportCsv: 'source-processing-report.csv',
-      filter: ['report_status', ['', 'used', 'not_used_retracted', 'not_used_review_required', 'not_used_verification_pending']],
+      filter: ['report_status', ['', 'used', 'not_used', 'not_used_retracted', 'not_used_review_required', 'not_used_verification_pending']],
       filterLabel: 'Report status',
       filterLabels: {
         '': 'All',
         'used': 'Used',
+        'not_used': 'Not used',
         'not_used_retracted': 'Not used — retracted',
         'not_used_review_required': 'Not used — review required',
         'not_used_verification_pending': 'Not used — verification pending'
@@ -9167,7 +9168,7 @@ button.card { color: inherit; font: inherit; }
     failed: 'badge--danger', dead_letter: 'badge--danger', archived: 'badge--unknown', cancelled: 'badge--unknown',
     processed: 'badge--success', completed: 'badge--success', partially_processed: 'badge--warning', needs_review: 'badge--warning',
     pending: 'badge--info', empty: 'badge--unknown', unsupported: 'badge--warning',
-    used: 'badge--success', not_used_retracted: 'badge--danger', not_used_review_required: 'badge--warning',
+    used: 'badge--success', not_used: 'badge--unknown', not_used_retracted: 'badge--danger', not_used_review_required: 'badge--warning',
     not_used_verification_pending: 'badge--info', abstract_only: 'badge--info', reference_only: 'badge--unknown' };
 
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
