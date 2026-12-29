@@ -111,7 +111,7 @@ def test_unsubscribe_by_token_export_and_erasure(client: TestClient, register_or
     org = register_org()
     client.post(f"/api/v1/public/website/{_slug(org)}/subscribe",
                 json={"email": "=cmd@example.com", "consent": True, "consent_text": "I agree to the newsletter.",
-                      "source": "=HYPERLINK(\"https://example.invalid\",\"click\")"})
+                      "source": "  =123"})
     token = db_session.execute(text("SELECT unsubscribe_token FROM newsletter_subscribers")).scalar_one()
     other = register_org()
     wrong_tenant = client.get(f"/api/v1/public/website/{_slug(other)}/unsubscribe", params={"token": token})
@@ -128,7 +128,7 @@ def test_unsubscribe_by_token_export_and_erasure(client: TestClient, register_or
     after_retry = client.get(f"{W}/subscribers", headers=org["headers"]).json()["items"][0]
     assert after_retry["unsubscribed_at"] == sub["unsubscribed_at"]
     csv = client.get(f"{W}/subscribers/export.csv", headers=org["headers"]).text
-    assert "'=cmd@example.com" in csv and "'=HYPERLINK(" in csv and "consented_at" in csv
+    assert "'=cmd@example.com" in csv and "'  =123" in csv and "consented_at" in csv
     assert client.delete(f"{W}/subscribers/{sub['id']}", headers=org["headers"]).status_code == 204
     assert client.get(f"{W}/subscribers", headers=org["headers"]).json()["total"] == 0
 

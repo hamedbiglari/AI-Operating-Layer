@@ -26,6 +26,7 @@ from app.schemas.source_overview import (
     SourceProcessingReportStatus,
 )
 from app.security.dependencies import get_current_user, require_roles
+from app.security.spreadsheet import safe_csv_cell
 from app.services import document_service, source_overview_service, source_service
 
 router = APIRouter(prefix="/sources", tags=["sources"])
@@ -171,13 +172,6 @@ EXPORT_COLUMNS = ["id", "title", "source_type", "status", "documents", "knowledg
                   "author", "publisher", "publication_date", "url", "doi", "last_activity_at"]
 
 
-def _csv_cell(value) -> str:
-    """A spreadsheet must not run a title as a formula (CSV injection): a cell starting with = + - @ or a control
-    character is prefixed with an apostrophe."""
-    text = "" if value is None else str(value)
-    return "'" + text if text[:1] in ("\t", "\r", "\n") or text.lstrip()[:1] in ("=", "+", "-", "@") else text
-
-
 @router.get("/processing-report.csv")
 def export_processing_report(
     report_status: SourceProcessingReportStatus | None = Query(default=None),
@@ -198,7 +192,7 @@ def export_processing_report(
     for row in rows:
         item = _report_item(row).model_dump(mode="json")
         item["verification_sources"] = ", ".join(item["verification_sources"])
-        writer.writerow({name: _csv_cell(value) for name, value in item.items()})
+        writer.writerow({name: safe_csv_cell(value) for name, value in item.items()})
     return Response(content="\ufeff" + stream.getvalue(), media_type="text/csv; charset=utf-8", headers={
         "Content-Disposition": 'attachment; filename="source-processing-report.csv"', "X-Total-Count": str(total),
     })
@@ -225,7 +219,7 @@ def export_sources(
     writer.writerow(EXPORT_COLUMNS)
     for r in rows:
         s, c = r["source"], r["counts"]
-        writer.writerow([_csv_cell(v) for v in (
+        writer.writerow([safe_csv_cell(v) for v in (
             s.id, s.title, s.source_type, SourceDerivedStatus(r["derived_status"]).value, c["documents"], c["knowledge_objects"], c["claims"],
             c["evidence"], s.author, s.publisher, s.publication_date, s.url, s.doi, r["last_activity_at"].isoformat())])
     headers = {"Content-Disposition": 'attachment; filename="sources.csv"', "X-Total-Count": str(total)}

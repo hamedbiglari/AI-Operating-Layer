@@ -30,6 +30,7 @@ from app.models.website import NewsletterSubscriber, SitePost, SitePostRevision,
 from app.schemas.common import Page, PaginationParams, SortDirection, SortParams, apply_sort
 from app.security.dependencies import require_roles
 from app.security.rate_limit import check_rate_limit
+from app.security.spreadsheet import safe_csv_cell
 
 router = APIRouter(tags=["website"])
 Admin = Depends(require_roles(*ADMIN_ROLES))
@@ -249,11 +250,6 @@ def _sub_out(s: NewsletterSubscriber) -> dict:
 
 
 
-def _csv_cell(value) -> str:
-    """Prevent spreadsheet formula execution in subscriber exports."""
-    text = "" if value is None else str(value)
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
-
 @router.get("/website/subscribers", response_model=Page[dict])
 def list_subscribers(p: PaginationParams = Depends(), sort: SortParams = Depends(), status: str | None = None,
                      q: str | None = None, user: User = Admin, db: Session = Depends(get_db)):
@@ -276,7 +272,7 @@ def export_subscribers(user: User = Admin, db: Session = Depends(get_db)) -> Str
     w = csv.writer(buf)
     w.writerow(["email", "status", "language", "source", "consented_at", "unsubscribed_at"])
     for s in rows:
-        w.writerow([_csv_cell(v) for v in (s.email, s.status, s.lang, s.source,
+        w.writerow([safe_csv_cell(v) for v in (s.email, s.status, s.lang, s.source,
                                             s.consented_at.isoformat(),
                                             s.unsubscribed_at.isoformat() if s.unsubscribed_at else "")])
     return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
