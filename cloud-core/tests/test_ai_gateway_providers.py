@@ -53,7 +53,7 @@ def _account_row(db_session, account_id):
 
 def test_openai_compatible_and_anthropic_adapters_are_implemented():
     assert ai_center_service.IMPLEMENTED_ADAPTERS["openai"] is OpenAIAdapter
-    assert ai_center_service.adapter_class("gapgpt") is None
+    assert ai_center_service.adapter_class("gapgpt") is OpenAIAdapter
     assert ai_center_service.IMPLEMENTED_ADAPTERS["anthropic"] is AnthropicAdapter
     # A provider with no implemented adapter stays honest: routing skips it, never fakes a call.
     assert ai_center_service.adapter_class("google") is OpenAIAdapter
@@ -75,23 +75,29 @@ def test_base_url_without_v1_is_not_doubled():
     assert OpenAIAdapter(api_key=KEY, api_base_url="https://api.mistral.ai", api_prefix="/openai/v1")._endpoint_url("models") == "https://api.mistral.ai/openai/v1/models"
 
 
-def test_openai_compatible_adapter_calls_the_configured_endpoint(monkeypatch):
+@pytest.mark.parametrize(("origin", "prefix"), [
+    ("https://api.mistral.ai", "/openai/v1"),
+    ("https://api.gapgpt.app", "/v1"),
+])
+def test_openai_compatible_adapter_calls_the_configured_endpoint(monkeypatch, origin, prefix):
     monkeypatch.setattr("app.integrations.llm.openai.require_invocation_permit", lambda execution: None)
     seen = {}
 
     def handler(request):
         seen["url"] = str(request.url)
         seen["auth"] = request.headers.get("authorization")
+        seen["payload"] = request.read()
         return httpx.Response(200, json={"id": "x", "model": "gpt-x",
             "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}],
             "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
 
     adapter = OpenAIAdapter(transport=httpx.MockTransport(handler), api_key=KEY,
-                            api_base_url="https://api.mistral.ai", api_prefix="/openai/v1")
+                            api_base_url=origin, api_prefix=prefix, max_tokens_field="max_tokens")
     result = adapter.invoke(ModelRequest(prompt="hi", max_output_tokens=8), model="gpt-x", execution=object())
     assert result.text == "ok"
-    assert seen["url"] == "https://api.mistral.ai/openai/v1/chat/completions"
+    assert seen["url"] == f"{origin}{prefix}/chat/completions"
     assert seen["auth"] == f"Bearer {KEY}"
+    assert b'"max_tokens":8' in seen["payload"]
 
 
 def test_connection_test_uses_the_providers_configured_endpoint(client, funded_register_org, monkeypatch):
@@ -119,10 +125,12 @@ def test_connection_test_uses_the_providers_configured_endpoint(client, funded_r
 def test_provider_api_reports_whether_an_adapter_is_implemented(client, funded_register_org):
     org = funded_register_org()
     openai = _provider(client, org["headers"], "OpenAI", "openai", "https://api.openai.com")
-    gapgpt = _provider(client, org["headers"], "GapGPT", "gapgpt", "https://gapgpt.example/v1")
+    gapgpt = _provider(client, org["headers"], "GapGPT", "gapgpt", "https://api.gapgpt.app/v1")
+    unknown = _provider(client, org["headers"], "Unknown", "unknown")
     google = _provider(client, org["headers"], "Google", "google")
     assert openai["adapter_implemented"] is True
-    assert gapgpt["adapter_implemented"] is False
+    assert gapgpt["adapter_implemented"] is True
+    assert unknown["adapter_implemented"] is False
     assert google["adapter_implemented"] is True
 
 
@@ -134,3 +142,22 @@ def test_credentials_never_leak_through_provider_or_account_responses(client, fu
     assert KEY not in blob and "credential_ciphertext" not in blob
     provider_blob = client.get(f"{B}/providers/{provider['id']}", headers=org["headers"]).text
     assert KEY not in provider_blob and "credential_ciphertext" not in provider_blob
+
+
+@pytest.mark.parametrize(("url", "allowed"), [
+    ("https://api.gapgpt.app/v1/", True),
+    ("https://api.gapgpt.app/v1/other", False),
+    ("http://api.gapgpt.app/v1", False),
+    ("https://gapgpt.example/v1", False),
+    ("https://127.0.0.1/v1", False),
+])
+def test_gapgpt_account_only_uses_the_canonical_endpoint(client, db_session, funded_register_org, url, allowed):
+    org = funded_register_org()
+    provider = _provider(client, org["headers"], "GapGPT", "gapgpt", url)
+    account = _account(client, org["headers"], provider["id"])
+    adapter, why = ai_center_service.adapter_for(db_session, _account_row(db_session, account["id"]))
+    if allowed:
+        assert why is None
+        assert adapter._endpoint_url("models") == "https://api.gapgpt.app/v1/models"
+    else:
+        assert adapter is None and "approved HTTPS endpoint" in why

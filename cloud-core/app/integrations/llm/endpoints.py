@@ -19,6 +19,7 @@ OPENAI_COMPATIBLE_ENDPOINTS = {
     "google_gemini": ProviderEndpoint("generativelanguage.googleapis.com", "/v1beta/openai"),
     "gemini_api": ProviderEndpoint("generativelanguage.googleapis.com", "/v1beta/openai"),
     "deepseek": ProviderEndpoint("api.deepseek.com", ""),
+    "gapgpt": ProviderEndpoint("api.gapgpt.app", "/v1"),
     "mistral": ProviderEndpoint("api.mistral.ai", "/openai/v1"),
     "groq": ProviderEndpoint("api.groq.com", "/openai/v1"),
     "together": ProviderEndpoint("api.together.ai", "/v1"),
