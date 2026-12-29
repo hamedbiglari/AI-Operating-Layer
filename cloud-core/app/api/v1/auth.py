@@ -3,7 +3,7 @@ Authentication endpoints.
 
 POST /auth/register-organization  — bootstrap a brand-new tenant
 POST /auth/login                  — OAuth2 password flow (email as username)
-POST /auth/login-code/request     — email an 8-digit sign-in code (owner rules)
+POST /auth/login-code/request     — email a six-digit sign-in code
 POST /auth/login-code/verify      — exchange the code for a token
 GET  /auth/me                     — current user + their organization
 POST /auth/session                — open a browser session (code sign-in + HttpOnly refresh cookie)
@@ -15,10 +15,11 @@ POST /auth/native/session/end     — sign out a native client
 """
 
 import re
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
@@ -39,7 +40,7 @@ from app.schemas.auth import (
 )
 from app.security.dependencies import get_current_user, is_platform_admin
 from app.security.tokens import create_access_token
-from app.services import auth_service, auth_session_service, signup_code_service
+from app.services import auth_service, auth_session_service, login_code_service, signup_code_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -212,13 +213,15 @@ def read_me(current_user: User = Depends(get_current_user), db: Session = Depend
 
 class LoginCodeRequest(BaseModel):
     email: EmailStr
+    replace_challenge: uuid.UUID | None = None
 
 
 class LoginCodeVerify(BaseModel):
     email: EmailStr
     # SEC-login-code-lockout: the challenge returned by /login-code/request; a code works only with its own.
     challenge: str = Field(min_length=1, max_length=64)
-    code: str = Field(min_length=8, max_length=8)
+    code: str = Field(min_length=login_code_service.CODE_DIGITS, max_length=login_code_service.CODE_DIGITS,
+                      pattern=login_code_service.CODE_PATTERN)
 
 
 def _ip_limit(request: Request, *, sending: bool = False) -> None:
@@ -235,20 +238,15 @@ def _ip_limit(request: Request, *, sending: bool = False) -> None:
 
 
 @router.post("/login-code/request", status_code=status.HTTP_202_ACCEPTED)
-def request_login_code(payload: LoginCodeRequest, request: Request, db: Session = Depends(get_db)) -> dict:
-    from app.services import login_code_service
-
+def request_login_code(payload: LoginCodeRequest, request: Request, background_tasks: BackgroundTasks,
+                       db: Session = Depends(get_db)) -> dict:
     _ip_limit(request, sending=True)
-    outcome = login_code_service.request_code(db, email=payload.email)
+    outcome = login_code_service.request_code(db, email=payload.email, enqueue=background_tasks.add_task,
+                                              replace_challenge=payload.replace_challenge)
     if outcome.kind == "delivery_unavailable":
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                             detail="Email delivery is not available; no code was sent.")
-    if outcome.kind == "rate_limited":
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                            detail="Too many codes were requested for this email. Try again later.",
-                            headers={"Retry-After": str(outcome.retry_after_seconds)})
-    # "sent" and "unknown" are deliberately indistinguishable: both carry a challenge (the unknown one leads
-    # nowhere). The challenge goes back with the code; only this requester has it.
+    # New, unknown and address-throttled requests share the same response and challenge format.
     return {"status": "code_sent_if_account_exists", "challenge": outcome.challenge,
             "expires_in_seconds": settings.LOGIN_CODE_TTL_SECONDS,
             "max_attempts": settings.LOGIN_CODE_MAX_FAILURES}
@@ -256,8 +254,6 @@ def request_login_code(payload: LoginCodeRequest, request: Request, db: Session 
 
 @router.post("/login-code/verify", response_model=TokenResponse)
 def verify_login_code(payload: LoginCodeVerify, request: Request, db: Session = Depends(get_db)) -> TokenResponse:
-    from app.services import login_code_service
-
     _ip_limit(request)
     outcome = login_code_service.verify_code(db, email=payload.email, challenge=payload.challenge, code=payload.code)
     if outcome.kind == "ok":
@@ -324,8 +320,6 @@ def open_session(payload: LoginCodeVerify, request: Request, response: Response,
                  db: Session = Depends(get_db)) -> BrowserTokenResponse:
     """Verify an emailed code and open a browser session. Same verification, lockout and
     indistinguishable-failure rules as /login-code/verify — only the delivery differs."""
-    from app.services import login_code_service
-
     _ip_limit(request)
     outcome = login_code_service.verify_code(db, email=payload.email, challenge=payload.challenge, code=payload.code)
     if outcome.kind != "ok":
@@ -459,7 +453,8 @@ class NativeSessionOpen(BaseModel):
     grant: Literal["login_code", "password"]
     email: EmailStr
     challenge: str | None = Field(default=None, min_length=1, max_length=64)   # with a login_code grant
-    code: str | None = Field(default=None, min_length=8, max_length=8)
+    code: str | None = Field(default=None, min_length=login_code_service.CODE_DIGITS,
+                             max_length=login_code_service.CODE_DIGITS, pattern=login_code_service.CODE_PATTERN)
     password: str | None = Field(default=None, min_length=1, max_length=200)
     # ADR-139: the sign-in checkbox. Required for the current CLIENT_TERMS_VERSION; one tick covers everything
     # listed next to it (terms, privacy, installation verification), so nothing else is asked afterwards.
@@ -533,8 +528,6 @@ def open_native_session(payload: NativeSessionOpen, request: Request,
 
     _require_terms(payload)
     if payload.grant == "login_code":
-        from app.services import login_code_service
-
         if not payload.code or not payload.challenge:
             raise HTTPException(status_code=422, detail="code and challenge are required for the login_code grant")
         _ip_limit(request)

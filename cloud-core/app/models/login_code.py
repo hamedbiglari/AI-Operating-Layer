@@ -1,16 +1,8 @@
-"""
-Email one-time login code (owner requirement recorded in Phase 13 addendum 9,
-Phase 14 prompt §33; owner phases 1 / 13).
+"""Challenge-bound email sign-in codes and per-account transaction locks.
 
-Rules (owner's words, as recorded): a 6-digit code is emailed; it can be
-re-sent only after 5 minutes; 3 wrong codes lock the address for 1 hour;
-3 more wrong codes lock it for 24 hours and the user is told to contact
-support. Code lifetime was not specified by the owner; it is set equal to
-the resend window (5 minutes) — recorded as an INFERENCE, configurable.
-
-Only a keyed hash of the code is stored (HMAC-SHA256 with SECRET_KEY), never
-the code itself. Rows are per user; no tenant data is readable before the
-code is verified.
+Each row stores an account- and challenge-bound HMAC of a six-digit code.
+Expiration, one-time consumption, and failed attempts are tracked per challenge.
+The throttle row serializes issuance and redemption for the same account.
 """
 import uuid
 from datetime import datetime

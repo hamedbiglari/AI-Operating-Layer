@@ -35,7 +35,7 @@ def outbox(monkeypatch):
 
 
 def _code(outbox):
-    return re.search(r"\b(\d{8})\b", outbox[-1]["body"]).group(1)
+    return re.search(r"\b(\d{6})\b", outbox[-1]["body"]).group(1)
 
 
 def _native_by_code(client, register_org, outbox):
@@ -95,7 +95,7 @@ def test_a_grant_without_its_secret_is_refused(client, register_org):
     assert client.post(N, json={"grant": "password", "email": org["user"]["email"], **TERMS}).status_code == 422
     assert client.post(N, json={"grant": "login_code", "email": org["user"]["email"], **TERMS}).status_code == 422
     # SEC-login-code-lockout: a code without the challenge it was issued with is refused before any check.
-    assert client.post(N, json={"grant": "login_code", "email": org["user"]["email"], "code": "12345678",
+    assert client.post(N, json={"grant": "login_code", "email": org["user"]["email"], "code": "123456",
                                 **TERMS}).status_code == 422
 
 

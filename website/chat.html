@@ -173,7 +173,7 @@
     <div class="chat-gate card" id="chat-gate" hidden>
       <div class="chat-gate__icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10.5" width="16" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 018 0v3"/></svg></div>
       <h2 id="chat-gate-title">Sign in to use the chat</h2>
-      <p class="chat-gate__lede" id="chat-gate-lede">The chat reads your workspace's own knowledge, so it is only available to people signed in to that workspace. We will email you an eight-digit code.</p>
+      <p class="chat-gate__lede" id="chat-gate-lede">The chat reads your workspace's own knowledge, so it is only available to people signed in to that workspace. We will email you a six-digit code.</p>
 
       <form class="chat-gate__form" id="chat-email-form" novalidate>
         <div class="field">
@@ -186,9 +186,9 @@
 
       <form class="chat-gate__form" id="chat-code-form" novalidate hidden>
         <div class="field">
-          <label for="chat-code">Eight-digit code</label>
+          <label for="chat-code">Six-digit code</label>
           <input id="chat-code" name="code" inputmode="numeric" autocomplete="one-time-code" dir="ltr"
-                 maxlength="8" pattern="[0-9]{8}" required>
+                 maxlength="6" pattern="[0-9]{6}" required>
         </div>
         <button class="btn btn--primary btn--block" type="submit">Sign in</button>
         <button class="btn btn--ghost btn--block" type="button" id="chat-code-back">Use a different address</button>
@@ -596,7 +596,7 @@
       const response = await fetch(`${API}/api/v1/auth/login-code/request`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email, replace_challenge: email === pendingEmail ? pendingChallenge : undefined }),
       });
       if (response.status === 202) {
         const result = await response.json().catch(() => ({}));
@@ -607,7 +607,7 @@
         codeForm.hidden = false;
         document.getElementById("chat-code").focus();
         // Deliberately the same wording whether or not that address has an account.
-        say(gateStatus, "If that address has an account, an eight-digit code is on its way.", "ok");
+        say(gateStatus, "If that address has an account, a six-digit code is on its way.", "ok");
       } else if (response.status === 429) {
         say(gateStatus, "A code was sent recently. Wait a moment before asking for another.", "err");
       } else if (response.status === 503) {
@@ -629,7 +629,7 @@
   codeForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const code = document.getElementById("chat-code").value.trim();
-    if (!/^[0-9]{8}$/.test(code)) { say(gateStatus, "The code is eight digits.", "err"); return; }
+    if (!/^[0-9]{6}$/.test(code)) { say(gateStatus, "The code is six digits.", "err"); return; }
     codeForm.setAttribute("aria-busy", "true");
     say(gateStatus, "Signing in…", "busy");
     try {

@@ -19,6 +19,8 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app.core.config import settings
+
 logger = logging.getLogger("app.errors")
 
 _STATUS_CODE_TO_ERROR_CODE = {
@@ -65,10 +67,14 @@ def register_exception_handlers(app: FastAPI) -> None:
         # raw ValueError instance Pydantic puts in error["ctx"]["error"]
         # when a @model_validator raises ValueError) — jsonable_encoder
         # converts those to strings instead of crashing json.dumps.
+        details = exc.errors()
+        if request.url.path.startswith(f"{settings.API_V1_PREFIX}/auth/"):
+            # Validation can include the entire submitted object, including credentials.
+            details = [{key: error[key] for key in ("loc", "type") if key in error} for error in details]
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content=_envelope("VALIDATION_ERROR", "Request validation failed", request)
-            | {"details": jsonable_encoder(exc.errors())},
+            | {"details": jsonable_encoder(details)},
         )
 
     @app.exception_handler(Exception)

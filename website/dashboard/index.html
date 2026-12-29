@@ -2745,7 +2745,7 @@ tr.is-paged-out { display: none; }
 
 
 /* ---------- Login as a genuinely separate page ----------
-   The login and 8-digit code screens previously rendered inside <main>,
+   The login and code screens previously rendered inside <main>,
    nested under the same sidebar/topbar as the dashboard — so "login" was
    never actually independent, whatever its own CSS claimed. They now live
    in .auth-shell, a sibling of .app: when either is active, .app is
@@ -3310,10 +3310,27 @@ button.card { color: inherit; font: inherit; }
 .otp30-success .otp30-slot{width:100%;height:clamp(86px,14vh,124px);position:relative;display:grid;place-items:center}
 .otp30-success .otp30-status{display:grid;gap:12px;justify-items:center;width:100%}
 </style>
+<style>
+#screen-login-code .otp-boxes { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:var(--space-2); width:100%; box-sizing:border-box; direction:ltr; }
+#screen-login-code .otp-box { width:100%; inline-size:100%; min-width:0; box-sizing:border-box; }
+#screen-login-code #otp-verify-btn { width:100%; inline-size:100%; box-sizing:border-box; margin-inline:0; }
+#aiol-otp-v8-wrap { position:relative; width:100%; }
+#aiol-otp-v8-svg { position:absolute; pointer-events:none; width:120%; height:auto; left:-10%; bottom:0; overflow:visible; z-index:5; color:var(--text); }
+</style>
+<style>
+:root {--otp-success-top:#087b48;--otp-success-bottom:#005c32;--otp-success-ink:#fff;}
+:root[data-theme="dark"] {--otp-success-top:#56ce94;--otp-success-bottom:#39ac77;--otp-success-ink:#101418;}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--otp-success-top:#56ce94;--otp-success-bottom:#39ac77;--otp-success-ink:#101418;}}
+</style><style>#otp-resend-row{position:relative;display:grid;place-items:center;min-height:132px;margin:18px 0 8px}#otp29-clock,#otp-resend-btn{grid-area:1/1;transition:opacity .4s ease,transform .4s ease}#otp29-clock{position:relative;display:grid;place-items:center;color:var(--text)}.otp29-readout{position:absolute;display:grid;gap:4px;text-align:center}.otp29-readout strong{font-size:26px;font-variant-numeric:tabular-nums}.otp29-readout small{font-size:9px;color:var(--text-muted)}.otp29-hidden{opacity:0!important;transform:scale(.88);pointer-events:none!important;visibility:hidden;transition:opacity .4s,transform .4s,visibility 0s .4s!important}#otp-resend-btn{font-size:17px;font-weight:650}[data-theme="dark"]{--otp29-lightness:58%}@media(prefers-reduced-motion:reduce){#otp29-clock,#otp-resend-btn{transition:none!important}}</style><style>#otp-resend-row{min-height:76px;margin:20px 0 8px}#otp29-clock{width:min(100%,260px);gap:10px}.otp29-readout{position:static;gap:3px}.otp29-readout strong{font-size:30px;font-weight:700;letter-spacing:.04em}.otp30-track{width:100%;height:4px;border-radius:99px;background:color-mix(in srgb,var(--text) 12%,transparent);overflow:hidden}#otp29-ring{height:100%;width:100%;transform-origin:left center;border-radius:99px}.otp30-success{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(14px,3vh,28px);padding:24px 12px;text-align:center;pointer-events:none;z-index:30}.otp30-success .brand{display:flex;flex-direction:column;align-items:center;gap:12px;margin:0;width:100%}.otp30-success .brand svg{width:clamp(58px,9vh,86px);height:clamp(58px,9vh,86px)}.otp30-success .brand span{font-size:clamp(26px,3vw,40px);font-weight:850;letter-spacing:-.04em;line-height:1.15;white-space:normal}.otp30-success .otp30-slot{width:100%;height:clamp(86px,14vh,124px);position:relative;display:grid;place-items:center}.otp30-success .otp30-status{display:grid;gap:12px;justify-items:center;width:100%}</style>
+</style>
+<style>
+#screen-login-code .otp-boxes[data-digits="8"]{grid-template-columns:repeat(8,minmax(0,1fr));}
+.harness-bar[hidden]{display:none;}
+</style>
 </head>
 <body>
 
-<div class="harness-bar">
+<div class="harness-bar" hidden>
   <strong>UX prototype harness</strong>
   <label>Screen
     <select id="pick-screen"><option value="screen-dashboard">Dashboard</option><option value="screen-sources">Sources</option><option value="screen-add">Add source</option><option value="screen-processing">Processing</option><option value="screen-detail">Source detail</option><option value="screen-provenance">Provenance</option><option value="screen-knowledge">Knowledge</option><option value="screen-knowledge-taranjebin">ترنجبین</option><option value="screen-knowledge-saffron">زعفران</option><option value="screen-knowledge-garlic">سیر</option><option value="screen-knowledge-thyme">آویشن</option><option value="screen-gap">Knowledge gap</option><option value="screen-visibility">AI Visibility</option><option value="screen-visibility-detail">Visibility detail</option><option value="screen-ai-executions">AI executions (live)</option><option value="screen-ai-center">AI Center (live)</option><option value="screen-ai-catalog">AI Catalog (live)</option><option value="screen-memory">Memory Center (live)</option><option value="screen-matrix">Categories &amp; matrix (live)</option><option value="screen-coverage">Coverage audit (live)</option><option value="screen-publications">Publications &amp; citations (live)</option><option value="screen-site-blog">Website: blog (live)</option><option value="screen-site-sections">Website: page sections (live)</option><option value="screen-site-subscribers">Website: subscribers (live)</option><option value="screen-analytics">Analytics & demand</option><option value="screen-access">AI access</option><option value="screen-chat-settings">Chat settings (live)</option><option value="screen-inbox">Support inbox (live)</option><option value="screen-operations">Connection & logs</option><option value="screen-states">Edge states</option><option value="screen-settings">Settings</option><option value="screen-chat">Command workspace (live)</option><option value="screen-products">Products</option><option value="screen-product-taranjebin-grade-a">ترنجبین درجه یک — ۱۰۰ گرم</option><option value="screen-product-saffron-negin-5g">زعفران نگین — ۵ گرم</option><option value="screen-product-garlic-oil-30ml">روغن سیر — ۳۰ میلی‌لیتر</option><option value="screen-admin-overview">Admin — overview</option><option value="screen-admin-users">Admin — users</option><option value="screen-admin-billing">Admin — billing &amp; wallets</option><option value="screen-statistics">Statistics</option><option value="screen-payment">Payment</option><option value="screen-transactions">Transactions</option><option value="screen-traffic">Traffic &amp; content</option><option value="screen-research">Research</option><option value="screen-admin-user-u1">Admin — Example Account Owner</option><option value="screen-admin-user-u2">Admin — <span lang="fa" dir="rtl">مریم سلیمانی</span></option><option value="screen-admin-user-u3">Admin — Reza Kiani</option><option value="screen-admin-user-u4">Admin — Sahar Ahmadi</option><option value="screen-admin-user-u5">Admin — Unknown applicant</option><option value="screen-login">Login</option><option value="screen-signup">Sign up</option><option value="screen-login-code">Login — enter code</option></select>
@@ -3324,13 +3341,7 @@ button.card { color: inherit; font: inherit; }
   <label>Width
     <select id="pick-width"><option value="desktop">Desktop</option><option value="tablet">Tablet 834</option><option value="mobile">Mobile 390</option></select>
   </label>
-  <button id="pick-all" type="button">Show every screen</button>
 </div>
-
-<p class="harness-note">
-  Representative fixture data, not production content. Counts and identifiers are illustrative.
-  Some panels can load live Cloud Core data; other screens use illustrative fixture data and are identified as demos.
-</p>
 
 <div class="frame" id="frame" data-width="desktop">
 <div class="auth-shell" id="auth-shell">
@@ -3387,7 +3398,8 @@ button.card { color: inherit; font: inherit; }
       <label for="login-email">Work email</label>
       <input type="email" id="login-email" name="email" class="auth-input" placeholder="sample-contact-7@example.test" autocomplete="username email" autocapitalize="off" spellcheck="false" inputmode="email" required>
       <button type="submit" class="btn btn--primary auth-btn auth-btn--glow"><span>Send login code</span></button>
-      <p class="auth-form__note">We'll email you a 8-digit code — no password to remember or leak.</p>
+      <p class="auth-form__note">We'll email you a six-digit code — no password to remember or leak.</p>
+      <p class="otp-message" id="login-code-status" role="status"></p>
     </form>
     <p class="auth-card__footer">New to AI Operating Layer? <a href="#screen-signup">Create an account</a></p>
   </div>
@@ -3429,12 +3441,13 @@ button.card { color: inherit; font: inherit; }
     <a class="auth-back" href="#screen-login"><svg class="icon icon--mirror" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-icon-size="default"><path d="M15 18l-6-6 6-6"/></svg><span>Use a different email</span></a>
     <div class="brand auth-card__brand"><svg class="icon brand-logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><g class="brand-logo__mark"><line class="brand-logo__spoke" x1="16.00" y1="12.40" x2="16.00" y2="7.00" style="stroke:var(--logo-a)"/><line class="brand-logo__spoke" x1="19.49" y1="15.13" x2="22.36" y2="14.42" style="stroke:var(--logo-b)"/><line class="brand-logo__spoke" x1="17.91" y1="19.05" x2="21.19" y2="24.31" style="stroke:var(--logo-c)"/><line class="brand-logo__spoke" x1="13.78" y1="18.84" x2="11.60" y2="21.63" style="stroke:var(--logo-b)"/><line class="brand-logo__spoke" x1="12.54" y1="15.01" x2="7.83" y2="13.66" style="stroke:var(--logo-a)"/><circle class="brand-logo__node brand-logo__node--1" cx="16.00" cy="4.60" r="2.05" style="stroke:var(--logo-a)"/><circle class="brand-logo__node brand-logo__node--2" cx="24.34" cy="13.92" r="1.7" style="stroke:var(--logo-b)"/><circle class="brand-logo__node brand-logo__node--3" cx="22.52" cy="26.43" r="2.15" style="stroke:var(--logo-c)"/><circle class="brand-logo__node brand-logo__node--4" cx="10.27" cy="23.33" r="1.8" style="stroke:var(--logo-b)"/><circle class="brand-logo__node brand-logo__node--5" cx="5.62" cy="13.02" r="1.95" style="stroke:var(--logo-a)"/><circle class="brand-logo__hub" cx="16" cy="16" r="3.1" style="fill:url(#aiol-grad-hub)"/></g></svg><span>AI Operating Layer</span></div>
     <h1 id="h-login-code">Check your email</h1>
-    <p class="auth-card__sub">Enter the 8-digit code we sent to <bdi id="login-code-email">sample-contact-8@example.test</bdi>.</p>
-    <div class="otp-boxes" role="group" aria-label="8-digit verification code"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 1 of 8" data-otp-index="0" autocomplete="one-time-code" name="code"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 2 of 8" data-otp-index="1" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 3 of 8" data-otp-index="2" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 4 of 8" data-otp-index="3" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 5 of 8" data-otp-index="4" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 6 of 8" data-otp-index="5" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 7 of 8" data-otp-index="6" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 8 of 8" data-otp-index="7" autocomplete="off"></div>
-    <button type="button" class="btn btn--primary auth-btn auth-btn--glow" id="otp-verify-btn"><span>Verify and continue</span></button>
+    <p class="auth-card__sub"><span id="otp-instruction">Enter the 6-digit code we sent to</span> <bdi id="login-code-email"></bdi>.</p>
+    <div id="aiol-otp-v8-wrap"><div class="otp-boxes" data-digits="6" role="group" aria-label="6-digit verification code"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 1 of 6" data-otp-index="0" autocomplete="one-time-code" name="code"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 2 of 6" data-otp-index="1" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 3 of 6" data-otp-index="2" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 4 of 6" data-otp-index="3" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 5 of 6" data-otp-index="4" autocomplete="off"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" class="otp-box" aria-label="Digit 6 of 6" data-otp-index="5" autocomplete="off"></div>
+<svg id="aiol-otp-v8-svg" viewBox="0 0 360 330" aria-hidden="true" hidden style="display:none"><path id="aiol-otp-v8-line" fill="none" stroke-width="2"/><g id="aiol-otp-v8-dots" fill="currentColor"/><path id="aiol-otp-v8-tick" fill="none" stroke="#40e77a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <button type="button" class="btn btn--primary auth-btn auth-btn--glow" id="otp-verify-btn" disabled><span>Verify and continue</span></button>
     <p class="otp-message" id="otp-message" role="status" aria-live="polite"></p>
-    <p class="auth-card__footer" id="otp-resend-row"><button type="button" class="btn-link" id="otp-resend-btn">Resend code</button></p>
-    <p class="auth-form__note">The code expires in 5 minutes. Three wrong attempts cancel this code. Request a new code to retry. Never share this code — we will never ask for it.</p>
+    <div class="auth-card__footer" id="otp-resend-row"><div id="otp29-clock"><div class="otp29-readout"><strong id="otp29-time" role="timer">00:00</strong><small>CODE EXPIRES IN</small></div><div class="otp30-track" aria-hidden="true"><div id="otp29-ring"></div></div></div><button type="button" class="btn-link otp29-hidden" id="otp-resend-btn" disabled>Resend code</button></div>
+    <p class="auth-form__note">Never share this code. We will never ask for it.</p>
   </div>
 </section>
 
@@ -3544,7 +3557,7 @@ button.card { color: inherit; font: inherit; }
       <div class="main-column" style="display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden">
       <main class="main" id="main">
 
-<section class="screen is-active" id="screen-dashboard" aria-labelledby="h-dashboard">
+<section class="screen" id="screen-dashboard" aria-labelledby="h-dashboard">
   <nav class="breadcrumbs" aria-label="Breadcrumb"><span>Example User Commerce</span><span class="breadcrumbs__sep" aria-hidden="true"><svg aria-hidden="true" class="icon icon--mirror" focusable="false" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></span><span>toranjebin.ir</span></nav>
   <div class="page-header">
     <div>
@@ -7569,6 +7582,12 @@ button.card { color: inherit; font: inherit; }
   var navLinks = Array.prototype.slice.call(document.querySelectorAll('.nav a[data-nav-target]'));
 
   function show(id) {
+    var target = document.getElementById(id);
+    var hasSession = window.AIOL_AUTH_SESSION && window.AIOL_AUTH_SESSION.isActive();
+    if (!target || !target.classList.contains('screen') || (!hasSession && !target.classList.contains('auth-screen'))) {
+      id = hasSession ? 'screen-dashboard' : 'screen-login';
+      target = document.getElementById(id);
+    }
     // History stack for "Back to previous": every genuinely NEW screen is
     // pushed, so aiolGoBack() can return to wherever the user actually
     // came from — a fixed destination like "always the users list" was
@@ -7584,12 +7603,11 @@ button.card { color: inherit; font: inherit; }
     var sel = document.getElementById('pick-screen');
     if (sel.value !== id) sel.value = id;
 
-    // Login / 8-digit code are their own page, not a screen inside the
+    // Login / verification code are their own page, not a screen inside the
     // dashboard shell (fixing the earlier defect where they still rendered
     // under the topbar and sidebar). Driven off .auth-screen rather than a
     // hardcoded id list, so any future auth-only screen picks this up for
     // free just by carrying that class.
-    var target = document.getElementById(id);
     var isAuth = !!(target && target.classList.contains('auth-screen'));
     var frameEl = document.getElementById('frame');
     if (frameEl) frameEl.classList.toggle('is-auth', isAuth);
@@ -7634,18 +7652,11 @@ button.card { color: inherit; font: inherit; }
   // cross-links) now works, because they all already point at real
   // section ids; they just needed something listening.
   function routeFromHash() {
-    var id = location.hash.replace(/^#/, '');
-    if (id && document.getElementById(id)) show(id);
+    show(location.hash.slice(1));
   }
   window.addEventListener('hashchange', routeFromHash);
-  if (location.hash) routeFromHash(); else show('screen-dashboard');
-
-  document.getElementById('pick-screen').addEventListener('change', function (e) { show(e.target.value); });
-
-  document.getElementById('pick-all').addEventListener('click', function () {
-    screens.forEach(function (s) { s.classList.add('is-active'); });
-    navLinks.forEach(function (a) { a.removeAttribute('aria-current'); });
-  });
+  document.addEventListener('aiol:sessionrestored', routeFromHash);
+  routeFromHash();
 
   document.getElementById('pick-lang').addEventListener('change', function (e) {
     var fa = e.target.value === 'fa';
@@ -8956,120 +8967,6 @@ button.card { color: inherit; font: inherit; }
     });
   });
 
-  // --- Passwordless sign-in: the backend emails and verifies the 8-digit code.
-  // The access token stays in memory; the HttpOnly cookie restores this browser session.
-  (function () {
-    var loginForm = document.querySelector('#screen-login .auth-form');
-    var emailInput = document.getElementById('login-email');
-    var codeEmailLabel = document.getElementById('login-code-email');
-    var googleBtn = document.querySelector('#screen-login .auth-btn--google');
-    var otpBoxes = Array.prototype.slice.call(document.querySelectorAll('.otp-box'));
-    var verifyBtn = document.getElementById('otp-verify-btn');
-    var resendBtn = document.getElementById('otp-resend-btn');
-    var otpMsg = document.getElementById('otp-message');
-    var RESEND_SECONDS = 5 * 60;
-    var timerInterval = null;
-
-    function fmtClock(sec) {
-      var m = Math.floor(sec / 60), s = sec % 60;
-      return m + ':' + (s < 10 ? '0' : '') + s;
-    }
-    function setOtpMessage(text, tone) {
-      if (!otpMsg) return;
-      otpMsg.textContent = text || '';
-      otpMsg.className = 'otp-message' + (tone ? ' otp-message--' + tone : '');
-    }
-    function startResendTimer() {
-      if (!resendBtn) return;
-      var remaining = RESEND_SECONDS;
-      resendBtn.disabled = true;
-      resendBtn.textContent = 'Resend code (' + fmtClock(remaining) + ')';
-      clearInterval(timerInterval);
-      timerInterval = setInterval(function () {
-        remaining--;
-        if (remaining <= 0) {
-          clearInterval(timerInterval);
-          resendBtn.disabled = false;
-          resendBtn.textContent = 'Resend code';
-        } else {
-          resendBtn.textContent = 'Resend code (' + fmtClock(remaining) + ')';
-        }
-      }, 1000);
-    }
-    window.AIOL_START_CODE_RESEND_TIMER = startResendTimer;
-    if (loginForm) {
-      loginForm.addEventListener('submit', function (e) {
-        e.preventDefault();
-        var auth = window.AIOL_AUTH_SESSION, email = emailInput && emailInput.value.trim();
-        if (!email || !emailInput.checkValidity()) { setOtpMessage('Enter a valid work email.', 'error'); return; }
-        if (!auth || !auth.isConfigured()) { setOtpMessage('The sign-in service is not configured for this website.', 'error'); return; }
-        otpBoxes.forEach(function (b) { b.disabled = false; b.value = ''; });
-        if (verifyBtn) verifyBtn.disabled = false;
-        var send = loginForm.querySelector('button[type="submit"]');
-        if (send) send.disabled = true;
-        setOtpMessage('Sending your code…', 'info');
-        auth.requestLoginCode(email).then(function () {
-          if (codeEmailLabel) codeEmailLabel.textContent = email;
-          setOtpMessage('If this address has an account, an eight-digit code is on its way.', 'info');
-          location.hash = '#screen-login-code';
-          startResendTimer();
-          if (otpBoxes[0]) otpBoxes[0].focus();
-        }).catch(function (err) { setOtpMessage(err.message || 'The code could not be sent.', 'error'); })
-          .then(function () { if (send) send.disabled = false; });
-      });
-    }
-    if (googleBtn) {
-      googleBtn.addEventListener('click', function () {
-        setOtpMessage('Google sign-in is not configured yet. Use email sign-in instead.', 'error');
-      });
-    }
-    if (resendBtn) {
-      resendBtn.addEventListener('click', function () {
-        var auth = window.AIOL_AUTH_SESSION;
-        if (!auth || !auth.isConfigured()) { setOtpMessage('The sign-in service is not configured for this website.', 'error'); return; }
-        resendBtn.disabled = true;
-        auth.resendCode().then(function () {
-          setOtpMessage('If this address has an account, a new code is on its way.', 'info');
-          startResendTimer();
-        }).catch(function (err) { setOtpMessage(err.message || 'A new code could not be sent.', 'error'); resendBtn.disabled = false; });
-      });
-    }
-    if (verifyBtn) {
-      verifyBtn.addEventListener('click', function () {
-        var code = otpBoxes.map(function (b) { return b.value; }).join('');
-        var auth = window.AIOL_AUTH_SESSION;
-        if (!/^[0-9]{8}$/.test(code)) { setOtpMessage('Enter all eight digits.', 'error'); return; }
-        if (!auth || !auth.isConfigured()) { setOtpMessage('The sign-in service is not configured for this website.', 'error'); return; }
-        verifyBtn.disabled = true;
-        setOtpMessage('Checking your code…', 'info');
-        auth.verifyLoginCode(code).then(function () {
-          clearInterval(timerInterval);
-          setOtpMessage('Signed in. Opening your workspace…', 'success');
-        }).catch(function (err) {
-          otpBoxes.forEach(function (b) { b.value = ''; });
-          if (otpBoxes[0]) otpBoxes[0].focus();
-          setOtpMessage(err.message || 'That code is not valid or has expired.', 'error');
-        }).then(function () { verifyBtn.disabled = false; });
-      });
-    }
-    otpBoxes.forEach(function (box, i) {
-      box.addEventListener('input', function () {
-        box.value = box.value.replace(/[^0-9]/g, '').slice(0, 1);
-        if (box.value && otpBoxes[i + 1]) otpBoxes[i + 1].focus();
-      });
-      box.addEventListener('keydown', function (e) {
-        if (e.key === 'Backspace' && !box.value && otpBoxes[i - 1]) otpBoxes[i - 1].focus();
-      });
-      box.addEventListener('paste', function (e) {
-        var text = ((e.clipboardData || window.clipboardData).getData('text') || '').replace(/[^0-9]/g, '');
-        if (!text) return;
-        e.preventDefault();
-        text.slice(0, 8).split('').forEach(function (ch, idx) { if (otpBoxes[idx]) otpBoxes[idx].value = ch; });
-        var last = otpBoxes[Math.min(text.length, 8) - 1];
-        if (last) last.focus();
-      });
-    });
-  }());
 }());
 </script><script>
 /* Phase 17: live AI-execution operational surface. Talks ONLY to the real
@@ -9309,6 +9206,7 @@ button.card { color: inherit; font: inherit; }
     return f;
   }
   function connect(base, token) {
+    if (SESSION.active || location.protocol !== 'file:') return;
     clearSessionTimers();
     SESSION.active = false;
     LIVE = { base: base, token: token, browserSession: false };
@@ -9327,9 +9225,6 @@ button.card { color: inherit; font: inherit; }
   }
   function announceLive(base, token) {
     document.body.dataset.live = 'on';
-    var banner = Array.prototype.find.call(document.querySelectorAll('div, p, aside'), function (n) {
-      return n.children.length === 0 && /Representative fixture data/.test(n.textContent); });
-    if (banner) banner.textContent = 'Live mode: screens with a "Cloud Core" panel (Dashboard, Knowledge, Sources, Processing, AI visibility, AI executions, Products, Settings) show real data. Every other screen still shows representative sample data.';
     document.dispatchEvent(new CustomEvent('aiol:live', { detail: { base: base, token: token } }));
   }
   function clearSessionTimers() {
@@ -9472,15 +9367,21 @@ button.card { color: inherit; font: inherit; }
         sessionRemember.disabled = false;
       });
   }
-  function requestLoginCode(email) {
+  function playOtp(ok) {
+    return Promise.resolve().then(function () {
+      if (window.AIOL_OTP_V8) return window.AIOL_OTP_V8.play(ok);
+    }).catch(function () {});
+  }
+  function requestLoginCode(email, replacement) {
     var base = configuredCoreBase();
     if (!base) return Promise.reject(new Error('The sign-in service is not configured for this website.'));
     return fetch(base + '/api/v1/auth/login-code/request', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email })
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email, replace_challenge: replacement })
     }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (body) {
-      if (!r.ok) throw new Error(body.detail || ('HTTP ' + r.status));
+      if (!r.ok) throw new Error(body.error?.message || body.detail || ('HTTP ' + r.status));
       if (!body.challenge) throw new Error('The sign-in service did not return a verification challenge.');
       SESSION.loginEmail = email; SESSION.loginChallenge = body.challenge;
+      SESSION.signupEmail = ''; SESSION.signupData = null;
       return body;
     }); });
   }
@@ -9492,11 +9393,12 @@ button.card { color: inherit; font: inherit; }
       body: JSON.stringify({ email: SESSION.loginEmail, challenge: SESSION.loginChallenge, code: code })
     }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (payload) {
       if (!r.ok) {
-        var error = new Error(payload.detail || ('HTTP ' + r.status));
-        if ([400, 401, 410].indexOf(r.status) >= 0) return window.AIOL_OTP_V8.play(false).then(function () { throw error; });
+        var error = new Error(payload.error?.message || payload.detail || ('HTTP ' + r.status));
+        error.status = r.status;
+        if ([400, 401, 410].indexOf(r.status) >= 0) return playOtp(false).then(function () { throw error; });
         throw error;
       }
-      return window.AIOL_OTP_V8.play(true).then(function () {
+      return playOtp(true).then(function () {
       SESSION.loginChallenge = '';
       setBrowserSession(base, payload, true);
       location.hash = '#screen-dashboard';
@@ -9510,14 +9412,15 @@ button.card { color: inherit; font: inherit; }
     return fetch(base + '/api/v1/auth/signup/request', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
     }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (body) {
-      if (!r.ok) throw new Error(body.detail || ('HTTP ' + r.status));
+      if (!r.ok) throw new Error(body.error?.message || body.detail || ('HTTP ' + r.status));
       SESSION.signupEmail = payload.owner_email; SESSION.signupData = payload;
+      SESSION.loginEmail = ''; SESSION.loginChallenge = '';
       return body;
     }); });
   }
   function resendCode() {
     if (SESSION.signupData) return requestSignup(SESSION.signupData);
-    if (SESSION.loginEmail) return requestLoginCode(SESSION.loginEmail);
+    if (SESSION.loginEmail) return requestLoginCode(SESSION.loginEmail, SESSION.loginChallenge);
     return Promise.reject(new Error('Return to the email step and request a new code.'));
   }
   function verifySignupCode(email, code) {
@@ -9526,7 +9429,11 @@ button.card { color: inherit; font: inherit; }
       method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ owner_email: email, code: code })
     }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (payload) {
-      if (!r.ok) throw new Error(payload.detail || ('HTTP ' + r.status));
+      if (!r.ok) {
+        var error = new Error(payload.error?.message || payload.detail || ('HTTP ' + r.status));
+        error.status = r.status;
+        throw error;
+      }
       setBrowserSession(base, payload, true);
       SESSION.signupEmail = ''; SESSION.signupData = null;
       location.hash = '#screen-dashboard';
@@ -9540,6 +9447,7 @@ button.card { color: inherit; font: inherit; }
   }
   window.AIOL_AUTH_SESSION = {
     isConfigured: function () { return !!configuredCoreBase(); },
+    isActive: function () { return SESSION.active && SESSION.expiresAt > Date.now(); },
     coreBase: configuredCoreBase,
     requestLoginCode: requestLoginCode,
     resendCode: resendCode,
@@ -9561,10 +9469,17 @@ button.card { color: inherit; font: inherit; }
     }
   });
   var restoreBase = configuredCoreBase();
+  var restoreHash = location.hash;
   if (restoreBase) {
     fetch(restoreBase + '/api/v1/auth/session/refresh', { method: 'POST', credentials: 'include', cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (payload) { if (payload) { setBrowserSession(restoreBase, payload, true); location.hash = '#screen-dashboard'; } })
+      .then(function (payload) {
+        if (!payload || SESSION.active || location.hash !== restoreHash) return;
+        setBrowserSession(restoreBase, payload, true);
+        var target = document.getElementById(restoreHash.slice(1));
+        if (!target || target.classList.contains('auth-screen')) location.hash = '#screen-dashboard';
+        document.dispatchEvent(new Event('aiol:sessionrestored'));
+      })
       .catch(function () {});
   }
   window.AIOL_LIVE_CONNECT = connect;
@@ -12812,36 +12727,15 @@ button.card { color: inherit; font: inherit; }
     if (!terms.checked) { err.textContent = 'Please accept the Terms of Service and Privacy Policy.'; terms.focus(); return; }
     var btn = signup.querySelector('button[type=submit]');
     var auth = window.AIOL_AUTH_SESSION;
-    var goToCode = function () { var label = document.getElementById('login-code-email'); if (label) label.textContent = email.value.trim();
-      location.hash = '#screen-login-code'; };
     if (!auth || !auth.isConfigured()) { err.textContent = 'The sign-up service is not configured for this website.'; return; }
     btn.disabled = true; err.textContent = 'Sending your code…';
     auth.requestSignup({ organization_name: (document.getElementById('signup-company') || {}).value || name.value.trim(),
       owner_email: email.value.trim(), owner_name: name.value.trim(), website: site.value.trim() || null,
       marketing_optin: !!(document.getElementById('signup-updates') || {}).checked })
-      .then(function () { err.textContent = ''; window.AIOL_SIGNUP_EMAIL = email.value.trim();
-        if (window.AIOL_START_CODE_RESEND_TIMER) window.AIOL_START_CODE_RESEND_TIMER(); goToCode(); })
+      .then(function (body) { err.textContent = ''; window.AIOL_OPEN_CODE_STEP('signup', email.value.trim(), body); })
       .catch(function (e) { err.textContent = e.message; })
       .then(function () { btn.disabled = false; });
   });
-  /* the code page finishes a sign-up against the real endpoint when one is in progress */
-  var verifyBtn = document.getElementById('otp-verify-btn');
-  if (verifyBtn) verifyBtn.addEventListener('click', function (e) {
-    var auth = window.AIOL_AUTH_SESSION;
-    if (!auth || !window.AIOL_SIGNUP_EMAIL) return;
-    e.stopImmediatePropagation(); e.preventDefault();
-    var code = Array.prototype.map.call(document.querySelectorAll('#screen-login-code .otp-box'), function (b) { return b.value; }).join('');
-    var msg = document.getElementById('otp-message');
-    if (!/^[0-9]{8}$/.test(code)) { msg.textContent = 'Enter all eight digits.'; msg.className = 'otp-message otp-message--error'; return; }
-    verifyBtn.disabled = true; msg.textContent = 'Checking your code…'; msg.className = 'otp-message';
-    auth.verifySignupCode(window.AIOL_SIGNUP_EMAIL, code)
-      .then(function () {
-        msg.textContent = 'Account created. Opening your workspace…'; msg.className = 'otp-message otp-message--success';
-        window.AIOL_SIGNUP_EMAIL = null;
-      })
-      .catch(function (err2) { msg.textContent = err2.message; msg.className = 'otp-message otp-message--error'; })
-      .then(function () { verifyBtn.disabled = false; });
-  }, true);
   var gSignup = document.querySelector('.auth-btn--google-signup');
   if (gSignup) gSignup.addEventListener('click', function () {
     var err = document.getElementById('signup-error'); if (err) err.textContent = 'Google sign-in is not configured yet. Use email sign-up instead.';
@@ -12851,11 +12745,6 @@ button.card { color: inherit; font: inherit; }
     if (loginEmail2 && (!loginEmail2.value.trim() || !loginEmail2.checkValidity())) { e.stopImmediatePropagation(); e.preventDefault();
       loginEmail2.setCustomValidity('Enter a valid work email.'); loginEmail2.reportValidity(); loginEmail2.setCustomValidity(''); }
   }, true);
-  /* auto-verify when the 8th digit arrives */
-  var boxes = Array.prototype.slice.call(document.querySelectorAll('#screen-login-code .otp-box'));
-  boxes.forEach(function (b) { b.addEventListener('input', function () {
-    if (boxes.every(function (x) { return /^[0-9]$/.test(x.value); })) { var v = document.getElementById('otp-verify-btn'); if (v && !v.disabled) setTimeout(function () { v.click(); }, 120); } }); });
-
   /* ---------- page titles (SEO/UX: one descriptive title per auth page) ---------- */
   var TITLES = { 'screen-login': 'Log in · AI Operating Layer', 'screen-signup': 'Create your account · AI Operating Layer', 'screen-login-code': 'Enter your code · AI Operating Layer' };
   var baseTitle = document.title;
@@ -15255,5 +15144,6 @@ document.addEventListener('click', function (e) {
 <script src="/dashboard/admin-finance.js" defer></script>
 <script src="/dashboard/knowledge-authoring.js" defer></script>
 <script src="./otp-feedback.js"></script>
+<script src="./otp-login.js"></script>
 </body>
 </html>

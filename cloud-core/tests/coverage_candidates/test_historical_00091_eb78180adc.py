@@ -23,7 +23,7 @@ def outbox(monkeypatch):
 
 
 def _code(outbox):
-    return re.search(r"\b(\d{8})\b", outbox[-1]["body"]).group(1)
+    return re.search(r"\b(\d{6})\b", outbox[-1]["body"]).group(1)
 
 
 def _set_cookie_headers(response):

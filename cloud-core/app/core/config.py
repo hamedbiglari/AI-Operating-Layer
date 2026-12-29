@@ -129,7 +129,7 @@ class Settings(BaseSettings):
     LOGIN_CODE_RESEND_SECONDS: int = 300       # email-change codes only (the login code has no per-address wait)
     LOGIN_CODE_MAX_FAILURES: int = 3           # wrong guesses that cancel one code (never the account)
     # SEC-login-code-lockout replaced the owner's 1 h / 24 h account lock: no account lock exists.
-    LOGIN_CODE_MAX_PER_HOUR: int = 5           # codes sent per address per rolling hour; 429 and no email above
+    LOGIN_CODE_MAX_PER_HOUR: int = 5           # codes per address per rolling hour; generic acceptance and no email above
     LOGIN_CODE_REQUEST_IP_LIMIT_PER_MINUTE: int = 5   # code requests per IP per minute (each sends an email)
     LOGIN_CODE_IP_LIMIT_PER_MINUTE: int = 30   # code verifications per IP per minute
     # Prompt-injection defences (ADR-126). The system policy (rules + canary in the provider's system channel)

@@ -43,7 +43,7 @@ def outbox(monkeypatch):
 
 
 def _code(outbox):
-    return re.search(r"\b(\d{8})\b", outbox[-1]["body"]).group(1)
+    return re.search(r"\b(\\d{6})\b", outbox[-1]["body"]).group(1)
 
 
 def _open(client, register_org, outbox):
@@ -178,7 +178,7 @@ def test_a_wrong_code_opens_no_session(client, register_org, outbox):
     org = register_org()
     email = org["user"]["email"]
     challenge = client.post("/api/v1/auth/login-code/request", json={"email": email}).json()["challenge"]
-    response = client.post("/api/v1/auth/session", json={"email": email, "challenge": challenge, "code": "00000000"})
+    response = client.post("/api/v1/auth/session", json={"email": email, "challenge": challenge, "code": "000000"})
     assert response.status_code == 401
     assert COOKIE not in response.headers.get("set-cookie", "")
 

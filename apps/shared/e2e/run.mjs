@@ -333,8 +333,8 @@ try {
     await cp.getByRole('button', { name: 'Email me a code' }).click();
     const got = await waitUntil(() => catcher.messages.length > already, 15000);
     const mail = catcher.messages.at(-1);
-    const emailed = got && /\b(\d{8})\b/.exec(mail.raw);
-    check('emailed-code sign-in: the catcher received one message for this address, with an 8-digit code',
+    const emailed = got && /\b(\d{6})\b/.exec(mail.raw);
+    check('emailed-code sign-in: the catcher received one message for this address, with an six-digit code',
           !!(got && emailed && mail.to.some((t) => t.includes(owner.email))),
           got ? `to=${mail.to.join(',')} code=${emailed ? 'found' : 'missing'}` : 'no email captured within 15 s');
     if (emailed) {
