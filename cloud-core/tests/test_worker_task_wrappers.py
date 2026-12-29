@@ -227,7 +227,7 @@ def test_wallet_renewal_worker_checks_each_scope_and_records_email_outcomes(
             user_id=user_id,
             amount_cents=2500,
             currency="USD",
-            renewal_day=now.day,
+            renewal_day=15,
             notice_days=5,
             enabled=True,
             next_due_at=now + timedelta(days=4),

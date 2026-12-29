@@ -34,6 +34,13 @@ docker compose up --build          # postgres(pgvector), redis, migrate, cloud-c
 docker compose exec cloud-core pytest -v
 ```
 
+Run worker acceptance with a real Redis broker as well as the pytest suite.
+The test fixtures run Celery tasks in eager mode, so they do not exercise the
+broker transport. `cloud-core/requirements.txt` pins Kombu’s Redis extra and
+redis-py together. Rebuild the API, worker and beat images together after a
+change to these pins, then verify that the worker connects and processes an
+upload through to a readable original and Markdown artifact.
+
 ## Adding a new migration (from Phase 1 onward)
 
 ```bash

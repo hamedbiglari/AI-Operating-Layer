@@ -150,11 +150,16 @@ def _git_info(root: Path) -> dict:
 def _collect_files(root: Path, patterns: list[str]) -> list[str]:
     found: set[str] = set()
     for pattern in patterns:
+        # Python 3.12 returns only directories for a trailing recursive segment.
+        if pattern == "**" or pattern.endswith(("/**", "\\**")):
+            pattern = f"{pattern}/*"
         for path in root.glob(pattern):
             if not path.is_file():
                 continue
             relative = path.relative_to(root).as_posix()
             if _is_excluded(relative):
+                continue
+            if path.is_symlink() or not path.resolve().is_relative_to(root):
                 continue
             found.add(relative)
     return sorted(found)

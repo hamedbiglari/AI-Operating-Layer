@@ -22,6 +22,9 @@ def _fake_project(root: Path) -> dict[str, list[str]]:
     (root / "docs" / "readme.md").write_text("# docs\n", encoding="utf-8")
     (root / "graphify-repository-wide" / "graphify-out").mkdir(parents=True)
     (root / "graphify-repository-wide" / "graphify-out" / "graph.json").write_text("{}", encoding="utf-8")
+    graph_metadata = root / "graphify-repository-wide" / "graphify-out" / "metadata"
+    graph_metadata.mkdir()
+    (graph_metadata / "source.json").write_text('{"files": 1}', encoding="utf-8")
     (root / ".env").write_text("SECRET=1\n", encoding="utf-8")
     (root / "cloud-core" / ".env.production").write_text("SECRET=2\n", encoding="utf-8")
     (root / "cloud-core" / "app" / "server.pem").write_text("PRIVATE", encoding="utf-8")
@@ -54,6 +57,7 @@ def test_create_verify_restore_roundtrip(tmp_path):
     paths = {item["path"] for item in manifest["included_files"]}
     assert "cloud-core/app/main.py" in paths
     assert "graphify-repository-wide/graphify-out/graph.json" in paths
+    assert "graphify-repository-wide/graphify-out/metadata/source.json" in paths
     # Secrets are never included.
     assert ".env" not in paths and "cloud-core/.env.production" not in paths
     assert "cloud-core/app/server.pem" not in paths
@@ -72,10 +76,13 @@ def test_create_verify_restore_roundtrip(tmp_path):
 
     target = tmp_path / "restore-isolated"
     summary = aiol_backup.restore_backup(out, target)
-    assert summary["restored_files"] == 3
+    assert summary["restored_files"] == 4
     assert summary["database_dump_restored"] is True
     assert (target / "cloud-core" / "app" / "main.py").read_text(encoding="utf-8") == "print('app')\n"
     assert (target / "graphify-repository-wide" / "graphify-out" / "graph.json").is_file()
+    assert (target / "graphify-repository-wide" / "graphify-out" / "metadata" / "source.json").read_text(
+        encoding="utf-8"
+    ) == '{"files": 1}'
     # The source project is untouched by the restore.
     assert (root / "cloud-core" / "app" / "main.py").read_text(encoding="utf-8") == "print('app')\n"
 
