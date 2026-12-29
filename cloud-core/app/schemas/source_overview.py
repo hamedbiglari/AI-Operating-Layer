@@ -1,7 +1,7 @@
 """Source overview contract: sources with the status and counts the Sources
 list shows per row. Plain counts only; no composite score (ADR-024)."""
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 from uuid import UUID
 
@@ -81,6 +81,14 @@ class SourceProcessingReportItem(BaseModel):
     source_id: UUID
     title: str
     source_type: str
+    author: str | None
+    journal: str | None
+    publisher: str | None
+    publication_year: int | None
+    doi: str | None
+    pmid: str | None
+    isbn: str | None
+    registration_method: str | None
     processing_status: SourceDerivedStatus
     report_status: SourceProcessingReportStatus
     exclusion_reason: str | None
@@ -89,6 +97,7 @@ class SourceProcessingReportItem(BaseModel):
     verification_source: str | None
     verification_sources: list[str]
     verification_timestamp: datetime | None
+    retraction_date: date | None
     retraction_reason: str | None
     retraction_notice_url: str | None
     restricted_contextual_use: bool

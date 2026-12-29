@@ -2,9 +2,11 @@
 Source endpoints — tenant-scoped, writes require KNOWLEDGE_EDITOR_ROLES.
 """
 
+import csv
+import io
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -133,30 +135,33 @@ def sources_processing_report(
         source_id=source_id,
         report_status=report_status,
     )
-    items = [
-        SourceProcessingReportItem(
-            source_id=r["source"].id,
-            title=r["source"].title,
-            source_type=r["source"].source_type,
-            processing_status=r["derived_status"],
-            report_status=SourceProcessingReportStatus(r["report_status"]),
-            exclusion_reason=r["exclusion_reason"],
-            publication_integrity_status=r["publication_integrity_status"],
-            scientific_evidence_eligible=r["scientific_evidence_eligible"],
-            verification_source=r["verification_source"],
-            verification_sources=r["verification_sources"],
-            verification_timestamp=r["verification_timestamp"],
-            retraction_reason=r["retraction_reason"],
-            retraction_notice_url=r["retraction_notice_url"],
-            restricted_contextual_use=r["restricted_contextual_use"],
-            restricted_methodological_use=r["restricted_methodological_use"],
-            evidence=r["counts"]["evidence"],
-            last_activity_at=r["last_activity_at"],
-        )
-        for r in rows
-    ]
     return SourceProcessingReportPage(
-        items=items, total=total, limit=limit, offset=offset, counts_by_report_status=counts,
+        items=[_report_item(row) for row in rows], total=total, limit=limit, offset=offset,
+        counts_by_report_status=counts,
+    )
+
+
+def _report_item(row: dict) -> SourceProcessingReportItem:
+    source: Source = row["source"]
+    metadata = source.metadata_ or {}
+    journal = next((value.strip() for value in (metadata.get("journal"), metadata.get("container_title"))
+                    if isinstance(value, str) and value.strip()), None)
+    year = str(metadata.get("year", ""))
+    publication_year = int(year) if len(year) == 4 and year.isascii() and year.isdecimal() and year != "0000" else None
+    return SourceProcessingReportItem(
+        source_id=source.id, title=source.title, source_type=source.source_type,
+        author=source.author, journal=journal, publisher=source.publisher,
+        publication_year=source.publication_date.year if source.publication_date else publication_year,
+        doi=source.doi, pmid=source.pmid, isbn=source.isbn, registration_method=source.registration_method,
+        processing_status=row["derived_status"], report_status=row["report_status"],
+        exclusion_reason=row["exclusion_reason"], publication_integrity_status=row["publication_integrity_status"],
+        scientific_evidence_eligible=row["scientific_evidence_eligible"],
+        verification_source=row["verification_source"], verification_sources=row["verification_sources"],
+        verification_timestamp=row["verification_timestamp"], retraction_date=row["retraction_date"],
+        retraction_reason=row["retraction_reason"], retraction_notice_url=row["retraction_notice_url"],
+        restricted_contextual_use=row["restricted_contextual_use"],
+        restricted_methodological_use=row["restricted_methodological_use"],
+        evidence=row["counts"]["evidence"], last_activity_at=row["last_activity_at"],
     )
 
 
@@ -170,7 +175,33 @@ def _csv_cell(value) -> str:
     """A spreadsheet must not run a title as a formula (CSV injection): a cell starting with = + - @ or a control
     character is prefixed with an apostrophe."""
     text = "" if value is None else str(value)
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+    return "'" + text if text[:1] in ("\t", "\r", "\n") or text.lstrip()[:1] in ("=", "+", "-", "@") else text
+
+
+@router.get("/processing-report.csv")
+def export_processing_report(
+    report_status: SourceProcessingReportStatus | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Export the same tenant-scoped publication integrity record as the report."""
+    rows, total, _ = source_overview_service.get_processing_report(
+        db, organization_id=current_user.organization_id, user_id=current_user.id,
+        limit=EXPORT_MAX_ROWS, offset=0, report_status=report_status,
+    )
+    if total > EXPORT_MAX_ROWS:
+        raise HTTPException(413, "The report exceeds the CSV row limit. Filter by report status or use report pages.")
+    columns = list(SourceProcessingReportItem.model_fields)
+    stream = io.StringIO()
+    writer = csv.DictWriter(stream, fieldnames=columns, lineterminator="\r\n")
+    writer.writeheader()
+    for row in rows:
+        item = _report_item(row).model_dump(mode="json")
+        item["verification_sources"] = ", ".join(item["verification_sources"])
+        writer.writerow({name: _csv_cell(value) for name, value in item.items()})
+    return Response(content="\ufeff" + stream.getvalue(), media_type="text/csv; charset=utf-8", headers={
+        "Content-Disposition": 'attachment; filename="source-processing-report.csv"', "X-Total-Count": str(total),
+    })
 
 
 @router.get("/export.csv")
@@ -185,9 +216,6 @@ def export_sources(
 ) -> Response:
     """The Sources list as CSV (V5-source-export): the same filters and order as /sources/overview, every matching
     row in one response (up to EXPORT_MAX_ROWS), UTF-8 with a BOM so spreadsheet programs read Persian titles."""
-    import csv
-    import io
-
     rows, total, _ = source_overview_service.get_overview(
         db, organization_id=current_user.organization_id, user_id=current_user.id, limit=EXPORT_MAX_ROWS, offset=0,
         search=search, source_type=source_type, status=status_filter, sort=sort, include_archived=include_archived,

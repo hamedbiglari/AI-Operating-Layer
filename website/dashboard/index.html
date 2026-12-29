@@ -9104,9 +9104,11 @@ button.card { color: inherit; font: inherit; }
     'screen-sources': { kind: 'table', title: 'Sources (Cloud Core)', endpoint: '/sources',
       cols: [['Title', 'title'], ['Type', 'source_type'], ['URL', 'url'], ['Created', 'created_at', 'date']] },
     'screen-integrity-report': { kind: 'table', title: 'Source-processing report (Cloud Core)', endpoint: '/sources/processing-report',
-      cols: [['Source', 'title'], ['Processing', 'processing_status', 'badge'], ['Report status', 'report_status', 'badge'],
+      cols: [['Source', 'title'], ['Journal', 'journal'], ['Year', 'publication_year'],
+        ['Processing', 'processing_status', 'badge'], ['Report status', 'report_status', 'badge'],
         ['Exclusion reason', 'exclusion_reason'], ['Verification source', 'verification_source'],
         ['Verified', 'verification_timestamp', 'date'], ['Evidence', 'evidence']],
+      exportCsv: 'source-processing-report.csv',
       filter: ['report_status', ['', 'used', 'not_used_retracted', 'not_used_review_required', 'not_used_verification_pending']],
       filterLabel: 'Report status',
       filterLabels: {
@@ -9183,7 +9185,7 @@ button.card { color: inherit; font: inherit; }
       .then(function (r) {
         if (r.status === 401 || r.status === 403) { var e = new Error('Permission denied (HTTP ' + r.status + ')'); e.denied = true; throw e; }
         if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.status === 204 ? null : r.json();
+        return r.status === 204 ? null : (opts.download ? r.blob() : r.json());
       });
   }
   function state(panel, kind, text) {
@@ -10419,6 +10421,23 @@ button.card { color: inherit; font: inherit; }
         });
         fl.appendChild(fs); tbar.appendChild(fl);
         fs.addEventListener('change', function () { st.filter = fs.value; st.offset = 0; if (LIVE) table(panel, cfg, st); }); }
+      if (cfg.exportCsv) {
+        var exportCsv = el('button', 'btn', document.documentElement.lang === 'fa' ? 'دریافت گزارش CSV' : 'Download report CSV');
+        exportCsv.type = 'button'; tbar.appendChild(exportCsv);
+        exportCsv.addEventListener('click', function () {
+          if (!LIVE) return;
+          exportCsv.disabled = true;
+          var filter = st.filter ? '?' + cfg.filter[0] + '=' + encodeURIComponent(st.filter) : '';
+          api(cfg.endpoint + '.csv' + filter, { download: true }).then(function (blob) {
+            var link = el('a'); link.href = URL.createObjectURL(blob); link.download = cfg.exportCsv;
+            document.body.appendChild(link); link.click();
+            setTimeout(function () { URL.revokeObjectURL(link.href); link.remove(); }, 1000);
+          }).catch(function (error) {
+            var message = document.documentElement.lang === 'fa' ? 'دریافت گزارش انجام نشد' : 'Could not download report';
+            state(panel, 'error', message + ' (' + error.message + ')');
+          }).finally(function () { exportCsv.disabled = false; });
+        });
+      }
       tbar.hidden = true; panel.appendChild(tbar);
     }
     panel.appendChild(el('div', 'live-body'));

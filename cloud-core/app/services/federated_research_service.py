@@ -208,7 +208,7 @@ def upsert_source(
     src, matched = find_duplicate(db, organization_id, owner_user_id, rec)
     if src is None:
         src = Source(organization_id=organization_id, source_type="scientific_paper", title=(rec.title or "(untitled record)")[:500],
-                     owner_user_id=owner_user_id,
+                     owner_user_id=owner_user_id, registration_method="federated_search",
                      doi=rec.doi, pmid=rec.pmid, publisher=rec.publisher or rec.journal,
                      url=(f"https://doi.org/{rec.doi}" if rec.doi else None), canonical_title=canonical_title(rec.title),
                      metadata_={"journal": rec.journal, "year": rec.year, "license": rec.license,

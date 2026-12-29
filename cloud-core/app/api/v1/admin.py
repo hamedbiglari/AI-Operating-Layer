@@ -650,7 +650,7 @@ def create_support_source(
     values = payload.model_dump()
     source = source_service.create_source(
         db, organization_id=target.organization_id, **values,
-        actor_user_id=actor.id, owner_user_id=target.id, commit=False,
+        actor_user_id=actor.id, owner_user_id=target.id, commit=False, registration_method="administrator_assisted",
     )
     _support_access_audit(db, actor=actor, target=target, scope="source_created",
                           target_resource_type="source", target_resource_id=source.id)

@@ -104,12 +104,11 @@ def _latest_integrity_records(
             PublicationIntegrityRecord.organization_id == organization_id,
             PublicationIntegrityRecord.source_id.in_(source_ids),
         )
-        .order_by(PublicationIntegrityRecord.source_id, PublicationIntegrityRecord.verification_timestamp.desc())
+        .distinct(PublicationIntegrityRecord.source_id)
+        .order_by(PublicationIntegrityRecord.source_id, PublicationIntegrityRecord.verification_timestamp.desc(),
+                  PublicationIntegrityRecord.id)
     ).scalars().all()
-    latest: dict[UUID, PublicationIntegrityRecord] = {}
-    for record in records:
-        latest.setdefault(record.source_id, record)
-    return latest
+    return {record.source_id: record for record in records}
 
 
 def get_overview(
@@ -276,7 +275,7 @@ def get_processing_report(
         integrity_statuses = REPORT_STATUS_INTEGRITY_STATUSES[SourceProcessingReportStatus(report_status)]
     rows, total, _ = get_overview(
         db, organization_id=organization_id, user_id=user_id, limit=limit, offset=offset, source_id=source_id,
-        integrity_statuses=integrity_statuses,
+        integrity_statuses=integrity_statuses, include_archived=True,
     )
     latest = _latest_integrity_records(
         db, organization_id=organization_id, source_ids=[r["source"].id for r in rows],
@@ -296,6 +295,7 @@ def get_processing_report(
             "verification_source": record.verification_source if record else None,
             "verification_sources": _verification_sources(record) if record else [],
             "verification_timestamp": record.verification_timestamp if record else None,
+            "retraction_date": record.retraction_date if record else None,
             "retraction_reason": record.retraction_reason if record else None,
             "retraction_notice_url": record.retraction_notice_url if record else None,
             "restricted_contextual_use": bool(source.restricted_contextual_use),
@@ -305,8 +305,7 @@ def get_processing_report(
 
     grouped = db.execute(
         select(Source.publication_integrity_status, func.count())
-        .where(Source.organization_id == organization_id, Source.owner_user_id == user_id,
-               Source.archived_at.is_(None))
+        .where(Source.organization_id == organization_id, Source.owner_user_id == user_id)
         .group_by(Source.publication_integrity_status)
     ).all()
     counts = {status: 0 for status in SourceProcessingReportStatus}

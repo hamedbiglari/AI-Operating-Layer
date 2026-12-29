@@ -62,6 +62,7 @@ class Source(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     isbn: Mapped[str | None] = mapped_column(String(50), nullable=True)
     publisher: Mapped[str | None] = mapped_column(String(255), nullable=True)
     publication_date: Mapped[str | None] = mapped_column(Date, nullable=True)
+    registration_method: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     access_status: Mapped[SourceAccessStatus] = mapped_column(
         SAEnum(SourceAccessStatus, name="source_access_status", values_callable=lambda e: [m.value for m in e]),

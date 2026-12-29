@@ -67,6 +67,7 @@ def create_source(
     actor_user_id: UUID,
     owner_user_id: UUID | None = None,
     commit: bool = True,
+    registration_method: str = "manual",
 ) -> Source:
     source = Source(
         organization_id=organization_id,
@@ -80,6 +81,7 @@ def create_source(
         isbn=isbn,
         publisher=publisher,
         publication_date=publication_date,
+        registration_method=registration_method,
         access_status=access_status,
         rights_status=rights_status,
         reliability_score=reliability_score,

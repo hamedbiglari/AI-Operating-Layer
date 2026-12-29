@@ -3,7 +3,10 @@
 The report must list retracted articles as NOT_USED_RETRACTED with their exclusion
 reason and verification provenance, and the dashboard summary must count them.
 """
+import csv
+import io
 import uuid
+from datetime import date
 
 from app.integrations.publication_integrity.base import ProviderOutcome
 from app.models.publication_integrity import PublicationIntegrityStatus as S
@@ -24,6 +27,7 @@ class _Provider:
         return ProviderOutcome(
             provider="fake_integrity", available=True, status=self.status,
             retraction_reason=self.reason,
+            retraction_date=date(2025, 6, 8) if self.reason else None,
             retraction_notice_url="https://example.org/notice" if self.reason else None,
         )
 
@@ -60,6 +64,7 @@ def test_report_lists_retracted_source_as_not_used_retracted(client, register_or
     assert item["verification_sources"] == ["fake_integrity"]
     assert item["verification_timestamp"] is not None
     assert item["retraction_reason"] == "unreliable results"
+    assert item["retraction_date"] == "2025-06-08"
     assert item["retraction_notice_url"] == "https://example.org/notice"
     assert body["counts_by_report_status"]["not_used_retracted"] == 1
 
@@ -134,3 +139,39 @@ def test_report_filters_by_report_status(client, register_org, db_session):
     assert body["items"][0]["source_id"] == retracted_id
     assert body["counts_by_report_status"]["not_used_retracted"] == 1
     assert body["counts_by_report_status"]["not_used_verification_pending"] == 1
+
+
+def test_archived_publication_metadata_is_kept_in_the_report_and_csv(client, register_org, db_session):
+    owner, outsider = register_org(), register_org()
+    response = client.post("/api/v1/sources", headers=owner["headers"], json={
+        "source_type": "scientific_paper", "title": "مقاله", "author": "A. Author; B. Author",
+        "publisher": "Publisher", "doi": "10.1/example", "pmid": "123", "publication_date": "2020-05-04",
+        "metadata": {"journal": "  =1+1", "year": "1999", "registration_method": "federated_search"},
+    })
+    assert response.status_code == 201, response.text
+    source_id = response.json()["id"]
+    _verify(db_session, source_id, S.RETRACTED, "unreliable results")
+    archive = client.post(f"/api/v1/sources/{source_id}/archive", headers=owner["headers"], json={})
+    assert archive.status_code == 200, archive.text
+
+    report = client.get(REPORT, headers=owner["headers"]).json()
+    assert report["total"] == 1 and report["counts_by_report_status"]["not_used_retracted"] == 1
+    item = report["items"][0]
+    assert item["source_id"] == source_id
+    assert item["author"] == "A. Author; B. Author"
+    assert item["journal"] == "=1+1" and item["publisher"] == "Publisher"
+    assert item["publication_year"] == 2020 and item["doi"] == "10.1/example" and item["pmid"] == "123"
+    assert item["registration_method"] == "manual"
+
+    exported = client.get(REPORT + ".csv", headers=owner["headers"], params={"report_status": "not_used_retracted"})
+    assert exported.status_code == 200 and exported.text.startswith("\ufeff")
+    assert exported.headers["x-total-count"] == "1"
+    rows = list(csv.DictReader(io.StringIO(exported.text.lstrip("\ufeff"))))
+    assert len(rows) == 1 and rows[0]["source_id"] == source_id
+    assert rows[0]["title"] == "مقاله" and rows[0]["journal"] == "'=1+1"
+    assert rows[0]["report_status"] == "not_used_retracted" and rows[0]["retraction_date"] == "2025-06-08"
+    assert rows[0]["verification_sources"] == "fake_integrity"
+
+    foreign_export = client.get(REPORT + ".csv", headers=outsider["headers"])
+    assert foreign_export.status_code == 200 and foreign_export.headers["x-total-count"] == "0"
+    assert source_id not in foreign_export.text

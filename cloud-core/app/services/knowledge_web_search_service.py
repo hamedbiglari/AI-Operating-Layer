@@ -817,6 +817,7 @@ def import_selected(
                 actor_user_id=actor_user_id,
                 owner_user_id=run.owner_user_id,
                 commit=False,
+                registration_method="web_search",
             )
             source_by_hash[url_hash(normalized)] = source
 
