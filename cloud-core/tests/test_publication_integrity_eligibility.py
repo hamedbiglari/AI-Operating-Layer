@@ -5,6 +5,10 @@ as scientific evidence.
 """
 import uuid
 
+import pytest
+from fastapi import HTTPException
+
+from app.ai.context_assembly import Budgets
 from app.integrations.publication_integrity.base import ProviderOutcome
 from app.models.claim import Claim
 from app.models.enums import ClaimEvidenceStrength, GraphNodeType
@@ -94,9 +98,33 @@ def test_synthesis_excludes_retracted_evidence(client, register_org, db_session)
 
     _retract(db_session, ctx["source_id"])
 
-    units, scope = synthesis_service.collect_units(db_session, organization_id=org_id, knowledge_object_id=ko_id)
-    assert all(not u.evidence for u in units)
-    assert scope["claims_excluded_by_filters"]["by_publication_integrity"] == 1
+    for include_unverified in (True, False):
+        units, scope = synthesis_service.collect_units(
+            db_session, organization_id=org_id, knowledge_object_id=ko_id, include_unverified=include_unverified)
+        assert units == [], "the unsupported claim text must also stay out of synthesis prompts"
+        assert scope["claims_excluded_by_filters"]["by_publication_integrity"] == 1
+
+
+def test_synthesis_cannot_resume_or_publish_after_input_retraction(client, register_org, db_session):
+    org = register_org()
+    ctx = _claim_with_evidence(client, org["headers"])
+    run = synthesis_service.create_run(
+        db_session, organization_id=uuid.UUID(org["organization"]["id"]), user_id=uuid.UUID(org["user"]["id"]),
+        knowledge_object_id=uuid.UUID(ctx["ko"]["id"]), task="Summarize the supporting evidence",
+        budgets=Budgets(), plan_only=True)
+    assert run.input_units == 1
+    _retract(db_session, ctx["source_id"])
+
+    run.status = "completed_with_gaps"
+    run.result_text = "An earlier model output. [[U1]]"
+    with pytest.raises(HTTPException) as error:
+        synthesis_service.to_publication(db_session, run)
+    assert error.value.status_code == 409
+    assert run.publication_id is None
+
+    run.status = "queued"
+    assert synthesis_service.advance(db_session, run).status == "failed"
+    assert run.failure_reason == synthesis_service.INTEGRITY_CHANGED
 
 
 def test_retrieval_excludes_retracted_evidence(client, register_org, db_session):

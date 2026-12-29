@@ -5,6 +5,8 @@ one really exists; credentials never appear in API responses.
 """
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 from cryptography.fernet import Fernet
@@ -86,7 +88,7 @@ def test_openai_compatible_adapter_calls_the_configured_endpoint(monkeypatch, or
     def handler(request):
         seen["url"] = str(request.url)
         seen["auth"] = request.headers.get("authorization")
-        seen["payload"] = request.read()
+        seen["payload"] = json.loads(request.read())
         return httpx.Response(200, json={"id": "x", "model": "gpt-x",
             "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}],
             "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
@@ -97,7 +99,7 @@ def test_openai_compatible_adapter_calls_the_configured_endpoint(monkeypatch, or
     assert result.text == "ok"
     assert seen["url"] == f"{origin}{prefix}/chat/completions"
     assert seen["auth"] == f"Bearer {KEY}"
-    assert b'"max_tokens":8' in seen["payload"]
+    assert seen["payload"]["max_tokens"] == 8
 
 
 def test_connection_test_uses_the_providers_configured_endpoint(client, funded_register_org, monkeypatch):
@@ -147,7 +149,6 @@ def test_credentials_never_leak_through_provider_or_account_responses(client, fu
 @pytest.mark.parametrize(("url", "allowed"), [
     ("https://api.gapgpt.app/v1/", True),
     ("https://api.gapgpt.app/v1/other", False),
-    ("http://api.gapgpt.app/v1", False),
     ("https://gapgpt.example/v1", False),
     ("https://127.0.0.1/v1", False),
 ])
@@ -161,3 +162,11 @@ def test_gapgpt_account_only_uses_the_canonical_endpoint(client, db_session, fun
         assert adapter._endpoint_url("models") == "https://api.gapgpt.app/v1/models"
     else:
         assert adapter is None and "approved HTTPS endpoint" in why
+
+
+def test_gapgpt_rejects_http_provider_configuration(client, funded_register_org):
+    org = funded_register_org()
+    response = client.post(f"{B}/providers", headers=org["headers"], json={
+        "name": "GapGPT", "adapter_key": "gapgpt", "api_base_url": "http://api.gapgpt.app/v1",
+    })
+    assert response.status_code == 422

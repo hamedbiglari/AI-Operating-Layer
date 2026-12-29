@@ -34,8 +34,8 @@ from app.models.entity import Entity
 from app.models.evidence import Evidence
 from app.models.evidence_conflict import EvidenceConflict
 from app.models.knowledge_object import KnowledgeObject
-from app.models.publication_integrity import is_retracted
 from app.services.publication_integrity_service import (
+    ELIGIBILITY_ELIGIBLE,
     ELIGIBILITY_EXCLUDED,
     ELIGIBILITY_PENDING,
     ELIGIBILITY_REVIEW,
@@ -47,6 +47,7 @@ from app.services import ai_job_service, ai_memory_service as memory
 
 logger = logging.getLogger(__name__)
 NEGATIVE_PREDICATES = ("does_not", "not_", "no_effect", "lacks", "absent", "negative", "null")
+INTEGRITY_CHANGED = "A source in this synthesis no longer passes publication integrity review. Plan a new run."
 
 
 def _now() -> datetime:
@@ -124,17 +125,11 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
                 "by_publication_integrity": 0}
     eligibility_counts = {"eligible": 0, "pending_verification": 0, "review_required": 0, "excluded": 0}
     for c in claims:
-        subject = entities.get(c.subject_entity_id)
-        obj = c.object_value or (entities[c.object_entity_id].canonical_name
-                                 if c.object_entity_id in entities else str(c.object_entity_id))
-        text = _safe(f"{subject.canonical_name if subject else '?'} — {c.predicate.replace('_', ' ')} — {obj}",
-                     claim=c, field="claim")
         evs = []
+        excluded_support = False
         for l in (l for l in links if l.claim_id == c.id):
             e = evidence.get(l.evidence_id)
             if e is None:
-                continue
-            if not include_unverified and _v(e.status) != "verified":
                 continue
             src = sources.get(e.source_id)
             if src is None:
@@ -144,11 +139,16 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
             # conclusions. A source whose integrity status requires human review is withheld too;
             # a not-yet-verified source stays usable only as explicitly pending material.
             eligibility = synthesis_eligibility(src)
-            eligibility_counts[eligibility] += 1
+            relation = _v(l.relation)
             if eligibility in (ELIGIBILITY_EXCLUDED, ELIGIBILITY_REVIEW):
+                eligibility_counts[eligibility] += 1
                 excluded["by_publication_integrity"] += 1
+                excluded_support |= relation == "supports"
                 continue
-            evs.append({"evidence_id": str(e.id), "source_id": str(e.source_id), "relation": _v(l.relation),
+            if not include_unverified and _v(e.status) != "verified":
+                continue
+            eligibility_counts[eligibility] += 1
+            evs.append({"evidence_id": str(e.id), "source_id": str(e.source_id), "relation": relation,
                         "summary": _safe(e.summary, claim=c, field="evidence.summary", evidence_id=str(e.id)),
                         "directness": _v(e.directness),
                         "study_type": _safe(e.study_type, claim=c, field="evidence.study_type", evidence_id=str(e.id)),
@@ -158,11 +158,20 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
                         "evidence_strength": _v(e.evidence_strength), "basis": e.basis,
                         "evidence_route": e.evidence_route, "page": e.page_number,
                         "access": src.content_access, "eligibility": eligibility})
+        # A claim previously supported by an excluded source can itself restate the excluded finding.
+        if excluded_support and not any(e["relation"] == "supports" and e["eligibility"] == ELIGIBILITY_ELIGIBLE
+                                        for e in evs):
+            continue
         # Chat retrieval passes an explicit source owner. Do not let a bare Claim row become answer
         # material when its evidence belongs to another user or is otherwise outside that owner's scope.
         if source_owner_user_id is not None and not evs:
             excluded["without_visible_owner_evidence"] += 1
             continue
+        subject = entities.get(c.subject_entity_id)
+        obj = c.object_value or (entities[c.object_entity_id].canonical_name
+                                 if c.object_entity_id in entities else str(c.object_entity_id))
+        text = _safe(f"{subject.canonical_name if subject else '?'} — {c.predicate.replace('_', ' ')} — {obj}",
+                     claim=c, field="claim")
         haystack = (text + " " + " ".join((e["summary"] or "") + " " + (e["population"] or "") for e in evs)).lower()
         if term_set and not any(t in haystack for t in term_set):
             excluded["by_terms"] += 1
@@ -334,6 +343,17 @@ def _start_map_stage(db: Session, run: SynthesisRun, task: str, packs: list[ca.P
 
 
 # ---------------------------------------------------------------------- execution (worker)
+def _has_excluded_input(db: Session, run: SynthesisRun) -> bool:
+    recorded_source_ids = db.scalars(select(SynthesisUnit.source_ids).where(
+        SynthesisUnit.organization_id == run.organization_id, SynthesisUnit.run_id == run.id))
+    source_ids = {UUID(source_id) for source_list in recorded_source_ids for source_id in source_list}
+    if not source_ids:
+        return False
+    sources = db.scalars(select(Source).where(
+        Source.organization_id == run.organization_id, Source.id.in_(source_ids)).execution_options(populate_existing=True))
+    return any(synthesis_eligibility(source) in (ELIGIBILITY_EXCLUDED, ELIGIBILITY_REVIEW) for source in sources)
+
+
 def _outputs(db: Session, run: SynthesisRun, key: str) -> dict[str, str]:
     items, _ = memory.list_items(db, organization_id=run.organization_id, job_key=key,
                                  kind="intermediate_finding", limit=100000)
@@ -353,6 +373,11 @@ def advance(db: Session, run: SynthesisRun, *, adapters: dict | None = None, pri
     budgets = ca.Budgets(**run.budgets)
     level = 0
     while True:
+        if _has_excluded_input(db, run):
+            run.status, run.failure_reason = "failed", INTEGRITY_CHANGED
+            run.finished_at = _now()
+            db.commit()
+            return run
         key = run.ai_job_keys[-1]
         job = db.execute(select(AIJob).where(AIJob.organization_id == run.organization_id,
                                              AIJob.job_key == key)).scalar_one()
@@ -473,6 +498,8 @@ def to_publication(db: Session, run: SynthesisRun, *, title: str | None = None,
         raise HTTPException(409, "Only an audited synthesis can be published.")
     if run.publication_id is not None:
         raise HTTPException(409, "This synthesis has already been turned into a publication.")
+    if _has_excluded_input(db, run):
+        raise HTTPException(409, INTEGRITY_CHANGED)
     safety = (run.audit or {}).get("prompt_safety") or {}
     if safety.get("review_required"):
         # ADR-126: text touched by a possible prompt injection never becomes a publication on a model's word.
