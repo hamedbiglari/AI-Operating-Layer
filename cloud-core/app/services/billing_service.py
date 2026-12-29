@@ -19,6 +19,7 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -198,17 +199,19 @@ def create_payment(db: Session, *, organization_id: UUID, user_id: UUID, amount_
     if settings.PAYMENT_PROVIDER != "sandbox":
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, provider_status()["detail"])
     w = wallet(db, organization_id, user_id)
-    existing = db.execute(select(Payment).where(Payment.organization_id == organization_id,
-                                                Payment.idempotency_key == idempotency_key)).scalar_one_or_none()
-    if existing:
+    statement = insert(Payment).values(
+        organization_id=organization_id, wallet_id=w.id, provider="sandbox", provider_payment_id=f"sbx_{uuid.uuid4().hex}",
+        amount_cents=amount_cents, currency=w.currency, status="pending", idempotency_key=idempotency_key,
+    ).on_conflict_do_nothing(constraint="uq_payment_idempotency").returning(Payment)
+    pay = db.scalars(statement).one_or_none()
+    if pay is None:
+        existing = db.scalars(select(Payment).where(Payment.organization_id == organization_id,
+                                                     Payment.idempotency_key == idempotency_key)).one()
         if existing.wallet_id != w.id:
             raise HTTPException(404, "Payment not found.")
         if existing.amount_cents != amount_cents:
             raise HTTPException(409, "This idempotency key was already used with a different amount.")
         return existing, False
-    pay = Payment(organization_id=organization_id, wallet_id=w.id, provider="sandbox", provider_payment_id=f"sbx_{uuid.uuid4().hex}",
-                  amount_cents=amount_cents, currency=w.currency, status="pending", idempotency_key=idempotency_key)
-    db.add(pay)
     db.commit()
     db.refresh(pay)
     return pay, True
@@ -234,13 +237,19 @@ def handle_webhook(db: Session, *, provider: str, body: bytes, signature: str | 
         data = evt.get("data") or {}
     except (ValueError, KeyError, TypeError):
         raise HTTPException(400, "Malformed webhook payload.") from None
-    if db.execute(select(PaymentWebhookEvent).where(PaymentWebhookEvent.provider == provider,
-                                                    PaymentWebhookEvent.event_id == event_id)).scalar_one_or_none():
+    # A caller may have already read the payment before another transaction completed it.
+    # sandbox_complete may have loaded a pending Payment before a competing
+    # webhook committed. Refresh the ORM instance after acquiring the row lock.
+    payment_query = select(Payment).where(
+        Payment.provider == provider, Payment.provider_payment_id == str(data.get("provider_payment_id", "")),
+    ).with_for_update().execution_options(populate_existing=True)
+    pay = db.scalars(payment_query).one_or_none()
+    event_insert = insert(PaymentWebhookEvent).values(
+        organization_id=pay.organization_id if pay else None, provider=provider, event_id=event_id,
+        event_type=event_type, payment_id=pay.id if pay else None, payload=evt,
+    ).on_conflict_do_nothing(constraint="uq_webhook_event").returning(PaymentWebhookEvent.id)
+    if db.scalar(event_insert) is None:
         return {"status": "duplicate_ignored", "event_id": event_id}
-    pay = db.execute(select(Payment).where(Payment.provider == provider,
-                                           Payment.provider_payment_id == str(data.get("provider_payment_id", ""))).with_for_update()).scalar_one_or_none()
-    db.add(PaymentWebhookEvent(organization_id=pay.organization_id if pay else None, provider=provider, event_id=event_id,
-                               event_type=event_type, payment_id=pay.id if pay else None, payload=evt))
     outcome = "recorded"
     if pay is not None and event_type == "payment.succeeded" and pay.status == "pending":
         if int(data.get("amount_cents", -1)) != pay.amount_cents or data.get("currency") != pay.currency:
@@ -248,7 +257,10 @@ def handle_webhook(db: Session, *, provider: str, body: bytes, signature: str | 
             outcome = "rejected_mismatch"
         else:
             pay.status = "succeeded"
-            _entry(db, db.get(Wallet, pay.wallet_id), "payment_captured", pay.amount_cents, f"pay:{pay.id}", payment_id=pay.id,
+            wallet_row = db.scalars(
+                select(Wallet).where(Wallet.id == pay.wallet_id).with_for_update(key_share=True)
+            ).one()
+            _entry(db, wallet_row, "payment_captured", pay.amount_cents, f"pay:{pay.id}", payment_id=pay.id,
                    reference=pay.provider_payment_id)
             outcome = "credited"
     elif pay is not None and event_type == "payment.failed" and pay.status == "pending":

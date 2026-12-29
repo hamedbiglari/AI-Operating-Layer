@@ -1,9 +1,15 @@
 # AIOL Project Cursor — Cross-Agent Continuity
 
-**Last updated:** 2026-12-28 (Asia/Tehran)
+**Last updated:** 2026-12-29 (Asia/Tehran)
 **Purpose:** the short, current handoff for Codex and Claude. This file records the latest known work and must be updated at each meaningful handoff. It does not replace the historical memory, debt register, ADRs, or phase gates.
 
 ## Start every continuation here
+
+## Wallet release continuation — 2026-12-29
+
+- On integration/aiol-final-20261228 at 4e31f45, the uncommitted billing change passed the saved wallet concurrency API acceptance. A fresh throwaway PostgreSQL 16 container migrated through 0116 and the concurrent run recorded one capture, one settlement charge, competing reservation statuses 201 and 402, and cross-tenant isolation. The four focused billing and wallet modules passed 38 tests. The test containers and private network were removed after the run.
+- The pinned backend receipt for b654a30 was recomputed and matched the saved receipt. It covers the predecessor application. The current billing change has focused runtime evidence.
+- Continue from `D:/AIOL/consolidation-continuation-20261229/CHECKPOINT-4e31f45.md` and its task ledger. The last staged Android build failed because Build Tools 36.0.0 was missing. Product and historical reconciliation, native runtime, independent backup, and the final candidate's backend, Graphify, recovery, and hosted checks are open.
 
 ## Final consolidation — 2026-12-28
 
