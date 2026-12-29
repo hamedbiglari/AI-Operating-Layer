@@ -3,11 +3,15 @@
 No network: classification functions are pure and exercised with verified
 fixture shapes. Live provider calls are not claimed as executed here.
 """
+from datetime import date
+
+import httpx
+
 from app.models.publication_integrity import PublicationIntegrityStatus as S
 from app.integrations.publication_integrity.base import ProviderOutcome, VerificationQuery
 from app.integrations.publication_integrity.crossref import classify_crossref_work, CrossrefProvider
-from app.integrations.publication_integrity.europe_pmc import classify_europepmc_record
-from app.integrations.publication_integrity.pubmed import classify_pubmed_summary
+from app.integrations.publication_integrity.europe_pmc import EuropePmcProvider, classify_europepmc_record
+from app.integrations.publication_integrity.pubmed import PubMedProvider, classify_pubmed_summary
 from app.integrations.publication_integrity.aggregate import aggregate
 
 
@@ -36,13 +40,24 @@ def test_crossref_no_notice_is_not_retracted():
 
 
 def test_crossref_retraction_wins_over_correction():
-    work = {"updated-by": [{"type": "correction"}, {"type": "retraction"}]}
-    assert classify_crossref_work(work).status is S.RETRACTED
+    work = {"updated-by": [
+        {"type": "correction"},
+        {"type": "retraction", "DOI": "10.1000/retraction", "updated": {"date-parts": [[2012, 6, 28]]}},
+        {"type": "correction", "DOI": "10.1000/correction", "updated": {"date-parts": [[2013, 1, 3]]}},
+    ]}
+    result = classify_crossref_work(work)
+    assert result.status is S.RETRACTED
+    assert result.retraction_notice_url == "https://doi.org/10.1000/retraction"
+    assert result.retraction_date == date(2012, 6, 28)
 
 
 def test_europe_pmc_retracted_publication():
-    out = classify_europepmc_record({"pubTypeList": {"pubType": ["Retracted Publication"]}})
+    out = classify_europepmc_record({
+        "pubTypeList": {"pubType": ["Retracted Publication"]},
+        "commentCorrectionList": {"commentCorrection": [{"source": "MED", "id": "55555", "type": "Retraction in"}]},
+    })
     assert out.status is S.RETRACTED
+    assert out.retraction_notice_url == "https://pubmed.ncbi.nlm.nih.gov/55555/"
 
 
 def test_europe_pmc_expression_of_concern():
@@ -63,6 +78,47 @@ def test_pubmed_retracted_publication():
 def test_pubmed_plain_article_not_retracted():
     out = classify_pubmed_summary({"pubtype": ["Journal Article"]})
     assert out.status is S.NOT_RETRACTED
+
+
+def test_missing_publication_types_do_not_clear_a_source():
+    for classify in (classify_europepmc_record, classify_pubmed_summary):
+        outcome = classify({"title": "Incomplete provider metadata"})
+        assert outcome.available is True
+        assert outcome.status is S.STATUS_UNKNOWN
+        assert outcome.notes == "missing_publication_types"
+
+
+def test_europe_pmc_requests_core_metadata_for_the_exact_pubmed_record(monkeypatch):
+    def get(url, *, params, **kwargs):
+        assert params["resultType"] == "core"
+        assert params["query"] == "EXT_ID:12345 AND SRC:MED"
+        record = {"id": "12345", "source": "MED", "pubTypeList": {"pubType": ["Retracted Publication"]}}
+        return httpx.Response(200, request=httpx.Request("GET", url), json={"resultList": {"result": [record]}})
+
+    monkeypatch.setattr(httpx, "get", get)
+    assert EuropePmcProvider().verify(VerificationQuery(pmid="12345")).status is S.RETRACTED
+
+
+def test_europe_pmc_ignores_a_record_from_another_database(monkeypatch):
+    def get(url, **kwargs):
+        record = {"id": "12345", "source": "AGR", "pubTypeList": {"pubType": ["Journal Article"]}}
+        return httpx.Response(200, request=httpx.Request("GET", url), json={"resultList": {"result": [record]}})
+
+    monkeypatch.setattr(httpx, "get", get)
+    result = EuropePmcProvider().verify(VerificationQuery(pmid="12345"))
+    assert result.status is S.STATUS_UNKNOWN
+    assert result.notes == "no_matching_record"
+
+
+def test_pubmed_sends_the_required_database_for_summary(monkeypatch):
+    def get(url, *, params, **kwargs):
+        assert params == {"db": "pubmed", "id": "12345", "retmode": "json"}
+        return httpx.Response(200, request=httpx.Request("GET", url), json={
+            "result": {"12345": {"pubtype": ["Retracted Publication"]}},
+        })
+
+    monkeypatch.setattr(httpx, "get", get)
+    assert PubMedProvider().verify(VerificationQuery(pmid="12345")).status is S.RETRACTED
 
 
 def test_aggregate_all_not_retracted_is_not_retracted():

@@ -7,6 +7,8 @@ distinguish a retraction from a correction or expression of concern.
 """
 from __future__ import annotations
 
+from datetime import date
+
 import httpx
 
 from app.models.publication_integrity import PublicationIntegrityStatus as S
@@ -20,6 +22,10 @@ _TYPE_MAP = {
     "expression-of-concern": S.EXPRESSION_OF_CONCERN,
     "correction": S.CORRECTED,
 }
+_SEVERITY = {
+    S.RETRACTED: 5, S.PARTIALLY_RETRACTED: 4, S.WITHDRAWN: 3,
+    S.EXPRESSION_OF_CONCERN: 2, S.CORRECTED: 1,
+}
 
 
 def _notice_types(work: dict) -> list[dict]:
@@ -31,32 +37,37 @@ def _notice_types(work: dict) -> list[dict]:
     return notices
 
 
+def _update_date(notice: dict) -> date | None:
+    parts = (notice.get("updated") or {}).get("date-parts") or []
+    if not parts or not isinstance(parts[0], list) or len(parts[0]) != 3:
+        return None
+    try:
+        return date(*parts[0])
+    except (TypeError, ValueError):
+        return None
+
+
 def classify_crossref_work(work: dict, *, provider: str = "crossref") -> ProviderOutcome:
     """Pure classification of a Crossref work record (no network)."""
-    notices = _notice_types(work)
     seen: list[str] = []
-    chosen: S | None = None
-    notice_url: str | None = None
-    for notice in notices:
+    recognized: list[tuple[S, dict]] = []
+    for notice in _notice_types(work):
         ntype = str(notice.get("type", "")).strip().lower()
         seen.append(ntype)
         mapped = _TYPE_MAP.get(ntype)
-        if mapped is None:
-            continue
-        # Retraction-family signals win over lesser updates.
-        if chosen is None or mapped in (S.RETRACTED, S.PARTIALLY_RETRACTED, S.WITHDRAWN):
-            chosen = mapped
-        if notice.get("DOI"):
-            notice_url = f"https://doi.org/{notice['DOI']}"
-    if chosen is None:
+        if mapped is not None:
+            recognized.append((mapped, notice))
+    if not recognized:
         return ProviderOutcome(
             provider=provider, available=True, status=S.NOT_RETRACTED,
             supporting_evidence={"notice_types": seen},
         )
+    chosen, notice = max(recognized, key=lambda match: (_SEVERITY[match[0]], bool(match[1].get("DOI"))))
     return ProviderOutcome(
         provider=provider, available=True, status=chosen,
         supporting_evidence={"notice_types": seen},
-        retraction_notice_url=notice_url,
+        retraction_notice_url=f"https://doi.org/{notice['DOI']}" if notice.get("DOI") else None,
+        retraction_date=_update_date(notice),
     )
 
 

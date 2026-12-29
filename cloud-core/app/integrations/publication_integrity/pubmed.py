@@ -19,6 +19,9 @@ _CONCERN = {"expression of concern"}
 def classify_pubmed_summary(summary: dict, *, provider: str = "pubmed") -> ProviderOutcome:
     """Pure classification of one PubMed esummary record (no network)."""
     pub_types = [str(t).strip().lower() for t in (summary.get("pubtype") or [])]
+    if not any(pub_types):
+        return ProviderOutcome(provider=provider, available=True, status=S.STATUS_UNKNOWN,
+                               notes="missing_publication_types")
     if any(t in _RETRACTED for t in pub_types):
         return ProviderOutcome(provider=provider, available=True, status=S.RETRACTED,
                                supporting_evidence={"pub_types": pub_types})
@@ -40,7 +43,7 @@ class PubMedProvider:
             return ProviderOutcome(provider=self.name, available=False, status=S.STATUS_UNKNOWN,
                                    notes="no_pmid")
         try:
-            response = httpx.get(ENDPOINT, params={"id": query.pmid, "retmode": "json"},
+            response = httpx.get(ENDPOINT, params={"db": "pubmed", "id": query.pmid, "retmode": "json"},
                                  timeout=self._timeout)
             response.raise_for_status()
             summary = (response.json().get("result") or {}).get(query.pmid)
