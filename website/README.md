@@ -37,3 +37,25 @@ The source audit checks page titles and descriptions, one H1 per indexable page,
 After deployment, verify the host in Google Search Console, inspect important URLs, submit the sitemap, and review Search Console's Core Web Vitals report. llms.txt is an optional file for some AI crawlers; it is not a Google ranking requirement. No build command can guarantee a search position.
 
 Edit the homepage download section in index.html, platform pages and screenshots under downloads/, and shared styles/scripts under assets/.
+
+## Official client downloads
+
+The Windows, macOS, Android, and iOS download pages read the public Cloud Core
+`GET /api/v1/clients/config` release list. A page links only an `AVAILABLE`
+release with a valid HTTPS URL. Preview, missing, and malformed releases stay
+unavailable. Cloud Core publishes release state through its existing
+`CLIENT_RELEASES_JSON` setting; this candidate does not set or change it.
+The local `downloads/releases.json` remains an unpublished historical preview
+manifest and is not an authority for official downloads.
+
+The website and native clients authenticate against the same Cloud Core account
+system. Browser sign-in uses an emailed code and an HttpOnly refresh cookie;
+native clients use the native session endpoint and the operating system's
+credential store. The website API origin can be supplied by the existing
+`window.AIOL_SITE.api` setting or `aiol-api-base` meta tag; a blank value uses
+same-origin `/api/v1` routes.
+
+For deployment, configure exact website/dashboard CORS origins and browser
+credentials on Cloud Core. Prefer a same-site HTTPS website/API deployment so
+the strict session cookie works. This checkpoint does not assign a production
+host, publish release URLs, or change any provider setting.
