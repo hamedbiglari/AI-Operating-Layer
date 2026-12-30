@@ -499,3 +499,61 @@ def test_search_provider_credentials_and_connection_test_never_expose_secret(
     removed = client.delete(f"{base}/credential", headers=account["headers"])
     assert removed.status_code == 204
     assert client.get(base, headers=account["headers"]).json()["configured"] is False
+
+
+def test_scholarly_federation_is_run_scoped_and_preserves_results_on_partial_failure(
+    client, db_session, register_org, monkeypatch,
+):
+    from app.integrations.research.scholarly import ProviderUnavailable, ScholarlyRecord
+    from app.integrations.web_search import keyword_federation as federation
+
+    account, knowledge = _session(client, db_session, register_org)
+    options = dict(organization_id=knowledge.organization_id, owner_user_id=knowledge.owner_user_id,
+                   knowledge=knowledge, gap=None, mode="manual_update", supplied_queries=["coffee"],
+                   requested_depth=5, country="US", search_lang="en")
+    original = db_session.scalar(select(KnowledgeWebSearchCredential).where(
+        KnowledgeWebSearchCredential.organization_id == knowledge.organization_id))
+    snapshot = (original.id, original.provider, original.credential_ciphertext)
+    assert search.create_run(db_session, **options).provider == "brave"
+
+    def matches(provider, query, limit):
+        assert query == "coffee" and limit == 5
+        return [ScholarlyRecord(provider.name, "shared", "Shared result", doi="10.1000/sample")]
+
+    def unavailable(provider, query, limit):
+        raise ProviderUnavailable("HTTP 503")
+
+    monkeypatch.setattr(federation.CrossrefProvider, "search", matches)
+    monkeypatch.setattr(federation.EuropePMCProvider, "search", matches)
+    monkeypatch.setattr(federation.PubMedProvider, "search", unavailable)
+    run = search.create_run(db_session, scholarly_federation=True, **options)
+    assert run.provider == "scholarly_federation"
+    result = search.execute_run(db_session, run_id=run.id)
+    assert result["status"] == "partial"
+    assert result["result_count"] == 1 and run.error_kind == "provider_unavailable"
+    row = db_session.scalar(select(KnowledgeWebSearchResult).where(KnowledgeWebSearchResult.run_id == run.id))
+    assert row.url == "https://doi.org/10.1000/sample"
+    assert row.matched_queries[0]["providers"] == ["crossref", "europepmc"]
+    db_session.refresh(original)
+    assert (original.id, original.provider, original.credential_ciphertext) == snapshot
+
+
+def test_scholarly_result_pages_reuse_query_and_preserve_rank(monkeypatch):
+    from app.integrations.research.scholarly import ScholarlyRecord
+    from app.integrations.web_search import keyword_federation as federation
+
+    calls = []
+    def records(provider, query, limit):
+        calls.append((provider.name, query, limit))
+        return [ScholarlyRecord(provider.name, str(i), f"Record {i}", doi=f"10.1000/{i}") for i in range(limit)]
+
+    for catalog in (federation.CrossrefProvider, federation.PubMedProvider, federation.EuropePMCProvider):
+        monkeypatch.setattr(catalog, "search", records)
+    provider = federation.ScholarlyKeywordSearch(24)
+    args = dict(query="coffee", count=20, country="US", search_lang="en")
+    first = provider.search(**args, offset=0)
+    second = provider.search(**args, offset=1)
+    assert len(first.items) == 20 and first.more_results_available
+    assert len(second.items) == 4 and not second.more_results_available
+    assert second.items[0]["position"] == 1 and second.items[0]["url"].endswith("/20")
+    assert len(calls) == 3

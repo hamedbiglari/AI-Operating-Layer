@@ -202,6 +202,10 @@
     var lang = document.createElement('input'); lang.value = 'en'; lang.maxLength = 12; lang.dir = 'ltr';
     optionsRow.appendChild(depth.wrapper); optionsRow.appendChild(labelField(tr('Country code', 'کد کشور'), country)); optionsRow.appendChild(labelField(tr('Search language', 'زبان جست‌وجو'), lang));
     panel.appendChild(optionsRow);
+    var scholarly = document.createElement('input'); scholarly.type = 'checkbox';
+    scholarly.id = 'aiol-ws-scholarly';
+    panel.appendChild(labelField(tr('Send these queries to Crossref, PubMed and Europe PMC',
+      'ارسال عبارت‌ها به Crossref، PubMed و Europe PMC'), scholarly));
     var go = button(tr('Search sources', 'جست‌وجوی منابع'), true); go.id = 'aiol-ws-search-go'; panel.appendChild(go);
     var provider = node('div', 'aiol-ws__card'); provider.id = 'aiol-ws-provider'; panel.appendChild(provider);
     var stats = node('div', 'aiol-ws__stats'); panel.appendChild(stats);
@@ -484,6 +488,7 @@
       mode: mode,
       queries: mode === 'saved_keywords' || mode === 'gap_auto' ? [] : queries,
       depth: Number(searchDepth.value) || 20,
+      scholarly_federation: document.getElementById('aiol-ws-scholarly').checked,
       country: (searchCountry.value || 'US').trim().toUpperCase(),
       search_lang: (searchLanguage.value || 'en').trim().toLowerCase()
     }).then(function (run) {

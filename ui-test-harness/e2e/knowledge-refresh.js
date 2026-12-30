@@ -138,8 +138,12 @@ function check(label, actual, expected) {
     await page.locator('#aiol-ws-depth').fill('2020');
     check('depth control accepts more than 200 and is bounded by the resource guard',
       await page.locator('#aiol-ws-depth').evaluate((input) => [input.max, input.value]), ['50000', '2020']);
+    const federation = page.locator('#aiol-ws-scholarly');
+    check('catalog federation starts unchecked', await federation.isChecked(), false);
+    await federation.check();
     await page.locator('#aiol-ws-search-go').click();
     await page.locator('.aiol-ws__result').waitFor({ state: 'visible', timeout: 5000 });
+    check('explicit catalog consent is sent on the search run', observed.search.scholarly_federation, true);
     check('search submits the chosen depth and Persian query', [observed.search && observed.search.depth, observed.search && observed.search.queries], [2020, ['تغییر مقدار']]);
     await page.locator('.aiol-ws__result details summary').click();
     const diffText = await page.locator('.aiol-ws__result details').innerText();

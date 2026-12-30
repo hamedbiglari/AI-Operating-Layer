@@ -12,6 +12,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.integrations.web_search.brave import BraveSearchError, BraveSearchProvider
+from app.integrations.web_search.keyword_federation import ScholarlyKeywordSearch
 from app.models.ai_center import KnowledgeKeyword
 from app.models.document import Document
 from app.models.enums import SourceAccessStatus, SourceRightsStatus
@@ -190,6 +191,7 @@ def create_run(
     requested_depth: int,
     country: str,
     search_lang: str,
+    scholarly_federation: bool = False,
     commit: bool = True,
 ) -> KnowledgeWebSearchRun:
     if not 1 <= requested_depth <= MAX_RESULTS_PER_QUERY:
@@ -197,7 +199,7 @@ def create_run(
     configured = db.execute(select(KnowledgeWebSearchCredential.id).where(
         KnowledgeWebSearchCredential.organization_id == organization_id,
     )).scalar_one_or_none()
-    if configured is None:
+    if configured is None and not scholarly_federation:
         raise HTTPException(status_code=503, detail="Online source search is not configured by an administrator")
     queries = _queries_for_run(
         db, mode=mode, knowledge=knowledge, gap=gap, supplied=supplied_queries,
@@ -208,7 +210,7 @@ def create_run(
         knowledge_object_id=knowledge.id,
         gap_id=gap.id if gap else None,
         mode=mode,
-        provider="brave",
+        provider="scholarly_federation" if scholarly_federation else "brave",
         status="queued",
         queries=queries,
         requested_depth=requested_depth,
@@ -224,7 +226,7 @@ def create_run(
         action="knowledge_web_search.started",
         resource_type="knowledge_web_search_run",
         resource_id=run.id,
-        new_value={"mode": mode, "query_count": len(queries), "depth": requested_depth, "provider": "brave"},
+        new_value={"mode": mode, "query_count": len(queries), "depth": requested_depth, "provider": run.provider},
     )
     if commit:
         db.commit()
@@ -334,7 +336,10 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
     run.started_at = datetime.now(timezone.utc)
     db.commit()
     try:
-        provider = BraveSearchProvider(_decrypt_provider_key(db, run.organization_id))
+        if run.provider == "scholarly_federation":
+            provider = ScholarlyKeywordSearch(run.requested_depth)
+        else:
+            provider = BraveSearchProvider(_decrypt_provider_key(db, run.organization_id))
     except HTTPException as exc:
         run.status = "failed"
         run.error_kind = "credential_unavailable"
@@ -385,6 +390,8 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
                 if exc.kind in ("auth_failed", "rate_limited"):
                     stop_all = True
                 break
+            if isinstance(provider, ScholarlyKeywordSearch):
+                errors.extend(provider.take_warnings())
             page_count = len(page.items)
             pages += 1
             for item in page.items[:run.requested_depth - query_count]:
@@ -402,6 +409,8 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
                 item_position = offset * 20 + int(item.get("position") or 0)
                 existing = gathered.get(digest)
                 query_info = {"query": query, "position": item_position}
+                if item.get("providers"):
+                    query_info["providers"] = item["providers"]
                 if existing is None:
                     gathered[digest] = {
                         **item,
