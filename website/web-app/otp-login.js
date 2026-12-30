@@ -22,6 +22,12 @@
   const fa = () => document.documentElement.lang === 'fa';
   const tr = (en, persian) => fa() ? persian : en;
   const auth = () => window.AIOL_AUTH_SESSION;
+  const recoveryLink = document.getElementById('login-password-recovery');
+  if (recoveryLink && auth()?.passwordRecoveryUrl) {
+    recoveryLink.href = auth().passwordRecoveryUrl();
+    recoveryLink.textContent = tr('Recover your password', 'بازیابی گذرواژه');
+    recoveryLink.hidden = false;
+  }
   const boxes = () => [...group.querySelectorAll('.otp-box')];
   const digits = value => value.replace(/[۰-۹٠-٩]/g, digit => String(digit.charCodeAt(0) & 15));
 

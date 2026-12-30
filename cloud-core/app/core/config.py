@@ -152,6 +152,7 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: SecretStr | None = None
     SMTP_STARTTLS: bool = True
     SMTP_USE_SSL: bool = False
+    PASSWORD_RESET_PUBLIC_URL: str = ""
     SMTP_FROM: str | None = None
     SUPPORT_EMAIL: str | None = None
     INBOUND_EMAIL_WEBHOOK_SECRET: SecretStr | None = None

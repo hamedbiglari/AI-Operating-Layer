@@ -102,6 +102,7 @@ from app.models.ai_execution import AIExecution
 from app.models.ai_center import (AIEscalationEvent, AIEscalationPolicy, AIDiscoveryEntry, AIHealthEvent, AIModel, AIProvider, AIProviderAccount,
                                   AIRoutingDecision, AIRoutingPolicy, AIRoutingStep, AIWorkingMemory, KnowledgeKeyword,
                                   AIJob, AIJobItem)
+from app.models.password_reset import PasswordResetRequest
 from app.models.login_code import LoginCode, LoginCodeThrottle
 from app.models.email_change import EmailChangeRequest
 from app.models.signup_code import SignupCode

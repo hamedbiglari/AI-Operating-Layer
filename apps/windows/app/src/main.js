@@ -154,7 +154,7 @@ async function boot() {
   function showSignIn(message) {
     clearInterval(renewTimer);
     store.reset();
-    clear(app).append(signInView({ t, session, links: clientConfig.links, openLink, onSignedIn: showApp,
+    clear(app).append(signInView({ t, session, links: clientConfig.links, openLink, recoveryUrl: config.apiBaseUrl + '/auth/password-reset', onSignedIn: showApp,
                                    terms: clientConfig.terms, onPreview: showPreview }));
     if (message) toast(message);
   }

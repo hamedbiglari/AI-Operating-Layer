@@ -96,7 +96,7 @@ def test_native_sign_in_with_a_password(client, register_org):
 
 
 def test_native_signup_keeps_eight_digit_contract_and_opens_secure_session(client, outbox, db_session):
-    email = f"native-signup-{uuid.uuid4().hex[:12]}@example.test"
+    email = f"native-signup-{uuid.uuid4().hex[:12]}@example.dev"
     requested = client.post("/api/v1/auth/signup/request", json={
         "organization_name": "Native acceptance workspace", "owner_email": email, "owner_name": "Test Owner",
     })

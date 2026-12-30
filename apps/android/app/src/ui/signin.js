@@ -4,7 +4,7 @@ import { h } from './dom.js';
 import { icon } from './icons.js';
 import { ErrorKind } from '../core/errors.js';
 
-export function signInView({ t, session, links, openLink, onSignedIn, terms, onPreview }) {
+export function signInView({ t, session, links, openLink, recoveryUrl, onSignedIn, terms, onPreview }) {
   let mode = 'code';
   let sent = false;
   let busy = false;
@@ -27,7 +27,9 @@ export function signInView({ t, session, links, openLink, onSignedIn, terms, onP
     visibility.setAttribute('aria-pressed', String(show));
   });
   const pwRow = h('div', { hidden: true }, h('label', { for: 'si-password', text: t('signin.password') }),
-    h('div', { class: 'signin__password' }, password, visibility));
+    h('div', { class: 'signin__password' }, password, visibility),
+    recoveryUrl ? h('button', { class: 'linkish', type: 'button',
+      onclick: () => openLink(recoveryUrl), text: t('signin.forgot_password') }) : null);
   const orgRow = h('div', { hidden: true }, h('label', { for: 'si-organization', text: t('signup.organization') }), organization);
   const ownerRow = h('div', { hidden: true }, h('label', { for: 'si-owner-name', text: t('signup.owner_name') }), ownerName);
   const signupCodeRow = h('div', { hidden: true }, h('label', { for: 'si-signup-code', text: t('signup.code') }), signupCode);

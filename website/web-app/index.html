@@ -3399,6 +3399,7 @@ button.card { color: inherit; font: inherit; }
       <label for="login-email">Work email</label>
       <input type="email" id="login-email" name="email" class="auth-input" placeholder="sample-contact-7@example.test" autocomplete="username email" autocapitalize="off" spellcheck="false" inputmode="email" required>
       <button type="submit" class="btn btn--primary auth-btn auth-btn--glow"><span>Send login code</span></button>
+      <a id="login-password-recovery" rel="noopener noreferrer" hidden>Recover your password</a>
       <p class="auth-form__note">We'll email you a six-digit code — no password to remember or leak.</p>
       <p class="otp-message" id="login-code-status" role="status"></p>
     </form>
@@ -9451,6 +9452,7 @@ button.card { color: inherit; font: inherit; }
     coreBase: configuredCoreBase,
     requestLoginCode: requestLoginCode,
     resendCode: resendCode,
+    passwordRecoveryUrl: function () { return configuredCoreBase() + '/api/v1/auth/password-reset'; },
     verifyLoginCode: verifyLoginCode,
     requestSignup: requestSignup,
     verifySignupCode: verifySignupCode,

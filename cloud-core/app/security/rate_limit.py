@@ -82,10 +82,11 @@ def redis_available() -> bool:
         return False
 
 
-def check_rate_limit(*, installation_id: str, limit: int, window_seconds: int = _WINDOW_SECONDS) -> RateLimitResult:
+def check_rate_limit(*, installation_id: str, limit: int, window_seconds: int = _WINDOW_SECONDS, fail_closed: bool = False) -> RateLimitResult:
     client = _redis_client()
     if client is None:
-        return RateLimitResult(allowed=True, limit=limit, remaining=limit, retry_after=0)
+        return RateLimitResult(allowed=not fail_closed, limit=limit, remaining=0 if fail_closed else limit,
+                               retry_after=window_seconds if fail_closed else 0)
 
     key = f"ratelimit:installation:{installation_id}"
     try:
@@ -95,7 +96,8 @@ def check_rate_limit(*, installation_id: str, limit: int, window_seconds: int = 
         ttl = client.ttl(key)
     except Exception:  # noqa: BLE001 - see module docstring: fail open
         logger.warning("Rate limiter unavailable; allowing request", extra={"installation_id": installation_id})
-        return RateLimitResult(allowed=True, limit=limit, remaining=limit, retry_after=0)
+        return RateLimitResult(allowed=not fail_closed, limit=limit, remaining=0 if fail_closed else limit,
+                               retry_after=window_seconds if fail_closed else 0)
 
     remaining = max(limit - int(current), 0)
     return RateLimitResult(

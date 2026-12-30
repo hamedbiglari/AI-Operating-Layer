@@ -9,6 +9,7 @@ included here. commerce/products (Phase 7) is the latest addition.
 from fastapi import APIRouter
 
 from app.api.v1.ai import router as ai_router
+from app.api.v1.password_recovery import router as password_recovery_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.claim_evidence import router as claim_evidence_router
 from app.api.v1.claims import router as claims_router
@@ -42,6 +43,7 @@ from app.api.v1.ai_center import kw_router as knowledge_keywords_router, router 
 api_router = APIRouter()
 api_router.include_router(health_router)
 api_router.include_router(auth_router)
+api_router.include_router(password_recovery_router)
 api_router.include_router(organizations_router)
 api_router.include_router(users_router)
 api_router.include_router(sites_router)
