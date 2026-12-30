@@ -6,6 +6,9 @@ edition = "2021"
 rust-version = "1.80"
 publish = false
 
+[features]
+owner-preview = []
+
 [lib]
 # Mobile targets load the app as a library; desktop links it into the binary.
 name = "aiol_client_lib"

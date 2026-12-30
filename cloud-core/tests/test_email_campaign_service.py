@@ -37,7 +37,10 @@ def test_campaign_defaults_save_html_escaping_and_unsubscribe_integrity(db_sessi
     account = register_org()
     user = db_session.get(User, uuid.UUID(account["user"]["id"]))
     values = campaigns.list_campaigns(db_session)
-    assert [row["campaign_key"] for row in values] == ["welcome", "profile_completion", "inactive_90d"]
+    assert [row["campaign_key"] for row in values] == [
+        "welcome", "profile_completion", "inactive_90d", "account_deletion_warning",
+    ]
+    assert values[-1]["enabled"] is False
     saved = campaigns.save_campaign(
         db_session, key="welcome", values={"subject_en": "Hello $name", "unknown": "ignored"}, actor=user,
     )
@@ -60,6 +63,35 @@ def test_campaign_defaults_save_html_escaping_and_unsubscribe_integrity(db_sessi
     assert 'dir="rtl"' in html and "&lt;unsafe title&gt;" in html
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html and "&amp;amp;" in html
     assert "&quot;x&quot;" in html and "لغو دریافت ایمیل‌های محصول" in html
+
+
+def test_account_deletion_warning_requires_enablement_and_deduplicates_manual_retry(
+    db_session, register_org,
+):
+    account = register_org()
+    user = db_session.get(User, uuid.UUID(account["user"]["id"]))
+    with pytest.raises(HTTPException) as disabled:
+        campaigns.enqueue_manual_campaign(
+            db_session, user=user, key="account_deletion_warning", language="en",
+        )
+    assert disabled.value.status_code == 409
+
+    campaigns.save_campaign(
+        db_session, key="account_deletion_warning", values={"enabled": True}, actor=user,
+    )
+    first = campaigns.enqueue_manual_campaign(
+        db_session, user=user, key="account_deletion_warning", language="en",
+    )
+    repeated = campaigns.enqueue_manual_campaign(
+        db_session, user=user, key="account_deletion_warning", language="en",
+    )
+    assert first.id == repeated.id
+    assert first.kind == "transactional"
+    assert "No deletion has been performed" in first.text_body
+    assert db_session.scalars(select(EmailOutbox).where(
+        EmailOutbox.idempotency_key == first.idempotency_key,
+    )).all() == [first]
+    assert user.deleted_at is None
 
 
 def test_manual_and_login_campaigns_enforce_account_and_template_state(db_session, register_org, monkeypatch):

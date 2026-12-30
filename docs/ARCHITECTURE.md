@@ -17,7 +17,7 @@ Four components:
 | Component | Where | What it is |
 |---|---|---|
 | Backend ("AI Core") | `cloud-core/app/` | Python, FastAPI, SQLAlchemy, PostgreSQL + pgvector, Redis + Celery |
-| Harness | `visual-harness/index.html` | One HTML page: the dashboard, every screen, sample and live |
+| Harness | `ui-test-harness/index.html` | One HTML page: the dashboard, every screen, sample and live |
 | Native apps | `apps/` | Tauri 2 clients for Windows, macOS, Android and iOS |
 | Deployment | `docker-compose.yml` | The stack for local runs and CI |
 
@@ -125,7 +125,7 @@ Writes that matter are audit-logged (`services/audit.py::record_audit_log`). Err
 
 ## 5. Harness structure
 
-`visual-harness/index.html` is the product's dashboard: one file holding every screen's markup, styles and scripts.
+`ui-test-harness/index.html` is the product's dashboard: one file holding every screen's markup, styles and scripts.
 
 - **Edited directly, never regenerated.** `build.js` is stale; running it would overwrite the page. The file has
   mixed CRLF/LF line endings: an edit must keep each line's own ending, or the diff floods.
@@ -140,7 +140,7 @@ Writes that matter are audit-logged (`services/audit.py::record_audit_log`). Err
   have their own module and connect themselves.
 - **Not-yet-backed design** is hidden with `data-debt-hidden="<debt id>"` (never deleted), so the design and the
   debt register stay in step.
-- Every live screen has a browser suite in `visual-harness/e2e/` that mocks AI Core in the page.
+- Every live screen has a browser suite in `ui-test-harness/e2e/` that mocks AI Core in the page.
 
 A new live screen, in outline:
 
@@ -197,9 +197,9 @@ Option text inside a `<select>` is set with `AIOL_I18N.set` or stays as written.
 
 **The two gates** (both must exit 0 before a UI commit):
 
-- `node visual-harness/check-persian.js` — every Persian word in `i18n-glossary.md` must be in its `KNOWN` list
+- `node ui-test-harness/check-persian.js` — every Persian word in `i18n-glossary.md` must be in its `KNOWN` list
   (written in hex so it cannot be reversed), and no word in `FA` may be a known word reversed.
-- `node visual-harness/i18n-coverage.js --require <screens>` — each required screen's visible static text is 100%
+- `node ui-test-harness/i18n-coverage.js --require <screens>` — each required screen's visible static text is 100%
   translated (it skips `.identifier`, `<bdi>` and `[data-debt-hidden]`), and every literal `AIOL_I18N.set` template
   anywhere has an `FA` entry.
 
@@ -258,11 +258,11 @@ The numbered rules live in `docs/ai-context/AIOL_MEMORY.md` §2; these are the o
 - **Backend:** pytest in `cloud-core/tests`, against PostgreSQL (`DATABASE_URL=postgresql+psycopg://aiol:...`; the
   `aiol_postgres` container locally). Each test runs inside a transaction that is rolled back. CI enforces 92%
   coverage.
-- **Harness:** browser suites in `visual-harness/e2e/*.js` (Playwright, AI Core mocked in the page, every request
+- **Harness:** browser suites in `ui-test-harness/e2e/*.js` (Playwright, AI Core mocked in the page, every request
   recorded), plus the static gates (`check-persian.js`, `i18n-coverage.js`, `check-source-chars.js`).
 - **Native apps:** unit and e2e tests in `apps/shared`, run by the client workflow.
 - **CI is authoritative** for the full backend suite (Rule 21): locally, run the suites a change touches.
-- **Real providers** are never called in CI; `visual-harness/e2e/real-keys.js` is a manual run
+- **Real providers** are never called in CI; `ui-test-harness/e2e/real-keys.js` is a manual run
   (`docs/e2e-real-keys.md`).
 
 ## 11. Deployment
@@ -277,7 +277,7 @@ The numbered rules live in `docs/ai-context/AIOL_MEMORY.md` §2; these are the o
 | `cloud-core` | the FastAPI app |
 | `celery-worker` | ingestion, AI jobs, research runs |
 | `celery-beat` | periodic sweeps (stalled jobs, recovery, retention) |
-| `visual-harness` | the harness, served by nginx |
+| `ui-test-harness` | the harness, served by nginx |
 
 Settings come from the environment (every one is listed in `.env.example`). Two matter for data safety:
 `AIOL_SOURCE_STORE`, where uploaded originals are kept, and `AI_CREDENTIAL_KEY`, the Fernet key that encrypts
@@ -293,7 +293,7 @@ in production mode and refuses to boot while `SECRET_KEY` or the database passwo
 | Debt register (what is not built yet, and why) | `docs/ai-context/DEBT_REGISTER.md` |
 | Architecture decisions (ADRs) | `docs/DECISIONS.md` |
 | Master specification | `docs/master-spec/MASTER_SPEC.md` |
-| Persian glossary | `visual-harness/i18n-glossary.md` |
+| Persian glossary | `ui-test-harness/i18n-glossary.md` |
 | API and database notes | `docs/api.md`, `docs/database.md` |
 | Development setup | `docs/development.md` |
 | Migrations | `cloud-core/migrations/versions/` |

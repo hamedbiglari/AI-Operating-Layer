@@ -299,6 +299,23 @@ def test_sync_job_is_recorded_and_visible_to_operators(client: TestClient, regis
     assert job["status"] == "succeeded"
     assert job["attempts"] == 1
 
+    # Owner-private ingestion filtering must not hide tenant-shared commerce jobs.
+    teammate = client.post(
+        "/api/v1/users", headers=org["headers"],
+        json={"email": "commerce-teammate@example.dev", "name": "Commerce teammate",
+              "password": "supersecret123", "role": "viewer"},
+    )
+    assert teammate.status_code == 201, teammate.text
+    teammate_token = client.post(
+        "/api/v1/auth/login",
+        data={"username": "commerce-teammate@example.dev", "password": "supersecret123"},
+    ).json()["access_token"]
+    teammate_headers = {"Authorization": f"Bearer {teammate_token}"}
+    shared = client.get("/api/v1/sync-jobs", headers=teammate_headers)
+    assert shared.status_code == 200
+    assert any(item["id"] == job["id"] for item in shared.json()["items"])
+    assert client.get(f"/api/v1/sync-jobs/{job['id']}", headers=teammate_headers).status_code == 200
+
 
 def test_dead_letter_is_distinguishable_from_failed(client: TestClient, register_org, db_session) -> None:
     """A job that stopped retrying must be distinguishable from one that

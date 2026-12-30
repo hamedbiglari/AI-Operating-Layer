@@ -57,6 +57,31 @@ export class Session {
     return data;
   }
 
+  async requestSignup({ email, organizationName, ownerName }) {
+    this.#challenge = null;
+    return this.http.post('/auth/signup/request', {
+      owner_email: email,
+      organization_name: organizationName,
+      owner_name: ownerName,
+    }, { auth: false });
+  }
+
+  async verifySignup({ email, code, acceptTerms = false, termsVersion = null }) {
+    const data = await this.http.post('/auth/native/signup/session/verify', {
+      owner_email: email,
+      code,
+      accept_terms: acceptTerms,
+      terms_version: termsVersion,
+      client_platform: this.bridge.kind === 'unknown' ? null : this.bridge.kind,
+    }, { auth: false });
+    this.#challenge = null;
+    await this.#accept(data);
+    await this.#loadMe();
+    this.state = 'signed_in';
+    this.#emit();
+    return this.user;
+  }
+
   async signIn({ email, code, password, acceptTerms = false, termsVersion = null }) {
     const body = code ? { grant: 'login_code', email, challenge: this.#challenge, code } : { grant: 'password', email, password };
     // ADR-139: the sign-in checkbox. AI Core refuses without it and records it as consent.

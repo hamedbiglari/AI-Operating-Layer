@@ -129,6 +129,37 @@ def test_compare_prefers_model_with_matching_capability(client, org):
     assert dims["context"]["score"] == 1.0
 
 
+def test_compare_distinguishes_unsupported_tools_from_unregistered_capabilities(client, org):
+    headers = org["headers"]
+    provider = _provider(client, headers)
+    supported = _model(
+        client, headers, provider["id"], capabilities=["coding"],
+        supports_tools=True, supports_structured_output=True,
+    )
+    unsupported = _model(
+        client, headers, provider["id"], capabilities=["coding"],
+        supports_tools=False, supports_structured_output=False,
+    )
+    unregistered = _model(client, headers, provider["id"], capabilities=["coding"])
+
+    response = client.post(
+        f"{B}/model-selection/compare", headers=headers,
+        json={"description": "Write a Python script that calls an API and returns JSON; use tools and a database"},
+    )
+
+    assert response.status_code == 200, response.text
+    models = {entry["model_id"]: entry for entry in response.json()["models"]}
+    for model, score, basis in (
+        (supported, 1.0, "verified_model_data"),
+        (unsupported, 0.0, "verified_model_data"),
+        (unregistered, None, "unknown"),
+    ):
+        dimensions = {item["key"]: item for item in models[model["id"]]["dimensions"]}
+        for key in ("tools", "structured_output"):
+            assert dimensions[key]["score"] == score
+            assert dimensions[key]["basis"] == basis
+
+
 def test_compare_reports_evidence_class_and_unverified_price(client, org):
     h = org["headers"]
     p = _provider(client, h)

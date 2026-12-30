@@ -1,7 +1,7 @@
 ﻿{
     "schema_version":  1,
-    "kit_version":  "0.2.0",
-    "captured_utc":  "2026-11-28T14:22:48.1599088Z",
+    "kit_version":  "0.2.1",
+    "captured_utc":  "2026-12-30T03:39:36.2371405Z",
     "tools":  [
                   {
                       "key":  "git",
@@ -35,22 +35,22 @@
                       "key":  "docker",
                       "command":  "docker",
                       "status":  "found",
-                      "version":  "29.9.3",
-                      "output":  "Docker version 29.9.3, build 5457199"
+                      "version":  "29.10.1",
+                      "output":  "Docker version 29.10.1, build c48360f"
                   },
                   {
                       "key":  "docker-desktop",
                       "command":  "registry",
                       "status":  "found",
-                      "version":  "4.99.0",
+                      "version":  "4.102.0",
                       "output":  "Docker Desktop"
                   },
                   {
                       "key":  "codex",
                       "command":  "codex",
                       "status":  "found",
-                      "version":  "0.172.0",
-                      "output":  "codex-cli 0.172.0\nWARNING: failed to clean up stale arg0 temp dirs: Access is denied. (os error 5)\nWARNING: proceeding, even though we could not create PATH aliases: Access is denied. (os error 5) at path \"C:\\Users\\\u003cUSER\u003e\\\\.codex\\\\tmp\\\\arg0-windows\\\\codex-arg0iSyAjB\""
+                      "version":  "0.180.0",
+                      "output":  "codex-cli 0.180.0"
                   },
                   {
                       "key":  "claude",
@@ -63,8 +63,8 @@
                       "key":  "claude-mem",
                       "command":  "plugin-cache",
                       "status":  "found",
-                      "version":  "17.0.2",
-                      "output":  "17.0.2"
+                      "version":  "17.17.0",
+                      "output":  "17.17.0"
                   },
                   {
                       "key":  "uv",
@@ -92,7 +92,7 @@
                       "command":  "playwright-cli",
                       "status":  "found",
                       "version":  "0.1.22",
-                      "output":  "0.1.22"
+                      "output":  "0.1.22\n╔════════════════════════════════════════════════════════════════════╗\n║ Update available for @playwright/cli: 0.1.22 → 0.1.27              ║\n║ Run `npm install -g @playwright/cli@latest` (global) or            ║\n║ `npm install --save-dev @playwright/cli@latest` (local) to update. ║\n╚════════════════════════════════════════════════════════════════════╝"
                   }
               ],
     "skills":  [
@@ -4736,10 +4736,9 @@
     "assets":  [
                    {
                        "id":  "agent-auto-router",
-                       "status":  "found",
-                       "sha256":  "4a2505493b2b1af386ab96851c781a79a12bb978996de4df4a44f436fdf8e349",
-                       "source_commit":  "7c4de8b5031c2da34510526c5ec40269a1699e6c"
+                       "status":  "missing",
+                       "sha256":  null,
+                       "source_commit":  null
                    }
-               ],
-    "bundle_sha256":  "1830823d5d8e5378401df70260a2ed3e4ff41234fb9ea9bf17b378b63a5b9918"
+               ]
 }

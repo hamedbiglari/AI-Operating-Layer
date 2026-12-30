@@ -3,6 +3,10 @@
 //! Only the names in ALLOWED can be read or written from the WebView.
 use thiserror::Error;
 
+// The isolated Windows preview must never read or replace a production session.
+#[cfg(all(windows, feature = "owner-preview"))]
+pub const SERVICE: &str = "app.aiol.ownerpreview";
+#[cfg(not(all(windows, feature = "owner-preview")))]
 pub const SERVICE: &str = "app.aiol.client";
 /// The only vault entries the WebView may touch. The device key is NOT here: it is reachable only through the
 /// device_key commands, which never return it.

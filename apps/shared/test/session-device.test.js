@@ -181,3 +181,17 @@ test('the sign-in checkbox is sent as consent with the published terms version',
   assert.deepEqual(f.calls[0].body, { grant: 'password', email: 'a@b.dev', password: 'pw', accept_terms: true,
                                       terms_version: '2026-11-01', client_platform: 'web' });
 });
+
+test('native sign-up uses the eight-digit registration contract and stores only the refresh secret in the vault', async () => {
+  const { bridge, session, f } = setup((req) => (req.url.endsWith('/native/signup/session/verify')
+    ? { body: TOKENS(7) } : { body: ME }));
+  await session.requestSignup({ email: 'new@b.dev', organizationName: 'New Org', ownerName: 'New Owner' });
+  assert.deepEqual(f.calls[0].body, { owner_email: 'new@b.dev', organization_name: 'New Org', owner_name: 'New Owner' });
+  await session.verifySignup({ email: 'new@b.dev', code: '12345678', acceptTerms: true, termsVersion: '2026-11-01' });
+  assert.deepEqual(f.calls[1].body, { owner_email: 'new@b.dev', code: '12345678', accept_terms: true,
+    terms_version: '2026-11-01', client_platform: 'web' });
+  assert.equal(session.state, 'signed_in');
+  assert.equal(session.user.email, 'a@b.dev');
+  assert.equal(await bridge.vaultGet('aiol.refresh'), 'sid.secret7');
+  assert.ok(!JSON.stringify([...bridge.vault.values()]).includes('12345678'), 'verification code is never stored in the vault');
+});

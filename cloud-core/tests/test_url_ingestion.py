@@ -233,10 +233,170 @@ def test_viewer_cannot_queue_url_ingestion(client: TestClient, register_org) -> 
                    "https://example.com/", source_id).status_code == 403
 
 
+def test_tenant_admin_cannot_read_or_retry_another_users_ingestion_job(
+    client: TestClient, register_org, db_session, monkeypatch
+) -> None:
+    from uuid import UUID, uuid4
+
+    from sqlalchemy import select
+
+    from app.models.audit_log import AuditLog
+    from app.models.enums import SyncJobStatus
+    from app.models.sync_job import SyncJob
+    from app.api.v1 import documents
+
+    org = register_org()
+    created = client.post(
+        "/api/v1/users",
+        json={"email": "source-editor@example.dev", "name": "Editor",
+              "password": "supersecret123", "role": "editor"},
+        headers=org["headers"],
+    )
+    assert created.status_code == 201, created.text
+    token = client.post(
+        "/api/v1/auth/login",
+        data={"username": "source-editor@example.dev", "password": "supersecret123"},
+    ).json()["access_token"]
+    editor_headers = {"Authorization": f"Bearer {token}"}
+    source_id = _source(client, editor_headers)
+    queued = _ingest(client, editor_headers, "https://example.com/owner-scope", source_id)
+    assert queued.status_code == 202, queued.text
+    job_id = UUID(queued.json()["job_id"])
+    job_url = f"/api/v1/documents/ingestion-jobs/{job_id}"
+
+    other_org = register_org()
+    other_editor = client.post(
+        "/api/v1/users",
+        json={"email": "other-editor@example.dev", "name": "Other editor",
+              "password": "supersecret123", "role": "editor"},
+        headers=org["headers"],
+    )
+    assert other_editor.status_code == 201, other_editor.text
+    other_token = client.post(
+        "/api/v1/auth/login",
+        data={"username": "other-editor@example.dev", "password": "supersecret123"},
+    ).json()["access_token"]
+    other_editor_headers = {"Authorization": f"Bearer {other_token}"}
+
+    job = db_session.get(SyncJob, job_id)
+    assert job is not None
+    job.status = SyncJobStatus.FAILED
+    job.error_message = "Owner-visible conversion failure"
+    db_session.commit()
+    attempts_before = job.attempts
+    dispatched = []
+    monkeypatch.setattr(documents.ingest_document_job, "delay", lambda value: dispatched.append(value))
+
+    owner_view = client.get(job_url, headers=editor_headers)
+    assert owner_view.status_code == 200, owner_view.text
+    assert owner_view.json()["job_id"] == str(job_id)
+    assert owner_view.json()["status"] == "failed"
+    assert owner_view.json()["error_message"] == "Owner-visible conversion failure"
+
+    unknown_url = f"/api/v1/documents/ingestion-jobs/{uuid4()}"
+    unknown_get = client.get(unknown_url, headers=org["headers"])
+    unknown_retry = client.post(unknown_url + "/retry", headers=org["headers"])
+    assert unknown_get.status_code == unknown_retry.status_code == 404
+    generic_job_url = f"/api/v1/sync-jobs/{job_id}"
+    generic_unknown = client.get(f"/api/v1/sync-jobs/{uuid4()}", headers=org["headers"])
+    assert client.get(generic_job_url, headers=editor_headers).status_code == 200
+    owner_list = client.get("/api/v1/sync-jobs?job_type=document_ingestion", headers=editor_headers)
+    assert owner_list.status_code == 200
+    assert owner_list.json()["total"] == 1
+    assert owner_list.json()["items"][0]["id"] == str(job_id)
+    for headers in (org["headers"], other_editor_headers, other_org["headers"]):
+        denied_get = client.get(job_url, headers=headers)
+        denied_retry = client.post(job_url + "/retry", headers=headers)
+        assert denied_get.status_code == denied_retry.status_code == 404
+        assert denied_get.json()["error"] == unknown_get.json()["error"]
+        assert denied_retry.json()["error"] == unknown_retry.json()["error"]
+        for response in (denied_get, denied_retry, unknown_get, unknown_retry):
+            assert UUID(response.json()["request_id"])
+        assert str(job_id) not in denied_get.text + denied_retry.text
+        assert "Owner-visible conversion failure" not in denied_get.text + denied_retry.text
+        generic_denied = client.get(generic_job_url, headers=headers)
+        assert generic_denied.status_code == 404
+        assert generic_denied.json()["error"] == generic_unknown.json()["error"]
+        assert UUID(generic_denied.json()["request_id"])
+        assert UUID(generic_unknown.json()["request_id"])
+        listed = client.get("/api/v1/sync-jobs?job_type=document_ingestion", headers=headers)
+        assert listed.status_code == 200
+        assert listed.json()["total"] == 0
+        assert listed.json()["items"] == []
+
+    db_session.refresh(job)
+    assert job.status is SyncJobStatus.FAILED
+    assert job.attempts == attempts_before
+    assert dispatched == []
+    audits_before = db_session.scalars(select(AuditLog).where(
+        AuditLog.resource_id == job_id,
+        AuditLog.action == "ingestion_job.manual_retry",
+    )).all()
+    assert audits_before == []
+
+    owner_retry = client.post(job_url + "/retry", headers=editor_headers)
+    assert owner_retry.status_code == 200, owner_retry.text
+    assert owner_retry.json()["status"] == "queued"
+    assert dispatched == [str(job_id)]
+    db_session.refresh(job)
+    assert job.status is SyncJobStatus.QUEUED
+    assert job.attempts == attempts_before
+    audits_after = db_session.scalars(select(AuditLog).where(
+        AuditLog.resource_id == job_id,
+        AuditLog.action == "ingestion_job.manual_retry",
+    )).all()
+    assert len(audits_after) == 1
+
+
 def test_cannot_queue_against_another_orgs_source(client: TestClient, register_org) -> None:
     org_a, org_b = register_org(), register_org()
     source_b = _source(client, org_b["headers"])
     assert _ingest(client, org_a["headers"], "https://example.com/", source_b).status_code == 404
+
+
+def test_url_service_rejects_nonowner_before_job_or_network(
+    client: TestClient, register_org, db_session, monkeypatch
+) -> None:
+    from uuid import UUID
+
+    from sqlalchemy import func, select
+
+    from app.ingestion import url_source
+    from app.models.sync_job import SyncJob
+    from app.services import url_ingestion_service
+
+    org = register_org()
+    source_id = UUID(_source(client, org["headers"]))
+    other_user = client.post(
+        "/api/v1/users", headers=org["headers"],
+        json={"email": "other-url-user@example.dev", "name": "Other user",
+              "password": "supersecret123", "role": "editor"},
+    )
+    assert other_user.status_code == 201, other_user.text
+    other_id = UUID(other_user.json()["id"])
+    organization_id = UUID(org["organization"]["id"])
+    before = db_session.scalar(select(func.count()).select_from(SyncJob).where(
+        SyncJob.organization_id == organization_id,
+    ))
+
+    with pytest.raises(ValueError, match="Source not found for owner"):
+        url_ingestion_service.create_url_ingestion_job(
+            db_session, organization_id=organization_id, source_id=source_id,
+            owner_user_id=other_id, url="https://example.com/nonowner",
+            title=None, language="en",
+        )
+    assert db_session.scalar(select(func.count()).select_from(SyncJob).where(
+        SyncJob.organization_id == organization_id,
+    )) == before
+
+    network_calls = []
+    monkeypatch.setattr(url_source, "fetch_url", lambda *args, **kwargs: network_calls.append(args))
+    with pytest.raises(ValueError, match="Source not found for owner"):
+        url_ingestion_service.fetch_and_ingest_url(
+            db_session, organization_id=organization_id, source_id=source_id,
+            owner_user_id=other_id, url="https://example.com/nonowner",
+        )
+    assert network_calls == []
 
 
 # --- worker-side failure classification --------------------------------------------

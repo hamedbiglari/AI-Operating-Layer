@@ -9,7 +9,7 @@
 ## Command output hygiene
 - Byte-cap any command with unknown or large output before it enters the conversation.
 - Default: `COMMAND 2>&1 | head -c 4000`. Use summary flags first (`--quiet`, `-q`). Use `rg -l`/`grep -l` over content.
-- Exclude VCS, `node_modules/`, `.venv/`, `__pycache__/`, build/coverage/generated outputs, and local databases from broad scans unless in scope. Inspect `migrations/` and `visual-harness/` only when required; access Graphify artifacts through the configured graph or exact paths.
+- Exclude VCS, `node_modules/`, `.venv/`, `__pycache__/`, build/coverage/generated outputs, and local databases from broad scans unless in scope. Inspect `migrations/` and `ui-test-harness/` only when required; access Graphify artifacts through the configured graph or exact paths.
 
 ## Validation and polling
 - Run the smallest relevant checks; expand for scope, risk, or failure. Report the command, original exit status, and actionable stderr; preserve the disposable-database rule below.

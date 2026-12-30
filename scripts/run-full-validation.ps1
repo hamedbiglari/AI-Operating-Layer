@@ -145,10 +145,10 @@ try {
         if (Test-Path -LiteralPath $shell -PathType Leaf) { $env:PUPPETEER_EXECUTABLE_PATH = $shell }
 
         $tests = @(Select-String -Path (Join-Path $repo '.github\workflows\ci.yml') `
-            -Pattern 'node visual-harness/e2e/[^ ]+\.js' | ForEach-Object { $_.Matches.Value.Substring(5) })
-        $tests += @('visual-harness/e2e/knowledge-locale.js',
-                    'visual-harness/e2e/product-locale.js',
-                    'visual-harness/e2e/wallet-ledger-review.js')
+            -Pattern 'node ui-test-harness/e2e/[^ ]+\.js' | ForEach-Object { $_.Matches.Value.Substring(5) })
+        $tests += @('ui-test-harness/e2e/knowledge-locale.js',
+                    'ui-test-harness/e2e/product-locale.js',
+                    'ui-test-harness/e2e/wallet-ledger-review.js')
         $tests = @($tests | Select-Object -Unique)
         foreach ($test in $tests) {
             if (-not (Test-Path -LiteralPath $test)) { throw "Browser script missing: $test" }
@@ -160,7 +160,7 @@ try {
             $ErrorActionPreference = 'Stop'
             if ($exitCode -ne 0) { throw "$test failed (exit $exitCode). Logs: $logDir" }
         }
-        & node visual-harness/i18n-coverage.js --require `
+        & node ui-test-harness/i18n-coverage.js --require `
             'screen-knowledge,screen-sources,screen-detail,screen-processing,screen-provenance,screen-add,screen-matrix,screen-coverage,screen-knowledge-detail,screen-ai-executions,screen-memory,screen-chat-settings,screen-ai-catalog,screen-ai-center,screen-chat,screen-visibility,screen-visibility-detail,screen-access,screen-products,screen-device-intel,screen-login,screen-signup,screen-login-code,screen-site-blog,screen-site-sections,screen-site-subscribers,screen-settings,screen-admin-users,screen-admin-user-detail,screen-admin-overview,screen-admin-orgs' `
             | Tee-Object -FilePath (Join-Path $logDir 'i18n.log')
         Assert-Exit 'Required translation coverage'

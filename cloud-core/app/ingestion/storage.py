@@ -87,6 +87,18 @@ class OriginalSourceStore:
         suffix = self._safe_suffix(filename)
         target = self._path_for(organization_id, owner_user_id, source_hash, suffix)
 
+        tenant_root = self._root / str(organization_id)
+        owner_root = tenant_root / f"user_{owner_user_id}"
+        for directory in (tenant_root, owner_root, target.parent):
+            if directory.is_symlink():
+                raise PermissionError("Refusing a symbolic link in source storage directories.")
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if directory.is_symlink():
+                raise PermissionError("Refusing a symbolic link in source storage directories.")
+            directory.chmod(0o700)
+        if target.is_symlink():
+            raise PermissionError("Refusing a symbolic link at the source storage path.")
+
         if target.exists() and target.stat().st_size == len(data):
             # Equal size alone does not establish integrity.
             with target.open("rb") as existing:
@@ -95,7 +107,6 @@ class OriginalSourceStore:
                 return StoredObject(str(target), source_hash, len(data), deduplicated=True)
             # Repair corrupted content through the atomic write below.
 
-        target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.with_name(f".{target.name}.{uuid4().hex}.partial")
         temporary.write_bytes(data)
         # 0600: readable only by the service account.

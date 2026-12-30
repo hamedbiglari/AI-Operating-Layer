@@ -44,6 +44,16 @@ _DEFAULTS: dict[str, dict[str, Any]] = {
         "subject_fa": "فضای کاری AIOL منتظر بازگشت شماست",
         "body_fa": "سلام $name،\n\nمدتی از آخرین بازدید شما گذشته است. به فضای کاری خود برگردید و کد $code را برای $discount تخفیف روی شارژ واجدشرایط کیف پول استفاده کنید:\n$dashboard_url\n\nاین پیام به دلیل موافقت شما با دریافت خبرهای محصول ارسال شده است. هر زمان بخواهید می‌توانید لغو اشتراک کنید.",
     },
+    "account_deletion_warning": {
+        'enabled': False,
+        'delay_minutes': 0,
+        'inactivity_days': 0,
+        'coupon_code': None,
+        'subject_en': 'Important notice about your AIOL account',
+        'body_en': 'Hello $name,\n\nAn administrator has asked us to contact you about the possible deletion of your account. No deletion has been performed by this notice. Sign in to review your account or contact support to discuss the next steps:\n$dashboard_url\n\nIf you believe this notice is incorrect, reply to this email or open a support ticket.',
+        'subject_fa': '\u0647\u0634\u062f\u0627\u0631 \u062f\u0631\u0628\u0627\u0631\u0647\u0654 \u0627\u062d\u062a\u0645\u0627\u0644 \u062d\u0630\u0641 \u062d\u0633\u0627\u0628 AIOL',
+        'body_fa': '\u0633\u0644\u0627\u0645 $name\u060c\n\n\u06cc\u06a9\u06cc \u0627\u0632 \u0645\u062f\u06cc\u0631\u0627\u0646 \u0627\u0632 \u0645\u0627 \u062e\u0648\u0627\u0633\u062a\u0647 \u0627\u0633\u062a \u062f\u0631\u0628\u0627\u0631\u0647\u0654 \u0627\u062d\u062a\u0645\u0627\u0644 \u062d\u0630\u0641 \u062d\u0633\u0627\u0628 \u0634\u0645\u0627 \u0628\u0627 \u0634\u0645\u0627 \u062a\u0645\u0627\u0633 \u0628\u06af\u06cc\u0631\u06cc\u0645. \u0628\u0627 \u0627\u0631\u0633\u0627\u0644 \u0627\u06cc\u0646 \u067e\u06cc\u0627\u0645 \u0647\u06cc\u0686 \u062d\u0630\u0641\u06cc \u0627\u0646\u062c\u0627\u0645 \u0646\u0634\u062f\u0647 \u0627\u0633\u062a. \u0628\u0631\u0627\u06cc \u0628\u0631\u0631\u0633\u06cc \u062d\u0633\u0627\u0628 \u06cc\u0627 \u06af\u0641\u062a\u200c\u0648\u06af\u0648 \u062f\u0631\u0628\u0627\u0631\u0647\u0654 \u0645\u0631\u0627\u062d\u0644 \u0628\u0639\u062f\u06cc \u0648\u0627\u0631\u062f \u062f\u0627\u0634\u0628\u0648\u0631\u062f \u0634\u0648\u06cc\u062f \u06cc\u0627 \u0628\u0627 \u067e\u0634\u062a\u06cc\u0628\u0627\u0646\u06cc \u062a\u0645\u0627\u0633 \u0628\u06af\u06cc\u0631\u06cc\u062f:\n$dashboard_url\n\n\u0627\u06af\u0631 \u0641\u06a9\u0631 \u0645\u06cc\u200c\u06a9\u0646\u06cc\u062f \u0627\u06cc\u0646 \u067e\u06cc\u0627\u0645 \u0627\u0634\u062a\u0628\u0627\u0647 \u0627\u0633\u062a\u060c \u0628\u0647 \u0647\u0645\u06cc\u0646 \u0627\u06cc\u0645\u06cc\u0644 \u067e\u0627\u0633\u062e \u062f\u0647\u06cc\u062f \u06cc\u0627 \u062a\u06cc\u06a9\u062a \u067e\u0634\u062a\u06cc\u0628\u0627\u0646\u06cc \u062b\u0628\u062a \u06a9\u0646\u06cc\u062f.',
+    },
 }
 _CAMPAIGN_KEYS = set(_DEFAULTS)
 
@@ -84,7 +94,7 @@ def campaign_data(row: EmailCampaign | None, key: str) -> dict:
 def list_campaigns(db: Session) -> list[dict]:
     ensure_default_campaigns(db)
     rows = {r.campaign_key: r for r in db.scalars(select(EmailCampaign)).all()}
-    return [campaign_data(rows.get(key), key) for key in ("welcome", "profile_completion", "inactive_90d")]
+    return [campaign_data(rows.get(key), key) for key in _DEFAULTS]
 
 
 def save_campaign(db: Session, *, key: str, values: dict, actor: User) -> EmailCampaign:
@@ -188,10 +198,14 @@ def _render_campaign(db: Session, user: User, key: str, language: str, *, manual
     if not subject or not body:
         raise HTTPException(422, "The campaign needs a subject and message in both supported languages.")
 
-    idempotency = ("manual:" + uuid4().hex) if manual else (
-        f"{key}:{user.id}" if key != "inactive_90d" else
-        f"inactive_90d:{user.id}:{(user.last_login_at or user.created_at).isoformat()}"
-    )
+    if manual and key == "account_deletion_warning":
+        # A repeated request cannot warn the same account twice in one UTC day.
+        idempotency = f"account_deletion_warning:{user.id}:{_now().date().isoformat()}"
+    else:
+        idempotency = ("manual:" + uuid4().hex) if manual else (
+            f"{key}:{user.id}" if key != "inactive_90d" else
+            f"inactive_90d:{user.id}:{(user.last_login_at or user.created_at).isoformat()}"
+        )
     existing = db.scalar(select(EmailOutbox).where(EmailOutbox.idempotency_key == idempotency))
     if existing is not None:
         return existing
@@ -221,7 +235,13 @@ def _render_campaign(db: Session, user: User, key: str, language: str, *, manual
 
 
 def record_successful_login(db: Session, user: User) -> None:
-    first_login = user.last_login_at is None
+    # Serialize concurrent first sign-ins before deciding whether to queue welcome mail.
+    locked_state = db.execute(
+        select(User.id, User.last_login_at).where(User.id == user.id).with_for_update()
+    ).one_or_none()
+    if locked_state is None:
+        return
+    first_login = locked_state[1] is None
     user.last_login_at = _now()
     if first_login:
         try:
@@ -242,6 +262,38 @@ def record_successful_login(db: Session, user: User) -> None:
 
 def enqueue_manual_campaign(db: Session, *, user: User, key: str, language: str) -> EmailOutbox:
     return _render_campaign(db, user, key, language, manual=True)
+
+
+def enqueue_admin_message(
+    db: Session, *, user: User, subject: str, body: str, language: str, request_id: UUID,
+) -> tuple[EmailOutbox, bool]:
+    """Queue one direct admin message, keyed by account and request identity."""
+    if language not in {"en", "fa"}:
+        raise HTTPException(422, "Unsupported email language.")
+    subject, body = subject.strip(), body.strip()
+    if not subject or not body or "\r" in subject or "\n" in subject:
+        raise HTTPException(422, "A non-empty, single-line subject and message are required.")
+    base_url = _base_url()
+    dashboard_url = (settings.DASHBOARD_URL or (base_url + "/dashboard" if base_url else "")).strip()
+    text_body = body + (f"\n\nDashboard: {dashboard_url}" if dashboard_url else "")
+    idempotency = f"admin-message:{user.id}:{request_id}"
+    existing = db.scalar(select(EmailOutbox).where(EmailOutbox.idempotency_key == idempotency))
+    if existing is not None:
+        if (existing.user_id != user.id or existing.subject != subject
+                or existing.language != language or existing.text_body != text_body):
+            raise HTTPException(409, "This request ID has already been used for a different email.")
+        return existing, False
+    entry = EmailOutbox(
+        organization_id=user.organization_id, user_id=user.id, recipient=user.email,
+        kind="transactional", campaign_key="admin_message", language=language,
+        subject=subject, text_body=text_body,
+        html_body=_html_message(language=language, subject=subject, body=body,
+                                dashboard_url=dashboard_url or None),
+        headers={}, idempotency_key=idempotency, status="pending", scheduled_at=_now(),
+    )
+    db.add(entry)
+    db.flush()
+    return entry, True
 
 
 def enqueue_support_message(db: Session, *, ticket: SupportTicket, message: SupportTicketMessage) -> EmailOutbox | None:
@@ -346,7 +398,7 @@ def schedule_due_lifecycle_emails(db: Session, *, limit: int = 250) -> dict[str,
                 EmailOutbox.user_id == User.id,
                 EmailOutbox.campaign_key == "profile_completion",
             ).exists(),
-        ).order_by(User.last_login_at).limit(limit)).all()
+        ).order_by(User.last_login_at).limit(limit).with_for_update(skip_locked=True)).all()
         for user in users:
             key = f"profile_completion:{user.id}"
             if db.scalar(select(EmailOutbox.id).where(EmailOutbox.idempotency_key == key)):
@@ -377,7 +429,7 @@ def schedule_due_lifecycle_emails(db: Session, *, limit: int = 250) -> dict[str,
                     EmailOutbox.campaign_key == "inactive_90d",
                     EmailOutbox.triggered_login_at == User.last_login_at,
                 ).exists(),
-            ).order_by(User.last_login_at).limit(limit)).all()
+            ).order_by(User.last_login_at).limit(limit).with_for_update(skip_locked=True)).all()
             for user in users:
                 key = f"inactive_90d:{user.id}:{user.last_login_at.isoformat()}"
                 if db.scalar(select(EmailOutbox.id).where(EmailOutbox.idempotency_key == key)):

@@ -29,7 +29,7 @@ Each phase must leave the repository runnable via
 
 ```bash
 cp .env.example .env               # set APP_ENV=development and a SECRET_KEY for local work
-docker compose up --build          # postgres(pgvector), redis, migrate, cloud-core, celery-worker, celery-beat, visual-harness
+docker compose up --build          # postgres(pgvector), redis, migrate, cloud-core, celery-worker, celery-beat, ui-test-harness
                                    # (the one-shot migrate service runs `alembic upgrade head` before the API starts)
 docker compose exec cloud-core pytest -v
 ```
@@ -1835,3 +1835,5 @@ only looked for keywords. Relaxed to detect either form — then re-verified
 that a genuinely dropped `sort` still fails it (3 failures), so it was not
 weakened into uselessness.
 
+
+See [Current repository entry points](REPOSITORY_MAP.md) for directory ownership and the Owner Preview tooling.

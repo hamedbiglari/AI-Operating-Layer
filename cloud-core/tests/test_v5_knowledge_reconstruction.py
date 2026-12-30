@@ -26,6 +26,7 @@ from app.models.document_artifact import DocumentConversion
 from app.models.document_element import DocumentElement
 from app.models.evidence import Evidence
 from app.models.evidence_conflict import EvidenceConflict
+from app.models.knowledge_graph_version import KnowledgeGraphVersion
 from app.models.knowledge_transfer import KnowledgeTransferRecord
 from app.models.knowledge_component_audit import KnowledgeComponentAudit
 from app.models.knowledge_object import KnowledgeObject
@@ -367,6 +368,14 @@ def test_extracted_entity_claim_projects_an_unreviewed_graph_candidate(client, d
     assert edge is not None and edge.origin == RelationshipOrigin.EXTRACTED
     assert edge.validation_status == RelationshipValidationStatus.CANDIDATE
     assert evidence.status.value == "draft" and evidence.human_reviewed is False
+    revision = db_session.scalar(select(KnowledgeGraphVersion).where(
+        KnowledgeGraphVersion.knowledge_object_id == uuid.UUID(w["ko"]["id"]),
+        KnowledgeGraphVersion.change_summary == "Knowledge transfer reconciled",
+    ).order_by(KnowledgeGraphVersion.version.desc()))
+    assert revision is not None
+    assert {change["kind"] for change in revision.changes} >= {
+        "claim", "relationship", "evidence", "claim_evidence",
+    }
 
 
 def test_document_claim_extraction_creates_an_idempotent_ktp_job(client, db_session, world):

@@ -7,6 +7,8 @@ from datetime import timedelta
 
 import pytest
 
+from app.models.document import Document
+from app.models.enums import DocumentExtractionStatus
 from app.models.publication_integrity import PublicationIntegrityStatus as S
 from app.models.source import Source
 from app.services import processing_plan_service as plan_svc
@@ -89,6 +91,49 @@ def test_snapshot_reports_section_11_source_metrics(client, db_session, register
     assert snap["sources_eligible_for_evidence"] == 1
     assert snap["sources_excluded_from_evidence"] == 2
     assert snap["percent_complete"] == round(100.0 * 2 / 3, 2)
+
+
+def test_snapshot_tracks_document_progress_and_tenant_duplicates(client, db_session, register_org):
+    account = register_org()
+    other_account = register_org()
+    org_id, _ = _ids(account)
+    other_org_id, _ = _ids(other_account)
+    ready = _source(client, account, "Extracted paper")
+    pending = _source(client, account, "Paper being extracted")
+    foreign = _source(client, other_account, "Foreign paper")
+    _set_integrity(db_session, ready, S.NOT_RETRACTED.value, True)
+    extracted = Document(
+        organization_id=org_id, source_id=ready, title="Extracted",
+        extraction_status=DocumentExtractionStatus.EXTRACTED, content_hash="a" * 64,
+    )
+    db_session.add_all([
+        extracted,
+        Document(organization_id=org_id, source_id=pending, title="In progress",
+                 extraction_status=DocumentExtractionStatus.EXTRACTING),
+        Document(organization_id=other_org_id, source_id=foreign, title="Foreign copy",
+                 extraction_status=DocumentExtractionStatus.EXTRACTED, content_hash="a" * 64),
+    ])
+    db_session.flush()
+
+    snapshot = telemetry.compute_snapshot(db_session, organization_id=org_id)
+
+    assert snapshot["selected_sources"] == 2
+    assert snapshot["sources_processing"] == 1
+    assert snapshot["sources_succeeded"] == 1
+    assert snapshot["previously_processed_sources"] == 1
+    assert snapshot["duplicate_sources"] == 0
+
+    db_session.add(Document(
+        organization_id=org_id, source_id=pending, title="Local copy",
+        extraction_status=DocumentExtractionStatus.EXTRACTED, content_hash=extracted.content_hash,
+    ))
+    db_session.flush()
+
+    snapshot = telemetry.compute_snapshot(db_session, organization_id=org_id)
+
+    assert snapshot["sources_processing"] == 1
+    assert snapshot["sources_succeeded"] == 2
+    assert snapshot["duplicate_sources"] == 2
 
 
 def test_eta_is_unknown_without_measured_rate(db_session, register_org):

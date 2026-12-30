@@ -512,7 +512,8 @@ def list_sync_jobs(
     """Operators need to see DEAD_LETTER jobs specifically - those are the
     ones that stopped retrying and need a human."""
     items, total = commerce_sync_service.list_jobs(
-        db, organization_id=current_user.organization_id, status=status_filter,
+        db, organization_id=current_user.organization_id, user_id=current_user.id,
+        status=status_filter,
         job_type=job_type, sort=sort, limit=pagination.limit, offset=pagination.offset,
     )
     return Page(items=items, total=total, limit=pagination.limit, offset=pagination.offset)
@@ -523,7 +524,8 @@ def get_sync_job(
     job_id: UUID, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ) -> SyncJob:
     return commerce_sync_service.get_job_or_404(
-        db, job_id=job_id, organization_id=current_user.organization_id
+        db, job_id=job_id, organization_id=current_user.organization_id,
+        user_id=current_user.id,
     )
 
 

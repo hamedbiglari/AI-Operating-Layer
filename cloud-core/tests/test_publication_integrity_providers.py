@@ -6,6 +6,7 @@ fixture shapes. Live provider calls are not claimed as executed here.
 from datetime import date
 
 import httpx
+import pytest
 
 from app.models.publication_integrity import PublicationIntegrityStatus as S
 from app.integrations.publication_integrity.base import ProviderOutcome, VerificationQuery
@@ -110,6 +111,45 @@ def test_europe_pmc_ignores_a_record_from_another_database(monkeypatch):
     assert result.notes == "no_matching_record"
 
 
+def test_europe_pmc_doi_search_retains_correction_status(monkeypatch):
+    def get(url, *, params, **kwargs):
+        assert params["query"] == 'DOI:"10.1000/corrected"'
+        assert params["resultType"] == "core"
+        record = {"pubTypeList": {"pubType": ["Corrected and Republished Article"]}}
+        return httpx.Response(200, request=httpx.Request("GET", url), json={
+            "resultList": {"result": [record]},
+        })
+
+    monkeypatch.setattr(httpx, "get", get)
+    outcome = EuropePmcProvider().verify(VerificationQuery(doi="10.1000/corrected"))
+    assert outcome.provider == "europe_pmc"
+    assert outcome.available is True
+    assert outcome.status is S.CORRECTED
+    assert outcome.supporting_evidence == {"pub_types": ["corrected and republished article"]}
+
+
+def test_europe_pmc_without_identifier_returns_unknown_without_a_request(monkeypatch):
+    def unexpected_request(*args, **kwargs):
+        raise AssertionError("A title-only query must not contact Europe PMC")
+
+    monkeypatch.setattr(httpx, "get", unexpected_request)
+    outcome = EuropePmcProvider().verify(VerificationQuery(title="A paper without identifiers"))
+    assert outcome.available is False
+    assert outcome.status is S.STATUS_UNKNOWN
+    assert outcome.notes == "no_identifier"
+
+
+def test_europe_pmc_reports_http_failure_as_unavailable(monkeypatch):
+    def get(url, **kwargs):
+        return httpx.Response(503, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", get)
+    outcome = EuropePmcProvider().verify(VerificationQuery(pmid="12345"))
+    assert outcome.available is False
+    assert outcome.status is S.STATUS_UNKNOWN
+    assert outcome.notes == "provider_unavailable: HTTPStatusError"
+
+
 def test_pubmed_sends_the_required_database_for_summary(monkeypatch):
     def get(url, *, params, **kwargs):
         assert params == {"db": "pubmed", "id": "12345", "retmode": "json"}
@@ -119,6 +159,68 @@ def test_pubmed_sends_the_required_database_for_summary(monkeypatch):
 
     monkeypatch.setattr(httpx, "get", get)
     assert PubMedProvider().verify(VerificationQuery(pmid="12345")).status is S.RETRACTED
+
+
+def test_crossref_keeps_retraction_when_provider_date_is_invalid(monkeypatch):
+    def get(url, *, headers, **kwargs):
+        assert url.endswith("/works/10.1000/retracted")
+        assert headers["Accept"] == "application/json"
+        notices = [
+            {"type": "publisher note"},
+            {"type": "retraction", "DOI": "10.1000/notice", "updated": {"date-parts": [[2026, 2, 30]]}},
+        ]
+        return httpx.Response(200, request=httpx.Request("GET", url), json={
+            "message": {"updated-by": notices},
+        })
+
+    monkeypatch.setattr(httpx, "get", get)
+    outcome = CrossrefProvider().verify(VerificationQuery(doi="10.1000/retracted"))
+    assert outcome.status is S.RETRACTED
+    assert outcome.retraction_notice_url == "https://doi.org/10.1000/notice"
+    assert outcome.retraction_date is None
+    assert outcome.supporting_evidence["notice_types"] == ["publisher note", "retraction"]
+
+
+@pytest.mark.parametrize(("provider", "query"), [
+    (CrossrefProvider(), VerificationQuery(doi="10.1000/unavailable")),
+    (PubMedProvider(), VerificationQuery(pmid="12345")),
+])
+def test_provider_does_not_clear_a_source_after_http_failure(monkeypatch, provider, query):
+    def get(url, **kwargs):
+        return httpx.Response(503, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", get)
+    outcome = provider.verify(query)
+    assert outcome.provider == provider.name
+    assert outcome.available is False
+    assert outcome.status is S.STATUS_UNKNOWN
+    assert outcome.notes == "provider_unavailable: HTTPStatusError"
+
+
+def test_pubmed_without_pmid_returns_unknown(monkeypatch):
+    def unexpected_request(*args, **kwargs):
+        raise AssertionError("PubMed summary lookup requires a PMID")
+
+    monkeypatch.setattr(httpx, "get", unexpected_request)
+    outcome = PubMedProvider().verify(VerificationQuery(doi="10.1000/no-pmid"))
+    assert outcome.available is False
+    assert outcome.status is S.STATUS_UNKNOWN
+    assert outcome.notes == "no_pmid"
+
+
+@pytest.mark.parametrize(("summary", "status", "notes"), [
+    ({"12345": {"pubtype": ["Expression of Concern"]}}, S.EXPRESSION_OF_CONCERN, None),
+    ({"54321": {"pubtype": ["Journal Article"]}}, S.STATUS_UNKNOWN, "no_matching_record"),
+])
+def test_pubmed_uses_status_only_from_the_requested_record(monkeypatch, summary, status, notes):
+    def get(url, **kwargs):
+        return httpx.Response(200, request=httpx.Request("GET", url), json={"result": summary})
+
+    monkeypatch.setattr(httpx, "get", get)
+    outcome = PubMedProvider().verify(VerificationQuery(pmid="12345"))
+    assert outcome.available is True
+    assert outcome.status is status
+    assert outcome.notes == notes
 
 
 def test_aggregate_all_not_retracted_is_not_retracted():

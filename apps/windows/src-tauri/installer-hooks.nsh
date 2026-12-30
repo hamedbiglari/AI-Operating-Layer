@@ -1,42 +1,48 @@
-; AIOL Windows NSIS hooks.
-; Keep the currentUser install inside %LOCALAPPDATA%\AIOL and never trust a stale
-; persisted path from an earlier automated test install (for example C:\aiolpt\...).
-; Automated tests may opt into a temporary path under %LOCALAPPDATA% with /AIOL_TEST=1;
-; the test harness must back up and restore registry and shortcuts around that run.
+; Production NSIS packages restrict installation to the current-user AIOL tree.
+; Test the production package in an isolated Windows profile or VM.
 
-!macro NSIS_HOOK_PREINSTALL
-  StrCpy $R6 0
-  ${GetOptions} $CMDLINE "/AIOL_TEST=" $R0
-  ${If} $R0 == "1"
-    StrCpy $R6 1
-  ${EndIf}
-
-  ; Compare canonical paths and enforce a full directory boundary.
-  GetFullPathName $INSTDIR "$INSTDIR"
+; Resolve only locations allowed by the per-user package. An empty result
+; means the caller must use the default directory.
+!macro AIOL_RESOLVE_INSTALL_PATH Input Output
+  GetFullPathName $R7 "${Input}"
   StrCpy $R9 "$LOCALAPPDATA\${PRODUCTNAME}"
-  StrCmp $INSTDIR $R9 aiol_install_path_ok
-
-  StrCpy $R9 "$LOCALAPPDATA\${PRODUCTNAME}\"
-  StrLen $R8 $R9
-  StrCpy $R7 "$INSTDIR" $R8
-  StrCmp $R7 $R9 aiol_install_path_ok
-
-  ; Test-only isolation: allow any directory under %LOCALAPPDATA% when explicitly requested.
-  ${If} $R6 = 1
-    StrCpy $R9 "$LOCALAPPDATA\"
+  ${If} $R7 != $R9
+    StrCpy $R9 "$R9\"
     StrLen $R8 $R9
-    StrCpy $R7 "$INSTDIR" $R8
-    StrCmp $R7 $R9 aiol_install_path_ok
+    StrCpy $R8 $R7 $R8
+    ${If} $R8 != $R9
+      StrCpy $R7 ""
+    ${EndIf}
   ${EndIf}
-
-  ; Fallback: ignore inaccessible/non-standard persisted paths.
-  StrCpy $INSTDIR "$LOCALAPPDATA\${PRODUCTNAME}"
-
-aiol_install_path_ok:
-  SetOutPath $INSTDIR
+  StrCpy ${Output} $R7
 !macroend
 
-!macro NSIS_HOOK_POSTINSTALL
-  ; Shortcut creation already uses the sanitized $INSTDIR; persist it again after install.
-  WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" $INSTDIR
+!macro AIOL_READ_EXISTING_INSTALL Output
+  StrCpy ${Output} ""
+  ReadRegStr $R3 SHCTX "${MANUPRODUCTKEY}" ""
+  ${If} $R3 != ""
+    !insertmacro AIOL_RESOLVE_INSTALL_PATH $R3 $R3
+    ReadRegStr $R4 SHCTX "${UNINSTKEY}" "UninstallString"
+    ${If} $R3 != ""
+    ${AndIf} $R4 == '$\"$R3\uninstall.exe$\"'
+      ClearErrors
+      FileOpen $R4 "$R3\${MAINBINARYNAME}.exe" r
+      ${IfNot} ${Errors}
+        FileClose $R4
+        FileOpen $R4 "$R3\uninstall.exe" r
+        ${IfNot} ${Errors}
+          FileClose $R4
+          StrCpy ${Output} $R3
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+!macroend
+
+!macro NSIS_HOOK_PREINSTALL
+  !insertmacro AIOL_RESOLVE_INSTALL_PATH $INSTDIR $INSTDIR
+  ${If} $INSTDIR == ""
+    StrCpy $INSTDIR "$LOCALAPPDATA\${PRODUCTNAME}"
+  ${EndIf}
 !macroend

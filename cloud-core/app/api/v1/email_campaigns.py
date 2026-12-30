@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from html import escape
+import logging
 from typing import Literal
 from uuid import UUID
 from urllib.parse import parse_qs
@@ -16,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.lifecycle_email import EmailOutbox
+from app.models.enums import UserStatus
 from app.models.user import User
 from app.models.user_preferences import UserPreferences
 from app.security.dependencies import get_current_user, require_platform_admin
@@ -24,6 +26,7 @@ from app.services.audit import record_audit_log
 from app.services import email_delivery
 
 router = APIRouter(tags=["email"])
+logger = logging.getLogger(__name__)
 
 
 class CampaignUpdate(BaseModel):
@@ -50,6 +53,23 @@ class CampaignUpdate(BaseModel):
 
 class SendCampaign(BaseModel):
     language: Literal["auto", "en", "fa"] = "auto"
+
+    model_config = {"extra": "forbid"}
+
+
+class SendUserMessage(BaseModel):
+    request_id: UUID
+    language: Literal["auto", "en", "fa"] = "auto"
+    subject: str = Field(min_length=1, max_length=300)
+    body: str = Field(min_length=1, max_length=5000)
+
+    @model_validator(mode="after")
+    def validate_message(self):
+        self.subject = self.subject.strip()
+        self.body = self.body.strip()
+        if not self.subject or not self.body or "\r" in self.subject or "\n" in self.subject:
+            raise ValueError("A non-empty, single-line subject and message are required.")
+        return self
 
     model_config = {"extra": "forbid"}
 
@@ -125,7 +145,7 @@ def update_campaign(campaign_key: str, payload: CampaignUpdate,
 @router.post("/admin/email/campaigns/{campaign_key}/users/{user_id}/send", status_code=202)
 def send_campaign_to_user(campaign_key: str, user_id: UUID, payload: SendCampaign,
                           actor: User = Depends(require_platform_admin), db: Session = Depends(get_db)):
-    target = db.get(User, user_id)
+    target = db.scalar(select(User).where(User.id == user_id).with_for_update())
     if target is None or target.deleted_at is not None:
         raise HTTPException(404, "User not found.")
     language = payload.language
@@ -145,12 +165,47 @@ def send_campaign_to_user(campaign_key: str, user_id: UUID, payload: SendCampaig
     return _outbox(entry)
 
 
+@router.post("/admin/email/users/{user_id}/send", status_code=202)
+def send_admin_message_to_user(user_id: UUID, payload: SendUserMessage,
+                               actor: User = Depends(require_platform_admin),
+                               db: Session = Depends(get_db)):
+    target = db.scalar(select(User).where(User.id == user_id).with_for_update())
+    if target is None or target.deleted_at is not None:
+        raise HTTPException(404, "User not found.")
+    if target.status != UserStatus.ACTIVE:
+        raise HTTPException(409, "Email can only be queued for an active account.")
+    language = payload.language
+    if language == "auto":
+        pref = db.scalar(select(UserPreferences.language).where(
+            UserPreferences.organization_id == target.organization_id,
+            UserPreferences.user_id == target.id,
+        ))
+        language = pref if pref in {"en", "fa"} else "en"
+    entry, created = email_campaign_service.enqueue_admin_message(
+        db, user=target, subject=payload.subject, body=payload.body,
+        language=language, request_id=payload.request_id,
+    )
+    if created:
+        record_audit_log(
+            db, organization_id=target.organization_id, user_id=actor.id,
+            action="email.admin_message_queued", resource_type="email_outbox",
+            resource_id=entry.id,
+            new_value={"target_user_id": str(target.id), "language": language},
+        )
+    db.commit()
+    db.refresh(entry)
+    if created:
+        _kick_email_outbox()
+    return _outbox(entry)
+
+
 def _kick_email_outbox() -> None:
     try:
         from app.workers.tasks import dispatch_email_outbox
         dispatch_email_outbox.delay()
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not enqueue email outbox dispatch; periodic worker will retry (%s).",
+                       type(exc).__name__)
 
 
 @router.post("/admin/email/outbox/{outbox_id}/retry", status_code=202)

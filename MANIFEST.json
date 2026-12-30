@@ -13,17 +13,17 @@
     "PageViewRead exposed only ai_agent_id (a UUID); added agent_signature via a batched (not N+1) lookup"
   ],
   "executed_verification": [
-    "node visual-harness/check.js -> 33 passed, 0 failed (re-run after every edit, including 2 real failures caught and fixed, not suppressed)",
+    "node ui-test-harness/check.js -> 33 passed, 0 failed (re-run after every edit, including 2 real failures caught and fixed, not suppressed)",
     "python ast.parse over all 272 cloud-core/**/*.py files -> clean",
     "node --check wordpress-plugin/assets/js/aiol-dwell.js -> clean",
     "internal <a href=\"#...\"> link integrity check -> 84 links, 0 broken",
-    "node visual-harness/build.js -> regenerated index.html, 74 registry icons, 239 KB"
+    "node ui-test-harness/build.js -> regenerated index.html, 74 registry icons, 239 KB"
   ],
   "not_executed": [
     "pytest (cloud-core) \u2014 no fastapi/sqlalchemy/pytest installed; pip install re-attempted this session, failed (No matching distribution, no network egress)",
     "alembic upgrade / migration cycle \u2014 no PostgreSQL",
     "php -l and wordpress-plugin/tests/run.sh \u2014 no php binary (a best-effort brace/paren counter was tried and found unreliable \u2014 false positives from parens inside comments/strings \u2014 and is NOT cited as evidence)",
-    "visual-harness/measure.js \u2014 exits 2, no browser",
+    "ui-test-harness/measure.js \u2014 exits 2, no browser",
     "mutation testing \u2014 0 of 11 planned",
     "Phase 0-12 regression (772 tests)"
   ],
@@ -1735,27 +1735,27 @@
       "sha256": "e821a4ebdaeca24ad72e5f4a4a8c8c9164f1f82618743a60a8e59494d4032f5c"
     },
     {
-      "path": "visual-harness/README.md",
+      "path": "ui-test-harness/README.md",
       "bytes": 4398,
       "sha256": "57e59030ed2f3286dd47e9fee1abb9dddf548bb8f1ca4c47dcc9e6b755eb52e5"
     },
     {
-      "path": "visual-harness/build.js",
+      "path": "ui-test-harness/build.js",
       "bytes": 97790,
       "sha256": "61824bd8df497897a26cd2f00fa0292012ef00d78d4cd4480e6122f2568d7f42"
     },
     {
-      "path": "visual-harness/check.js",
+      "path": "ui-test-harness/check.js",
       "bytes": 8750,
       "sha256": "c73469a7bb2e7eff58cb558f2671549dabcd6ef1e94c7f8780e710678fcde233"
     },
     {
-      "path": "visual-harness/index.html",
+      "path": "ui-test-harness/index.html",
       "bytes": 245130,
       "sha256": "890f3b25a7fc0ada0c241c01da9fa91c7aa3cb906617c3996afe634f4ddab085"
     },
     {
-      "path": "visual-harness/measure.js",
+      "path": "ui-test-harness/measure.js",
       "bytes": 6660,
       "sha256": "9a80662458ad95b591558e787b5e8755f8f717c82f1d870489f2368a0e137ded"
     },

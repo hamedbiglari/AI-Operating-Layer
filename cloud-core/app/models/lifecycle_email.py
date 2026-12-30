@@ -13,7 +13,7 @@ class EmailCampaign(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "email_campaigns"
     __table_args__ = (
         UniqueConstraint("campaign_key", name="uq_email_campaigns_key"),
-        CheckConstraint("campaign_key IN ('welcome','profile_completion','inactive_90d')", name="ck_email_campaign_key"),
+        CheckConstraint("campaign_key IN ('welcome','profile_completion','inactive_90d','account_deletion_warning')", name="ck_email_campaign_key"),
         CheckConstraint("delay_minutes BETWEEN 0 AND 525600", name="ck_email_campaign_delay"),
         CheckConstraint("inactivity_days BETWEEN 0 AND 3650", name="ck_email_campaign_inactivity"),
         CheckConstraint("length(subject_en) BETWEEN 1 AND 300", name="ck_email_campaign_subject_en"),

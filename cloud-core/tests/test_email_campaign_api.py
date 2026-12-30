@@ -32,6 +32,36 @@ def _outbox(db, user, *, status="failed"):
     return row
 
 
+def test_platform_admin_direct_message_is_idempotent_and_deliverable(
+    client, db_session, register_org, monkeypatch,
+):
+    import app.api.v1.email_campaigns as api
+
+    target, operator = register_org(), register_org()
+    _grant(db_session, operator)
+    monkeypatch.setattr(api, "_kick_email_outbox", lambda: None)
+    user_id = target["user"]["id"]
+    url = f"/api/v1/admin/email/users/{user_id}/send"
+    request_id = str(uuid.uuid4())
+    payload = {"request_id": request_id, "subject": "Account update", "body": "Please review your dashboard."}
+    assert client.post(url, headers=target["headers"], json=payload).status_code == 403
+    first = client.post(url, headers=operator["headers"], json=payload)
+    assert first.status_code == 202, first.text
+    assert first.json()["kind"] == "transactional"
+    assert first.json()["campaign_key"] == "admin_message"
+    repeated = client.post(url, headers=operator["headers"], json=payload)
+    assert repeated.status_code == 202
+    assert repeated.json()["id"] == first.json()["id"]
+    assert client.post(url, headers=operator["headers"], json={
+        **payload, "body": "Different text",
+    }).status_code == 409
+    assert client.post(url, headers=operator["headers"], json={
+        **payload, "request_id": str(uuid.uuid4()), "subject": "Two\nlines",
+    }).status_code == 422
+    rows = db_session.query(EmailOutbox).filter(EmailOutbox.campaign_key == "admin_message").all()
+    assert len(rows) == 1
+
+
 def test_campaign_admin_routes_enforce_role_validate_templates_and_resolve_locale(
     client, db_session, register_org, monkeypatch,
 ):
@@ -57,7 +87,9 @@ def test_campaign_admin_routes_enforce_role_validate_templates_and_resolve_local
     assert client.get(listing_url, headers=target["headers"]).status_code == 403
     monkeypatch.setattr(api.email_delivery, "is_configured", lambda: False)
     listing = client.get(listing_url, headers=operator["headers"])
-    assert listing.status_code == 200 and len(listing.json()["items"]) == 3
+    assert listing.status_code == 200 and len(listing.json()["items"]) == 4
+    assert next(item for item in listing.json()["items"]
+                if item["campaign_key"] == "account_deletion_warning")["enabled"] is False
     assert listing.json()["smtp_configured"] is False
     saved = client.put("/api/v1/admin/email/campaigns/welcome", headers=operator["headers"], json={
         "subject_en": "Updated hello", "coupon_code": " spring-26 ", "enabled": True,
@@ -87,6 +119,19 @@ def test_campaign_admin_routes_enforce_role_validate_templates_and_resolve_local
     sent = client.post(send_url, headers=operator["headers"], json={"language": "auto"})
     assert sent.status_code == 202, sent.text
     assert sent.json()["language"] == "fa" and sent.json()["status"] == "pending"
+    warning_url = f"/api/v1/admin/email/campaigns/account_deletion_warning/users/{target_user.id}/send"
+    assert client.post(warning_url, headers=operator["headers"], json={"language": "en"}).status_code == 409
+    enabled_warning = client.put(
+        "/api/v1/admin/email/campaigns/account_deletion_warning",
+        headers=operator["headers"], json={"enabled": True},
+    )
+    assert enabled_warning.status_code == 200
+    assert client.post(warning_url, headers=target["headers"], json={"language": "en"}).status_code == 403
+    warning = client.post(warning_url, headers=operator["headers"], json={"language": "en"})
+    repeated_warning = client.post(warning_url, headers=operator["headers"], json={"language": "en"})
+    assert warning.status_code == repeated_warning.status_code == 202
+    assert warning.json()["id"] == repeated_warning.json()["id"]
+    assert warning.json()["kind"] == "transactional"
     missing = client.post(f"/api/v1/admin/email/campaigns/welcome/users/{uuid.uuid4()}/send",
                           headers=operator["headers"], json={"language": "en"})
     assert missing.status_code == 404

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "kit_version": "0.2.0",
+  "kit_version": "0.2.1",
   "platform": "Windows 10/11, PowerShell 5.1+",
   "package_managers": {
     "winget": [
@@ -9,6 +9,7 @@
       { "id": "Python.Python.3.13", "version_key": "python", "purpose": "AIOL Python tooling" },
       { "id": "Docker.DockerDesktop", "version_key": "docker-desktop", "purpose": "Disposable PostgreSQL and service tests" },
       { "id": "astral-sh.uv", "version_key": "uv", "purpose": "Isolated Python CLI tools" },
+      { "id": "Oven-sh.Bun", "version_key": "bun", "purpose": "Claude-Mem runtime" },
       { "id": "Anthropic.ClaudeCode", "version_key": "claude", "purpose": "Claude Code native Windows CLI" }
     ],
     "npm_global": [
@@ -17,9 +18,6 @@
     ],
     "uv_tools": [
       { "package": "graphifyy", "version_key": "graphify", "purpose": "Graphify CLI" }
-    ],
-    "official_windows_installers": [
-      { "name": "Bun", "version_key": "bun", "url": "https://bun.sh/install.ps1", "purpose": "Claude-Mem runtime" }
     ]
   },
   "version_checks": [
@@ -38,17 +36,17 @@
     { "key": "playwright-cli", "command": "playwright-cli", "args": ["--version"] }
   ],
   "skill_sources": [
-    { "repo": "Leonxlnx/taste-skill", "skills": ["brandkit", "design-taste-frontend", "design-taste-frontend-v1", "full-output-enforcement", "gpt-taste", "high-end-visual-design", "image-to-code", "imagegen-frontend-mobile", "imagegen-frontend-web", "industrial-brutalist-ui", "minimalist-ui", "redesign-existing-projects", "stitch-design-taste"] },
-    { "repo": "coreyhaines31/marketingskills", "skills": ["copywriting", "schema", "site-architecture"] },
-    { "repo": "bytedance/deer-flow", "skills": ["deep-research"] },
-    { "repo": "vercel-labs/skills", "skills": ["find-skills"] },
-    { "repo": "djdev/builder-io-skills", "skills": ["plan-arbiter"] },
-    { "repo": "pbakaus/impeccable", "skills": ["impeccable"] },
-    { "repo": "cloudflare/security-audit-skill", "skills": ["security-audit"] },
-    { "repo": "seo-skills/seo-audit-skill", "skills": ["seo-audit"] },
-    { "repo": "JuliusBrussee/caveman", "skills": ["caveman"] },
-    { "repo": "obra/superpowers-skills", "skills": ["systematic-debugging", "test-driven-development", "verification-before-completion", "brainstorming", "writing-plans", "executing-plans", "using-superpowers"] },
-    { "repo": "ckorhonen/claude-skills", "skills": ["skill-finder"] }
+    { "repo": "Leonxlnx/taste-skill", "skills": ["brandkit", "design-taste-frontend", "design-taste-frontend-v1", "full-output-enforcement", "gpt-taste", "high-end-visual-design", "image-to-code", "imagegen-frontend-mobile", "imagegen-frontend-web", "industrial-brutalist-ui", "minimalist-ui", "redesign-existing-projects", "stitch-design-taste"], "ref": "952435f63acece7d2fcb4b4d3c1786c1c43603e0" },
+    { "repo": "coreyhaines31/marketingskills", "skills": ["copywriting", "schema", "site-architecture"], "ref": "0e8a5183e8c9837db26a5645cdb536912c548ceb" },
+    { "repo": "bytedance/deer-flow", "skills": ["deep-research"], "ref": "fc0702ae5a35450ab0775123d6e33d70383cd2c9" },
+    { "repo": "vercel-labs/skills", "skills": ["find-skills"], "ref": "d6a9216cb6f70efaec9906aa923dd4a3d4b1f5a3" },
+    { "repo": "djdev/builder-io-skills", "skills": ["plan-arbiter"], "ref": "3dfbad0db8377e387e3fdb826c7d40fb64b3864c" },
+    { "repo": "pbakaus/impeccable", "skills": ["impeccable"], "ref": "bc91dceb9443dfa14e8c2f4b1e50cfeb30a8d382" },
+    { "repo": "cloudflare/security-audit-skill", "skills": ["security-audit"], "ref": "b76cf16b6b6b9d386f37ca15dbc8b4d292c9a7f6" },
+    { "repo": "seo-skills/seo-audit-skill", "skills": ["seo-audit"], "ref": "e313e4296b1487a0ea93c8cfa8f2ee06f8c65476" },
+    { "repo": "JuliusBrussee/caveman", "skills": ["caveman"], "ref": "c5fea1e0b4f1a619f1c92f0ca5faa78d746bff97" },
+    { "repo": "obra/superpowers-skills", "skills": ["systematic-debugging", "test-driven-development", "verification-before-completion", "brainstorming", "writing-plans", "executing-plans", "using-superpowers"], "ref": "cdcd624ad3fd8026deb692e565351854569798dd" },
+    { "repo": "ckorhonen/claude-skills", "skills": ["skill-finder"], "ref": "68d57b8bad690a5fc26245d7bcd670bc535503be" }
   ],
   "skill_roots": [
     { "agent": "codex-shared", "relative_path": ".agents/skills" },
@@ -86,5 +84,6 @@
     "debt_register": "docs/ai-context/DEBT_REGISTER.md",
     "session_rule": "Update the cursor after every meaningful implementation or verification step; keep owner-reported results separate from checks executed by an agent."
   },
-  "maintenance": "When a tool, skill source, plugin, MCP, version, or setup command changes, update this manifest first, bump kit_version, update the installer handler only if needed, capture a new baseline lock, export a new private skill/router bundle when their content changes, and verify on a disposable profile before marking the kit release ready. Never add credentials, absolute user paths, or session state."
+  "maintenance": "When a tool, skill source, plugin, MCP, version, or setup command changes, update this manifest first, bump kit_version, update the installer handler only if needed, capture a new baseline lock, export a new private skill/router bundle when their content changes, and verify on a disposable profile before marking the kit release ready. Never add credentials, absolute user paths, or session state.",
+  "skill_cli": { "package": "skills", "version": "1.10.1" }
 }

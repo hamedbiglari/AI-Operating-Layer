@@ -1,7 +1,7 @@
 # AIOL deployment stack. Copy .env.example to .env, fill in the required values, then:
 #   docker compose up -d --build
 # Services: postgres (pgvector), redis, migrate (one-shot `alembic upgrade head`), cloud-core (FastAPI),
-# celery-worker, celery-beat, visual-harness (nginx serving the static harness).
+# celery-worker, celery-beat, ui-test-harness (nginx serving the static harness).
 # The cloud-core image starts in production mode and refuses to boot while SECRET_KEY or the database
 # password still hold development defaults (security audit SEC-09); set APP_ENV=development in .env for
 # local work. Postgres and Redis listen on 127.0.0.1 only: reachable from this machine (tests, a local
@@ -119,14 +119,14 @@ services:
 
   # The visual harness is static HTML; nginx serves it read-only. Add its origin
   # (http://localhost:${HARNESS_PORT}) to CORS_ALLOWED_ORIGINS so it can call cloud-core.
-  visual-harness:
+  ui-test-harness:
     image: nginx:1.27-alpine
     container_name: aiol_harness
     restart: unless-stopped
     ports:
       - "${HARNESS_PORT:-8080}:80"
     volumes:
-      - ./visual-harness:/usr/share/nginx/html:ro
+      - ./ui-test-harness:/usr/share/nginx/html:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/index.html"]
       interval: 30s

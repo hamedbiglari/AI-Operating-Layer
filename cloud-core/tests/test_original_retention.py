@@ -34,6 +34,95 @@ def _source(client: TestClient, headers: dict) -> str:
                        headers=headers).json()["id"]
 
 
+def test_store_refuses_symlinked_tenant_directory(temp_store, tmp_path) -> None:
+    import uuid
+
+    organization_id = uuid.uuid4()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    temp_store.root.mkdir(parents=True, exist_ok=True)
+    tenant_link = temp_store.root / str(organization_id)
+    try:
+        tenant_link.symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("directory symlinks are unavailable on this host")
+
+    with pytest.raises(PermissionError, match="symbolic link"):
+        temp_store.put(
+            organization_id=organization_id, owner_user_id=uuid.uuid4(),
+            data=b"isolated fixture", filename="original.pdf",
+        )
+    assert list(outside.iterdir()) == []
+
+
+def test_batch_migration_dry_run_then_copies_verified_legacy_original(
+    client: TestClient, register_org, db_session, temp_store, monkeypatch,
+) -> None:
+    import uuid
+    from contextlib import nullcontext
+
+    from app.ingestion import migrate_user_source_store as batch
+    from app.models.document_artifact import DocumentConversion
+
+    org = register_org()
+    accepted = _upload(client, org["headers"], "simple.pdf", _source(client, org["headers"]))
+    assert accepted.status_code == 202, accepted.text
+    conversion = db_session.get(DocumentConversion, uuid.UUID(accepted.json()["conversion_id"]))
+    assert conversion is not None and conversion.storage_path
+    owner_path = Path(conversion.storage_path)
+    original = owner_path.read_bytes()
+    legacy = temp_store.root / org["organization"]["id"] / conversion.source_hash[:2]
+    legacy.mkdir(parents=True, exist_ok=True)
+    legacy_path = legacy / f"{conversion.source_hash}.pdf"
+    legacy_path.write_bytes(original)
+    conversion.storage_path = str(legacy_path)
+    db_session.flush()
+
+    monkeypatch.setattr(batch, "SessionLocal", lambda: nullcontext(db_session))
+    assert batch.migrate(apply=False, root=temp_store.root) == 0
+    assert conversion.storage_path == str(legacy_path)
+    assert legacy_path.read_bytes() == original
+
+    assert batch.migrate(apply=True, root=temp_store.root) == 0
+    assert Path(conversion.storage_path).read_bytes() == original
+    assert Path(conversion.storage_path).is_relative_to(
+        temp_store.root / org["organization"]["id"] / f"user_{org['user']['id']}"
+    )
+    assert legacy_path.read_bytes() == original
+
+
+def test_conversion_worker_rejects_mismatched_document_before_file_read(
+    client: TestClient, register_org, db_session, temp_store, monkeypatch
+) -> None:
+    import uuid
+
+    from app.models.document_artifact import DocumentConversion
+    from app.services.ingestion_service import process_pending_conversion
+
+    org = register_org()
+    source_id = _source(client, org["headers"])
+    first = _upload(client, org["headers"], "simple.pdf", source_id)
+    second = _upload(client, org["headers"], "tables.pdf", source_id)
+    assert first.status_code == second.status_code == 202
+    first_ids, second_ids = first.json(), second.json()
+    assert first_ids["document_id"] != second_ids["document_id"]
+    conversion = db_session.get(DocumentConversion, uuid.UUID(second_ids["conversion_id"]))
+    assert conversion is not None
+    original_state = conversion.processing_state
+    reads = []
+    monkeypatch.setattr(temp_store, "get_for_owner", lambda **kwargs: reads.append(kwargs))
+
+    with pytest.raises(ValueError, match="conversion .* not found"):
+        process_pending_conversion(
+            db_session, organization_id=uuid.UUID(org["organization"]["id"]),
+            document_id=uuid.UUID(first_ids["document_id"]),
+            conversion_id=conversion.id,
+        )
+    assert reads == []
+    db_session.refresh(conversion)
+    assert conversion.processing_state == original_state
+
+
 def _upload(client: TestClient, headers: dict, name: str, source_id: str):
     with (FIXTURES / name).open("rb") as handle:
         return client.post("/api/v1/documents/upload", data={"source_id": source_id},

@@ -242,8 +242,10 @@ def retry_job(
 ) -> tuple[SyncJob, bool]:
     """Manually retry a failed job. Returns (job, dispatched).
 
-    The default lookup requires the source owner and organization; an
-    organization administrator can explicitly use the administrative scope.
+    The default lookup requires the job owner and organization. The optional
+    administrative scope is a service-level capability: any caller using it
+    must authorize that access separately. Ordinary document ingestion
+    endpoints always use the owner-scoped default.
 
     Idempotency: only a job in RETRY_ELIGIBLE_STATES is transitioned and
     (re-)dispatched. A second, third, Nth call against a job that has

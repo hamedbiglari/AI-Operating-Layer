@@ -8,7 +8,7 @@ From the repository root in Windows PowerShell, run:
 
 On macOS or Linux, use python3 in place of py -3.
 
-Open http://127.0.0.1:8000/. The public website uses the files under website/; the dashboard snapshot is at website/dashboard/.
+Open http://127.0.0.1:8000/. The public website uses the files under website/; the dashboard snapshot is at website/web-app/.
 
 ## Prepare a production build
 

@@ -140,6 +140,9 @@ def test_retry_rejects_ineligible_status(db_session, ingestion_job, status):
 def test_retry_requeues_same_job_and_records_audit(
     db_session, ingestion_job, status, admin_scope
 ):
+    # Preserve the delegated-admin service behavior introduced with 6b31105.
+    # Ordinary document endpoints must pass can_access_all=False and are
+    # covered separately by the owner-only route regression.
     job, administrator_id = ingestion_job
     job.status = status
     db_session.commit()

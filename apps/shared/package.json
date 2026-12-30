@@ -7,6 +7,8 @@
   "scripts": {
     "sync": "node scripts/sync-design-system.mjs",
     "check:sync": "node scripts/sync-design-system.mjs --check",
+    "icons": "node scripts/generate-brand-icons.mjs --write",
+    "check:icons": "node scripts/generate-brand-icons.mjs --check",
     "test": "node --test test/*.test.js",
     "export": "node scripts/export-platforms.mjs",
     "e2e": "node e2e/run.mjs",

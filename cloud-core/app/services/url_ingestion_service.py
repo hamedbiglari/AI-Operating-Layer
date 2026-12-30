@@ -40,6 +40,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.enums import SyncJobStatus, SyncJobType
+from app.models.source import Source
 from app.models.sync_job import SyncJob
 
 
@@ -78,6 +79,12 @@ def create_url_ingestion_job(
     ocr_languages: str = "eng", idempotency_key: str | None = None,
 ) -> tuple[SyncJob, bool]:
     """Creates the durable owner-scoped job. No network activity happens here."""
+    source = db.execute(select(Source.id).where(
+        Source.id == source_id, Source.organization_id == organization_id,
+        Source.owner_user_id == owner_user_id, Source.archived_at.is_(None),
+    )).scalar_one_or_none()
+    if source is None:
+        raise ValueError("Source not found for owner.")
     normalized = normalize_url(url)
     key_material = idempotency_key or url_idempotency_key(
         organization_id=organization_id, owner_user_id=owner_user_id,
@@ -151,13 +158,17 @@ def fetch_and_ingest_url(
     from app.ingestion.url_source import UrlRejected, fetch_url, filename_for
     from app.services import ingestion_service
 
+    source = db.execute(select(Source.id).where(
+        Source.id == source_id, Source.organization_id == organization_id,
+        Source.owner_user_id == owner_user_id, Source.archived_at.is_(None),
+    )).scalar_one_or_none()
+    if source is None:
+        raise ValueError("Source not found for owner.")
     resource = fetch_url(url, etag=etag, last_modified=last_modified,
                          force_unconditional=force_unconditional)  # SSRF-guarded
     if resource.not_modified:
         from app.models.document import Document
         from app.models.document_artifact import DocumentConversion
-        from app.models.source import Source
-
         job = db.get(SyncJob, sync_job_id) if sync_job_id else None
         baseline = (job.payload or {}).get("refresh_baseline", {}) if job else {}
         try:

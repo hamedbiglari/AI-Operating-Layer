@@ -168,17 +168,22 @@ def validate_upload(filename: str, data: bytes) -> None:
 
 
 def find_reusable_conversion(
-    db: Session, *, organization_id: UUID, source_hash: str,
+    db: Session, *, organization_id: UUID, user_id: UUID, source_hash: str,
     converter_name: str, converter_version: str,
 ) -> DocumentConversion | None:
-    """Dedup key is hash + converter + VERSION (§22).
+    """Reuse a conversion only from the requesting user's own sources.
 
-    Omitting the version would reuse an artifact produced by an older
-    converter after an upgrade, silently serving stale Markdown that the
-    current converter would not produce."""
+    Content equality does not grant another user access to the first
+    owner's artifact. The dedup key also includes converter version (§22)."""
     return db.execute(
-        select(DocumentConversion).where(
+        select(DocumentConversion)
+        .join(Document, Document.id == DocumentConversion.document_id)
+        .join(Source, Source.id == Document.source_id)
+        .where(
             DocumentConversion.organization_id == organization_id,
+            Document.organization_id == organization_id,
+            Source.organization_id == organization_id,
+            Source.owner_user_id == user_id,
             DocumentConversion.source_hash == source_hash,
             DocumentConversion.converter_name == converter_name,
             DocumentConversion.converter_version == converter_version,
@@ -277,6 +282,7 @@ def process_pending_conversion(
         select(DocumentConversion).where(
             DocumentConversion.id == conversion_id,
             DocumentConversion.organization_id == organization_id,
+            DocumentConversion.document_id == document_id,
         )
     ).scalar_one_or_none()
     if conversion is None:

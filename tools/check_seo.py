@@ -134,6 +134,7 @@ def is_indexable(path: Path, info: PageInfo) -> bool:
     return (
         path.name not in {"404.html", "offline.html"}
         and "/dashboard/" not in f"/{rel}"
+        and "/web-app/" not in f"/{rel}"
         and not re.search(r"(?:^|[,;\s])(?:noindex|none)(?:$|[,;\s])", info.robots.lower())
     )
 

@@ -9,7 +9,7 @@
 import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 
-// Same convention as visual-harness/e2e: PLAYWRIGHT_CORE points at a playwright-core install (CI), otherwise the
+// Same convention as ui-test-harness/e2e: PLAYWRIGHT_CORE points at a playwright-core install (CI), otherwise the
 // globally installed `playwright` is used.
 const require = createRequire(import.meta.url);
 function loadPlaywright() {
@@ -80,7 +80,7 @@ const server = await start(PORT);
 // below fails loudly rather than being skipped.
 const SMTP_PORT = Number(process.env.E2E_SMTP_PORT || 0);
 const catcher = SMTP_PORT ? await startCatcher(SMTP_PORT) : null;
-// PW_EXE: an installed Chromium to use instead of the one matching playwright-core (as in visual-harness/e2e).
+// PW_EXE: an installed Chromium to use instead of the one matching playwright-core (as in ui-test-harness/e2e).
 const browser = await chromium.launch(process.env.PW_EXE ? { executablePath: process.env.PW_EXE } : {});
 try {
   const owner = await makeOrg('owner');

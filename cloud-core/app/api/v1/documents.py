@@ -33,7 +33,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.services.audit import record_audit_log
 from app.models.document import Document
-from app.models.enums import ADMIN_ROLES, KNOWLEDGE_EDITOR_ROLES, DocumentConversionStatus
+from app.models.enums import KNOWLEDGE_EDITOR_ROLES, DocumentConversionStatus
 from app.models.document_artifact import DocumentAsset, DocumentConversion, DocumentTable
 from app.models.user import User
 from app.models.sync_job import SyncJob
@@ -554,7 +554,7 @@ def get_ingestion_job_status(
         select(SyncJob).where(
             SyncJob.id == job_id,
             SyncJob.organization_id == current_user.organization_id,
-            *([] if current_user.role in ADMIN_ROLES else [SyncJob.owner_user_id == current_user.id]),
+            SyncJob.owner_user_id == current_user.id,
         )
     ).scalar_one_or_none()
     if job is None:
@@ -604,12 +604,10 @@ def retry_ingestion_job(
 ) -> DocumentIngestionJobStatus:
     """Manually retry a failed ingestion job.
 
-    Same authorization tier as creating one (`ingest-url`) — retrying is
-    a mutation with the same blast radius as the original submission, not
-    a read. Tenant ownership is enforced inside the service function
-    itself (the lookup is WHERE organization_id = caller's own), so a
-    job belonging to another tenant returns exactly the same 404 as a
-    job that does not exist at all — no distinguishing signal either way.
+    Same role tier as creating one (`ingest-url`), plus strict job ownership.
+    The service lookup checks both the caller's organization and user ID.
+    A job owned by another user or tenant returns the same 404 as an
+    unknown job, before its status or metadata can be observed.
     """
     from app.services.ingestion_job_service import RetryNotEligible, retry_job
 
@@ -617,7 +615,7 @@ def retry_ingestion_job(
         job, dispatched = retry_job(
             db, job_id=job_id, organization_id=current_user.organization_id,
             actor_user_id=current_user.id,
-            can_access_all=current_user.role in ADMIN_ROLES,
+            can_access_all=False,
         )
     except RetryNotEligible as exc:
         raise HTTPException(

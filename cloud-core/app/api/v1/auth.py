@@ -463,6 +463,13 @@ class NativeSessionOpen(BaseModel):
     client_platform: Literal["windows", "macos", "android", "ios", "web"] | None = None
 
 
+class NativeSignupSessionVerify(SignupVerifyRequest):
+    # Keep the existing eight-digit signup code contract. Consent is checked before consuming it.
+    accept_terms: bool = False
+    terms_version: str | None = Field(default=None, max_length=40)
+    client_platform: Literal["windows", "macos", "android", "ios", "web"] | None = None
+
+
 NATIVE_CONSENTS = ["terms", "privacy", "device_intelligence"]
 
 
@@ -550,6 +557,28 @@ def open_native_session(payload: NativeSessionOpen, request: Request,
     _record_successful_login(db, user)
     _record_terms(db, user, payload)          # committed by session start, in the same transaction
     started = auth_session_service.start(db, user=user, user_agent=request.headers.get("user-agent"),
+                                         ip=client_ip(request), session_kind="native")
+    return _native_response(started)
+
+
+@router.post("/native/signup/session/verify", response_model=NativeSessionResponse,
+             status_code=status.HTTP_201_CREATED)
+def native_signup_session_verify(payload: NativeSignupSessionVerify, request: Request,
+                                 db: Session = Depends(get_db)) -> NativeSessionResponse:
+    """Complete the existing eight-digit registration contract and open a secure native session."""
+    _require_terms(payload)  # refuses before the single-use signup code can be consumed
+    out = signup_code_service.verify_signup(db, email=payload.owner_email, code=payload.code)
+    if out.kind == "expired":
+        raise HTTPException(status.HTTP_410_GONE, "That code has expired. Request a new one.")
+    if out.kind == "too_many_attempts":
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many wrong codes. Request a new one.")
+    if out.kind == "conflict":
+        raise HTTPException(status.HTTP_409_CONFLICT, "That email address is already registered.")
+    if out.kind != "ok":
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "That code is not valid.")
+    _record_successful_login(db, out.user)
+    _record_terms(db, out.user, payload)
+    started = auth_session_service.start(db, user=out.user, user_agent=request.headers.get("user-agent"),
                                          ip=client_ip(request), session_kind="native")
     return _native_response(started)
 

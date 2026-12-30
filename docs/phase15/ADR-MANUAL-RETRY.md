@@ -43,6 +43,29 @@ plus tenant-scoped lookup (`WHERE organization_id = caller's own`) inside
 the service function itself — a foreign-tenant job and a nonexistent job
 both return `404`, with no distinguishing signal.
 
+## Owner-only ordinary endpoints — 2026-12-30 policy decision
+Commit `6b31105` introduced owner-scoped ingestion jobs and source files,
+while retaining a delegated-admin retry path through the service's explicit
+`can_access_all` option. That historical behavior and its service-level
+regression test remain recorded. The owner has now approved a narrower rule
+for ordinary `GET /documents/ingestion-jobs/{job_id}` and
+`POST /documents/ingestion-jobs/{job_id}/retry`: both require the job owner
+even when another caller is an owner or administrator of the same tenant.
+The role requirement for retry still applies. Unknown, other-user, and
+other-tenant jobs return the same `404` before job metadata or state is
+exposed or changed. Separately authorized platform-admin support functions
+retain their own scope and audit policy; this decision adds no admin route.
+The generic `/sync-jobs` detail and list endpoints also hide ingestion jobs
+owned by another user, including their payload and their contribution to
+list totals. Commerce sync jobs retain their existing tenant visibility.
+URL job creation and worker fetch verify the source's tenant and owner before
+creating a job or making a network request. This preserves the source-owner
+check introduced on the historical source-storage branch.
+The conversion worker also requires the conversion row to belong to the
+specified document before reading retained bytes, preventing a mismatched
+same-tenant document/conversion pair from using legacy-file migration to
+cross an owner boundary.
+
 ## Cost safety
 This job type (`documents.ingest`) does not call a billable AI provider;
 it re-enters the same worker path (`ingest_document_job` ->

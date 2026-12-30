@@ -18,6 +18,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.models.auth_session import AuthSession
 from app.models.conversation import Conversation, ConversationMessage
+from app.models.legal_acceptance import LegalAcceptance
 from app.services import email_delivery
 
 N = "/api/v1/auth/native/session"
@@ -36,6 +37,10 @@ def outbox(monkeypatch):
 
 def _code(outbox):
     return re.search(r"\b(\d{6})\b", outbox[-1]["body"]).group(1)
+
+
+def _signup_code(outbox):
+    return re.search(r"\b(\d{8})\b", outbox[-1]["body"]).group(1)
 
 
 def _native_by_code(client, register_org, outbox):
@@ -88,6 +93,44 @@ def test_native_sign_in_with_a_password(client, register_org):
     assert r.status_code == 200, r.text
     bad = client.post(N, json={"grant": "password", "email": org["user"]["email"], "password": "wrong-password", **TERMS})
     assert bad.status_code == 401 and "refresh_token" not in bad.text
+
+
+def test_native_signup_keeps_eight_digit_contract_and_opens_secure_session(client, outbox, db_session):
+    email = f"native-signup-{uuid.uuid4().hex[:12]}@example.test"
+    requested = client.post("/api/v1/auth/signup/request", json={
+        "organization_name": "Native acceptance workspace", "owner_email": email, "owner_name": "Test Owner",
+    })
+    assert requested.status_code == 202
+    code = _signup_code(outbox)
+    before = set(db_session.scalars(select(AuthSession.id)))
+    refused = client.post("/api/v1/auth/native/signup/session/verify", json={
+        "owner_email": email, "code": code, "accept_terms": True, "terms_version": "old-version",
+        "client_platform": "android",
+    })
+    assert refused.status_code == 409
+    assert set(db_session.scalars(select(AuthSession.id))) == before
+
+    response = client.post("/api/v1/auth/native/signup/session/verify", json={
+        "owner_email": email, "code": code, **TERMS, "client_platform": "android",
+    })
+    assert response.status_code == 201, response.text
+    assert "set-cookie" not in response.headers
+    body = response.json()
+    assert body["access_token"] and body["refresh_token"]
+    me = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {body['access_token']}"})
+    assert me.status_code == 200 and me.json()["user"]["email"] == email
+    session = db_session.execute(select(AuthSession).where(AuthSession.user_id == me.json()["user"]["id"]).order_by(
+        AuthSession.created_at.desc())).scalars().first()
+    assert session is not None and session.session_kind == "native"
+    acceptance = db_session.execute(select(LegalAcceptance).where(
+        LegalAcceptance.user_id == me.json()["user"]["id"],
+        LegalAcceptance.terms_version == settings.CLIENT_TERMS_VERSION,
+    )).scalar_one()
+    assert acceptance.client_platform == "android"
+    assert acceptance.consents == ["terms", "privacy", "device_intelligence"]
+    assert client.post("/api/v1/auth/native/signup/session/verify", json={
+        "owner_email": email, "code": code, **TERMS, "client_platform": "android",
+    }).status_code == 401
 
 
 def test_a_grant_without_its_secret_is_refused(client, register_org):

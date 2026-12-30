@@ -7,4 +7,9 @@ __pycache__/
 cloud-core/.coverage
 cloud-core/coverage.xml
 .impeccable/
-visual-harness/screenshots/
+ui-test-harness/screenshots/
+/release-artifacts/windows/
+/release-artifacts/android/
+/release-artifacts/linux/
+/release-artifacts/verification/*.zip
+/release-artifacts/verification/*.log
