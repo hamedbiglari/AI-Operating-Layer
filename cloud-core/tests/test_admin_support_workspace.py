@@ -335,3 +335,29 @@ def test_platform_admin_conversation_review_is_scoped_audited_and_cleans_private
     db_session.expire_all()
     assert db_session.get(Conversation, conversation.id) is None
     assert db_session.scalar(select(ConversationUpload.id).where(ConversationUpload.id == upload_id)) is None
+
+def test_platform_admin_recovery_delivers_only_to_target(client, db_session, register_org, monkeypatch):
+    from app.models.audit_log import AuditLog
+    from app.services import password_reset_service as recovery
+
+    target, operator = register_org(), register_org()
+    _grant(db_session, operator)
+    messages = []
+    monkeypatch.setattr(recovery.settings, "PASSWORD_RESET_PUBLIC_URL",
+                        "https://accounts.example.test/api/v1/auth/password-reset")
+    monkeypatch.setattr(recovery.email_delivery, "is_configured", lambda: True)
+    monkeypatch.setattr(recovery.email_delivery, "send", lambda **message: messages.append(message))
+    url = f"{A}/users/{target['user']['id']}/password-reset"
+    denied = client.post(url, headers=target["headers"])
+    assert denied.status_code == 403 and not messages
+    sent = client.post(url, headers=operator["headers"])
+    assert sent.status_code == 202
+    assert sent.json() == {"status": "sent", "email": target["user"]["email"]}
+    assert len(messages) == 1 and messages[0]["to"] == target["user"]["email"]
+    assert "#token=" in messages[0]["body"]
+    audit = db_session.scalar(select(AuditLog).where(
+        AuditLog.action == "auth.password_recovery_requested",
+        AuditLog.resource_id == uuid.UUID(target["user"]["id"]),
+    ))
+    assert audit.user_id == uuid.UUID(operator["user"]["id"])
+    assert audit.new_value == {"initiator": "platform_admin"}
