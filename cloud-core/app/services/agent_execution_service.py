@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.models.agent_network import (AgentDefinition, AgentHandoff, AgentMemoryBinding, AgentMessage,
                                        AgentSession, AgentTask)
-from app.models.ai_center import AIJob
+from app.models.ai_center import AIJob, AIJobItem
 from app.models.ai_execution import AIExecution
 from app.services import ai_job_service
 from app.services import ai_memory_service as memory
@@ -164,6 +164,13 @@ class AgentExecutionService:
             policy_id=routing_policy_id, stage=task.task_type,
             items=[{"key": task.task_key, "prompt": prompt, "source_id": None, "document_id": None}])
         linked_job_id = (task.output_ref or {}).get("ai_job_id")
+        if not created:
+            keys = self.db.scalars(select(AIJobItem.item_key).where(
+                AIJobItem.organization_id == self.org, AIJobItem.job_id == job.id)).all()
+            if keys != [task.task_key] or not ai_job_service.matches_internal_job(
+                    job, organization_id=self.org, user_id=self.user_id,
+                    stage=task.task_type, policy_id=routing_policy_id):
+                raise PermissionError("Reserved job does not match the current agent task.")
         if not created and linked_job_id != str(job.id):
             raise PermissionError("The reserved agent job key is not linked to this task.")
         if created:

@@ -253,3 +253,19 @@ def test_agent_endpoint_ssrf_is_blocked(client, register_org):
         r = client.post(f"{N}/agents", headers=h, json={"name": f"ext-{uuid.uuid4().hex[:4]}", "agent_type": "external",
                         "protocol": "rest", "endpoint_url": url})
         assert r.status_code == 422, url
+
+
+def test_internal_job_reuse_requires_matching_identity_and_provenance():
+    from types import SimpleNamespace
+    from app.services.ai_job_service import matches_internal_job
+
+    expected = dict(organization_id=uuid.uuid4(), user_id=uuid.uuid4(), stage="synthesis",
+                    policy_id=uuid.uuid4(), knowledge_object_id=uuid.uuid4())
+    job = SimpleNamespace(**expected, created_by_user_id=expected["user_id"], chat_conversation_id=None,
+                          chat_deleted_at=None, task_type=None, output_contract=None)
+    assert matches_internal_job(job, **expected)
+    for field in ("organization_id", "created_by_user_id", "stage", "policy_id", "knowledge_object_id",
+                  "chat_conversation_id", "chat_deleted_at", "task_type", "output_contract"):
+        changed = SimpleNamespace(**vars(job))
+        setattr(changed, field, uuid.uuid4())
+        assert not matches_internal_job(changed, **expected), field

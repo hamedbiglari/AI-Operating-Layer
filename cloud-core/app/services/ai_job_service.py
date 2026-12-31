@@ -45,6 +45,16 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def matches_internal_job(job: AIJob, *, organization_id: UUID, user_id: UUID | None,
+                         stage: str, policy_id: UUID, knowledge_object_id: UUID | None = None) -> bool:
+    """Check execution provenance in addition to the parent object's saved job link."""
+    return (job.organization_id == organization_id and job.created_by_user_id == user_id
+            and job.stage == stage and job.policy_id == policy_id
+            and job.knowledge_object_id == knowledge_object_id
+            and job.chat_conversation_id is None and job.chat_deleted_at is None
+            and job.task_type is None and job.output_contract is None)
+
+
 def create_job(db: Session, *, organization_id: UUID, job_key: str, goal: str, policy_id: UUID, items: list[dict],
                stage: str | None = None, user_id: UUID | None = None, knowledge_object_id: UUID | None = None,
                max_output_tokens: int = 400, task_type: str | None = None,
