@@ -204,6 +204,12 @@
     panel.appendChild(optionsRow);
     var scholarly = document.createElement('input'); scholarly.type = 'checkbox';
     scholarly.id = 'aiol-ws-scholarly';
+    var expansion = document.createElement('input');
+    expansion.id = 'aiol-ws-query-expansion'; expansion.type = 'number'; expansion.min = '0';
+    expansion.max = '20'; expansion.value = '0'; expansion.step = '1';
+    panel.appendChild(labelField(tr('Additional Brave search suggestions (0 to 20)',
+      'پیشنهادهای جست‌وجوی Brave (0-20)'), expansion));
+    scholarly.addEventListener('change', function () { expansion.disabled = scholarly.checked; });
     panel.appendChild(labelField(tr('Send these queries to Crossref, PubMed and Europe PMC',
       'ارسال عبارت‌ها به Crossref، PubMed و Europe PMC'), scholarly));
     var go = button(tr('Search sources', 'جست‌وجوی منابع'), true); go.id = 'aiol-ws-search-go'; panel.appendChild(go);
@@ -488,6 +494,8 @@
       mode: mode,
       queries: mode === 'saved_keywords' || mode === 'gap_auto' ? [] : queries,
       depth: Number(searchDepth.value) || 20,
+      query_expansion_limit: document.getElementById('aiol-ws-scholarly').checked ? 0 :
+        Number(document.getElementById('aiol-ws-query-expansion').value),
       scholarly_federation: document.getElementById('aiol-ws-scholarly').checked,
       country: (searchCountry.value || 'US').trim().toUpperCase(),
       search_lang: (searchLanguage.value || 'en').trim().toLowerCase()

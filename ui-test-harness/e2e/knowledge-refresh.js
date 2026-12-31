@@ -140,7 +140,11 @@ function check(label, actual, expected) {
       await page.locator('#aiol-ws-depth').evaluate((input) => [input.max, input.value]), ['50000', '2020']);
     const federation = page.locator('#aiol-ws-scholarly');
     check('catalog federation starts unchecked', await federation.isChecked(), false);
+    const expansion = page.locator('#aiol-ws-query-expansion');
+    check('related query expansion starts disabled by value', await expansion.inputValue(), '0');
+    await expansion.fill('3');
     await federation.check();
+    check('scholarly search disables Brave suggestions', await expansion.isDisabled(), true);
     await page.locator('#aiol-ws-search-go').click();
     await page.locator('.aiol-ws__result').waitFor({ state: 'visible', timeout: 5000 });
     check('explicit catalog consent is sent on the search run', observed.search.scholarly_federation, true);

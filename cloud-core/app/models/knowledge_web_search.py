@@ -92,6 +92,7 @@ class KnowledgeWebSearchRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     already_saved_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     error_kind: Mapped[str | None] = mapped_column(String(40), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    lease_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     knowledge_update_job_id: Mapped[uuid.UUID | None] = mapped_column(

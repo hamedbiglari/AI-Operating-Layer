@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -557,3 +557,45 @@ def test_scholarly_result_pages_reuse_query_and_preserve_rank(monkeypatch):
     assert len(second.items) == 4 and not second.more_results_available
     assert second.items[0]["position"] == 1 and second.items[0]["url"].endswith("/20")
     assert len(calls) == 3
+
+
+def test_stalled_search_resumes_with_bounded_deduplicated_expansion(
+    db_session, register_org, client, monkeypatch,
+):
+    _, knowledge = _session(client, db_session, register_org)
+    run = _queued_run(db_session, knowledge, queries=["coffee"], depth=3)
+    initial_start = datetime.now(timezone.utc) - timedelta(hours=2)
+    run.status, run.started_at = "running", initial_start
+    run.refresh_options = {"query_expansion_limit": 3}
+    db_session.flush()
+    searched = []
+    class Catalog:
+        def suggest(self, **args):
+            assert args["count"] == 3
+            return ["COFFEE", "coffee roast", "coffee extraction"]
+        def search(self, **args):
+            searched.append(args["query"])
+            return SimpleNamespace(items=[], more_results_available=False)
+    monkeypatch.setattr(search, "_decrypt_provider_key", lambda *_: "fixture")
+    monkeypatch.setattr(search, "BraveSearchProvider", lambda *_: Catalog())
+    assert search.execute_run(db_session, run_id=run.id)["status"] == "completed"
+    assert searched == ["coffee", "coffee roast", "coffee extraction"]
+    assert run.started_at == initial_start and run.lease_at > initial_start
+    assert run.refresh_options["expansion_completed"]
+    assert search.execute_run(db_session, run_id=run.id)["status"] == "skipped"
+
+
+def test_replaced_search_claim_cannot_publish_results(db_session, register_org, client, monkeypatch):
+    _, knowledge = _session(client, db_session, register_org)
+    run = _queued_run(db_session, knowledge, queries=["coffee"], depth=1)
+    class Catalog:
+        def search(self, **args):
+            run.lease_at = run.lease_at + timedelta(seconds=1)
+            db_session.commit()
+            return SimpleNamespace(items=[{"url": "https://example.org/reference", "title": "Result"}],
+                                   more_results_available=False)
+    monkeypatch.setattr(search, "_decrypt_provider_key", lambda *_: "fixture")
+    monkeypatch.setattr(search, "BraveSearchProvider", lambda *_: Catalog())
+    result = search.execute_run(db_session, run_id=run.id)
+    assert result == {"status": "skipped", "reason": "worker claim replaced"}
+    assert not db_session.scalars(select(KnowledgeWebSearchResult).where(KnowledgeWebSearchResult.run_id == run.id)).all()

@@ -36,6 +36,7 @@ class CredentialIn(BaseModel):
 
 class SearchRunIn(BaseModel):
     scholarly_federation: bool = False
+    query_expansion_limit: int = Field(default=0, ge=0, le=20)
     knowledge_object_id: UUID
     gap_id: UUID | None = None
     mode: Literal["saved_keywords", "manual_update", "gap_auto", "gap_manual"]
@@ -197,6 +198,7 @@ def create_search_run(body: SearchRunIn, user: User = Editor, db: Session = Depe
         supplied_queries=body.queries,
         requested_depth=body.depth,
         scholarly_federation=body.scholarly_federation,
+        query_expansion_limit=body.query_expansion_limit,
         country=body.country.upper(),
         search_lang=body.search_lang.lower(),
     )

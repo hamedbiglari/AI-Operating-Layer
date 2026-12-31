@@ -49,6 +49,10 @@ celery_app.conf.update(
             "task": "documents.reclaim_stalled",
             "schedule": float(settings.INGESTION_RECLAIM_INTERVAL_SECONDS),
         },
+        "knowledge-web-search-requeue-stalled": {
+            "task": "knowledge_web_search.requeue_stalled",
+            "schedule": 300.0,
+        },
         "knowledge-refresh-schedules": {
             "task": "knowledge_web_search.process_due_schedules",
             "schedule": 300.0,

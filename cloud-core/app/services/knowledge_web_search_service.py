@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
@@ -192,8 +192,11 @@ def create_run(
     country: str,
     search_lang: str,
     scholarly_federation: bool = False,
+    query_expansion_limit: int = 0,
     commit: bool = True,
 ) -> KnowledgeWebSearchRun:
+    if not 0 <= query_expansion_limit <= 20 or (scholarly_federation and query_expansion_limit):
+        raise HTTPException(422, "Related-query suggestions require Brave and a limit of up to 20.")
     if not 1 <= requested_depth <= MAX_RESULTS_PER_QUERY:
         raise HTTPException(status_code=422, detail=f"Per-query result depth must be between 1 and {MAX_RESULTS_PER_QUERY}")
     configured = db.execute(select(KnowledgeWebSearchCredential.id).where(
@@ -211,6 +214,7 @@ def create_run(
         gap_id=gap.id if gap else None,
         mode=mode,
         provider="scholarly_federation" if scholarly_federation else "brave",
+        refresh_options={"query_expansion_limit": query_expansion_limit} if query_expansion_limit else {},
         status="queued",
         queries=queries,
         requested_depth=requested_depth,
@@ -321,6 +325,50 @@ def _scheduled_run_stop_reason(db: Session, run: KnowledgeWebSearchRun) -> str |
     return None
 
 
+def _expand_search_queries(run, provider):
+    options = dict(run.refresh_options or {})
+    seeds = list(run.queries)
+    remaining = min(options.get("query_expansion_limit", 0), MAX_QUERIES_PER_RUN - len(seeds))
+    if remaining <= 0 or options.get("expansion_completed"):
+        return
+    queries = list(seeds)
+    seen = {normalize_query(seed) for seed in seeds}
+    for index, seed in enumerate(seeds):
+        if len(seed) > 400:
+            continue
+        count = max(1, (remaining + len(seeds) - index - 1) // (len(seeds) - index))
+        try:
+            suggestions = provider.suggest(query=seed, country=run.country, search_lang=run.search_lang, count=count)
+        except BraveSearchError as error:
+            options["expansion_warning"] = error.kind
+            break
+        for term in suggestions[:count]:
+            term = " ".join(term.split())
+            normalized = normalize_query(term)
+            if normalized and len(term) <= MAX_QUERY_LENGTH and normalized not in seen:
+                queries.append(term)
+                seen.add(normalized)
+                remaining -= 1
+        if remaining == 0:
+            break
+    run.queries = queries
+    run.refresh_options = {**options, "expansion_completed": True}
+
+
+SEARCH_LEASE = timedelta(minutes=45)
+
+
+def _holds_search_claim(db, run_id, stamp):
+    # Fence every write after remote I/O against a newer worker's claim.
+    with db.no_autoflush:
+        current = db.scalar(select(KnowledgeWebSearchRun.id).where(
+            KnowledgeWebSearchRun.id == run_id, KnowledgeWebSearchRun.status == "running",
+            KnowledgeWebSearchRun.lease_at == stamp).with_for_update())
+    if current is None:
+        db.rollback()
+    return current is not None
+
+
 def execute_run(db: Session, *, run_id: UUID) -> dict:
     run = db.execute(select(KnowledgeWebSearchRun).where(
         KnowledgeWebSearchRun.id == run_id,
@@ -329,11 +377,15 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
         return {"status": "skipped", "reason": "search session not found"}
     if run.status not in ("queued", "running"):
         return {"status": "skipped", "reason": "search session already completed"}
-    if run.status == "running" and run.started_at is not None:
+    now = datetime.now(timezone.utc)
+    heartbeat = run.lease_at or run.started_at
+    if run.status == "running" and heartbeat is not None and heartbeat > now - SEARCH_LEASE:
         return {"status": "skipped", "reason": "search session already has a worker"}
 
     run.status = "running"
-    run.started_at = datetime.now(timezone.utc)
+    stamp = now
+    run.started_at = run.started_at or stamp
+    run.lease_at = stamp
     db.commit()
     try:
         if run.provider == "scholarly_federation":
@@ -341,6 +393,8 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
         else:
             provider = BraveSearchProvider(_decrypt_provider_key(db, run.organization_id))
     except HTTPException as exc:
+        if not _holds_search_claim(db, run_id, stamp):
+            return {"status": "skipped", "reason": "worker claim replaced"}
         run.status = "failed"
         run.error_kind = "credential_unavailable"
         run.error_message = str(exc.detail)[:1000]
@@ -348,8 +402,15 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
         db.commit()
         return {"status": "failed", "reason": run.error_kind}
 
+    if (run.refresh_options or {}).get("query_expansion_limit"):
+        _expand_search_queries(run, provider)
+        if not _holds_search_claim(db, run_id, stamp):
+            return {"status": "skipped", "reason": "worker claim replaced"}
+        db.commit()
     gathered: dict[str, dict] = {}
     errors: list[tuple[str, str]] = []
+    if (run.refresh_options or {}).get("expansion_warning"):
+        errors.append(("query_expansion_unavailable", "Related-query suggestions were unavailable. Seed terms retained."))
     query_stats: list[dict] = []
     stop_all = False
     for query in run.queries or []:
@@ -358,6 +419,8 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
         pages = 0
         hit_provider_limit = False
         while query_count < run.requested_depth:
+            if not _holds_search_claim(db, run_id, stamp):
+                return {"status": "skipped", "reason": "worker claim replaced"}
             schedule_stop = _scheduled_run_stop_reason(db, run)
             if schedule_stop:
                 errors.append(("schedule_stopped", schedule_stop))
@@ -375,7 +438,9 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
                 run.refresh_options = options
                 # Reserve a provider request before the external call. A worker
                 # retry therefore cannot silently exceed the saved request cap.
-                db.commit()
+            stamp = datetime.now(timezone.utc)
+            run.lease_at = stamp
+            db.commit()
             page_size = min(20, run.requested_depth)
             try:
                 page = provider.search(
@@ -444,6 +509,8 @@ def execute_run(db: Session, *, run_id: UUID) -> dict:
         if stop_all:
             break
 
+    if not _holds_search_claim(db, run_id, stamp):
+        return {"status": "skipped", "reason": "worker claim replaced"}
     hashes = list(gathered.keys())
     prior_by_hash: dict[str, KnowledgeWebSearchResult] = {}
     if hashes:

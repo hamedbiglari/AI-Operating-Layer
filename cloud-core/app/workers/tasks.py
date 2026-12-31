@@ -559,6 +559,24 @@ def recover_support_attachment_publications() -> dict[str, int]:
         }
 
 
+@celery_app.task(name="knowledge_web_search.requeue_stalled")
+def requeue_stalled_knowledge_web_searches() -> dict:
+    from datetime import datetime, timezone
+    from sqlalchemy import func, or_, select
+    from app.models.knowledge_web_search import KnowledgeWebSearchRun as Run
+    from app.services.knowledge_web_search_service import SEARCH_LEASE
+
+    cutoff = datetime.now(timezone.utc) - SEARCH_LEASE
+    with SessionLocal() as db:
+        ids = db.scalars(select(Run.id).where(or_(
+            (Run.status == "queued") & (Run.created_at < cutoff),
+            (Run.status == "running") & (func.coalesce(Run.lease_at, Run.started_at, Run.created_at) < cutoff),
+        )).order_by(Run.created_at, Run.id).limit(100)).all()
+    for run_id in ids:
+        execute_knowledge_web_search.delay(str(run_id))
+    return {"queued": len(ids)}
+
+
 @celery_app.task(name="knowledge_web_search.execute_run")
 def execute_knowledge_web_search(run_id: str) -> dict:
     """Run one durable, tenant-scoped online source discovery session."""
@@ -589,6 +607,8 @@ def execute_knowledge_web_search(run_id: str) -> dict:
                     db.commit()
                     return {"status": "failed", "reason": "schedule_authorization_expired"}
         result = execute_run(db, run_id=UUID(run_id))
+        if result.get("status") == "skipped":
+            return result
         run = db.get(KnowledgeWebSearchRun, UUID(run_id))
         if run is not None and (run.refresh_options or {}).get("auto_process_authorized") \
                 and run.status in ("completed", "partial"):
