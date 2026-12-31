@@ -39,6 +39,8 @@ export function createChatView(ctx) {
                              'aria-label': t('chat.stop'), title: t('chat.stop'), onclick: () => inflight?.abort() },
                  icon('action-stop'));
   const hint = h('p', { class: 'composer__hint subtle', id: 'composer-hint' });
+  const scopeNotice = h('p', { class: 'composer__hint subtle', id: 'composer-scope-notice', role: 'status',
+                                'aria-live': 'polite', dir: 'auto' });
   // "+": add a document to the knowledge base. Shown only to roles the upload API accepts; the composer never
   // pretends a file is "attached to this question" — AI Core answers from knowledge, so a document becomes
   // answerable once processing has turned it into evidence, and the dialog says exactly that.
@@ -73,7 +75,7 @@ export function createChatView(ctx) {
   const form = h('form', { class: 'composer' },
     h('div', { class: 'composer__card' }, input,
       h('div', { class: 'composer__bar' }, attach, h('span', { class: 'composer__spacer' }), mic, send, stop)),
-    hint);
+    hint, scopeNotice);
   const syncSend = () => { send.disabled = !input.value.trim() || input.disabled; };
 
   const autosize = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, window.innerHeight * 0.4)}px`; };
@@ -307,7 +309,8 @@ export function createChatView(ctx) {
   }
 
   function setHint(text) { hint.textContent = text || ''; }
+  function setScopeNotice(text) { scopeNotice.textContent = text || ''; }
 
-  return { thread, form, open, render, setHint, ensureConversation, get conversationId() { return conversationId; },
+  return { thread, form, open, render, setHint, setScopeNotice, ensureConversation, get conversationId() { return conversationId; },
            focus: () => input.focus(), setEnabled: (on) => { input.disabled = !on; syncSend(); } };
 }

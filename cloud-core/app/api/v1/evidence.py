@@ -34,6 +34,7 @@ def list_evidence(
     items, total = evidence_service.list_evidence(
         db,
         organization_id=current_user.organization_id,
+        user_id=current_user.id,
         source_id=source_id,
         document_id=document_id,
         study_type=study_type,
@@ -77,7 +78,7 @@ def get_evidence(
     db: Session = Depends(get_db),
 ) -> Evidence:
     return evidence_service.get_evidence_or_404(
-        db, evidence_id=evidence_id, organization_id=current_user.organization_id
+        db, evidence_id=evidence_id, organization_id=current_user.organization_id, user_id=current_user.id,
     )
 
 
@@ -89,7 +90,7 @@ def update_evidence(
     db: Session = Depends(get_db),
 ) -> Evidence:
     evidence = evidence_service.get_evidence_or_404(
-        db, evidence_id=evidence_id, organization_id=current_user.organization_id
+        db, evidence_id=evidence_id, organization_id=current_user.organization_id, user_id=current_user.id,
     )
     return evidence_service.update_evidence(
         db,
@@ -107,7 +108,7 @@ def review_evidence(
     db: Session = Depends(get_db),
 ) -> Evidence:
     evidence = evidence_service.get_evidence_or_404(
-        db, evidence_id=evidence_id, organization_id=current_user.organization_id
+        db, evidence_id=evidence_id, organization_id=current_user.organization_id, user_id=current_user.id,
     )
     return evidence_service.review_evidence(
         db,

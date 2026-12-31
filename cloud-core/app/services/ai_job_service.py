@@ -27,11 +27,12 @@ from app.services.audit import record_audit_log
 from app.ai.invocation import InvocationContext, ModelTarget, invoke_once
 from app.ai.pricing import ConfiguredPricing, reservation_upper_bound
 from app.integrations.llm.base import ModelRequest
-from app.models.ai_center import AIJob, AIJobItem, AIProvider, AIProviderAccount, AIRoutingPolicy, AIRoutingStep, AIWorkingMemory
+from app.models.ai_center import (AIEscalationEvent, AIJob, AIJobItem, AIProvider, AIProviderAccount,
+                                  AIRoutingDecision, AIRoutingPolicy, AIRoutingStep, AIWorkingMemory)
 from app.models.ai_execution import AIExecution
 from app.models.enums import AIAttemptReason, AIParentType
-from app.services import ai_center_service, ai_memory_service as memory
-from app.services.ai_routing_service import decide, request_fit
+from app.services import ai_center_service, ai_escalation_service, ai_memory_service as memory, knowledge_update_service
+from app.services.ai_routing_service import Decision, decide, request_fit
 from app.ai.context_assembly import estimate_tokens
 
 # A stop that means "this resource can't continue" -> checkpoint, handoff, switch.
@@ -42,6 +43,16 @@ SWITCH_STOPS = {"RATE_LIMIT", "QUOTA_EXHAUSTED", "AUTHENTICATION_FAILED", "PROVI
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def matches_internal_job(job: AIJob, *, organization_id: UUID, user_id: UUID | None,
+                         stage: str, policy_id: UUID, knowledge_object_id: UUID | None = None) -> bool:
+    """Check execution provenance in addition to the parent object's saved job link."""
+    return (job.organization_id == organization_id and job.created_by_user_id == user_id
+            and job.stage == stage and job.policy_id == policy_id
+            and job.knowledge_object_id == knowledge_object_id
+            and job.chat_conversation_id is None and job.chat_deleted_at is None
+            and job.task_type is None and job.output_contract is None)
 
 
 def create_job(db: Session, *, organization_id: UUID, job_key: str, goal: str, policy_id: UUID, items: list[dict],
@@ -55,6 +66,8 @@ def create_job(db: Session, *, organization_id: UUID, job_key: str, goal: str, p
     if output_contract is not None and knowledge_object_id is None:
         raise ValueError("a job with an output contract must name the knowledge object its findings belong to")
     validate_dependencies(items)
+    if output_contract == "ktp_v1" and any(it.get("depends_on") for it in items):
+        raise ValueError("KTP source-extraction items must be independent")
     ai_center_service.get_or_404(db, AIRoutingPolicy, policy_id, organization_id)
     job = AIJob(organization_id=organization_id, job_key=job_key, goal=goal, stage=stage, policy_id=policy_id,
                 task_type=task_type, output_contract=output_contract,
@@ -65,6 +78,7 @@ def create_job(db: Session, *, organization_id: UUID, job_key: str, goal: str, p
     for i, it in enumerate(items):
         db.add(AIJobItem(organization_id=organization_id, job_id=job.id, item_key=str(it["key"]), position=i,
                          prompt=it["prompt"], source_id=it.get("source_id"), document_id=it.get("document_id"),
+                         input_fingerprint=it.get("input_fingerprint"),
                          depends_on=[str(d) for d in it.get("depends_on") or []]))
     memory.write(db, organization_id=organization_id, job_key=job_key, kind="job_state", created_by=f"user:{user_id}",
                  stage=stage, commit=False, content={"status": "queued", "goal": goal, "total_items": len(items)})
@@ -125,12 +139,53 @@ def validate_dependencies(items: list[dict]) -> None:
         raise ValueError(f"item dependencies form a cycle among {sorted(remaining)}")
 
 
+
+def _try_escalation(db: Session, *, job: AIJob, policy: AIRoutingPolicy, trigger: str,
+                    previous_model: str, previous_account_id: UUID, forbidden: set | None):
+    """Section 16: escalate to a more capable authorized model after a validation failure.
+
+    Returns a routing Candidate for the escalated model, or None when the policy does not allow it
+    (no escalation policy, rule unresolved in the verified registry, limit reached, paid not authorized)."""
+    esc_policy = ai_escalation_service.escalation_policy_for(db, job.organization_id, policy)
+    if esc_policy is None or not esc_policy.enabled:
+        return None
+    attempted = {e.selected_model for e in db.execute(select(AIEscalationEvent).where(
+        AIEscalationEvent.organization_id == job.organization_id,
+        AIEscalationEvent.job_key == job.job_key)).scalars()}
+    result = ai_escalation_service.evaluate(
+        db, organization_id=job.organization_id, policy=esc_policy, trigger=trigger,
+        previous_model=previous_model, previous_account_id=previous_account_id, job_key=job.job_key,
+        job_cost_so_far=_job_cost(db, job), forbidden=forbidden, attempted_models=attempted)
+    if not result["should_escalate"]:
+        return None
+    ai_escalation_service.record(db, organization_id=job.organization_id, policy=esc_policy, result=result,
+                                 job_key=job.job_key, previous_model=previous_model,
+                                 previous_account_id=previous_account_id, commit=False)
+    db.add(AIRoutingDecision(
+        organization_id=job.organization_id, policy_id=policy.id, job_key=job.job_key, stage=job.stage,
+        mode="escalation", chosen_account_id=UUID(result["selected_account_id"]),
+        chosen_model=result["selected_model"], trigger=f"escalation:{trigger}",
+        explanation=[{"trigger": trigger, "reason": result["reason"], "previous_model": previous_model,
+                      "selected_model": result["selected_model"],
+                      "escalation_index": result["escalation_index"]}]))
+    return ai_escalation_service.build_candidate(db, organization_id=job.organization_id, policy=policy,
+                                                 result=result)
+
+
 def _next_item(db: Session, job: AIJob) -> AIJobItem | None:
     """The lowest-position pending item whose dependencies have all completed (ADR-135).
 
     A pending item with a failed dependency can never run: it is failed with DEPENDENCY_FAILED, transitively,
     so the job ends `completed_with_failures` instead of waiting for ever. Because the graph is acyclic, while
     any item is pending at least one of them is runnable or gets failed here."""
+    # Claim extraction items are independent and can number in the thousands for
+    # a comprehensive source set. Fetch only the next row instead of reloading
+    # every status and pending prompt for each provider call.
+    if job.output_contract == "ktp_v1":
+        return db.scalars(select(AIJobItem).where(
+            AIJobItem.job_id == job.id,
+            AIJobItem.status == "pending",
+        ).order_by(AIJobItem.position).limit(1)).first()
     status = dict(db.execute(select(AIJobItem.item_key, AIJobItem.status).where(AIJobItem.job_id == job.id)).all())
     pending = db.execute(select(AIJobItem).where(AIJobItem.job_id == job.id, AIJobItem.status == "pending")
                          .order_by(AIJobItem.position)).scalars().all()
@@ -238,12 +293,23 @@ def _lease_until() -> datetime:
     return _now() + timedelta(seconds=settings.AI_JOB_LEASE_SECONDS)
 
 
+def _lease_expired(now: datetime):
+    # Pre-lease workers have no deadline. Give them one full lease period after their last write.
+    return or_(AIJob.lease_expires_at < now,
+               AIJob.lease_expires_at.is_(None) & (AIJob.updated_at < now - timedelta(seconds=settings.AI_JOB_LEASE_SECONDS)))
+
+
+def _lease_lost(db: Session, job: AIJob) -> dict:
+    db.rollback()
+    return {"status": job.status, "stop_reason": "LEASE_LOST", **_counts(db, job)}
+
+
 def _claim_lease(db: Session, job: AIJob, owner: str) -> bool:
     """Atomic: succeeds only if no other worker holds a live lease on this job (ADR-131)."""
     got = db.execute(update(AIJob).where(
         AIJob.id == job.id,
         AIJob.chat_deleted_at.is_(None),
-        or_(AIJob.lease_owner.is_(None), AIJob.lease_expires_at < _now(), AIJob.lease_owner == owner),
+        or_((AIJob.status != "running") & AIJob.lease_owner.is_(None), _lease_expired(_now()), AIJob.lease_owner == owner),
     ).values(lease_owner=owner, lease_expires_at=_lease_until()).returning(AIJob.id)
         .execution_options(synchronize_session=False)).first()
     db.commit()
@@ -283,8 +349,20 @@ def run_job(db: Session, job: AIJob, *, adapters: dict | None = None, pricing=No
         return {"status": job.status, "stop_reason": "LEASED_BY_ANOTHER_WORKER", "lease_owner": job.lease_owner,
                 **_counts(db, job)}
     try:
+        if job.output_contract == "ktp_v1":
+            from app.services.knowledge_web_search_service import mark_linked_update_processing
+
+            mark_linked_update_processing(db, organization_id=job.organization_id, job_id=job.id)
         result = _run_leased(db, job, owner, adapters=adapters, pricing=pricing,
                              restrict_to_accounts=restrict_to_accounts)
+        if result.get("stop_reason") == "LEASE_LOST":
+            return result
+        if job.output_contract == "ktp_v1":
+            state = getattr(job.status, "value", job.status)
+            if state in ("paused", "blocked", "failed"):
+                from app.services.knowledge_web_search_service import mark_linked_update_state
+
+                mark_linked_update_state(db, organization_id=job.organization_id, job_id=job.id, state=state)
     except BaseException as exc:
         db.rollback()   # never commit a crashed item's half-done work along with the release
         if job.chat_conversation_id is not None:
@@ -292,6 +370,9 @@ def run_job(db: Session, job: AIJob, *, adapters: dict | None = None, pricing=No
             if job.chat_deleted_at is not None:
                 _release_lease(db, job, owner)
                 return _deleted_conversation_result(db, job)
+        db.refresh(job, with_for_update=True)
+        if job.lease_owner != owner:
+            return _lease_lost(db, job)
         # A code error is not a provider limit: retrying it automatically would loop, so a person decides.
         db.execute(update(AIJob).where(AIJob.id == job.id, AIJob.lease_owner == owner).values(
             status="blocked", stop_reason="WORKER_ERROR", resume_after=None).execution_options(synchronize_session=False))
@@ -300,6 +381,11 @@ def run_job(db: Session, job: AIJob, *, adapters: dict | None = None, pricing=No
                      content={"status": "blocked", "stop_reason": "WORKER_ERROR", "error": type(exc).__name__,
                               "at": _now().isoformat()})
         _release_lease(db, job, owner)
+        if job.output_contract == "ktp_v1":
+            from app.services.knowledge_web_search_service import mark_linked_update_state
+
+            mark_linked_update_state(db, organization_id=job.organization_id, job_id=job.id, state="blocked")
+            db.commit()
         raise
     _release_lease(db, job, owner)
     return result
@@ -311,11 +397,11 @@ def _deleted_conversation_result(db: Session, job: AIJob) -> dict:
 
 def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, pricing,  # noqa: ANN001
                 restrict_to_accounts: set | None) -> dict:
-    linked_chat = job.chat_conversation_id is not None
-    if linked_chat:
-        db.refresh(job, with_for_update=True)
-        if job.chat_deleted_at is not None:
-            return _deleted_conversation_result(db, job)
+    db.refresh(job, with_for_update=True)
+    if job.chat_deleted_at is not None:
+        return _deleted_conversation_result(db, job)
+    if job.lease_owner != owner:
+        return _lease_lost(db, job)
     org = job.organization_id
     policy = db.get(AIRoutingPolicy, job.policy_id)
     ckpt = memory.latest(db, organization_id=org, job_key=job.job_key, kind="processing_checkpoint")
@@ -371,9 +457,11 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
 
     decision = route(trigger)
     while True:
-        db.refresh(job, with_for_update=linked_chat)
+        db.refresh(job, with_for_update=True)
         if job.chat_deleted_at is not None:
             return _deleted_conversation_result(db, job)
+        if job.lease_owner != owner:
+            return _lease_lost(db, job)
         job.lease_expires_at = _lease_until()   # renewed before every item; the owner is unchanged
         if job.status in ("pause_requested", "cancel_requested"):
             job.status = "paused" if job.status == "pause_requested" else "cancelled"
@@ -452,17 +540,41 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
                 reason = AIAttemptReason.MODEL_FALLBACK
             else:
                 reason = AIAttemptReason.RETRY
-        ctx = InvocationContext(organization_id=org, parent_type=AIParentType.AI_JOB, parent_id=job.id,
+        ctx = InvocationContext(organization_id=org, user_id=job.created_by_user_id,
+                                parent_type=AIParentType.AI_JOB, parent_id=job.id,
                                 knowledge_object_id=job.knowledge_object_id, stage=job.stage, budget_cleared=True)
         out = invoke_once(db, ctx, ModelTarget(c.provider.adapter_key or c.provider.canonical_name, c.step.model),
                           ModelRequest(prompt=item.prompt, max_output_tokens=job.max_output_tokens, system=system),
                           adapter=adapter, pricing=pricing or ConfiguredPricing(), previous=prev, attempt_reason=reason,
                           provider_account_id=c.account.id)
-        if linked_chat:
-            db.refresh(job, with_for_update=True)
-            if job.chat_deleted_at is not None:
-                return _deleted_conversation_result(db, job)
+        # Invocation commits its own accounting. Fence job output separately after the network call.
+        db.refresh(job, with_for_update=True)
+        if job.chat_deleted_at is not None:
+            return _deleted_conversation_result(db, job)
+        if job.lease_owner != owner:
+            return _lease_lost(db, job)
         ex = out.execution
+        execution_tokens = ex.total_tokens
+        if execution_tokens is None and ex.input_tokens is not None and ex.output_tokens is not None:
+            execution_tokens = ex.input_tokens + ex.output_tokens
+        memory.write(
+            db, organization_id=org, job_key=job.job_key, kind="processing_checkpoint",
+            created_by=f"execution:{ex.id}", stage=job.stage, item_key=item.item_key,
+            source_id=item.source_id, document_id=item.document_id, commit=False,
+            content={
+                "event_kind": "ai_execution",
+                "status": ex.status,
+                "reason": ex.stop_reason or ex.error_code,
+                "provider": ex.provider,
+                "model": ex.model,
+                "started_at": ex.started_at.isoformat(),
+                "completed_at": ex.completed_at.isoformat() if ex.completed_at else None,
+                "input_tokens": ex.input_tokens,
+                "output_tokens": ex.output_tokens,
+                "total_tokens": execution_tokens,
+            },
+            provenance={"execution_id": str(ex.id), "provider": ex.provider, "model": ex.model},
+        )
         last = ex
         item.last_execution_id = ex.id
         c.account.last_used_at = _now()
@@ -505,9 +617,21 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
                 rec = reconciler.ingest(db, organization_id=org, knowledge_object_id=job.knowledge_object_id,
                                         raw=check.text, submitted_by=f"execution:{ex.id}", execution_id=ex.id,
                                         job_key=job.job_key, item_key=item.item_key,
-                                        truncated=ex.stop_reason == "TOKEN_LIMIT")
+                                        truncated=ex.stop_reason == "TOKEN_LIMIT",
+                                        actor_user_id=job.created_by_user_id)
                 if rec.status == "invalid":
                     item.status, item.failure_reason = "failed", f"OUTPUT_INVALID: {rec.invalid_reason}"[:300]
+                    # Section 16: a failed validation may escalate to a more capable authorized model.
+                    escalated = _try_escalation(db, job=job, policy=policy, trigger="validation_failed",
+                                                previous_model=c.step.model, previous_account_id=c.account.id,
+                                                forbidden=forbidden)
+                    if escalated is not None:
+                        item.status, item.failure_reason = "pending", None
+                        decision = Decision(chosen=escalated, explanation=[
+                            {"trigger": "validation_failed", "verdict": "chosen", "model": escalated.step.model,
+                             "reason": escalated.reason}])
+                        db.commit()
+                        continue
                 elif rec.status in ("reconciled", "partially_reconciled") and finding.status == "created":
                     memory.transition(db, finding, "validated", actor="system:validator", commit=False,
                                       reason=f"knowledge transfer package {rec.id}: {rec.status}")
@@ -534,6 +658,8 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
         job.status, job.stop_reason = "completed_with_failures", "ITEMS_FAILED"
     else:
         job.status, job.stop_reason = "completed", "COMPLETED"
+    if job.output_contract == "ktp_v1":
+        knowledge_update_service.finalize_source_update(db, job=job)
     findings, n = memory.list_items(db, organization_id=org, job_key=job.job_key, kind="intermediate_finding", limit=10000)
     memory.write(db, organization_id=org, job_key=job.job_key, kind="current_synthesis", created_by="system", commit=False,
                  content={"method": "mechanical merge of per-item findings (not an AI synthesis)",
@@ -552,13 +678,14 @@ def recover_jobs(db: Session) -> dict:
     Every transition is written to the job's memory, so the history says why it moved."""
     now = _now()
     requeue: list[UUID] = []
-    stale = db.execute(select(AIJob).where(AIJob.status == "running", AIJob.lease_expires_at < now)
+    stale = db.execute(select(AIJob).where(AIJob.status == "running", AIJob.chat_deleted_at.is_(None), _lease_expired(now))
                        .with_for_update(skip_locked=True)).scalars().all()
     for job in stale:
         memory.write(db, organization_id=job.organization_id, job_key=job.job_key, kind="job_state",
                      created_by="system:recovery", commit=False,
                      content={"status": "queued", "reason": "worker lease expired", "previous_lease_owner": job.lease_owner,
-                              "lease_expired_at": job.lease_expires_at.isoformat(), "at": now.isoformat()})
+                              "lease_expired_at": job.lease_expires_at.isoformat() if job.lease_expires_at else None,
+                              "at": now.isoformat()})
         job.status, job.lease_owner, job.lease_expires_at = "queued", None, None
         job.retry_count = (job.retry_count or 0) + 1
         requeue.append(job.id)

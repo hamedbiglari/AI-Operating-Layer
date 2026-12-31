@@ -5,7 +5,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.models.enums import ClaimEvidenceStrength, ClaimStatus
+from app.models.enums import ClaimEvidenceStrength, ClaimStatus, RelationshipOrigin
 
 
 class ClaimRead(BaseModel):
@@ -24,6 +24,7 @@ class ClaimRead(BaseModel):
     confidence: float | None
     status: ClaimStatus
     source_generated: bool
+    relationship_origin: RelationshipOrigin | None = None
     human_reviewed: bool
     created_at: datetime
     updated_at: datetime

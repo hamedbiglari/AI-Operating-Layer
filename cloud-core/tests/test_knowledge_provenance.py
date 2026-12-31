@@ -122,7 +122,7 @@ def test_happy_path_fills_the_maps(client: TestClient, register_org, db_session)
     assert body["evidence"][against["id"]]["basis"] is None
 
     assert set(body["sources"]) == {review["id"], survey["id"]}
-    assert body["sources"][review["id"]] == {"id": review["id"], "title": "Review 2025", "doi": "10.1/x",
+    assert {k: v for k, v in body["sources"][review["id"]].items() if k != "url" or v is not None} == {"id": review["id"], "title": "Review 2025", "doi": "10.1/x",
                                              "full_text_accessed": False}
     assert body["documents"][converted["id"]] == {"id": converted["id"], "title": "Paper",
                                                   "mime_type": converted["mime_type"], "converter_version": "0.1.7"}

@@ -5,7 +5,11 @@ The property under test: Markdown, JSON and JSON-LD all come from the SAME
 canonical Knowledge Object and cannot disagree about claim status.
 """
 
+from uuid import UUID, uuid4
+
 from fastapi.testclient import TestClient
+
+from app.services.knowledge_representation import to_json
 
 
 def _ko_with_claim(client: TestClient, headers: dict, approve: bool = False):
@@ -107,6 +111,18 @@ def test_representations_are_tenant_scoped(client: TestClient, register_org) -> 
         assert client.get(
             f"/api/v1/knowledge/{ko_b['id']}/{path}", headers=org_a["headers"]
         ).status_code == 404
+
+
+def test_json_service_does_not_render_missing_or_foreign_objects(client, db_session, register_org):
+    owner, foreign = register_org(), register_org()
+    knowledge, _ = _ko_with_claim(client, owner["headers"])
+    organization_id = UUID(owner["organization"]["id"])
+    knowledge_object_id = UUID(knowledge["id"])
+    assert to_json(db_session, knowledge_object_id=uuid4(), organization_id=organization_id) is None
+    assert to_json(db_session, knowledge_object_id=knowledge_object_id,
+                   organization_id=UUID(foreign["organization"]["id"])) is None
+    assert to_json(db_session, knowledge_object_id=knowledge_object_id,
+                   organization_id=organization_id)["id"] == knowledge["id"]
 
 
 def test_json_representation_is_language_neutral(client: TestClient, register_org) -> None:

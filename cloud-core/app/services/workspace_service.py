@@ -35,6 +35,7 @@ from app.models.knowledge_object import KnowledgeObject
 from app.models.synthesis import SynthesisRun
 from app.models.workspace import INTENTS, WorkspaceCommand, WorkspaceCommandVersion
 from app.services.audit import record_audit_log
+from app.services import document_service
 
 AI_INTENTS = ("evidence_research", "synthesis", "matrix_cell_research")
 TERMINAL = ("completed", "completed_with_gaps", "failed", "cancelled")
@@ -387,11 +388,15 @@ def execute(db: Session, *, command_id: UUID, version: int) -> dict:
                            result=coverage_audit_service.audit_out(audit),
                            error=audit.failure_reason if audit.status != "succeeded" else None)
         if intent == "reprocess_document":
+            document = document_service.get_document_or_404(
+                db, document_id=UUID(s["document_id"]), organization_id=org, user_id=cmd.user_id,
+            )
             conv = ingestion_service.create_reprocess_conversion(db, organization_id=org,
                                                                  document_id=UUID(s["document_id"]),
                                                                  actor_user_id=cmd.user_id, trigger="workspace")
             job, _ = ingestion_job_service.create_ingestion_job(
-                db, organization_id=org, site_id=None, document_id=UUID(s["document_id"]), conversion_id=conv.id,
+                db, organization_id=org, site_id=None, source_id=document.source_id,
+                document_id=UUID(s["document_id"]), conversion_id=conv.id,
                 source_hash=conv.source_hash, actor_user_id=cmd.user_id, idempotency_key=f"reprocess:{conv.id}")
             v.sync_job_id = job.id
             db.commit()

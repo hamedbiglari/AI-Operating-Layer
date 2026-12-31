@@ -101,7 +101,9 @@ def create_research_project(
     owner_user_id: UUID | None = None,
 ) -> ResearchProject:
     if knowledge_gap_id is not None:
-        gap = get_knowledge_gap_or_404(db, gap_id=knowledge_gap_id, organization_id=organization_id)
+        gap = get_knowledge_gap_or_404(
+            db, gap_id=knowledge_gap_id, organization_id=organization_id, user_id=actor_user_id
+        )
         if gap.privacy_state == "quarantined":
             raise HTTPException(404, "Knowledge gap not found")
         if gap.privacy_state == "private":

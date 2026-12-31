@@ -19,6 +19,7 @@ reliable journal can still contain one weak, underpowered study.
 
 import uuid
 
+import sqlalchemy as sa
 from sqlalchemy import (
     Numeric,
     Boolean,
@@ -42,6 +43,7 @@ class Evidence(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint(
             "sample_size IS NULL OR sample_size >= 0", name="ck_evidence_sample_size_non_negative"
         ),
+        sa.UniqueConstraint("id", "organization_id", name="uq_evidence_id_organization_id"),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(

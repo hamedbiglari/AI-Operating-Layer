@@ -85,8 +85,8 @@ def _execs(db, account):
         AIExecution.provider_account_id == uuid.UUID(account["id"]))).scalar_one()
 
 
-def test_connected_but_not_allowed_is_never_selected(client, db_session, register_org):
-    org = register_org(); h = org["headers"]; p = _provider(client, h)
+def test_connected_but_not_allowed_is_never_selected(client, db_session, funded_register_org):
+    org = funded_register_org(); h = org["headers"]; p = _provider(client, h)
     a = _account(client, h, p["id"], "A-connected-not-allowed", "test:ok")
     b = _account(client, h, p["id"], "B-allowed", "test:ok")
     pol = _policy(client, h, "manual_chain", [a, b])          # A is FIRST in the user's chain
@@ -102,24 +102,24 @@ def test_connected_but_not_allowed_is_never_selected(client, db_session, registe
     assert "not allowed for background processing" in reasons["A-connected-not-allowed"][1]
 
 
-def test_no_policy_blocks_background_job_and_runs_nothing(client, db_session, register_org):
-    org = register_org(); h = org["headers"]; p = _provider(client, h)
+def test_no_policy_blocks_background_job_and_runs_nothing(client, db_session, funded_register_org):
+    org = funded_register_org(); h = org["headers"]; p = _provider(client, h)
     a = _account(client, h, p["id"], "A", "test:ok")
     res = _run(db_session, _job(client, h, _policy(client, h, "manual_chain", [a]), 3))
     assert res["status"] == "blocked" and res["stop_reason"] == "POLICY_MISSING"
     assert _execs(db_session, a) == 0
 
 
-def test_disabled_policy_blocks(client, db_session, register_org):
-    org = register_org(); h = org["headers"]; p = _provider(client, h)
+def test_disabled_policy_blocks(client, db_session, funded_register_org):
+    org = funded_register_org(); h = org["headers"]; p = _provider(client, h)
     a = _account(client, h, p["id"], "A", "test:ok")
     _bg(client, h, "document_processing", [a], enabled=False)
     res = _run(db_session, _job(client, h, _policy(client, h, "manual_chain", [a]), 2))
     assert res["stop_reason"] == "POLICY_DISABLED" and _execs(db_session, a) == 0
 
 
-def test_allowed_but_disabled_account_is_skipped(client, db_session, register_org):
-    org = register_org(); h = org["headers"]; p = _provider(client, h)
+def test_allowed_but_disabled_account_is_skipped(client, db_session, funded_register_org):
+    org = funded_register_org(); h = org["headers"]; p = _provider(client, h)
     a = _account(client, h, p["id"], "A-disabled", "test:ok", enabled=False)
     b = _account(client, h, p["id"], "B", "test:ok")
     _bg(client, h, "document_processing", [a, b])
@@ -130,8 +130,8 @@ def test_allowed_but_disabled_account_is_skipped(client, db_session, register_or
 @pytest.mark.parametrize("script,stop", [("test:rate_limit_after:2", "RATE_LIMIT"),
                                          ("test:quota_after:2", "QUOTA_EXHAUSTED"),
                                          ("test:auth_fail", "AUTHENTICATION_FAILED")])
-def test_failure_switches_with_checkpoint_and_never_reprocesses(client, db_session, register_org, script, stop):
-    org = register_org(); h = org["headers"]; p = _provider(client, h)
+def test_failure_switches_with_checkpoint_and_never_reprocesses(client, db_session, funded_register_org, script, stop):
+    org = funded_register_org(); h = org["headers"]; p = _provider(client, h)
     a = _account(client, h, p["id"], "A", script)
     b = _account(client, h, p["id"], "B", "test:ok")
     _bg(client, h, "document_processing", [a, b])
@@ -155,8 +155,8 @@ def test_failure_switches_with_checkpoint_and_never_reprocesses(client, db_sessi
     assert b["id"] in done_by
 
 
-def test_all_candidates_unavailable_is_a_truthful_block(client, db_session, register_org):
-    org = register_org(); h = org["headers"]; p = _provider(client, h)
+def test_all_candidates_unavailable_is_a_truthful_block(client, db_session, funded_register_org):
+    org = funded_register_org(); h = org["headers"]; p = _provider(client, h)
     a = _account(client, h, p["id"], "A", "test:auth_fail")
     b = _account(client, h, p["id"], "B", "test:auth_fail")
     _bg(client, h, "document_processing", [a, b])
@@ -164,8 +164,8 @@ def test_all_candidates_unavailable_is_a_truthful_block(client, db_session, regi
     assert res["status"] == "blocked" and res["completed"] == 0 and res["stop_reason"]
 
 
-def test_manual_single_is_not_overridden_by_automatic_fallback(client, db_session, register_org):
-    org = register_org(); h = org["headers"]; p = _provider(client, h)
+def test_manual_single_is_not_overridden_by_automatic_fallback(client, db_session, funded_register_org):
+    org = funded_register_org(); h = org["headers"]; p = _provider(client, h)
     a = _account(client, h, p["id"], "A", "test:rate_limit_after:1")
     b = _account(client, h, p["id"], "B", "test:ok")
     _bg(client, h, "document_processing", [a, b])
@@ -174,8 +174,8 @@ def test_manual_single_is_not_overridden_by_automatic_fallback(client, db_sessio
     assert _execs(db_session, b) == 0                          # user chose A only
 
 
-def test_manual_switch_to_forbidden_account_is_refused(client, db_session, register_org):
-    org = register_org(); h = org["headers"]; p = _provider(client, h)
+def test_manual_switch_to_forbidden_account_is_refused(client, db_session, funded_register_org):
+    org = funded_register_org(); h = org["headers"]; p = _provider(client, h)
     a = _account(client, h, p["id"], "A", "test:ok")
     c = _account(client, h, p["id"], "C-forbidden", "test:ok")
     _bg(client, h, "document_processing", [a])
@@ -186,27 +186,27 @@ def test_manual_switch_to_forbidden_account_is_refused(client, db_session, regis
     assert res["completed"] == 3 and _execs(db_session, c) == 0
 
 
-def test_interactive_job_without_task_type_keeps_previous_behaviour(client, db_session, register_org):
+def test_interactive_job_without_task_type_keeps_previous_behaviour(client, db_session, funded_register_org):
     """A job the user starts with an explicit routing policy (no task_type) is not background work."""
-    org = register_org(); h = org["headers"]; p = _provider(client, h)
+    org = funded_register_org(); h = org["headers"]; p = _provider(client, h)
     a = _account(client, h, p["id"], "A", "test:ok")
     jv = _job(client, h, _policy(client, h, "manual_single", [a]), 2, task_type=None)
     assert _run(db_session, jv)["completed"] == 2
 
 
-def test_test_provider_is_unavailable_without_the_flag(client, db_session, register_org, monkeypatch):
+def test_test_provider_is_unavailable_without_the_flag(client, db_session, funded_register_org, monkeypatch):
     monkeypatch.setenv("TEST_PROVIDER_ENABLED", "0")
-    org = register_org(); h = org["headers"]; p = _provider(client, h)
+    org = funded_register_org(); h = org["headers"]; p = _provider(client, h)
     a = _account(client, h, p["id"], "A", "test:ok")
     _bg(client, h, "document_processing", [a])
     res = _run(db_session, _job(client, h, _policy(client, h, "manual_chain", [a]), 2))
     assert res["status"] == "blocked" and _execs(db_session, a) == 0
 
 
-def test_background_cost_limit_stops_before_spending(client, db_session, register_org):
+def test_background_cost_limit_stops_before_spending(client, db_session, funded_register_org):
     """Background policy max cost: TEST_PROVIDER has no known price, so under a cost cap the
     worker must stop BEFORE the call (unknown price is never treated as free)."""
-    org = register_org(); h = org["headers"]; p = _provider(client, h)
+    org = funded_register_org(); h = org["headers"]; p = _provider(client, h)
     a = _account(client, h, p["id"], "A", "test:ok")
     r = client.put("/api/v1/agent-network/background-policies/document_processing", headers=h,
                    json={"enabled": True, "allowed_account_ids": [a["id"]], "max_cost_per_run": 0.01})
@@ -216,8 +216,8 @@ def test_background_cost_limit_stops_before_spending(client, db_session, registe
     assert _execs(db_session, a) == 0
 
 
-def test_background_routing_policy_overrides_the_job_policy(client, db_session, register_org):
-    org = register_org(); h = org["headers"]; p = _provider(client, h)
+def test_background_routing_policy_overrides_the_job_policy(client, db_session, funded_register_org):
+    org = funded_register_org(); h = org["headers"]; p = _provider(client, h)
     a = _account(client, h, p["id"], "A", "test:ok")
     b = _account(client, h, p["id"], "B", "test:ok")
     bg_pol = _policy(client, h, "manual_single", [b])

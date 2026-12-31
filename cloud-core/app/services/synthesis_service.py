@@ -34,12 +34,20 @@ from app.models.entity import Entity
 from app.models.evidence import Evidence
 from app.models.evidence_conflict import EvidenceConflict
 from app.models.knowledge_object import KnowledgeObject
+from app.services.publication_integrity_service import (
+    ELIGIBILITY_ELIGIBLE,
+    ELIGIBILITY_EXCLUDED,
+    ELIGIBILITY_PENDING,
+    ELIGIBILITY_REVIEW,
+    synthesis_eligibility,
+)
 from app.models.source import Source
 from app.models.synthesis import SynthesisRun, SynthesisUnit
 from app.services import ai_job_service, ai_memory_service as memory
 
 logger = logging.getLogger(__name__)
 NEGATIVE_PREDICATES = ("does_not", "not_", "no_effect", "lacks", "absent", "negative", "null")
+INTEGRITY_CHANGED = "A source in this synthesis no longer passes publication integrity review. Plan a new run."
 
 
 def _now() -> datetime:
@@ -53,7 +61,8 @@ def _v(x):  # enum or str → str
 # ---------------------------------------------------------------------- collecting units
 def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UUID, section_key: str | None = None,
                   claim_ids: list[UUID] | None = None, directness: str | None = None,
-                  terms: list[str] | None = None, include_unverified: bool = True) -> tuple[list[ca.Unit], dict]:
+                  terms: list[str] | None = None, include_unverified: bool = True,
+                  source_owner_user_id: UUID | None = None) -> tuple[list[ca.Unit], dict]:
     """Every claim in scope becomes a unit with ALL of its evidence — supporting and contradicting — and
     the location each piece was read from. `terms` and `directness` narrow which claims are in scope; the
     filters applied are returned so the scope is explicit (§52)."""
@@ -65,14 +74,27 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
         stmt = stmt.where(Claim.id.in_(claim_ids))
     claims = db.execute(stmt.order_by(Claim.created_at)).scalars().all()
     entities = {e.id: e for e in db.execute(select(Entity).where(
-        Entity.organization_id == organization_id, Entity.knowledge_object_id == knowledge_object_id)).scalars()}
+        Entity.organization_id == organization_id, Entity.knowledge_object_id == knowledge_object_id,
+        Entity.merged_into_entity_id.is_(None))).scalars()}
     links = db.execute(select(ClaimEvidence).where(
         ClaimEvidence.organization_id == organization_id,
         ClaimEvidence.claim_id.in_([c.id for c in claims] or [None]))).scalars().all()
     ev_ids = {l.evidence_id for l in links}
-    evidence = {e.id: e for e in db.execute(select(Evidence).where(Evidence.id.in_(ev_ids or [None]))).scalars()}
-    sources = {s.id: s for s in db.execute(select(Source).where(
-        Source.id.in_({e.source_id for e in evidence.values()} or [None]))).scalars()}
+    evidence_query = select(Evidence).where(
+        Evidence.organization_id == organization_id, Evidence.id.in_(ev_ids or [None]))
+    if source_owner_user_id is not None:
+        evidence_query = evidence_query.join(Source, Source.id == Evidence.source_id).where(
+            Source.organization_id == organization_id,
+            Source.owner_user_id == source_owner_user_id,
+        )
+    evidence = {e.id: e for e in db.execute(evidence_query).scalars()}
+    source_query = select(Source).where(
+        Source.organization_id == organization_id,
+        Source.id.in_({e.source_id for e in evidence.values()} or [None]),
+    )
+    if source_owner_user_id is not None:
+        source_query = source_query.where(Source.owner_user_id == source_owner_user_id)
+    sources = {s.id: s for s in db.execute(source_query).scalars()}
     conflicts = db.execute(select(EvidenceConflict).where(
         EvidenceConflict.organization_id == organization_id,
         EvidenceConflict.claim_id.in_([c.id for c in claims] or [None]),
@@ -99,22 +121,34 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
         return p.text
 
     units: list[ca.Unit] = []
-    excluded = {"by_terms": 0, "by_directness": 0}
+    excluded = {"by_terms": 0, "by_directness": 0, "without_visible_owner_evidence": 0,
+                "by_publication_integrity": 0}
+    eligibility_counts = {"eligible": 0, "pending_verification": 0, "review_required": 0, "excluded": 0}
     for c in claims:
-        subject = entities.get(c.subject_entity_id)
-        obj = c.object_value or (entities[c.object_entity_id].canonical_name
-                                 if c.object_entity_id in entities else str(c.object_entity_id))
-        text = _safe(f"{subject.canonical_name if subject else '?'} — {c.predicate.replace('_', ' ')} — {obj}",
-                     claim=c, field="claim")
         evs = []
+        excluded_support = False
         for l in (l for l in links if l.claim_id == c.id):
             e = evidence.get(l.evidence_id)
             if e is None:
                 continue
+            src = sources.get(e.source_id)
+            if src is None:
+                continue
+            # Section 20.5: findings from a retracted publication never enter synthesis.
+            # Section 19: only scientifically eligible evidence may contribute to scientific
+            # conclusions. A source whose integrity status requires human review is withheld too;
+            # a not-yet-verified source stays usable only as explicitly pending material.
+            eligibility = synthesis_eligibility(src)
+            relation = _v(l.relation)
+            if eligibility in (ELIGIBILITY_EXCLUDED, ELIGIBILITY_REVIEW):
+                eligibility_counts[eligibility] += 1
+                excluded["by_publication_integrity"] += 1
+                excluded_support |= relation == "supports"
+                continue
             if not include_unverified and _v(e.status) != "verified":
                 continue
-            src = sources.get(e.source_id)
-            evs.append({"evidence_id": str(e.id), "source_id": str(e.source_id), "relation": _v(l.relation),
+            eligibility_counts[eligibility] += 1
+            evs.append({"evidence_id": str(e.id), "source_id": str(e.source_id), "relation": relation,
                         "summary": _safe(e.summary, claim=c, field="evidence.summary", evidence_id=str(e.id)),
                         "directness": _v(e.directness),
                         "study_type": _safe(e.study_type, claim=c, field="evidence.study_type", evidence_id=str(e.id)),
@@ -123,7 +157,21 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
                         "status": _v(e.status),
                         "evidence_strength": _v(e.evidence_strength), "basis": e.basis,
                         "evidence_route": e.evidence_route, "page": e.page_number,
-                        "access": src.content_access if src else None})
+                        "access": src.content_access, "eligibility": eligibility})
+        # A claim previously supported by an excluded source can itself restate the excluded finding.
+        if excluded_support and not any(e["relation"] == "supports" and e["eligibility"] == ELIGIBILITY_ELIGIBLE
+                                        for e in evs):
+            continue
+        # Chat retrieval passes an explicit source owner. Do not let a bare Claim row become answer
+        # material when its evidence belongs to another user or is otherwise outside that owner's scope.
+        if source_owner_user_id is not None and not evs:
+            excluded["without_visible_owner_evidence"] += 1
+            continue
+        subject = entities.get(c.subject_entity_id)
+        obj = c.object_value or (entities[c.object_entity_id].canonical_name
+                                 if c.object_entity_id in entities else str(c.object_entity_id))
+        text = _safe(f"{subject.canonical_name if subject else '?'} — {c.predicate.replace('_', ' ')} — {obj}",
+                     claim=c, field="claim")
         haystack = (text + " " + " ".join((e["summary"] or "") + " " + (e["population"] or "") for e in evs)).lower()
         if term_set and not any(t in haystack for t in term_set):
             excluded["by_terms"] += 1
@@ -141,6 +189,15 @@ def collect_units(db: Session, *, organization_id: UUID, knowledge_object_id: UU
              "claim_ids": [str(c) for c in (claim_ids or [])], "directness": directness, "terms": term_set,
              "include_unverified": include_unverified, "claims_in_topic_scope": len(claims),
              "claims_excluded_by_filters": excluded, "units": len(units),
+             "evidence_eligibility": eligibility_counts,
+             "evidence_distinctions": {
+                 "verified_evidence": sum(1 for u in units if any(e["status"] == "verified" for e in u.evidence)),
+                 "pending_verification_evidence": sum(
+                     1 for u in units if any(e["eligibility"] == ELIGIBILITY_PENDING for e in u.evidence)),
+                 "conflicting_evidence": sum(1 for u in units if u.contradicted),
+                 "unsupported_claims": sum(1 for u in units if not u.evidence),
+                 "retracted_or_review_excluded": excluded["by_publication_integrity"],
+             },
              "prompt_safety": {"policy": prompt_safety.POLICY_VERSION, "quarantine": quarantine,
                                "flagged": flagged, "withheld": sum(1 for x in flagged if x["withheld"])}}
     return units, scope
@@ -182,11 +239,13 @@ def create_run(db: Session, *, organization_id: UUID, user_id: UUID | None, know
                claim_ids: list[UUID] | None = None, directness: str | None = None, terms: list[str] | None = None,
                allow_partial: bool = False, plan_only: bool = False) -> SynthesisRun:
     topic = db.execute(select(KnowledgeObject).where(KnowledgeObject.id == knowledge_object_id,
-                                                     KnowledgeObject.organization_id == organization_id)).scalar_one_or_none()
-    if topic is None:
+                                                     KnowledgeObject.organization_id == organization_id,
+                                                     KnowledgeObject.owner_user_id == user_id)).scalar_one_or_none()
+    if user_id is None or topic is None:
         raise HTTPException(404, "Knowledge object not found.")
     units, scope = collect_units(db, organization_id=organization_id, knowledge_object_id=topic.id,
-                                 section_key=section_key, claim_ids=claim_ids, directness=directness, terms=terms)
+                                 section_key=section_key, claim_ids=claim_ids, directness=directness, terms=terms,
+                                 source_owner_user_id=user_id)
     ca.score(units, query=" ".join([task, *(terms or [])]), section_key=section_key)
     resolved_policy = None if plan_only and policy_id is None else resolve_policy(db, organization_id, policy_id)
     prices, model = _price_for_policy(db, organization_id, resolved_policy)
@@ -258,13 +317,19 @@ def _job_key(run: SynthesisRun, stage: str) -> str:
     return f"synthesis-{run.id}-{stage}"
 
 
+def _matches_run_job(run: SynthesisRun, job: AIJob) -> bool:
+    return ai_job_service.matches_internal_job(
+        job, organization_id=run.organization_id, user_id=run.created_by_user_id,
+        stage="synthesis", policy_id=run.policy_id, knowledge_object_id=run.knowledge_object_id)
+
+
 def _create_run_job(db: Session, run: SynthesisRun, *, job_key: str, goal: str,
                     items: list[dict], budgets: ca.Budgets) -> AIJob | None:
     job, created = ai_job_service.create_job(
         db, organization_id=run.organization_id, job_key=job_key, goal=goal[:1000],
         policy_id=run.policy_id, items=items, stage="synthesis", user_id=run.created_by_user_id,
         knowledge_object_id=run.knowledge_object_id, max_output_tokens=budgets.max_output_tokens)
-    if not created and job_key not in (run.ai_job_keys or []):
+    if not created and (job_key not in (run.ai_job_keys or []) or not _matches_run_job(run, job)):
         run.status = "failed"
         run.failure_reason = f"Refused to adopt an AI job key not linked to this synthesis run: {job_key}."
         db.commit()
@@ -286,6 +351,17 @@ def _start_map_stage(db: Session, run: SynthesisRun, task: str, packs: list[ca.P
 
 
 # ---------------------------------------------------------------------- execution (worker)
+def _has_excluded_input(db: Session, run: SynthesisRun) -> bool:
+    recorded_source_ids = db.scalars(select(SynthesisUnit.source_ids).where(
+        SynthesisUnit.organization_id == run.organization_id, SynthesisUnit.run_id == run.id))
+    source_ids = {UUID(source_id) for source_list in recorded_source_ids for source_id in source_list}
+    if not source_ids:
+        return False
+    sources = db.scalars(select(Source).where(
+        Source.organization_id == run.organization_id, Source.id.in_(source_ids)).execution_options(populate_existing=True))
+    return any(synthesis_eligibility(source) in (ELIGIBILITY_EXCLUDED, ELIGIBILITY_REVIEW) for source in sources)
+
+
 def _outputs(db: Session, run: SynthesisRun, key: str) -> dict[str, str]:
     items, _ = memory.list_items(db, organization_id=run.organization_id, job_key=key,
                                  kind="intermediate_finding", limit=100000)
@@ -303,11 +379,23 @@ def advance(db: Session, run: SynthesisRun, *, adapters: dict | None = None, pri
     run.status = "running"
     db.commit()
     budgets = ca.Budgets(**run.budgets)
-    level = 0
+    level = len(run.ai_job_keys or []) - 1
     while True:
-        key = run.ai_job_keys[-1]
+        if _has_excluded_input(db, run):
+            run.status, run.failure_reason = "failed", INTEGRITY_CHANGED
+            run.finished_at = _now()
+            db.commit()
+            return run
+        stage = "map" if level == 0 else f"reduce{level}"
+        key = run.ai_job_keys[-1] if run.ai_job_keys else None
         job = db.execute(select(AIJob).where(AIJob.organization_id == run.organization_id,
-                                             AIJob.job_key == key)).scalar_one()
+                                             AIJob.job_key == key)).scalar_one_or_none()
+        if (job is None or stage != run.current_stage or key != _job_key(run, stage)
+                or not _matches_run_job(run, job)):
+            run.status, run.failure_reason = "failed", "Synthesis checkpoint does not match its job."
+            run.finished_at = _now()
+            db.commit()
+            return run
         if job.status not in ("completed", "completed_with_failures"):
             res = ai_job_service.run_job(db, job, adapters=adapters, pricing=pricing)
             db.refresh(job)
@@ -425,6 +513,8 @@ def to_publication(db: Session, run: SynthesisRun, *, title: str | None = None,
         raise HTTPException(409, "Only an audited synthesis can be published.")
     if run.publication_id is not None:
         raise HTTPException(409, "This synthesis has already been turned into a publication.")
+    if _has_excluded_input(db, run):
+        raise HTTPException(409, INTEGRITY_CHANGED)
     safety = (run.audit or {}).get("prompt_safety") or {}
     if safety.get("review_required"):
         # ADR-126: text touched by a possible prompt injection never becomes a publication on a model's word.
@@ -484,3 +574,26 @@ def unit_out(u: SynthesisUnit) -> dict:
             "scores": u.scores, "contested": u.contested, "status": u.status,
             "merged_into_key": u.merged_into_key, "omission_reason": u.omission_reason,
             "status_reason": u.status_reason, "evidence_ids": u.evidence_ids, "source_ids": u.source_ids}
+
+
+def recover_queued_runs(db: Session) -> list[UUID]:
+    """Reserve a dispatch window for queued runs whose initial enqueue may have been lost."""
+    from datetime import timedelta
+
+    now = _now()
+    runs = db.scalars(select(SynthesisRun).join(
+        KnowledgeObject, KnowledgeObject.id == SynthesisRun.knowledge_object_id
+    ).where(
+        SynthesisRun.organization_id == KnowledgeObject.organization_id,
+        SynthesisRun.created_by_user_id == KnowledgeObject.owner_user_id,
+        SynthesisRun.status == "queued",
+        SynthesisRun.updated_at < now - timedelta(minutes=5),
+    ).order_by(SynthesisRun.updated_at, SynthesisRun.id).limit(50)
+      .with_for_update(of=SynthesisRun, skip_locked=True).execution_options(populate_existing=True)).all()
+    ids = []
+    for run in runs:
+        run.updated_at = now
+        if run.ai_job_keys:
+            ids.append(run.id)
+    db.commit()
+    return ids

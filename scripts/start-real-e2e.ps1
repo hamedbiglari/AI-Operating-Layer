@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  One-click real-key end-to-end test: AI Core + worker with real keys, then visual-harness/e2e/real-keys.js.
+  One-click real-key end-to-end test: AI Core + worker with real keys, then ui-test-harness/e2e/real-keys.js.
 
 .DESCRIPTION
   1. Checks the required variables (ANTHROPIC_API_KEY, AI_CREDENTIAL_KEY, AIOL_TOKEN, AIOL_TOPIC_ID).
@@ -8,7 +8,7 @@
      `alembic upgrade head` first). The worker runs with APP_ENV=development and your AI_CREDENTIAL_KEY,
      so it can decrypt the test credential the backend stores.
   3. Starts AI Core locally (cloud-core\.venv) on port 8010 and waits for /api/v1/health/live.
-  4. Runs node visual-harness/e2e/real-keys.js against it.
+  4. Runs node ui-test-harness/e2e/real-keys.js against it.
   5. Stops the backend (always, also on failure). The containers keep running; -StopStack stops them too.
   Spends real provider credit. Keys are read from the environment and never printed or written to a file.
   Full guide: docs/e2e-real-keys.md
@@ -87,8 +87,8 @@ try {
   # 4. The test
   $env:AIOL_BASE = "http://127.0.0.1:$Port"
   $env:HARNESS_PORT = "$HarnessPort"
-  Write-Host 'Running visual-harness/e2e/real-keys.js...'
-  & node (Join-Path $repo 'visual-harness\e2e\real-keys.js')
+  Write-Host 'Running ui-test-harness/e2e/real-keys.js...'
+  & node (Join-Path $repo 'ui-test-harness\e2e\real-keys.js')
   $exitCode = $LASTEXITCODE
 } finally {
   # 5. Stop the backend (and its child processes), always

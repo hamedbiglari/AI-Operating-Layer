@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -24,6 +25,8 @@ from app.models.organization import Organization
 from app.models.signup_code import SignupCode
 from app.models.user import User
 from app.services import email_delivery
+
+logger = logging.getLogger(__name__)
 
 TTL_SECONDS = 600
 RESEND_SECONDS = 60
@@ -85,9 +88,15 @@ def request_signup(db: Session, *, email: str, organization_name: str, owner_nam
     code = f"{secrets.randbelow(100_000_000):08d}"
     row.code_hash = _hash(code, row.id)
     db.commit()
-    email_delivery.send(to=email, subject="Your AI Operating Layer sign-up code",
-                        body=f"Your sign-up code is {code}. It expires in {TTL_SECONDS // 60} minutes. "
-                             "If you did not request an account, ignore this email.")
+    try:
+        email_delivery.send(to=email, subject="Your AI Operating Layer sign-up code",
+                            body=f"Your sign-up code is {code}. It expires in {TTL_SECONDS // 60} minutes. "
+                                 "If you did not request an account, ignore this email.")
+    except (email_delivery.DeliveryFailed, email_delivery.DeliveryNotConfigured) as exc:
+        # SMTP can fail after accepting a message. Keep the short-lived code
+        # valid and return the same public outcome used for unknown accounts;
+        # exposing a delivery-specific response here would reveal account state.
+        logger.warning("Sign-up email delivery could not be confirmed (%s)", type(exc).__name__)
     return Outcome("sent", retry_after_seconds=RESEND_SECONDS)
 
 

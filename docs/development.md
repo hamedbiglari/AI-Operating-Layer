@@ -29,10 +29,17 @@ Each phase must leave the repository runnable via
 
 ```bash
 cp .env.example .env               # set APP_ENV=development and a SECRET_KEY for local work
-docker compose up --build          # postgres(pgvector), redis, migrate, cloud-core, celery-worker, celery-beat, visual-harness
+docker compose up --build          # postgres(pgvector), redis, migrate, cloud-core, celery-worker, celery-beat, ui-test-harness
                                    # (the one-shot migrate service runs `alembic upgrade head` before the API starts)
 docker compose exec cloud-core pytest -v
 ```
+
+Run worker acceptance with a real Redis broker as well as the pytest suite.
+The test fixtures run Celery tasks in eager mode, so they do not exercise the
+broker transport. `cloud-core/requirements.txt` pins Kombu’s Redis extra and
+redis-py together. Rebuild the API, worker and beat images together after a
+change to these pins, then verify that the worker connects and processes an
+upload through to a readable original and Markdown artifact.
 
 ## Adding a new migration (from Phase 1 onward)
 
@@ -1828,3 +1835,5 @@ only looked for keywords. Relaxed to detect either form — then re-verified
 that a genuinely dropped `sort` still fails it (3 failures), so it was not
 weakened into uselessness.
 
+
+See [Current repository entry points](REPOSITORY_MAP.md) for directory ownership and the Owner Preview tooling.

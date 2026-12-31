@@ -12,6 +12,7 @@ import json
 import httpx
 
 from app.core.config import settings
+from app.integrations.llm.catalog import check_selected_models, fetch_cursor_model_catalog
 from app.integrations.llm.base import (
     AdapterError,
     AdapterResult,
@@ -28,9 +29,18 @@ ANTHROPIC_VERSION = "2023-06-01"
 class AnthropicAdapter:
     provider = "anthropic"
 
-    def __init__(self, *, transport: httpx.BaseTransport | None = None, api_key: str | None = None) -> None:
+    def __init__(self, *, transport: httpx.BaseTransport | None = None, api_key: str | None = None,
+                 api_base_url: str | None = None, api_prefix: str | None = None) -> None:
         self._transport = transport
         self._api_key_override = api_key
+        self._api_base_url = api_base_url
+        self._api_prefix = api_prefix
+
+    def _endpoint_url(self, path: str) -> str:
+        base = (self._api_base_url or settings.ANTHROPIC_API_BASE_URL).rstrip("/")
+        prefix = self._api_prefix if self._api_prefix is not None else "/v1"
+        prefix = "/" + prefix.strip("/") if prefix.strip("/") else ""
+        return f"{base}{prefix}/{path.lstrip('/')}"
 
     def _api_key(self) -> str | None:
         if self._api_key_override is not None:
@@ -56,7 +66,7 @@ class AnthropicAdapter:
             body["system"] = request.system          # separate channel: outranks anything in the user turn
         headers = {"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION,
                    "content-type": "application/json"}
-        url = settings.ANTHROPIC_API_BASE_URL.rstrip("/") + "/v1/messages"
+        url = self._endpoint_url("messages")
         cap = settings.AI_MAX_RESPONSE_BYTES
         try:
             with httpx.Client(timeout=settings.AI_PROVIDER_TIMEOUT_SECONDS, transport=self._transport) as client:
@@ -108,28 +118,46 @@ class AnthropicAdapter:
             stop_reason={"max_tokens": "TOKEN_LIMIT", "refusal": "SAFETY_BLOCKED"}.get(data.get("stop_reason"), "COMPLETED"),
         )
 
-    def test_connection(self) -> tuple[str, int | None, str]:
-        """Connectivity + authentication + model listing, WITHOUT a model
-        invocation (no tokens, no cost): GET /v1/models.
-        Returns (PASS|FAIL|BLOCKED_EXTERNAL_DEPENDENCY, http_status, message)."""
+    def check_connection(self, selected_models: list[str] | None = None) -> dict:
+        """Check auth and selected model IDs through the paginated model catalog.
+
+        This makes no inference request, so it consumes no model tokens and
+        cannot incur an inference charge.
+        """
         key = self._api_key()
         if not key:
-            return "BLOCKED_EXTERNAL_DEPENDENCY", None, "No credential configured"
-        url = settings.ANTHROPIC_API_BASE_URL.rstrip("/") + "/v1/models"
-        try:
-            with httpx.Client(timeout=settings.AI_PROVIDER_TIMEOUT_SECONDS, transport=self._transport) as c:
-                r = c.get(url, headers={"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION})
-        except httpx.TimeoutException:
-            return "FAIL", None, "Provider request timed out"
-        except httpx.HTTPError as exc:
-            return "FAIL", None, f"Network error ({type(exc).__name__})"
-        if r.status_code == 200:
+            catalog = {"result": "BLOCKED_EXTERNAL_DEPENDENCY", "http_status": None,
+                       "message": "No credential configured", "model_ids": set(), "complete": False}
+        else:
+            url = self._endpoint_url("models")
             try:
-                n = len(r.json().get("data", []))
-            except ValueError:
-                return "PARTIAL", 200, "Authenticated, but the model list was unreadable"
-            return "PASS", 200, f"Authenticated; {n} models listed"
-        return "FAIL", r.status_code, f"Provider answered HTTP {r.status_code}"
+                with httpx.Client(timeout=settings.AI_PROVIDER_TIMEOUT_SECONDS, transport=self._transport) as client:
+                    catalog = fetch_cursor_model_catalog(
+                        client, url,
+                        {"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION},
+                        cursor_param="after_id",
+                    )
+            except httpx.TimeoutException:
+                catalog = {"result": "FAIL", "http_status": None,
+                           "message": "Provider request timed out", "model_ids": set(), "complete": False}
+            except httpx.HTTPError as exc:
+                catalog = {"result": "FAIL", "http_status": None,
+                           "message": f"Network error ({type(exc).__name__})", "model_ids": set(), "complete": False}
+
+        checks, compatibility = check_selected_models(catalog, selected_models or [])
+        return {
+            "result": catalog["result"],
+            "http_status": catalog["http_status"],
+            "message": catalog["message"],
+            "model_count": len(catalog["model_ids"]) if catalog["http_status"] == 200 else None,
+            "model_compatibility": compatibility,
+            "selected_models": checks,
+        }
+
+    def test_connection(self) -> tuple[str, int | None, str]:
+        """Backward-compatible connection check for callers without selections."""
+        result = self.check_connection()
+        return result["result"], result["http_status"], result["message"]
 
 
 

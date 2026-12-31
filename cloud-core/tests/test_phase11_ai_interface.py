@@ -28,6 +28,26 @@ def _agent(client: TestClient, headers: dict, scopes=None, slug="s") -> str:
     ).json()["token"]
 
 
+def test_customer_context_filters_are_combined_and_tenant_scoped(client, register_org):
+    org, foreign = register_org(), register_org()
+    route = "/api/v1/context"
+    matching = {"customer_id": "customer-a", "session_id": "session-a"}
+    expected_id = None
+    for headers, payload in (
+        (org["headers"], matching),
+        (org["headers"], {**matching, "session_id": "session-b"}),
+        (org["headers"], {**matching, "customer_id": "customer-b"}),
+        (foreign["headers"], {**matching, "topic": "Foreign context"}),
+    ):
+        created = client.post(route, json=payload, headers=headers)
+        assert created.status_code == 201, created.text
+        if expected_id is None:
+            expected_id = created.json()["id"]
+    filtered = client.get(route, params={**matching, "limit": 1}, headers=org["headers"])
+    assert filtered.status_code == 200 and filtered.json()["total"] == 1
+    assert [item["id"] for item in filtered.json()["items"]] == [expected_id]
+
+
 def _m(t: str) -> dict:
     return {"Authorization": f"Bearer {t}"}
 

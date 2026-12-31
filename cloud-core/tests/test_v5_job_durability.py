@@ -20,8 +20,8 @@ from tests.test_ai_center import B, Scripted, _job, acct, cred_key, mk_account, 
 
 
 @pytest.fixture()
-def org(register_org):
-    return register_org()
+def org(funded_register_org):
+    return funded_register_org()
 
 
 @pytest.fixture(autouse=True)
@@ -232,3 +232,39 @@ def test_provider_retry_after_sets_the_resume_time(client, db_session, org):
     ev = db_session.execute(select(AIHealthEvent).where(AIHealthEvent.account_id == acct(db_session, a).id)
                             .order_by(AIHealthEvent.observed_at.desc())).scalars().first()
     assert ev.retry_after_seconds == 120 and ev.status == "rate_limited"
+
+
+def test_legacy_running_jobs_get_one_grace_window(client, db_session, org):
+    h = org["headers"]
+    _, pol = _one_account(client, h)
+    job = _job(client, db_session, h, pol, 1)
+    job.status, job.lease_owner, job.lease_expires_at = "running", None, None
+    db_session.commit()
+    assert job.id not in ai_job_service.recover_jobs(db_session)["requeued"]
+    assert not ai_job_service._claim_lease(db_session, job, "early")
+    job.updated_at = _now() - timedelta(seconds=settings.AI_JOB_LEASE_SECONDS + 30)
+    db_session.commit()
+    assert job.id in ai_job_service.recover_jobs(db_session)["requeued"]
+    assert job.id not in ai_job_service.recover_jobs(db_session)["requeued"]
+
+
+def test_replaced_worker_cannot_publish_or_release_successor(client, db_session, org, monkeypatch):
+    h = org["headers"]
+    account, pol = _one_account(client, h)
+    job = _job(client, db_session, h, pol, 1)
+    invoke = ai_job_service.invoke_once
+
+    def replace_worker(*args, **kwargs):
+        result = invoke(*args, **kwargs)
+        job.lease_owner = "successor"
+        job.lease_expires_at = _now() + timedelta(minutes=5)
+        db_session.commit()
+        return result
+
+    monkeypatch.setattr(ai_job_service, "invoke_once", replace_worker)
+    result = ai_job_service.run_job(db_session, job, adapters={
+        acct(db_session, account).id: Scripted(lambda n: (200, ok_body())).adapter()})
+    assert result["stop_reason"] == "LEASE_LOST"
+    db_session.refresh(job)
+    assert job.lease_owner == "successor" and job.status == "running"
+    assert ai_job_service._counts(db_session, job).get("completed", 0) == 0

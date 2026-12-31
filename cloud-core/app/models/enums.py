@@ -70,7 +70,10 @@ KNOWLEDGE_EDITOR_ROLES = frozenset(
 # (knowledge_object.object_type, entity.entity_type, claim.predicate/
 # claim_type, relationship.predicate) are deliberately plain `String`
 # columns on the models themselves, not enums here — adding a new
-# object_type or predicate must never require a migration.
+# object_type or predicate must never require a database migration. New
+# relationship writes are nevertheless governed by the versioned predicate
+# registry in app.graph.relationship_predicates; the varchar preserves legacy
+# reads and lets that registry grow without a PostgreSQL enum migration.
 # ---------------------------------------------------------------------
 
 
@@ -116,6 +119,29 @@ class RelationshipStatus(str, enum.Enum):
     ACTIVE = "active"
     DISPUTED = "disputed"
     DEPRECATED = "deprecated"
+
+
+class RelationshipOrigin(str, enum.Enum):
+    """How a graph relationship first entered AIOL; review never rewrites origin."""
+
+    EXTRACTED = "extracted"
+    INFERRED = "inferred"
+    USER_ASSERTED = "user_asserted"
+    SYSTEM_DERIVED = "system_derived"
+    HUMAN_VERIFIED = "human_verified"
+    IMPORTED = "imported"
+
+
+class RelationshipValidationStatus(str, enum.Enum):
+    """Evidence/reconciliation lifecycle, separate from active/disputed/deprecated."""
+
+    CANDIDATE = "candidate"
+    EXTRACTED = "extracted"
+    RECONCILIATION_REQUIRED = "reconciliation_required"
+    EVIDENCE_REVIEW_REQUIRED = "evidence_review_required"
+    VALIDATED = "validated"
+    REJECTED = "rejected"
+    SUPERSEDED = "superseded"
 
 
 class GraphNodeType(str, enum.Enum):

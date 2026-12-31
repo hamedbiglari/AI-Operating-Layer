@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from app.models.agent_network import (AgentDefinition, AgentHandoff, AgentMemoryBinding, AgentMessage,
                                        AgentSession, AgentTask)
-from app.models.ai_center import AIJob
+from app.models.ai_center import AIJob, AIJobItem
 from app.models.ai_execution import AIExecution
 from app.services import ai_job_service
 from app.services import ai_memory_service as memory
@@ -71,9 +71,10 @@ class AgentTaskResult:
 
 
 class AgentExecutionService:
-    def __init__(self, db: Session, organization_id: uuid.UUID) -> None:
+    def __init__(self, db: Session, organization_id: uuid.UUID, user_id: uuid.UUID | None = None) -> None:
         self.db = db
         self.org = organization_id
+        self.user_id = user_id
 
     # ── state machine ──
     def transition(self, task: AgentTask, to: str) -> None:
@@ -158,10 +159,18 @@ class AgentExecutionService:
             task.input_ref = {**(task.input_ref or {}), "handoff_id": str(handoff.id),
                               "working_memory_id": str(handoff.working_memory_id) if handoff.working_memory_id else None}
         job, created = ai_job_service.create_job(
-            self.db, organization_id=self.org, job_key=f"agent-task-{task.id}", goal=f"{agent.name}: {task.task_type}",
+            self.db, organization_id=self.org, user_id=self.user_id,
+            job_key=f"agent-task-{task.id}", goal=f"{agent.name}: {task.task_type}",
             policy_id=routing_policy_id, stage=task.task_type,
             items=[{"key": task.task_key, "prompt": prompt, "source_id": None, "document_id": None}])
         linked_job_id = (task.output_ref or {}).get("ai_job_id")
+        if not created:
+            keys = self.db.scalars(select(AIJobItem.item_key).where(
+                AIJobItem.organization_id == self.org, AIJobItem.job_id == job.id)).all()
+            if keys != [task.task_key] or not ai_job_service.matches_internal_job(
+                    job, organization_id=self.org, user_id=self.user_id,
+                    stage=task.task_type, policy_id=routing_policy_id):
+                raise PermissionError("Reserved job does not match the current agent task.")
         if not created and linked_job_id != str(job.id):
             raise PermissionError("The reserved agent job key is not linked to this task.")
         if created:

@@ -3,7 +3,7 @@ Authentication endpoints.
 
 POST /auth/register-organization  — bootstrap a brand-new tenant
 POST /auth/login                  — OAuth2 password flow (email as username)
-POST /auth/login-code/request     — email a 6-digit sign-in code (owner rules)
+POST /auth/login-code/request     — email a six-digit sign-in code
 POST /auth/login-code/verify      — exchange the code for a token
 GET  /auth/me                     — current user + their organization
 POST /auth/session                — open a browser session (code sign-in + HttpOnly refresh cookie)
@@ -15,10 +15,11 @@ POST /auth/native/session/end     — sign out a native client
 """
 
 import re
-from datetime import datetime, timedelta
+import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
@@ -29,16 +30,33 @@ from app.db.session import get_db
 from app.models.organization import Organization
 from app.models.user import User
 from app.schemas.auth import (
+    BrowserTokenResponse,
     MeResponse,
+    BrowserSessionPersistenceRead,
+    BrowserSessionPersistenceUpdate,
     RegisterOrganizationRequest,
     RegisterOrganizationResponse,
     TokenResponse,
 )
 from app.security.dependencies import get_current_user, is_platform_admin
 from app.security.tokens import create_access_token
-from app.services import auth_service, auth_session_service, signup_code_service
+from app.services import auth_service, auth_session_service, login_code_service, signup_code_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+def _record_successful_login(db: Session, user: User) -> None:
+    from app.services.email_campaign_service import record_successful_login
+
+    record_successful_login(db, user)
+    db.commit()
+    db.refresh(user)
+    # Welcome mail is durable in the outbox; this kick only reduces latency.
+    try:
+        from app.workers.tasks import dispatch_email_outbox
+        dispatch_email_outbox.delay()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _issue_token(user: User) -> TokenResponse:
@@ -46,6 +64,7 @@ def _issue_token(user: User) -> TokenResponse:
         user_id=str(user.id),
         organization_id=str(user.organization_id),
         role=user.role.value,
+        auth_version=user.auth_version,
     )
     return TokenResponse(access_token=token, expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
 
@@ -77,6 +96,7 @@ def register_organization(
             status_code=status.HTTP_409_CONFLICT, detail="Email is already registered"
         ) from None
 
+    _record_successful_login(db, owner)
     return RegisterOrganizationResponse(
         organization=organization, user=owner, token=_issue_token(owner)
     )
@@ -128,7 +148,8 @@ def signup_request(payload: SignupRequest, request: Request, db: Session = Depen
                             "Email delivery is not configured on this server, so a sign-up code cannot be sent.")
     return {"status": "code_sent", "resend_available_in_seconds": out.retry_after_seconds,
             "expires_in_seconds": signup_code_service.TTL_SECONDS,
-            "detail": "If that address can be registered, an 8-digit code is on its way."}
+            "max_attempts": signup_code_service.MAX_ATTEMPTS,
+            "detail": "If that address can be registered, a code may arrive shortly. If it does not, wait before requesting another."}
 
 
 @router.post("/signup/verify", response_model=RegisterOrganizationResponse, status_code=status.HTTP_201_CREATED)
@@ -136,6 +157,7 @@ def signup_verify(payload: SignupVerifyRequest, db: Session = Depends(get_db)) -
     """Finish the passwordless sign-up: creates the organization and its owner, once."""
     out = signup_code_service.verify_signup(db, email=payload.owner_email, code=payload.code)
     if out.kind == "ok":
+        _record_successful_login(db, out.user)
         return RegisterOrganizationResponse(organization=out.organization, user=out.user, token=_issue_token(out.user))
     if out.kind == "expired":
         raise HTTPException(status.HTTP_410_GONE, "That code has expired. Request a new one.")
@@ -175,6 +197,7 @@ def login(
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    _record_successful_login(db, user)
     return _issue_token(user)
 
 
@@ -190,13 +213,15 @@ def read_me(current_user: User = Depends(get_current_user), db: Session = Depend
 
 class LoginCodeRequest(BaseModel):
     email: EmailStr
+    replace_challenge: uuid.UUID | None = None
 
 
 class LoginCodeVerify(BaseModel):
     email: EmailStr
     # SEC-login-code-lockout: the challenge returned by /login-code/request; a code works only with its own.
     challenge: str = Field(min_length=1, max_length=64)
-    code: str = Field(min_length=8, max_length=8)
+    code: str = Field(min_length=login_code_service.CODE_DIGITS, max_length=login_code_service.CODE_DIGITS,
+                      pattern=login_code_service.CODE_PATTERN)
 
 
 def _ip_limit(request: Request, *, sending: bool = False) -> None:
@@ -213,31 +238,26 @@ def _ip_limit(request: Request, *, sending: bool = False) -> None:
 
 
 @router.post("/login-code/request", status_code=status.HTTP_202_ACCEPTED)
-def request_login_code(payload: LoginCodeRequest, request: Request, db: Session = Depends(get_db)) -> dict:
-    from app.services import login_code_service
-
+def request_login_code(payload: LoginCodeRequest, request: Request, background_tasks: BackgroundTasks,
+                       db: Session = Depends(get_db)) -> dict:
     _ip_limit(request, sending=True)
-    outcome = login_code_service.request_code(db, email=payload.email)
+    outcome = login_code_service.request_code(db, email=payload.email, enqueue=background_tasks.add_task,
+                                              replace_challenge=payload.replace_challenge)
     if outcome.kind == "delivery_unavailable":
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                             detail="Email delivery is not available; no code was sent.")
-    if outcome.kind == "rate_limited":
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                            detail="Too many codes were requested for this email. Try again later.",
-                            headers={"Retry-After": str(outcome.retry_after_seconds)})
-    # "sent" and "unknown" are deliberately indistinguishable: both carry a challenge (the unknown one leads
-    # nowhere). The challenge goes back with the code; only this requester has it.
+    # New, unknown and address-throttled requests share the same response and challenge format.
     return {"status": "code_sent_if_account_exists", "challenge": outcome.challenge,
-            "expires_in_seconds": settings.LOGIN_CODE_TTL_SECONDS}
+            "expires_in_seconds": settings.LOGIN_CODE_TTL_SECONDS,
+            "max_attempts": settings.LOGIN_CODE_MAX_FAILURES}
 
 
 @router.post("/login-code/verify", response_model=TokenResponse)
 def verify_login_code(payload: LoginCodeVerify, request: Request, db: Session = Depends(get_db)) -> TokenResponse:
-    from app.services import login_code_service
-
     _ip_limit(request)
     outcome = login_code_service.verify_code(db, email=payload.email, challenge=payload.challenge, code=payload.code)
     if outcome.kind == "ok":
+        _record_successful_login(db, outcome.user)
         return _issue_token(outcome.user)
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired code.")
 
@@ -246,18 +266,19 @@ def verify_login_code(payload: LoginCodeVerify, request: Request, db: Session = 
 #
 # The website keeps its access token in a JavaScript variable, never in localStorage or
 # sessionStorage, so a cross-site script has nothing durable to read. What survives a reload is this
-# HttpOnly cookie, which a page script cannot touch at all, and which is scoped to these three routes
-# so it is never attached to a chat or knowledge request.
+# HttpOnly cookie, which a page script cannot touch at all, and which is scoped to the browser-session
+# routes so it is never attached to a chat or knowledge request.
 #
 # These routes are additive. /login, /login-code/verify and /signup/verify are untouched and still
 # return a bearer token to API and dashboard clients that never wanted a cookie.
 
 
-def _set_session_cookie(response: Response, cookie: str) -> None:
+def _set_session_cookie(response: Response, cookie: str, expires_at: datetime) -> None:
+    max_age = max(0, int((expires_at - datetime.now(timezone.utc)).total_seconds()))
     response.set_cookie(
         settings.SESSION_COOKIE_NAME,
         cookie,
-        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 3600,
+        max_age=max_age,
         path=settings.session_cookie_path,
         domain=settings.SESSION_COOKIE_DOMAIN,
         secure=settings.session_cookie_secure,
@@ -278,35 +299,61 @@ def _clear_session_cookie(response: Response) -> None:
     )
 
 
-def _browser_token(user: User) -> TokenResponse:
+def _browser_token(user: User, expires_at: datetime) -> BrowserTokenResponse:
     """Deliberately shorter-lived than the API token: this one is replaceable at any moment by a
-    cookie the page cannot read, so there is no reason to make it last an hour."""
-    minutes = settings.BROWSER_ACCESS_TOKEN_EXPIRE_MINUTES
+    cookie the page cannot read. It can never outlive its absolute browser-session deadline."""
+    remaining_seconds = max(1, int((expires_at - datetime.now(timezone.utc)).total_seconds()))
+    seconds = min(settings.BROWSER_ACCESS_TOKEN_EXPIRE_MINUTES * 60, remaining_seconds)
     token = create_access_token(
         user_id=str(user.id),
         organization_id=str(user.organization_id),
         role=user.role.value,
-        expires_delta=timedelta(minutes=minutes),
+        auth_version=user.auth_version,
+        expires_delta=timedelta(seconds=seconds),
     )
-    return TokenResponse(access_token=token, expires_in_minutes=minutes)
+    return BrowserTokenResponse(access_token=token, expires_in_minutes=max(1, (seconds + 59) // 60),
+                                expires_in_seconds=seconds, session_expires_at=expires_at)
 
 
-@router.post("/session", response_model=TokenResponse)
+@router.post("/session", response_model=BrowserTokenResponse)
 def open_session(payload: LoginCodeVerify, request: Request, response: Response,
-                 db: Session = Depends(get_db)) -> TokenResponse:
+                 db: Session = Depends(get_db)) -> BrowserTokenResponse:
     """Verify an emailed code and open a browser session. Same verification, lockout and
     indistinguishable-failure rules as /login-code/verify — only the delivery differs."""
-    from app.services import login_code_service
-
     _ip_limit(request)
     outcome = login_code_service.verify_code(db, email=payload.email, challenge=payload.challenge, code=payload.code)
     if outcome.kind != "ok":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired code.")
+    _record_successful_login(db, outcome.user)
     started = auth_session_service.start(
         db, user=outcome.user, user_agent=request.headers.get("user-agent"), ip=client_ip(request),
+        session_kind="browser",
     )
-    _set_session_cookie(response, started.cookie)
-    return _browser_token(outcome.user)
+    _set_session_cookie(response, started.cookie, started.session.expires_at)
+    return _browser_token(outcome.user, started.session.expires_at)
+
+
+@router.post("/signup/session/verify", response_model=BrowserTokenResponse,
+             status_code=status.HTTP_201_CREATED)
+def signup_session_verify(payload: SignupVerifyRequest, request: Request, response: Response,
+                          db: Session = Depends(get_db)) -> BrowserTokenResponse:
+    """Complete web sign-up and open its one-hour browser session in the same request."""
+    out = signup_code_service.verify_signup(db, email=payload.owner_email, code=payload.code)
+    if out.kind == "expired":
+        raise HTTPException(status.HTTP_410_GONE, "That code has expired. Request a new one.")
+    if out.kind == "too_many_attempts":
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many wrong codes. Request a new one.")
+    if out.kind == "conflict":
+        raise HTTPException(status.HTTP_409_CONFLICT, "That email address is already registered.")
+    if out.kind != "ok":
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "That code is not valid.")
+    _record_successful_login(db, out.user)
+    started = auth_session_service.start(
+        db, user=out.user, user_agent=request.headers.get("user-agent"), ip=client_ip(request),
+        session_kind="browser",
+    )
+    _set_session_cookie(response, started.cookie, started.session.expires_at)
+    return _browser_token(out.user, started.session.expires_at)
 
 
 _SESSION_GONE = {
@@ -315,24 +362,27 @@ _SESSION_GONE = {
     "revoked": "This session was signed out. Sign in again.",
     "reuse_detected": "This session was ended because an old session cookie was presented. Sign in again.",
     "user_inactive": "This account is no longer active.",
+    "already_decided": "This session choice was already saved.",
 }
 
 
-@router.post("/session/refresh", response_model=TokenResponse)
+@router.post("/session/refresh", response_model=BrowserTokenResponse)
 def refresh_session(request: Request, response: Response, db: Session = Depends(get_db),
                     session_cookie: str | None = Cookie(default=None,
-                                                        alias=settings.SESSION_COOKIE_NAME)) -> TokenResponse:
+                                                        alias=settings.SESSION_COOKIE_NAME)) -> BrowserTokenResponse:
     """Rotate the session cookie and issue the next access token. Every failure clears the cookie, so a
     browser is never left holding one that cannot work."""
     outcome = auth_session_service.rotate(
         db, cookie=session_cookie, user_agent=request.headers.get("user-agent"), ip=client_ip(request),
+        expected_kind="browser",
     )
     if outcome.kind != "ok":
         _clear_session_cookie(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
-                            detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]))
-    _set_session_cookie(response, outcome.cookie)
-    return _browser_token(outcome.user)
+                            detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]),
+                            headers={"Set-Cookie": response.headers["set-cookie"]})
+    _set_session_cookie(response, outcome.cookie, outcome.session.expires_at)
+    return _browser_token(outcome.user, outcome.session.expires_at)
 
 
 @router.delete("/session", status_code=status.HTTP_204_NO_CONTENT)
@@ -343,6 +393,51 @@ def close_session(response: Response, db: Session = Depends(get_db),
     told that its cookie was already worthless."""
     auth_session_service.end(db, cookie=session_cookie)
     _clear_session_cookie(response)
+
+
+@router.get("/session/persistence", response_model=BrowserSessionPersistenceRead)
+def read_session_persistence(response: Response, db: Session = Depends(get_db),
+                             session_cookie: str | None = Cookie(default=None,
+                                                                 alias=settings.SESSION_COOKIE_NAME)
+                             ) -> BrowserSessionPersistenceRead:
+    """Return only the persistence choice and deadline for this browser's HttpOnly-cookie session."""
+    outcome = auth_session_service.read_persistence(db, cookie=session_cookie)
+    if outcome.kind != "ok":
+        _clear_session_cookie(response)
+        # The exception handler builds a separate response for the error envelope.
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]),
+            headers={"Set-Cookie": response.headers["set-cookie"]},
+        )
+    session = outcome.session
+    return BrowserSessionPersistenceRead(
+        keep_signed_in=session.keep_signed_in,
+        decision_recorded=session.persistence_decided_at is not None,
+        expires_at=session.expires_at,
+    )
+
+
+@router.put("/session/persistence", response_model=BrowserTokenResponse)
+def choose_session_persistence(payload: BrowserSessionPersistenceUpdate, response: Response,
+                               db: Session = Depends(get_db),
+                               session_cookie: str | None = Cookie(default=None,
+                                                                   alias=settings.SESSION_COOKIE_NAME)
+                               ) -> BrowserTokenResponse:
+    """Save the one-time choice: one-hour browser sign-in or a bounded 30-day remembered session."""
+    outcome = auth_session_service.choose_persistence(
+        db, cookie=session_cookie, keep_signed_in=payload.keep_signed_in,
+    )
+    if outcome.kind == "already_decided":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail=_SESSION_GONE["already_decided"])
+    if outcome.kind != "ok":
+        _clear_session_cookie(response)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]),
+                            headers={"Set-Cookie": response.headers["set-cookie"]})
+    _set_session_cookie(response, outcome.cookie, outcome.session.expires_at)
+    return _browser_token(outcome.user, outcome.session.expires_at)
 
 
 # --- Native client session (ADR-137) ----------------------------------------------
@@ -358,10 +453,18 @@ class NativeSessionOpen(BaseModel):
     grant: Literal["login_code", "password"]
     email: EmailStr
     challenge: str | None = Field(default=None, min_length=1, max_length=64)   # with a login_code grant
-    code: str | None = Field(default=None, min_length=8, max_length=8)
+    code: str | None = Field(default=None, min_length=login_code_service.CODE_DIGITS,
+                             max_length=login_code_service.CODE_DIGITS, pattern=login_code_service.CODE_PATTERN)
     password: str | None = Field(default=None, min_length=1, max_length=200)
     # ADR-139: the sign-in checkbox. Required for the current CLIENT_TERMS_VERSION; one tick covers everything
     # listed next to it (terms, privacy, installation verification), so nothing else is asked afterwards.
+    accept_terms: bool = False
+    terms_version: str | None = Field(default=None, max_length=40)
+    client_platform: Literal["windows", "macos", "android", "ios", "web"] | None = None
+
+
+class NativeSignupSessionVerify(SignupVerifyRequest):
+    # Keep the existing eight-digit signup code contract. Consent is checked before consuming it.
     accept_terms: bool = False
     terms_version: str | None = Field(default=None, max_length=40)
     client_platform: Literal["windows", "macos", "android", "ios", "web"] | None = None
@@ -417,7 +520,8 @@ def _native_response(outcome) -> NativeSessionResponse:  # noqa: ANN001
     minutes = settings.NATIVE_ACCESS_TOKEN_EXPIRE_MINUTES
     user = outcome.user
     token = create_access_token(user_id=str(user.id), organization_id=str(user.organization_id),
-                                role=user.role.value, expires_delta=timedelta(minutes=minutes))
+                                role=user.role.value, auth_version=user.auth_version,
+                                expires_delta=timedelta(minutes=minutes))
     return NativeSessionResponse(access_token=token, expires_in_minutes=minutes, refresh_token=outcome.cookie,
                                  refresh_expires_at=outcome.session.expires_at)
 
@@ -431,8 +535,6 @@ def open_native_session(payload: NativeSessionOpen, request: Request,
 
     _require_terms(payload)
     if payload.grant == "login_code":
-        from app.services import login_code_service
-
         if not payload.code or not payload.challenge:
             raise HTTPException(status_code=422, detail="code and challenge are required for the login_code grant")
         _ip_limit(request)
@@ -452,9 +554,32 @@ def open_native_session(payload: NativeSessionOpen, request: Request,
         user = auth_service.authenticate(db, email=str(payload.email), password=payload.password)
         if user is None:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password")
+    _record_successful_login(db, user)
     _record_terms(db, user, payload)          # committed by session start, in the same transaction
     started = auth_session_service.start(db, user=user, user_agent=request.headers.get("user-agent"),
-                                         ip=client_ip(request))
+                                         ip=client_ip(request), session_kind="native")
+    return _native_response(started)
+
+
+@router.post("/native/signup/session/verify", response_model=NativeSessionResponse,
+             status_code=status.HTTP_201_CREATED)
+def native_signup_session_verify(payload: NativeSignupSessionVerify, request: Request,
+                                 db: Session = Depends(get_db)) -> NativeSessionResponse:
+    """Complete the existing eight-digit registration contract and open a secure native session."""
+    _require_terms(payload)  # refuses before the single-use signup code can be consumed
+    out = signup_code_service.verify_signup(db, email=payload.owner_email, code=payload.code)
+    if out.kind == "expired":
+        raise HTTPException(status.HTTP_410_GONE, "That code has expired. Request a new one.")
+    if out.kind == "too_many_attempts":
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many wrong codes. Request a new one.")
+    if out.kind == "conflict":
+        raise HTTPException(status.HTTP_409_CONFLICT, "That email address is already registered.")
+    if out.kind != "ok":
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "That code is not valid.")
+    _record_successful_login(db, out.user)
+    _record_terms(db, out.user, payload)
+    started = auth_session_service.start(db, user=out.user, user_agent=request.headers.get("user-agent"),
+                                         ip=client_ip(request), session_kind="native")
     return _native_response(started)
 
 
@@ -462,7 +587,8 @@ def open_native_session(payload: NativeSessionOpen, request: Request,
 def refresh_native_session(payload: NativeRefresh, request: Request,
                            db: Session = Depends(get_db)) -> NativeSessionResponse:
     outcome = auth_session_service.rotate(db, cookie=payload.refresh_token,
-                                          user_agent=request.headers.get("user-agent"), ip=client_ip(request))
+                                          user_agent=request.headers.get("user-agent"), ip=client_ip(request),
+                                          expected_kind="native")
     if outcome.kind != "ok":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail=_SESSION_GONE.get(outcome.kind, _SESSION_GONE["invalid"]))

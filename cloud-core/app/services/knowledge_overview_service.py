@@ -21,6 +21,7 @@ from app.models.enums import ClaimEvidenceStrength, EvidenceStatus, GapStatus, K
 from app.models.evidence import Evidence
 from app.models.knowledge_gap import KnowledgeGap
 from app.models.knowledge_object import KnowledgeObject
+from app.models.source import Source
 from app.security.chat_ownership import readable_knowledge_gap_clause
 from app.schemas.knowledge_overview import KnowledgeOverviewSort
 from app.services.knowledge_service import filtered_knowledge_objects
@@ -50,6 +51,8 @@ def get_overview(
             func.count().filter(Claim.evidence_strength == ClaimEvidenceStrength.CONFLICTING).label("claims_conflicting"),
         )
         .where(Claim.organization_id == organization_id)
+        .join(KnowledgeObject, KnowledgeObject.id == Claim.knowledge_object_id)
+        .where(KnowledgeObject.owner_user_id == user_id)
         .group_by(Claim.knowledge_object_id)
         .subquery()
     )
@@ -66,7 +69,10 @@ def get_overview(
         .select_from(Claim)
         .join(ClaimEvidence, ClaimEvidence.claim_id == Claim.id)
         .join(Evidence, Evidence.id == ClaimEvidence.evidence_id)
-        .where(Claim.organization_id == organization_id, Evidence.organization_id == organization_id)
+        .join(KnowledgeObject, KnowledgeObject.id == Claim.knowledge_object_id)
+        .join(Source, Source.id == Evidence.source_id)
+        .where(Claim.organization_id == organization_id, Evidence.organization_id == organization_id,
+               KnowledgeObject.owner_user_id == user_id, Source.owner_user_id == user_id)
         .group_by(Claim.knowledge_object_id)
         .subquery()
     )
@@ -96,7 +102,8 @@ def get_overview(
     )
 
     query = (
-        filtered_knowledge_objects(organization_id=organization_id, search=search, object_type=object_type, status=status)
+        filtered_knowledge_objects(organization_id=organization_id, user_id=user_id,
+                                   search=search, object_type=object_type, status=status)
         .outerjoin(claims, claims.c.ko == KnowledgeObject.id)
         .outerjoin(evidence, evidence.c.ko == KnowledgeObject.id)
         .outerjoin(gaps, gaps.c.ko == KnowledgeObject.id)

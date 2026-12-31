@@ -1,14 +1,15 @@
 # Billing / Entitlement / AI-Wallet — Architecture
 
-**Status: DESIGNED, NOT IMPLEMENTED.** Nothing in this document has been
-run against a database, a payment provider, or a browser. It is written
-so a real implementation session — with an actual Postgres instance,
-Alembic, a payment provider sandbox, and the rest of this project's real
-dependency set — has a concrete, reviewed starting point instead of a
-blank page. Written in response to the owner's "FINAL MASTER EXECUTION
-PROMPT" (Phase 13 dashboard/billing follow-up), scoped down to what a
-design document can responsibly claim: no code in this document has been
-executed, and none of it should be read as verified.
+**Status update (2026-12-06):** The ChatGPT branch now includes an
+organization-scoped wallet ledger and manual top-up, withdrawal, and monthly
+renewal request flows. These changes have not been run against PostgreSQL or
+a browser in this turn. Migrations 0086 and 0087, a running Celery worker and
+beat process, and configured SMTP are prerequisites for scheduled renewal
+notices and email delivery. No live card/bank gateway or automatic card
+renewal is configured; account staff must verify external payment and record
+its reference. Sections 1–6 below describe the broader planned
+subscription/entitlement architecture and are not evidence that every
+component in that design is implemented.
 
 This document assumes the reader has `docs/DECISIONS.md`,
 `docs/MASTER_SPEC.md` and `cloud-core/app/models/page_view.py` open — it
@@ -144,3 +145,32 @@ cloud-core/app/models/_draft_billing_not_wired/billing.py
     draft SQLAlchemy models: Plan, Subscription, TrialClaim, Wallet,
     LedgerEntry (syntax-checked, not migrated, not wired)
 ```
+
+
+## 7. Implemented organization wallet finance flow
+
+The current finance request path is deliberately manual and auditable:
+
+- A top-up request remains pending and adds no credit until an owner/admin
+  verifies the external payment and enters its reference.
+- A withdrawal request reserves available wallet credit. Completing it
+  records both the reservation release and the withdrawal; rejecting or
+  cancelling it releases the hold.
+- A monthly renewal plan creates a finance request and durable in-app notice
+  during the configured reminder window. Celery beat checks plans hourly;
+  wallet notification emails are retried after six hours when delivery fails.
+- Every posted movement remains in the append-only wallet ledger. The ledger
+  API returns a computed balance after each row, and the dashboard supports
+  type filters and pages. Offline exports are limited to 200 rows per page
+  and can be reviewed without changing the ledger.
+- Wallets and balances are organization-scoped and shared by members of that
+  organization. Requests, notices and renewal reminders are attributed to a
+  user. This is not a separate balance for each member.
+- Manual bank-transfer instructions come from
+  `WALLET_MANUAL_PAYMENT_INSTRUCTIONS`. Actual card/bank automation is not
+  present and must not be presented as active.
+
+Before enabling scheduled mail, apply migrations 0086/0087, run both Celery
+worker and beat, configure `SMTP_HOST` and the sender settings, and verify
+the end-to-end path in the deployment environment. Tests were deferred in
+this turn as requested.

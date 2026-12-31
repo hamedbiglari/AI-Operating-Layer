@@ -193,3 +193,25 @@ def test_connection_test_reports_a_missing_credential_as_blocked(monkeypatch):
 def test_connection_test_reports_a_rejected_credential_as_failure():
     verdict, status, _ = adapter(responds(status=401, body={"error": "nope"})).test_connection()
     assert verdict == "FAIL" and status == 401
+
+
+def test_selected_models_use_exact_catalog_aliases_and_bounded_cursors():
+    seen = []
+
+    def handler(request):
+        assert request.method == "GET" and request.url.path.endswith("/models")
+        seen.append(request.url.params.get("after"))
+        if len(seen) == 1:
+            return httpx.Response(200, json={"data": [{"id": "first"}], "has_more": True, "last_id": "first"})
+        return httpx.Response(200, json={"data": [{"id": "second", "aliases": ["latest"]}], "has_more": False})
+
+    result = adapter(handler).check_connection(["latest", "second", "sec"])
+    assert seen == [None, "first"]
+    assert {row["model"]: row["status"] for row in result["selected_models"]} == {
+        "latest": "listed", "second": "listed", "sec": "not_listed"}
+
+
+def test_looping_catalog_cannot_confirm_missing_model():
+    result = adapter(lambda request: httpx.Response(
+        200, json={"data": [], "has_more": True, "last_id": "again"})).check_connection(["missing"])
+    assert result["result"] == "PARTIAL" and result["model_compatibility"] == "unverified"

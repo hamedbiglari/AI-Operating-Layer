@@ -16,6 +16,7 @@ from pydantic import SecretStr
 from sqlalchemy import exc, func, select, text
 
 from app.ai.pricing import ConfiguredPricing
+from app.ai.invocation import WalletBillingConfigurationError
 from app.core.config import settings
 from app.integrations.llm.anthropic import AnthropicAdapter
 from app.models.ai_center import (AIJob, AIJobItem, AIProviderAccount, AIRoutingDecision, AIRoutingPolicy, AIRoutingStep,
@@ -34,8 +35,8 @@ def cred_key(monkeypatch):
 
 
 @pytest.fixture()
-def org(register_org):
-    return register_org()
+def org(funded_register_org):
+    return funded_register_org()
 
 
 def ok_body(text_="finding"):
@@ -112,11 +113,11 @@ def test_multiple_accounts_of_one_provider_are_independent(client, db_session, o
     assert client.get(f"{B}/accounts?provider_id={p['id']}", headers=h).json()["total"] == 2
 
 
-def test_tenant_isolation_and_admin_only_writes(client, register_org, org):
+def test_tenant_isolation_and_admin_only_writes(client, funded_register_org, org):
     h = org["headers"]
     p = mk_provider(client, h)
     a = mk_account(client, h, p["id"], "A")
-    other = register_org()
+    other = funded_register_org()
     hb = other["headers"]
     for path in (f"/providers/{p['id']}", f"/accounts/{a['id']}", f"/accounts/{a['id']}/usage", f"/accounts/{a['id']}/health-events"):
         assert client.get(B + path, headers=hb).status_code == 404
@@ -248,6 +249,28 @@ def test_capability_spend_and_adapter_gates_are_explained(client, db_session, or
     assert "no adapter implemented" in reasons["G"] and "lacks capability 'vision'" in reasons["A"] and "spend limit" in reasons["B"]
 
 
+def test_priority_pool_filters_failed_credentials_and_unregistered_models(client, db_session, org):
+    headers = org["headers"]
+    provider, (first, second, third) = _setup_three(client, headers)
+    registered = client.post(f"{B}/models", headers=headers, json={
+        "provider_id": provider["id"], "name": "registered", "capabilities": ["text"],
+    })
+    assert registered.status_code == 201, registered.text
+    disabled = acct(db_session, first)
+    disabled.health_status = "auth_failed"
+    db_session.flush()
+    policy = _pol(db_session, mk_policy(client, headers, "priority_pool", [
+        {"account_id": first["id"], "model": "registered", "required_capability": "text"},
+        {"account_id": second["id"], "model": "unregistered", "required_capability": "text"},
+        {"account_id": third["id"], "model": "registered", "required_capability": "text"},
+    ]))
+    decision = decide(db_session, organization_id=policy.organization_id, policy=policy)
+    assert _chosen(decision) == "C"
+    reasons = {item["account"]: item["reason"] for item in decision.explanation}
+    assert reasons["A"] == "health is auth_failed"
+    assert reasons["B"] == "capability 'text' unknown: model 'unregistered' is not registered"
+
+
 def test_preview_endpoint_explains_and_decisions_are_audited(client, db_session, org):
     h = org["headers"]; _, (a, b, c) = _setup_three(client, h)
     pol = mk_policy(client, h, "priority_pool", [{"account_id": x["id"], "model": "m"} for x in (a, b, c)])
@@ -276,6 +299,8 @@ def test_quota_switch_after_50_of_100_preserves_all_progress(client, db_session,
     h = org["headers"]; _, (a, b, _c) = _setup_three(client, h)
     pol = mk_policy(client, h, "manual_chain", [{"account_id": a["id"], "model": "m"}, {"account_id": b["id"], "model": "m"}])
     job = _job(client, db_session, h, pol, 100, key="docs-100")
+    pending = client.get(f"{B}/jobs/docs-100/handoff", headers=h)
+    assert pending.status_code == 404 and pending.json()["error"]["message"] == "No checkpoint yet"
     A = Scripted(lambda n: (200, ok_body(f"A{n}")) if n <= 50 else (402, {}))
     Bs = Scripted(lambda n: (200, ok_body(f"B{n}")))
     res = ai_job_service.run_job(db_session, job, adapters={acct(db_session, a).id: A.adapter(), acct(db_session, b).id: Bs.adapter()})
@@ -356,6 +381,13 @@ def test_job_cost_limit_stops_the_job(client, db_session, org, no_background, mo
     pol = mk_policy(client, h, "priority_pool", [{"account_id": a["id"], "model": "m"}],
                     max_cost_per_job=round(bound + 0.09, 6), currency="USD")
     job = _job(client, db_session, h, pol, 10, key="cost-10")
+    from uuid import UUID
+    from app.services import billing_service
+    wallet = billing_service.wallet(
+        db_session, UUID(org["organization"]["id"]), UUID(org["user"]["id"]),
+    )
+    billing_service._entry(db_session, wallet, "credit_granted", 10000, f"test-cost:{uuid.uuid4()}")
+    db_session.flush()
     # actual per call: 15 tokens * 1000/1e6 = 0.015; worst case checked BEFORE each call:
     # (system + 10 prompt bytes + 400 max output tokens) * 1000/1e6 = bound; limit = bound + 0.09
     # -> after 6 calls 0.09 is spent, the 7th still fits (0.09 + bound), the 8th (0.105 + bound) is never made
@@ -364,13 +396,13 @@ def test_job_cost_limit_stops_the_job(client, db_session, org, no_background, mo
     assert res["status"] == "blocked" and res["stop_reason"] == "SPEND_LIMIT" and res["completed"] == 7 and s.calls == 7
 
 
-def test_job_creation_is_idempotent_and_tenant_scoped(client, db_session, register_org, org, no_background):
+def test_job_creation_is_idempotent_and_tenant_scoped(client, db_session, funded_register_org, org, no_background):
     h = org["headers"]; _, (a, *_r) = _setup_three(client, h)
     pol = mk_policy(client, h, "manual_single", [{"account_id": a["id"], "model": "m"}])
     body = {"job_key": "same", "goal": "g", "policy_id": pol["id"], "items": [{"key": "x", "prompt": "p"}]}
     assert client.post(f"{B}/jobs", headers=h, json=body).json()["created"] is True
     assert client.post(f"{B}/jobs", headers=h, json=body).json()["created"] is False
-    hb = register_org()["headers"]
+    hb = funded_register_org()["headers"]
     assert client.get(f"{B}/jobs/same", headers=hb).status_code == 404
     assert client.get(f"{B}/memory?job_key=same", headers=hb).json()["total"] == 0
 
@@ -439,10 +471,13 @@ def test_account_usage_is_honest(client, db_session, org, no_background):
     h = org["headers"]; _, (a, *_r) = _setup_three(client, h)
     pol = mk_policy(client, h, "manual_single", [{"account_id": a["id"], "model": "m"}])
     job = _job(client, db_session, h, pol, 3)
-    ai_job_service.run_job(db_session, job, adapters={acct(db_session, a).id: Scripted(lambda n: (200, ok_body())).adapter()},
-                           pricing=ConfiguredPricing("{}"))
+    script = Scripted(lambda n: (200, ok_body()))
+    with pytest.raises(WalletBillingConfigurationError, match="Missing configured token price"):
+        ai_job_service.run_job(db_session, job, adapters={acct(db_session, a).id: script.adapter()},
+                               pricing=ConfiguredPricing("{}"))
     u = client.get(f"{B}/accounts/{a['id']}/usage", headers=h).json()
-    assert u["requests"] == 3 and u["input_tokens"] == 30 and u["estimated_cost"] is None and u["executions_without_cost"] == 3
+    assert script.calls == 0 and u["requests"] == 0 and u["input_tokens"] is None
+    assert u["executions_without_cost"] == 0
 
 
 # ---------------- keyword workspace ----------------
@@ -487,9 +522,9 @@ def test_keywords_drive_research_with_traceability(client, db_session, org):
     assert all(len(k["research_task_ids"]) == 1 for k in kws)
 
 
-def test_keyword_workspace_is_tenant_isolated(client, register_org, org):
+def test_keyword_workspace_is_tenant_isolated(client, funded_register_org, org):
     h = org["headers"]; ko = _ko(client, h)
-    hb = register_org()["headers"]
+    hb = funded_register_org()["headers"]
     assert client.get(f"/api/v1/knowledge/{ko['id']}/keywords", headers=hb).status_code == 404
     assert client.post(f"/api/v1/knowledge/{ko['id']}/keywords", headers=hb, json=[{"keyword": "x"}]).status_code == 404
 
@@ -538,6 +573,27 @@ def test_an_admin_can_rename_a_policy_and_change_its_ceiling(client, org):
     assert len(r.json()["steps"]) == 1
 
 
+def test_policy_name_conflicts_do_not_mutate_either_policy(client, org):
+    headers = org["headers"]
+    provider = mk_provider(client, headers)
+    account = mk_account(client, headers, provider["id"], "Routing account")
+    endpoint = f"{B}/routing-policies"
+    body = {"name": "Primary route", "mode": "manual_single",
+            "steps": [{"account_id": account["id"], "model": "m"}]}
+    primary = client.post(endpoint, headers=headers, json=body)
+    assert primary.status_code == 201, primary.text
+    duplicate = client.post(endpoint, headers=headers, json=body)
+    assert duplicate.status_code == 409, duplicate.text
+    backup = client.post(endpoint, headers=headers, json={**body, "name": "Backup route"})
+    assert backup.status_code == 201, backup.text
+    backup_url = f"{endpoint}/{backup.json()['id']}"
+    rename = client.patch(backup_url, headers=headers, json={"name": "Primary route"})
+    assert rename.status_code == 409, rename.text
+    retained = client.get(backup_url, headers=headers)
+    assert retained.status_code == 200 and retained.json()["name"] == "Backup route"
+    assert retained.json()["steps"] == backup.json()["steps"]
+
+
 def test_the_order_of_steps_is_what_an_admin_sets(client, org):
     """This is the priority: position 0 is tried first."""
     h = org["headers"]
@@ -548,6 +604,8 @@ def test_the_order_of_steps_is_what_an_admin_sets(client, org):
     r = client.post(f"{B}/routing-policies/{pol['id']}/steps", headers=h, json={"account_id": a["id"], "model": "third"})
     assert r.status_code == 201
     assert [s[1] for s in _steps(r.json())] == ["first", "second", "third"]
+    missing = client.delete(f"{B}/routing-policies/{pol['id']}/steps/9", headers=h)
+    assert missing.status_code == 404 and missing.json()["error"]["message"] == "No step at that position"
     # promote the last to the front: everything between shifts by one, positions stay 0..n-1
     r = client.post(f"{B}/routing-policies/{pol['id']}/steps/2/move", headers=h, json={"position": 0})
     assert r.status_code == 200
@@ -610,12 +668,12 @@ def test_a_policy_that_has_run_jobs_is_kept(client, db_session, org):
     assert client.get(f"{B}/routing-policies/{pol['id']}", headers=h).status_code == 200
 
 
-def test_policy_editing_is_admin_only_and_tenant_isolated(client, org, register_org):
+def test_policy_editing_is_admin_only_and_tenant_isolated(client, org, funded_register_org):
     h = org["headers"]
     p = mk_provider(client, h)
     a = mk_account(client, h, p["id"], "A")
     pol = mk_policy(client, h, "manual_single", [{"account_id": a["id"], "model": "m"}])
-    other = register_org()["headers"]
+    other = funded_register_org()["headers"]
     assert client.get(f"{B}/routing-policies/{pol['id']}", headers=other).status_code == 404
     assert client.patch(f"{B}/routing-policies/{pol['id']}", headers=other, json={"name": "theirs"}).status_code == 404
     assert client.delete(f"{B}/routing-policies/{pol['id']}", headers=other).status_code == 404
@@ -696,7 +754,7 @@ def test_revoke_credential_keeps_the_account(client, org):
     assert client.get(f"{B}/accounts/{a['id']}", headers=h).json()["credential_set"] is False
 
 
-def test_deletes_are_admin_only_and_tenant_scoped(client, org, register_org):
+def test_deletes_are_admin_only_and_tenant_scoped(client, org, funded_register_org):
     h = org["headers"]
     p = mk_provider(client, h)
     a = mk_account(client, h, p["id"], "A")
@@ -706,7 +764,7 @@ def test_deletes_are_admin_only_and_tenant_scoped(client, org, register_org):
         rh = _role_headers(client, h, role)
         for path in paths:
             assert client.delete(B + path, headers=rh).status_code == 403, (role, path)
-    other = register_org()["headers"]
+    other = funded_register_org()["headers"]
     for path in paths:
         assert client.delete(B + path, headers=other).status_code == 404
     assert client.get(f"{B}/accounts/{a['id']}", headers=h).json()["credential_set"] is True

@@ -43,15 +43,15 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Check Persian letter order
-        run: node visual-harness/check-persian.js
+        run: node ui-test-harness/check-persian.js
 
       - name: Check translation templates
-        run: node visual-harness/i18n-coverage.js --require screen-knowledge,screen-sources,screen-detail,screen-processing,screen-provenance,screen-add,screen-matrix,screen-coverage,screen-knowledge-detail,screen-ai-executions,screen-memory,screen-chat-settings,screen-ai-catalog,screen-ai-center,screen-chat,screen-visibility,screen-visibility-detail,screen-access,screen-products,screen-device-intel,screen-login,screen-signup,screen-login-code,screen-site-blog,screen-site-sections,screen-site-subscribers,screen-settings,screen-admin-users,screen-admin-user-detail,screen-admin-overview,screen-admin-orgs
+        run: node ui-test-harness/i18n-coverage.js --require screen-knowledge,screen-sources,screen-detail,screen-processing,screen-provenance,screen-add,screen-matrix,screen-coverage,screen-knowledge-detail,screen-ai-executions,screen-memory,screen-chat-settings,screen-ai-catalog,screen-ai-center,screen-chat,screen-visibility,screen-visibility-detail,screen-access,screen-products,screen-device-intel,screen-login,screen-signup,screen-login-code,screen-site-blog,screen-site-sections,screen-site-subscribers,screen-settings,screen-admin-users,screen-admin-user-detail,screen-admin-overview,screen-admin-orgs
 
       - name: Check source characters
         run: |
-          node visual-harness/check-source-chars.js
-          node visual-harness/check-source-chars.js visual-harness/e2e
+          node ui-test-harness/check-source-chars.js
+          node ui-test-harness/check-source-chars.js ui-test-harness/e2e
 
       - name: Install browser for harness checks
         run: |
@@ -62,34 +62,34 @@ jobs:
         env:
           PLAYWRIGHT_CORE: ${{ runner.temp }}/pw/node_modules/playwright-core
         run: |
-          node visual-harness/e2e/knowledge-quickfix.js
-          node visual-harness/e2e/knowledge-list.js
-          node visual-harness/e2e/sources-list.js
-          node visual-harness/e2e/source-detail.js
-          node visual-harness/e2e/source-detail-documents.js
-          node visual-harness/e2e/source-detail-preview-reprocess.js
-          node visual-harness/e2e/source-detail-sample.js
-          node visual-harness/e2e/processing-detail.js
-          node visual-harness/e2e/provenance.js
-          node visual-harness/e2e/add-source.js
-          node visual-harness/e2e/gap.js
-          node visual-harness/e2e/matrix-coverage.js
-          node visual-harness/e2e/knowledge-detail.js
-          node visual-harness/e2e/ai-executions.js
-          node visual-harness/e2e/memory-center.js
-          node visual-harness/e2e/chat-settings.js
-          node visual-harness/e2e/ai-catalog.js
-          node visual-harness/e2e/ai-center.js
-          node visual-harness/e2e/command-workspace.js
-          node visual-harness/e2e/visibility.js
-          node visual-harness/e2e/commerce.js
-          node visual-harness/e2e/device-intelligence.js
-          node visual-harness/e2e/auth.js
-          node visual-harness/e2e/website.js
-          node visual-harness/e2e/settings.js
-          node visual-harness/e2e/admin.js
-          node visual-harness/e2e/research.js
-          node visual-harness/e2e/theme-toggle.js
+          node ui-test-harness/e2e/knowledge-quickfix.js
+          node ui-test-harness/e2e/knowledge-list.js
+          node ui-test-harness/e2e/sources-list.js
+          node ui-test-harness/e2e/source-detail.js
+          node ui-test-harness/e2e/source-detail-documents.js
+          node ui-test-harness/e2e/source-detail-preview-reprocess.js
+          node ui-test-harness/e2e/source-detail-sample.js
+          node ui-test-harness/e2e/processing-detail.js
+          node ui-test-harness/e2e/provenance.js
+          node ui-test-harness/e2e/add-source.js
+          node ui-test-harness/e2e/gap.js
+          node ui-test-harness/e2e/matrix-coverage.js
+          node ui-test-harness/e2e/knowledge-detail.js
+          node ui-test-harness/e2e/ai-executions.js
+          node ui-test-harness/e2e/memory-center.js
+          node ui-test-harness/e2e/chat-settings.js
+          node ui-test-harness/e2e/ai-catalog.js
+          node ui-test-harness/e2e/ai-center.js
+          node ui-test-harness/e2e/command-workspace.js
+          node ui-test-harness/e2e/visibility.js
+          node ui-test-harness/e2e/commerce.js
+          node ui-test-harness/e2e/device-intelligence.js
+          node ui-test-harness/e2e/auth.js
+          node ui-test-harness/e2e/website.js
+          node ui-test-harness/e2e/settings.js
+          node ui-test-harness/e2e/admin.js
+          node ui-test-harness/e2e/research.js
+          node ui-test-harness/e2e/theme-toggle.js
 
       - name: Set up Python
         uses: actions/setup-python@v7

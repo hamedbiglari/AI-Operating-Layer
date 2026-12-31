@@ -104,7 +104,7 @@ def create_run(
     return run
 
 
-def execute_run(db: Session, *, run_id: UUID, query_limit: int = 50) -> dict:
+def execute_run(db: Session, *, run_id: UUID, actor_user_id: UUID, query_limit: int = 50) -> dict:
     """Worker body. Never raises for an ordinary provider failure.
 
     Budget is reserved BEFORE each paid probe and settled after, reusing
@@ -171,7 +171,7 @@ def execute_run(db: Session, *, run_id: UUID, query_limit: int = 50) -> dict:
 
             ctx = InvocationContext(
                 organization_id=run.organization_id, parent_type=AIParentType.VISIBILITY_RUN,
-                parent_id=run.id, stage="visibility_probe", budget_cleared=True,
+                parent_id=run.id, user_id=actor_user_id, stage="visibility_probe", budget_cleared=True,
             )
             result = provider.probe_with_context(db, ctx, **probe_kwargs)
         else:

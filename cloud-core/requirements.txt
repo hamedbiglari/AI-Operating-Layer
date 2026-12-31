@@ -11,8 +11,11 @@ pydantic==2.9.2
 pydantic-settings==2.5.2
 email-validator==2.2.0
 
-redis==5.0.8
 celery==5.4.0
+# Pin the Redis transport with its declared client requirements. Kombu 5.7
+# cannot start a real worker with redis-py 5.0.8, even when pip check passes.
+kombu[redis]==5.7.0
+redis==6.4.0
 
 httpx==0.27.2
 

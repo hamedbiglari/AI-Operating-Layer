@@ -78,8 +78,24 @@ def test_dependency_chains_are_transitive(client: TestClient, register_org, prov
     before = client.get(f"{R}/questions/{qid}/dependency-graph", headers=org["headers"]).json()["independent_evidence_count"]
     client.post(f"{R}/sources/{ids[1]}/dependencies", headers=org["headers"], json={"depends_on_source_id": ids[0], "relation": "reviews"})
     client.post(f"{R}/sources/{ids[2]}/dependencies", headers=org["headers"], json={"depends_on_source_id": ids[1], "relation": "reanalyses"})
+    redundant = client.post(f"{R}/sources/{ids[2]}/dependencies", headers=org["headers"],
+                            json={"depends_on_source_id": ids[0], "relation": "reviews"})
+    assert redundant.status_code == 201 and redundant.json()["created"] is True
     g = client.get(f"{R}/questions/{qid}/dependency-graph", headers=org["headers"]).json()
     assert g["independent_evidence_count"] == before - 2 and max(x["size"] for x in g["groups"]) == 3
+
+
+def test_dependency_graph_reports_an_empty_discovery(client, register_org, monkeypatch):
+    org = register_org()
+    ko, _ = _ko(client, org)
+    monkeypatch.setattr(svc, "default_providers", lambda transport=None: [])
+    qid = _question(client, org, ko)["research_question_id"]
+    response = client.get(f"{R}/questions/{qid}/dependency-graph", headers=org["headers"])
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "research_question_id": qid, "sources": 0, "independent_evidence_count": 0,
+        "groups": [], "note": "No sources yet.",
+    }
 
 
 def test_dependency_validation_and_isolation(client: TestClient, register_org, providers, db_session) -> None:

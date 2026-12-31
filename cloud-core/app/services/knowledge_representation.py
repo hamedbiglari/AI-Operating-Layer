@@ -59,6 +59,7 @@ def _load(db: Session, *, knowledge_object_id: UUID, organization_id: UUID):
         select(Entity).where(
             Entity.organization_id == organization_id,
             Entity.knowledge_object_id == knowledge_object_id,
+            Entity.merged_into_entity_id.is_(None),
         ).order_by(Entity.created_at.asc())
     ).scalars().all()
     return ko, list(claims), list(entities)

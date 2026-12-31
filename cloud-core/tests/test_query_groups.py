@@ -102,6 +102,31 @@ def test_remove_group_member(client: TestClient, register_org) -> None:
     assert members["total"] == 0
 
 
+def test_query_import_and_group_changes_enforce_scope_and_membership(client, register_org):
+    org, other = register_org(), register_org()
+    headers = org["headers"]
+    invalid = client.post("/api/v1/queries/import", headers=headers,
+                          data={"source": "manual", "rows_json": "[{"})
+    assert invalid.status_code == 422 and invalid.json()["error"]["message"] == "rows_json must be valid JSON."
+    root = "/api/v1/query-groups"
+    first = client.post(root, headers=headers, json={"name": "Price", "primary_intent": "price"})
+    second = client.post(root, headers=headers, json={"name": "Stock", "primary_intent": "price"})
+    assert first.status_code == second.status_code == 201
+    first_url = f"{root}/{first.json()['id']}"
+    second_url = f"{root}/{second.json()['id']}"
+    attempt = {"name": "Market pricing", "priority": "high"}
+    assert client.patch(first_url, headers=other["headers"], json=attempt).status_code == 404
+    updated = client.patch(first_url, headers=headers, json=attempt)
+    assert updated.status_code == 200, updated.text
+    assert (updated.json()["name"], updated.json()["priority"]) == ("Market pricing", "high")
+    query = _import_one(client, headers, "pricing benchmark")
+    member = client.post(first_url + "/members", headers=headers, json={"query_id": query["query_id"]})
+    assert member.status_code == 201, member.text
+    wrong_group = client.delete(f"{second_url}/members/{member.json()['id']}", headers=headers)
+    assert wrong_group.status_code == 404 and "in this group" in wrong_group.json()["error"]["message"]
+    assert client.get(first_url + "/members", headers=headers).json()["total"] == 1
+
+
 def test_knowledge_need_assessment_without_entity(client: TestClient, register_org) -> None:
     org = register_org()
     group = client.post(

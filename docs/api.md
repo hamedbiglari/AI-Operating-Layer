@@ -488,6 +488,27 @@ fields are mutually exclusive — see `docs/database.md`):
 | PATCH  | `/api/v1/knowledge-gaps/{id}`         | Update description/priority/status/recommended_action |
 
 
+## Email sign-in codes
+
+`POST /api/v1/auth/login-code/request` accepts `{email, replace_challenge?}`.
+A `202` contains an opaque `challenge`, `expires_in_seconds` and `max_attempts`.
+The shape is the same for eligible, unknown and address-capped accounts. A
+request that reaches the independent IP limit returns `429`. Email is queued
+after the challenge commits, and a `202` does not confirm delivery. Resend can
+invalidate a previous challenge from the same account when a new one is issued.
+
+`POST /api/v1/auth/login-code/verify`, `POST /api/v1/auth/session` and the native
+`login_code` grant accept the original email, challenge and a string of exactly
+six ASCII digits. Preserve leading zeros. Each challenge expires, permits a
+limited number of guesses and can be consumed only once. A successful sign-in
+also invalidates any other outstanding sign-in challenges for that account.
+
+Deploy the server and updated web and native clients together. Request a fresh
+code for challenges issued under the older eight-digit contract. The previous
+hash format cannot validate under the new contract, and existing session tokens
+continue to use their existing format. No schema migration is required. Signup,
+email changes and other verification flows have their own contracts.
+
 ## Official client suite (ADR-137)
 
 Native clients (Windows, macOS, Android, iOS) authenticate with the methods the website and dashboard
@@ -495,7 +516,7 @@ already use, and keep the long-lived half of the session in the operating system
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| POST | `/api/v1/auth/native/session` | none | `{grant: "login_code", email, challenge, code}` (the `challenge` returned by `POST /auth/login-code/request`, an 8-digit code) or `{grant: "password", email, password}`, plus `accept_terms: true`, `terms_version` (= `CLIENT_TERMS_VERSION`) and optional `client_platform` — otherwise 409 `terms_not_accepted` with `error.terms_version` (ADR-139) → `{access_token, expires_in_minutes, refresh_token, refresh_expires_at}`. Same throttles and indistinguishable failures as `/auth/login-code/verify` and `/auth/login`; no account lockout (SEC-login-code-lockout). Never sets a cookie. |
+| POST | `/api/v1/auth/native/session` | none | `{grant: "login_code", email, challenge, code}` (the `challenge` returned by `POST /auth/login-code/request`, a six-digit code) or `{grant: "password", email, password}`, plus `accept_terms: true`, `terms_version` (= `CLIENT_TERMS_VERSION`) and optional `client_platform` — otherwise 409 `terms_not_accepted` with `error.terms_version` (ADR-139) → `{access_token, expires_in_minutes, refresh_token, refresh_expires_at}`. Same throttles and indistinguishable failures as `/auth/login-code/verify` and `/auth/login`; no account lockout (SEC-login-code-lockout). Never sets a cookie. |
 | POST | `/api/v1/auth/native/session/refresh` | none (refresh token in body) | Rotates the refresh secret. A secret rotated away more than 30 s ago revokes the whole session (`reuse_detected`). 401 on every failure. |
 | POST | `/api/v1/auth/native/session/end` | none (refresh token in body) | Sign out. Idempotent, always 204. Does not touch conversations. |
 | POST | `/api/v1/chat/conversations/{id}/messages/stream` | bearer | Same as POST …/messages, as Server-Sent Events: `accepted`, `retrieved`, `generating`, then `message` (the stored validated turn) or `error` {status, reason, message}. 404/409/401 before the stream opens; a replayed `client_request_id` is one `message` event with `Idempotent-Replay: true`. |

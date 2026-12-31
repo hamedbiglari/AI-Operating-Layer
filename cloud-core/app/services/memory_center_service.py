@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.models.agent_network import AgentHandoff
 from app.models.ai_center import MEMORY_KINDS, AIWorkingMemory
 from app.security.chat_ownership import readable_memory_clause
+from app.security.spreadsheet import safe_csv_cell
 from app.models.background_policy import MemoryProfile
 
 EXPORT_FORMATS = ("json", "jsonl", "csv", "md", "zip")
@@ -191,12 +192,6 @@ def _markdown(doc: dict) -> str:
     return "\n".join(L) + "\n"
 
 
-def _csv_cell(value) -> str:
-    """Prevent spreadsheet formula execution in memory CSV exports."""
-    text = "" if value is None else str(value)
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
-
-
 def export(db: Session, *, organization_id: UUID, user_id: UUID, fmt: str, scope: dict) -> tuple[bytes, str, str]:
     """Returns (body, media type, filename). No credential or secret is ever included."""
     if fmt not in EXPORT_FORMATS:
@@ -221,7 +216,7 @@ def export(db: Session, *, organization_id: UUID, user_id: UUID, fmt: str, scope
         w.writeheader()
         for m in doc["working_memory"]:
             row = {**{k: m.get(k) for k in CSV_COLUMNS}, "content": dumps(m.get("content"))}
-            w.writerow({k: _csv_cell(v) for k, v in row.items()})
+            w.writerow({k: safe_csv_cell(v) for k, v in row.items()})
         return buf.getvalue().encode("utf-8-sig"), "text/csv", f"{base}.csv"
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:

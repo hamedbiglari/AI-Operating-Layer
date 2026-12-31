@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "kit_version": "0.2.1",
+  "platform": "Windows 10/11, PowerShell 5.1+",
+  "package_managers": {
+    "winget": [
+      { "id": "Git.Git", "version_key": "git", "purpose": "Git for Windows" },
+      { "id": "OpenJS.NodeJS.LTS", "version_key": "node", "purpose": "Node.js and npm/npx" },
+      { "id": "Python.Python.3.13", "version_key": "python", "purpose": "AIOL Python tooling" },
+      { "id": "Docker.DockerDesktop", "version_key": "docker-desktop", "purpose": "Disposable PostgreSQL and service tests" },
+      { "id": "astral-sh.uv", "version_key": "uv", "purpose": "Isolated Python CLI tools" },
+      { "id": "Oven-sh.Bun", "version_key": "bun", "purpose": "Claude-Mem runtime" },
+      { "id": "Anthropic.ClaudeCode", "version_key": "claude", "purpose": "Claude Code native Windows CLI" }
+    ],
+    "npm_global": [
+      { "package": "@openai/codex", "version_key": "codex", "purpose": "Codex CLI" },
+      { "package": "@playwright/cli", "version_key": "playwright-cli", "purpose": "Playwright CLI" }
+    ],
+    "uv_tools": [
+      { "package": "graphifyy", "version_key": "graphify", "purpose": "Graphify CLI" }
+    ]
+  },
+  "version_checks": [
+    { "key": "git", "command": "git", "args": ["--version"] },
+    { "key": "node", "command": "node", "args": ["--version"] },
+    { "key": "npm", "command": "npm", "args": ["--version"] },
+    { "key": "python", "command": "python", "args": ["--version"] },
+    { "key": "docker", "command": "docker", "args": ["--version"] },
+    { "key": "docker-desktop", "source": "windows-uninstall-registry", "display_name": "Docker Desktop" },
+    { "key": "codex", "command": "codex", "args": ["--version"] },
+    { "key": "claude", "command": "claude", "args": ["--version"] },
+    { "key": "claude-mem", "source": "claude-mem-plugin-cache" },
+    { "key": "uv", "command": "uv", "args": ["--version"] },
+    { "key": "bun", "command": "bun", "args": ["--version"] },
+    { "key": "graphify", "command": "graphify", "args": ["--version"] },
+    { "key": "playwright-cli", "command": "playwright-cli", "args": ["--version"] }
+  ],
+  "skill_sources": [
+    { "repo": "Leonxlnx/taste-skill", "skills": ["brandkit", "design-taste-frontend", "design-taste-frontend-v1", "full-output-enforcement", "gpt-taste", "high-end-visual-design", "image-to-code", "imagegen-frontend-mobile", "imagegen-frontend-web", "industrial-brutalist-ui", "minimalist-ui", "redesign-existing-projects", "stitch-design-taste"], "ref": "952435f63acece7d2fcb4b4d3c1786c1c43603e0" },
+    { "repo": "coreyhaines31/marketingskills", "skills": ["copywriting", "schema", "site-architecture"], "ref": "0e8a5183e8c9837db26a5645cdb536912c548ceb" },
+    { "repo": "bytedance/deer-flow", "skills": ["deep-research"], "ref": "fc0702ae5a35450ab0775123d6e33d70383cd2c9" },
+    { "repo": "vercel-labs/skills", "skills": ["find-skills"], "ref": "d6a9216cb6f70efaec9906aa923dd4a3d4b1f5a3" },
+    { "repo": "djdev/builder-io-skills", "skills": ["plan-arbiter"], "ref": "3dfbad0db8377e387e3fdb826c7d40fb64b3864c" },
+    { "repo": "pbakaus/impeccable", "skills": ["impeccable"], "ref": "bc91dceb9443dfa14e8c2f4b1e50cfeb30a8d382" },
+    { "repo": "cloudflare/security-audit-skill", "skills": ["security-audit"], "ref": "b76cf16b6b6b9d386f37ca15dbc8b4d292c9a7f6" },
+    { "repo": "seo-skills/seo-audit-skill", "skills": ["seo-audit"], "ref": "e313e4296b1487a0ea93c8cfa8f2ee06f8c65476" },
+    { "repo": "JuliusBrussee/caveman", "skills": ["caveman"], "ref": "c5fea1e0b4f1a619f1c92f0ca5faa78d746bff97" },
+    { "repo": "obra/superpowers-skills", "skills": ["systematic-debugging", "test-driven-development", "verification-before-completion", "brainstorming", "writing-plans", "executing-plans", "using-superpowers"], "ref": "cdcd624ad3fd8026deb692e565351854569798dd" },
+    { "repo": "ckorhonen/claude-skills", "skills": ["skill-finder"], "ref": "68d57b8bad690a5fc26245d7bcd670bc535503be" }
+  ],
+  "skill_roots": [
+    { "agent": "codex-shared", "relative_path": ".agents/skills" },
+    { "agent": "codex-legacy", "relative_path": ".codex/skills" },
+    { "agent": "claude-code", "relative_path": ".claude/skills" }
+  ],
+  "skill_exclude_directories": [".git", "node_modules", "__pycache__", ".cache", "cache", "sessions", "logs"],
+  "portable_project_assets": [
+    { "id": "agent-auto-router", "source_path": "agent-auto-router", "archive_path": "workspace/agent-auto-router", "restore_path": "agent-auto-router", "repository": "https://github.com/jinweechen/agent-auto-router.git", "exclude_directories": [".git", "node_modules", "__pycache__"], "expected_file": "skills/agent-auto-router/scripts/aar.ps1" }
+  ],
+  "skill_installers": [
+    { "name": "Playwright CLI skill", "command": "playwright-cli", "args": ["install", "--skills", "--global"] },
+    { "name": "Graphify skill for Codex", "command": "graphify", "args": ["install", "--platform", "codex"] },
+    { "name": "Graphify skill for Claude Code", "command": "graphify", "args": ["install", "--platform", "claude"] }
+  ],
+  "optional_integrations": [
+    { "id": "claude-mem", "state": "enabled-on-source-device", "required_for_source_baseline": true, "install": "Run setup-aiol-agents.ps1 -InstallClaudeMem; it installs, repairs, starts the worker, and requires doctor to report a healthy worker.", "notes": "Owner-reported on 2026-11-28: v17.0.2, worker healthy, seven Codex hooks registered; Codex hook approval is still checked in /hooks." },
+    { "id": "superpowers-plugin", "state": "manual", "install": "Install through Codex /plugins and Claude's official plugin marketplace." },
+    { "id": "composio-mcp", "state": "manual-auth", "install": "Reconnect through the official MCP/plugin UI; account authorization is not portable." },
+    { "id": "agent-auto-router", "state": "portable-local-bundle", "path": "agent-auto-router/", "repository": "https://github.com/jinweechen/agent-auto-router.git", "notes": "This checkout contains local edits. The private bundle includes its working tree without its .git database and records the source commit plus tree hash; restore it into the AIOL repository root." },
+    { "id": "aiol-shared-graph-gateway", "state": "separate-repository", "repository": "AIOL-Graphify-Current", "notes": "Keep the shared gateway separate; publish via its update/verify/status commands, never directly into the live repository graphify-out." }
+  ],
+  "configuration_inventory": [
+    { "id": "project-agent-instructions", "file": "AGENTS.md", "state": "versioned-in-project", "portable": true },
+    { "id": "project-stage-memory", "file": "docs/ai-context/PROJECT_CURSOR.md", "state": "versioned-in-project", "portable": true },
+    { "id": "codex-global-settings", "file": "~/.codex/config.toml", "state": "rebuild-from-reviewed-settings", "portable": false, "notes": "Do not copy auth/session values; recreate only approved non-secret preferences and plugin declarations." },
+    { "id": "claude-global-settings", "file": "~/.claude/settings.json", "state": "rebuild-from-reviewed-settings", "portable": false, "notes": "Do not copy auth/session values; review hooks, permissions, and plugin settings individually." },
+    { "id": "codex-hooks", "file": "~/.codex/hooks.json", "state": "reinstall-and-review", "portable": false, "notes": "Claude-Mem doctor previously reported seven hooks; verify the current count and approve trusted hooks in /hooks." },
+    { "id": "codex-claude-mem-plugin", "file": "~/.codex/config.toml", "state": "owner-reported", "portable": false, "notes": "Owner-reported: claude-mem-local enabled; thedotmack marketplace plugin disabled to avoid duplicate loading. Recreate through reviewed plugin setup on the target device." },
+    { "id": "composio-mcp-auth", "state": "reconnect-on-device", "portable": false, "notes": "Requires account authorization; never export tokens." }
+  ],
+  "continuity": {
+    "cursor": "docs/ai-context/PROJECT_CURSOR.md",
+    "long_term_memory": "docs/ai-context/AIOL_MEMORY.md",
+    "debt_register": "docs/ai-context/DEBT_REGISTER.md",
+    "session_rule": "Update the cursor after every meaningful implementation or verification step; keep owner-reported results separate from checks executed by an agent."
+  },
+  "maintenance": "When a tool, skill source, plugin, MCP, version, or setup command changes, update this manifest first, bump kit_version, update the installer handler only if needed, capture a new baseline lock, export a new private skill/router bundle when their content changes, and verify on a disposable profile before marking the kit release ready. Never add credentials, absolute user paths, or session state.",
+  "skill_cli": { "package": "skills", "version": "1.10.1" }
+}

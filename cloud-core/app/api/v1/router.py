@@ -9,6 +9,8 @@ included here. commerce/products (Phase 7) is the latest addition.
 from fastapi import APIRouter
 
 from app.api.v1.ai import router as ai_router
+from app.api.v1.promotional_credit import router as promotional_router
+from app.api.v1.password_recovery import router as password_recovery_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.claim_evidence import router as claim_evidence_router
 from app.api.v1.claims import router as claims_router
@@ -23,6 +25,8 @@ from app.api.v1.health import router as health_router
 from app.api.v1.integrations import router as integrations_router
 from app.api.v1.knowledge import router as knowledge_router
 from app.api.v1.knowledge_gaps import router as knowledge_gaps_router
+from app.api.v1.knowledge_links import router as knowledge_links_router
+from app.api.v1.knowledge_web_search import router as knowledge_web_search_router
 from app.api.v1.organizations import router as organizations_router
 from app.api.v1.queries import router as queries_router
 from app.api.v1.recommendations import router as recommendations_router
@@ -31,6 +35,7 @@ from app.api.v1.research import router as research_router
 from app.api.v1.sites import router as sites_router
 from app.api.v1.sources import router as sources_router
 from app.api.v1.telemetry import router as telemetry_router
+from app.api.v1.processing import router as processing_router
 from app.api.v1.users import router as users_router
 from app.api.v1.visibility import router as visibility_router
 from app.api.v1.ai_executions import router as ai_executions_router
@@ -39,6 +44,8 @@ from app.api.v1.ai_center import kw_router as knowledge_keywords_router, router 
 api_router = APIRouter()
 api_router.include_router(health_router)
 api_router.include_router(auth_router)
+api_router.include_router(promotional_router)
+api_router.include_router(password_recovery_router)
 api_router.include_router(organizations_router)
 api_router.include_router(users_router)
 api_router.include_router(sites_router)
@@ -47,6 +54,8 @@ api_router.include_router(entities_router)
 api_router.include_router(claims_router)
 api_router.include_router(relationships_router)
 api_router.include_router(knowledge_gaps_router)
+api_router.include_router(knowledge_links_router)
+api_router.include_router(knowledge_web_search_router)
 api_router.include_router(sources_router)
 # v4: registered first so its two-segment literal paths are matched before `/documents/{document_id}/...`
 api_router.include_router(document_intelligence_router)
@@ -65,6 +74,7 @@ api_router.include_router(ai_executions_router)
 # AI Center (REQ-AIC-*, REQ-KW-*).
 api_router.include_router(ai_center_router)
 api_router.include_router(knowledge_keywords_router)
+api_router.include_router(processing_router)
 # ADR-096 — Agent Network / Orchestration Layer.
 from app.api.v1.agent_network import router as agent_network_router
 from app.api.v1.keyword_trace import router as keyword_trace_router
@@ -115,5 +125,15 @@ from app.api.v1.devices import router as devices_router  # noqa: E402
 api_router.include_router(clients_router)
 api_router.include_router(devices_router)
 from app.api.v1.admin import router as admin_router  # noqa: E402
+from app.api.v1.support import router as support_router  # noqa: E402
 
 api_router.include_router(admin_router)
+api_router.include_router(support_router)
+
+from app.api.v1.promotions import router as promotion_router  # noqa: E402
+from app.api.v1.email_campaigns import router as email_router  # noqa: E402
+api_router.include_router(promotion_router)
+api_router.include_router(email_router)
+
+from app.api.v1.support_channels import router as support_channels_router  # noqa: E402
+api_router.include_router(support_channels_router)

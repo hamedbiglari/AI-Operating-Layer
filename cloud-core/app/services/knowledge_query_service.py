@@ -18,6 +18,8 @@ from app.models.evidence_conflict import EvidenceConflict
 from app.models.knowledge_object import KnowledgeObject
 from app.models.knowledge_schema import KnowledgeSection, SectionDefinition, SectionPropagation
 from app.models.publication import Publication, PublicationSentence
+from app.models.publication_integrity import RETRACTED_STATUS_VALUES
+from app.models.source import Source
 
 
 def _v(x):
@@ -25,9 +27,11 @@ def _v(x):
 
 
 def claims_on_page(db: Session, *, organization_id: UUID, document_id: UUID, page: int) -> dict:
-    evidence = db.execute(select(Evidence).where(
+    # Section 20.5: findings from a retracted publication are excluded from retrieval.
+    evidence = db.execute(select(Evidence).join(Source, Source.id == Evidence.source_id).where(
         Evidence.organization_id == organization_id, Evidence.document_id == document_id,
-        Evidence.page_number == page)).scalars().all()
+        Evidence.page_number == page,
+        Source.publication_integrity_status.notin_(RETRACTED_STATUS_VALUES))).scalars().all()
     by_ev = {e.id: e for e in evidence}
     links = db.execute(select(ClaimEvidence).where(
         ClaimEvidence.organization_id == organization_id,
@@ -128,7 +132,10 @@ def claim_evidence(db: Session, *, organization_id: UUID, claim_id: UUID) -> dic
         raise HTTPException(404, "Claim not found.")
     links = db.execute(select(ClaimEvidence).where(ClaimEvidence.organization_id == organization_id,
                                                    ClaimEvidence.claim_id == claim.id)).scalars().all()
-    ev = {e.id: e for e in db.execute(select(Evidence).where(Evidence.id.in_([l.evidence_id for l in links] or [None]))).scalars()}
+    ev = {e.id: e for e in db.execute(
+        select(Evidence).join(Source, Source.id == Evidence.source_id).where(
+            Evidence.id.in_([l.evidence_id for l in links] or [None]),
+            Source.publication_integrity_status.notin_(RETRACTED_STATUS_VALUES))).scalars()}
     rows = [{"evidence_id": str(l.evidence_id), "relation": _v(l.relation), "status": _v(ev[l.evidence_id].status),
              "directness": _v(ev[l.evidence_id].directness), "strength": _v(ev[l.evidence_id].evidence_strength),
              "summary": ev[l.evidence_id].summary, "page": ev[l.evidence_id].page_number}

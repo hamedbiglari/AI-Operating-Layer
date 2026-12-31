@@ -3,7 +3,7 @@ One row per user; tenant-scoped with a composite FK so a row can never point
 at another tenant's user."""
 import uuid
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, ForeignKeyConstraint, SmallInteger, String, UniqueConstraint
+from sqlalchemy import Boolean, JSON, CheckConstraint, ForeignKey, ForeignKeyConstraint, SmallInteger, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -31,3 +31,5 @@ class UserPreferences(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     notifications: Mapped[dict | None] = mapped_column(JSON)
     # Percent of a quota at which the Usage view shows the upgrade nudge (ADR-127).
     usage_alert_threshold: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=80, server_default="80")
+    # Explicit per-user consent. Missing preference rows and migrated accounts default to off.
+    online_search_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")

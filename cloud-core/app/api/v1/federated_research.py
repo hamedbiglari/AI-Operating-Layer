@@ -193,7 +193,9 @@ class AcquireIn(BaseModel):
 
 @router.post("/sources/{source_id}/acquire-full-text")
 def acquire_full_text(source_id: UUID, body: AcquireIn, user: User = Editor, db: Session = Depends(get_db)) -> dict:
-    return svc.acquire_full_text(db, organization_id=user.organization_id, source_id=source_id, url=body.url)
+    return svc.acquire_full_text(
+        db, organization_id=user.organization_id, source_id=source_id, url=body.url, actor_user_id=user.id,
+    )
 
 
 class AttachFullTextIn(BaseModel):

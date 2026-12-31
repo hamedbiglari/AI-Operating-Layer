@@ -22,7 +22,7 @@ test('every key exists in both catalogues and no Persian value is empty or an En
 });
 
 test('no Persian word in the catalogue is a reversed copy of a project-known word', () => {
-  const src = readFileSync(new URL('visual-harness/check-persian.js', repo), 'utf8');
+  const src = readFileSync(new URL('ui-test-harness/check-persian.js', repo), 'utf8');
   const block = src.slice(src.indexOf('const KNOWN = ['), src.indexOf('];', src.indexOf('const KNOWN = [')));
   const hexWords = [...block.matchAll(/'([0-9a-f ]+)'/g)].flatMap((m) => m[1].split(' ')).filter((x) => /^([0-9a-f]{4})+$/.test(x));
   const known = new Set(hexWords.map((hw) => String.fromCodePoint(...hw.match(/.{4}/g).map((x) => parseInt(x, 16)))));

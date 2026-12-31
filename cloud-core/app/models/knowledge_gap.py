@@ -9,8 +9,8 @@ manual lifecycle (open -> in_progress -> resolved/dismissed).
 
 import uuid
 
-from sqlalchemy import CheckConstraint, Enum as SAEnum, ForeignKey, Index, String, Text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import CheckConstraint, Enum as SAEnum, ForeignKey, ForeignKeyConstraint, Index, String, Text, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -24,6 +24,12 @@ class KnowledgeGap(UUIDPrimaryKeyMixin, TimestampMixin, Base):
                         "(privacy_state IN ('shared', 'quarantined') AND owner_user_id IS NULL)",
                         name="ck_knowledge_gaps_privacy_owner"),
         Index("ix_knowledge_gaps_privacy_owner", "organization_id", "privacy_state", "owner_user_id"),
+        ForeignKeyConstraint(
+            ["source_evidence_conflict_id", "organization_id", "knowledge_object_id"],
+            ["evidence_conflicts.id", "evidence_conflicts.organization_id", "evidence_conflicts.knowledge_object_id"],
+            ondelete="RESTRICT", name="fk_knowledge_gaps_source_conflict_scope",
+        ),
+        UniqueConstraint("source_evidence_conflict_id", name="uq_knowledge_gaps_source_conflict"),
     )
     privacy_state: Mapped[str] = mapped_column(String(20), nullable=False, default="shared", server_default="shared")
     owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
@@ -40,6 +46,7 @@ class KnowledgeGap(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
         index=True,
     )
+    source_evidence_conflict_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     gap_type: Mapped[GapType] = mapped_column(
         SAEnum(GapType, name="gap_type", values_callable=lambda e: [m.value for m in e]),
         nullable=False,
@@ -62,6 +69,15 @@ class KnowledgeGap(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         SAEnum(GapRecommendedAction, name="gap_recommended_action", values_callable=lambda e: [m.value for m in e]),
         nullable=True,
     )
+
+    # Section 23: a gap records why it exists, what evidence exists, what is missing,
+    # the suggested resolution, and the full resolution history.
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    existing_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    missing_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    suggested_resolution: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolution_history: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    metadata_: Mapped[dict | None] = mapped_column("metadata", JSONB, nullable=True)
 
     knowledge_object: Mapped["KnowledgeObject"] = relationship(back_populates="gaps")  # noqa: F821
 

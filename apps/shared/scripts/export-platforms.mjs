@@ -54,6 +54,8 @@ export function platformFiles(name) {
   const read = (rel) => readFileSync(join(shared, rel));
   // The UI, complete (minus the development API config, replaced below).
   for (const rel of filesUnder(join(shared, 'app'))) files[`app/${rel}`] = read(`app/${rel}`);
+  // Branding is sourced from the owner-approved repository logo, not the convenience copy in app/.
+  files['app/brand/aiol-logo.svg'] = readFileSync(join(appsDir, '..', 'frontend', 'brand', 'aiol-logo.svg'));
   files['app/app-config.json'] = JSON.stringify({ apiBaseUrl: 'http://127.0.0.1:8010/api/v1', environment: 'development' }, null, 2) + '\n';
   // The native shell.
   for (const rel of ['Cargo.toml', 'Cargo.lock', 'build.rs', 'capabilities/default.json']) files[`src-tauri/${rel}`] = read(`src-tauri/${rel}`);
@@ -63,6 +65,11 @@ export function platformFiles(name) {
     const full = join(shared, 'src-tauri/icons', icon);
     if (statSync(full).isDirectory()) for (const rel of filesUnder(full)) files[`src-tauri/icons/${icon}/${rel}`] = readFileSync(join(full, rel));
     else files[`src-tauri/icons/${icon}`] = readFileSync(full);
+  }
+  if (name === 'windows') {
+    const windowsFiles = ['installer-hooks.nsh', 'wix/main.wxs'];
+    for (const rel of filesUnder(join(shared, 'src-tauri/nsis'))) windowsFiles.push(`nsis/${rel}`);
+    for (const rel of windowsFiles) files[`src-tauri/${rel}`] = read(`src-tauri/${rel}`);
   }
   // Platform-specific shell configuration: only this platform's bundles and icons.
   const conf = JSON.parse(read('src-tauri/tauri.conf.json'));

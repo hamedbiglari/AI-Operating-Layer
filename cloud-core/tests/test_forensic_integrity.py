@@ -83,7 +83,7 @@ def test_query_normalization_has_exactly_one_implementation() -> None:
 
 
 def test_every_tenant_scoped_model_has_organization_id() -> None:
-    """`organizations` is the only legitimate exception — it IS the tenant."""
+    """Tenant tables require organization scope; the platform budget is global."""
     import inspect
 
     import app.models as models
@@ -96,7 +96,7 @@ def test_every_tenant_scoped_model_has_organization_id() -> None:
         if not hasattr(obj, "__table__"):
             continue
         columns = {c.name for c in obj.__table__.columns}
-        if "organization_id" not in columns and obj.__tablename__ != "organizations":
+        if "organization_id" not in columns and obj.__tablename__ not in {"organizations", "promotional_budgets"}:
             missing.append(obj.__tablename__)
     assert missing == [], f"tenant-scoped tables without organization_id: {missing}"
 

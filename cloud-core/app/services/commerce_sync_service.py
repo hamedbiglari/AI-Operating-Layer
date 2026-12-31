@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import HTTPException, status as http_status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -344,11 +344,17 @@ def mark_failed(db: Session, *, job: SyncJob, error: str) -> SyncJob:
 
 
 def list_jobs(
-    db: Session, *, organization_id: UUID, status: SyncJobStatus | None,
+    db: Session, *, organization_id: UUID, user_id: UUID, status: SyncJobStatus | None,
     job_type: SyncJobType | None, limit: int, offset: int,
     sort: SortParams | None = None,
 ) -> tuple[list[SyncJob], int]:
-    base = select(SyncJob).where(SyncJob.organization_id == organization_id)
+    # Commerce jobs remain tenant-visible; document ingestion metadata is
+    # private to the job owner, including list totals and filtered results.
+    base = select(SyncJob).where(
+        SyncJob.organization_id == organization_id,
+        or_(SyncJob.job_type != SyncJobType.DOCUMENT_INGESTION,
+            SyncJob.owner_user_id == user_id),
+    )
     if status:
         base = base.where(SyncJob.status == status)
     if job_type:
@@ -358,7 +364,13 @@ def list_jobs(
     return list(rows), total
 
 
-def get_job_or_404(db: Session, *, job_id: UUID, organization_id: UUID) -> SyncJob:
-    return get_tenant_scoped_or_404(
-        db, SyncJob, job_id, organization_id=organization_id, not_found_message="Sync job not found"
-    )
+def get_job_or_404(db: Session, *, job_id: UUID, organization_id: UUID, user_id: UUID) -> SyncJob:
+    job = db.execute(select(SyncJob).where(
+        SyncJob.id == job_id,
+        SyncJob.organization_id == organization_id,
+        or_(SyncJob.job_type != SyncJobType.DOCUMENT_INGESTION,
+            SyncJob.owner_user_id == user_id),
+    )).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail="Sync job not found")
+    return job

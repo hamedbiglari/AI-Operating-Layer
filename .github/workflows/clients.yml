@@ -27,6 +27,10 @@ jobs:
         run: |
           node apps/shared/scripts/sync-design-system.mjs --check
           node apps/shared/scripts/export-platforms.mjs --check
+      - name: Install shared dependencies
+        run: npm ci --no-audit --no-fund
+        working-directory: apps/shared
+
       - name: Unit tests
         run: cd apps/shared && npm test
 
@@ -61,7 +65,7 @@ jobs:
           alembic upgrade head
           APP_ENV=development AIOL_SOURCE_STORE=$RUNNER_TEMP/src CORS_ALLOWED_ORIGINS=http://127.0.0.1:5174 \
             CLIENT_HELP_URL=https://help.aiol.example/ CLIENT_PRIVACY_URL=https://aiol.example/privacy \
-            SMTP_HOST=127.0.0.1 SMTP_PORT=2525 SMTP_STARTTLS=false \
+            SMTP_HOST=127.0.0.1 SMTP_PORT=2525 SMTP_STARTTLS=false SMTP_FROM='AIOL E2E <noreply@example.dev>' \
             nohup uvicorn app.main:app --host 127.0.0.1 --port 8010 > $RUNNER_TEMP/uvicorn.log 2>&1 &
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:8010/api/v1/health/live && break; sleep 1; done
       - name: Browser
@@ -153,6 +157,46 @@ jobs:
           npm ci --no-audit --no-fund
           npx tauri build ${{ matrix.args }}
           if [ -z "$APPLE_SIGNING_IDENTITY" ]; then echo "UNSIGNED build" >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Report release desktop bundle sizes
+        shell: bash
+        working-directory: ${{ matrix.dir }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync, existsSync, readdirSync, statSync } from 'node:fs';
+          import { join } from 'node:path';
+          const roots = [
+            'src-tauri/target/release/bundle',
+            'src-tauri/target/universal-apple-darwin/release/bundle',
+          ];
+          const packages = [];
+          function sizeOf(path) {
+            const info = statSync(path);
+            if (info.isFile()) return info.size;
+            return readdirSync(path).reduce((total, name) => total + sizeOf(join(path, name)), 0);
+          }
+          function collect(path) {
+            if (!existsSync(path)) return;
+            const info = statSync(path);
+            if (info.isFile()) {
+              if (/\.(exe|msi|dmg)$/i.test(path)) packages.push({ path, bytes: info.size });
+              return;
+            }
+            if (path.endsWith('.app')) {
+              packages.push({ path, bytes: sizeOf(path) });
+              return;
+            }
+            for (const name of readdirSync(path)) collect(join(path, name));
+          }
+          for (const root of roots) collect(root);
+          if (!packages.length) throw new Error('No Windows or macOS release package was found.');
+          const lines = packages.map((item) => {
+            const mib = (item.bytes / 1048576).toFixed(2);
+            const line = '- ' + item.path + ': ' + item.bytes + ' bytes (' + mib + ' MiB)';
+            console.log(line);
+            return line;
+          });
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, '## Release desktop package sizes\n' + lines.join('\n') + '\n');
+          NODE
       - uses: actions/upload-artifact@v7
         with:
           name: aiol-${{ runner.os }}
@@ -162,7 +206,7 @@ jobs:
           retention-days: 14
 
   android:
-    name: Package — Android (unsigned debug APK)
+    name: Package — Android ARM64 optimized test APK (60 MiB budget)
     needs: [ shared, shell-tests ]
     runs-on: ubuntu-24.04
     steps:
@@ -187,7 +231,7 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973"
-          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          rustup target add aarch64-linux-android
       - name: Build
         run: |
           # ANDROID_HOME is a runner shell variable, not a workflow env value, so NDK_HOME is set here.
@@ -195,15 +239,45 @@ jobs:
           cd apps/android
           npm ci --no-audit --no-fund
           bash scripts/mobile-setup.sh android
-          npx tauri android build --debug --apk
+          npx tauri android build --apk --target aarch64
+      - name: Sign installable test APK and report size
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="$(find apps/android/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print -quit)"
+          test -n "$apk"
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          key_path="$RUNNER_TEMP/aiol-test-signing.jks"
+          key_pass="$(openssl rand -hex 24)"
+          aligned="$RUNNER_TEMP/aiol-aligned.apk"
+          signed="$RUNNER_TEMP/AIOL-Android-ARM64-Release-Test.apk"
+          keytool -genkeypair -noprompt -keystore "$key_path" -storetype JKS -storepass "$key_pass" -keypass "$key_pass" \
+            -alias aiol-test -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=AIOL CI Test"
+          "$build_tools/zipalign" -f -p 4 "$apk" "$aligned"
+          "$build_tools/apksigner" sign --ks "$key_path" --ks-key-alias aiol-test \
+            --ks-pass "pass:$key_pass" --key-pass "pass:$key_pass" --out "$signed" "$aligned"
+          "$build_tools/apksigner" verify --verbose "$signed"
+          size_bytes="$(stat -c '%s' "$signed")"
+          size_mib="$(awk -v bytes="$size_bytes" 'BEGIN { printf "%.2f", bytes / 1048576 }')"
+          if [ "$size_bytes" -gt 62914560 ]; then
+            echo "::error::Optimized Android APK exceeds the 60 MiB download budget."
+            exit 1
+          fi
+          echo "Optimized ARM64 release-test APK: $size_bytes bytes ($size_mib MiB)"
+          {
+            echo "## Android optimized APK"
+            echo "- Variant: ARM64 release build, signed with a temporary CI test key"
+            echo "- Download size: $size_bytes bytes ($size_mib MiB)"
+            echo "- SHA-256: $(sha256sum "$signed" | cut -d ' ' -f 1)"
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
-          name: aiol-android-debug
-          path: apps/android/src-tauri/gen/android/app/build/outputs/
+          name: aiol-android-arm64-release-test
+          path: ${{ runner.temp }}/AIOL-Android-ARM64-Release-Test.apk
           retention-days: 14
 
   ios:
-    name: Build — iOS simulator (no signing)
+    name: Build — iOS simulator optimized release (no signing)
     needs: [ shared, shell-tests ]
     runs-on: macos-latest
     steps:
@@ -224,7 +298,25 @@ jobs:
           cd apps/ios
           npm ci --no-audit --no-fund
           bash scripts/mobile-setup.sh ios
-          npx tauri ios build --target aarch64-sim --debug
+          npx tauri ios build --target aarch64-sim
+      - name: Report optimized iOS simulator size
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync, existsSync, readdirSync, statSync } from 'node:fs';
+          import { join } from 'node:path';
+          const root = 'apps/ios/src-tauri/gen/apple/build/arm64-sim/AIOL.app';
+          function sizeOf(path) {
+            const info = statSync(path);
+            if (info.isFile()) return info.size;
+            return readdirSync(path).reduce((total, name) => total + sizeOf(join(path, name)), 0);
+          }
+          if (!existsSync(root)) throw new Error('Release simulator app was not produced.');
+          const bytes = sizeOf(root);
+          const mib = (bytes / 1048576).toFixed(2);
+          const line = '- Release simulator app: ' + bytes + ' bytes (' + mib + ' MiB)';
+          console.log(line);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, '## iOS simulator package size\n' + line + '\n');
+          NODE
       - uses: actions/upload-artifact@v7
         with:
           name: aiol-ios-simulator

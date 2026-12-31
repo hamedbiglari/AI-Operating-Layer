@@ -5,6 +5,16 @@ similarity search — the technical core of Phase 3.
 
 from fastapi.testclient import TestClient
 
+from app.services.chunking import chunk_text
+
+
+def test_paragraph_chunking_ignores_blank_delimiters_and_keeps_long_units():
+    assert chunk_text(" \r\n\t \r\n ") == []
+    assert chunk_text(
+        "\n\tA long first sentence. Short.\n\n  \t\n\n Last.  \n",
+        target_chars=10, overlap_chars=0,
+    ) == ["A long first sentence.", "Short.", "Last."]
+
 
 def _create_document(client: TestClient, headers: dict, content: str, title: str = "Doc") -> dict:
     source = client.post(

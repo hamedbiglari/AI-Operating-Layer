@@ -35,6 +35,17 @@ def test_a_post_is_drafted_edited_with_history_and_published(client: TestClient,
     assert one["references"][0]["title"] == "Citing Medicine" and len(one["history"]) == 2
 
 
+def test_post_addresses_are_unique_within_language_and_tenant(client, register_org):
+    org, other = register_org(), register_org()
+    existing = _post(client, org)
+    duplicate = client.post(f"{W}/posts", headers=org["headers"], json={
+        "lang": "en", "slug": existing["slug"], "title": "Duplicate address", "body": "Second draft",
+    })
+    assert duplicate.status_code == 409, duplicate.text
+    assert client.get(f"{W}/posts", headers=org["headers"]).json()["total"] == 1
+    assert _post(client, other)["id"] != existing["id"]
+
+
 def test_a_draft_is_not_public_and_publishing_needs_an_author_and_a_body(client: TestClient, register_org) -> None:
     org = register_org()
     p = _post(client, org, author_name=None)
@@ -73,6 +84,9 @@ def test_sections_are_seeded_from_the_real_page_and_the_hero_cannot_be_hidden(cl
     secs = client.get(f"{W}/sections?page=home&lang=en", headers=org["headers"]).json()
     assert secs[0]["section_key"] == "hero" and len(secs) == 17 and not {"platform", "capabilities"} & {x["section_key"] for x in secs} and all(s["enabled"] for s in secs)
     hero, faq = secs[0], next(s for s in secs if s["section_key"] == "faq")
+    other = register_org()
+    assert client.patch(f"{W}/sections/{faq['id']}", headers=other["headers"],
+                        json={"enabled": False}).status_code == 404
     assert client.patch(f"{W}/sections/{hero['id']}", headers=org["headers"], json={"enabled": False}).status_code == 422
     r = client.patch(f"{W}/sections/{faq['id']}", headers=org["headers"], json={"enabled": False, "heading": "Common questions"})
     assert r.json()["enabled"] is False and r.json()["heading"] == "Common questions"
@@ -97,13 +111,24 @@ def test_unsubscribe_by_token_export_and_erasure(client: TestClient, register_or
     org = register_org()
     client.post(f"/api/v1/public/website/{_slug(org)}/subscribe",
                 json={"email": "=cmd@example.com", "consent": True, "consent_text": "I agree to the newsletter.",
-                      "source": "=HYPERLINK(\"https://example.invalid\",\"click\")"})
+                      "source": "  =123"})
     token = db_session.execute(text("SELECT unsubscribe_token FROM newsletter_subscribers")).scalar_one()
-    client.get(f"/api/v1/public/website/{_slug(org)}/unsubscribe?token={token}")
+    other = register_org()
+    wrong_tenant = client.get(f"/api/v1/public/website/{_slug(other)}/unsubscribe", params={"token": token})
+    assert wrong_tenant.status_code == 200 and wrong_tenant.json() == {"status": "unsubscribed"}
+    active = client.get(f"{W}/subscribers", headers=org["headers"]).json()["items"][0]
+    assert active["status"] == "subscribed"
+    assert client.delete(f"{W}/subscribers/{active['id']}", headers=other["headers"]).status_code == 404
+
+    url = f"/api/v1/public/website/{_slug(org)}/unsubscribe"
+    assert client.get(url, params={"token": token}).json() == {"status": "unsubscribed"}
     sub = client.get(f"{W}/subscribers", headers=org["headers"]).json()["items"][0]
     assert sub["status"] == "unsubscribed" and sub["unsubscribed_at"]
+    assert client.get(url, params={"token": token}).json() == {"status": "unsubscribed"}
+    after_retry = client.get(f"{W}/subscribers", headers=org["headers"]).json()["items"][0]
+    assert after_retry["unsubscribed_at"] == sub["unsubscribed_at"]
     csv = client.get(f"{W}/subscribers/export.csv", headers=org["headers"]).text
-    assert "'=cmd@example.com" in csv and "'=HYPERLINK(" in csv and "consented_at" in csv
+    assert "'=cmd@example.com" in csv and "'  =123" in csv and "consented_at" in csv
     assert client.delete(f"{W}/subscribers/{sub['id']}", headers=org["headers"]).status_code == 204
     assert client.get(f"{W}/subscribers", headers=org["headers"]).json()["total"] == 0
 
@@ -114,6 +139,7 @@ def test_website_management_is_admin_only_and_tenant_isolated(client: TestClient
     assert client.get(f"{W}/posts/{p['id']}", headers=y["headers"]).status_code == 404
     assert client.get(f"{W}/posts", headers=y["headers"]).json()["total"] == 0
     assert client.get(f"/api/v1/public/website/{_slug(y)}/posts").json() == []
+    assert client.get("/api/v1/public/website/unregistered-test-site/posts").status_code == 404
     assert client.get(f"{W}/posts").status_code in (401, 403)
 
 

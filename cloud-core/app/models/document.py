@@ -64,7 +64,7 @@ class Document(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         server_default=DocumentExtractionStatus.PENDING.value,
     )
 
-    source: Mapped["Source"] = relationship(back_populates="documents")  # noqa: F821
+    source: Mapped["Source"] = relationship(back_populates="documents", foreign_keys=[source_id])  # noqa: F821
     chunks: Mapped[list["DocumentChunk"]] = relationship(  # noqa: F821
         back_populates="document", cascade="all, delete-orphan", order_by="DocumentChunk.chunk_index"
     )

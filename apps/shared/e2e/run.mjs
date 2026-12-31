@@ -9,7 +9,7 @@
 import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 
-// Same convention as visual-harness/e2e: PLAYWRIGHT_CORE points at a playwright-core install (CI), otherwise the
+// Same convention as ui-test-harness/e2e: PLAYWRIGHT_CORE points at a playwright-core install (CI), otherwise the
 // globally installed `playwright` is used.
 const require = createRequire(import.meta.url);
 function loadPlaywright() {
@@ -76,11 +76,11 @@ async function signIn(page, who) {
 
 const server = await start(PORT);
 // SEC-login-code-lockout: AI Core's real SMTP sender delivers sign-in codes to this local catcher (E2E_SMTP_PORT; AI Core
-// must run with SMTP_HOST=127.0.0.1, SMTP_PORT=<the same port>, SMTP_STARTTLS=false). Without it the code sign-in
+// must run with SMTP_HOST=127.0.0.1, SMTP_PORT=<the same port>, SMTP_STARTTLS=false, SMTP_FROM=<sender>). Without it the code sign-in
 // below fails loudly rather than being skipped.
 const SMTP_PORT = Number(process.env.E2E_SMTP_PORT || 0);
 const catcher = SMTP_PORT ? await startCatcher(SMTP_PORT) : null;
-// PW_EXE: an installed Chromium to use instead of the one matching playwright-core (as in visual-harness/e2e).
+// PW_EXE: an installed Chromium to use instead of the one matching playwright-core (as in ui-test-harness/e2e).
 const browser = await chromium.launch(process.env.PW_EXE ? { executablePath: process.env.PW_EXE } : {});
 try {
   const owner = await makeOrg('owner');
@@ -161,11 +161,12 @@ try {
   const answer = page.locator('.msg--assistant').first();
   await answer.waitFor({ timeout: 30000 });
   const state = await answer.getAttribute('data-state');
+  const visibleAnswerText = (await answer.locator('.msg__body').allTextContents()).join('').trim();
   check('answers can be rated helpful / not helpful', (await answer.locator('button[aria-label="Helpful"]').count()) === 1);
   check('the answer arrived over the streaming endpoint', requests.some((u) => u.endsWith('/messages/stream')));
   check('answer rendered with a server answer state', !!state, state);
-  check('NEEDS_USER_SOURCE (no topic granted) is shown with its limitation, not an invented answer',
-        state === 'NEEDS_USER_SOURCE' && (await answer.locator('.limitation').count()) === 1);
+  check('NEEDS_USER_SOURCE (no topic granted) asks for a source and shows no invented answer',
+        state === 'NEEDS_USER_SOURCE' && (await answer.locator('.limitation:visible').filter({ hasText: /add a relevant topic or source/i }).count()) === 1 && visibleAnswerText === '');
   check('user turn is confirmed (no pending/failed marker left)',
         (await page.locator('.msg--user .delivery').count()) === 0);
   await page.waitForTimeout(300);
@@ -209,7 +210,7 @@ try {
   check('Settings has no theme switch', await page.locator('dialog [data-theme]').count() === 0);
 
   // Device Intelligence: registered + verified in the background, visible in Settings and to the admin
-  const status = await page.locator('dialog [role="status"]').first().textContent();
+  const status = await page.locator('dialog #device-intelligence-status').textContent();
   check('installation verification status shown in Settings', /verified|registered/.test(status ?? ''), status);
   const adminList = await api('/devices/admin/credentials', { token: owner.token });
   const cred = adminList.data.items?.[0];
@@ -320,7 +321,7 @@ try {
   // Sign in with an emailed code through the real UI: AI Core emails it, the catcher receives it, the code and the
   // challenge of that request go to /auth/native/session.
   if (!catcher) check('emailed-code sign-in: E2E_SMTP_PORT is set (an SMTP catcher receives the code)', false,
-                      'set E2E_SMTP_PORT and start AI Core with SMTP_HOST=127.0.0.1 SMTP_PORT=<port> SMTP_STARTTLS=false');
+                      'set E2E_SMTP_PORT and start AI Core with SMTP_HOST=127.0.0.1 SMTP_PORT=<port> SMTP_STARTTLS=false SMTP_FROM=<sender>');
   else {
     const codeCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const cp = await codeCtx.newPage();
@@ -332,8 +333,8 @@ try {
     await cp.getByRole('button', { name: 'Email me a code' }).click();
     const got = await waitUntil(() => catcher.messages.length > already, 15000);
     const mail = catcher.messages.at(-1);
-    const emailed = got && /\b(\d{8})\b/.exec(mail.raw);
-    check('emailed-code sign-in: the catcher received one message for this address, with an 8-digit code',
+    const emailed = got && /\b(\d{6})\b/.exec(mail.raw);
+    check('emailed-code sign-in: the catcher received one message for this address, with an six-digit code',
           !!(got && emailed && mail.to.some((t) => t.includes(owner.email))),
           got ? `to=${mail.to.join(',')} code=${emailed ? 'found' : 'missing'}` : 'no email captured within 15 s');
     if (emailed) {

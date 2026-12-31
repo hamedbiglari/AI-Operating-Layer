@@ -63,12 +63,19 @@ _TIMESTAMPS = {"created_at": "created_at", "updated_at": "updated_at"}
 _CREATED_ONLY = {"created_at": "created_at"}
 
 SORTABLE_FIELDS: dict[str, dict[str, str]] = {
+    "SupportTicket": {**_TIMESTAMPS, "subject": "subject", "category": "category", "priority": "priority",
+                       "status": "status", "language": "language", "last_message_at": "last_message_at",
+                       "closed_at": "closed_at"},
     # --- AI Center (REQ-AIC-*, REQ-KW-*)
     "AIProvider": {**_TIMESTAMPS, "name": "name", "verification_status": "verification_status"},
     "AIProviderAccount": {**_TIMESTAMPS, "label": "label", "health_status": "health_status",
                           "failure_count": "failure_count", "last_used_at": "last_used_at"},
     "AIHealthEvent": {**_TIMESTAMPS, "observed_at": "observed_at", "status": "status"},
-    "AIModel": {**_TIMESTAMPS, "name": "name", "status": "status", "context_window": "context_window"},
+    "AIModel": {**_TIMESTAMPS, "name": "name", "status": "status", "context_window": "context_window",
+                "approval_status": "approval_status", "availability": "availability",
+                "input_price_per_million": "input_price_per_million", "output_price_per_million": "output_price_per_million",
+                "price_verified_at": "price_verified_at", "performance_score": "performance_score",
+                "popularity_score": "popularity_score", "release_date": "release_date"},
     "AIRoutingPolicy": {**_TIMESTAMPS, "name": "name", "mode": "mode"},
     "AIWorkingMemory": {**_TIMESTAMPS, "kind": "kind", "version": "version"},
     "AIDiscoveryEntry": {**_TIMESTAMPS, "name": "name", "status": "status", "last_verified_at": "last_verified_at"},
@@ -116,10 +123,15 @@ SORTABLE_FIELDS: dict[str, dict[str, str]] = {
     "Relationship": {**_TIMESTAMPS, "predicate": "predicate", "status": "status"},
     "KnowledgeGap": {**_TIMESTAMPS, "gap_type": "gap_type", "priority": "priority",
                      "status": "status"},
+    "GraphSavedView": {**_CREATED_ONLY, "name": "name", "node_type": "node_type"},
+    "RelationshipEvidence": {**_CREATED_ONLY, "relation": "relation"},
     # --- Phase 3
     "Source": {**_TIMESTAMPS, "title": "title", "source_type": "source_type",
                "reliability_score": "reliability_score", "publication_date": "publication_date"},
     "Document": {**_TIMESTAMPS, "title": "title", "extraction_status": "extraction_status"},
+    "DocumentConversion": {**_TIMESTAMPS, "conversion_status": "conversion_status",
+                         "processing_state": "processing_state", "completed_at": "completed_at",
+                         "is_current": "is_current", "needs_review": "needs_review", "trigger": "trigger"},
     # chunk_index is the natural reading order of a document, so it is both
     # sortable and the default.
     "DocumentChunk": {**_CREATED_ONLY, "chunk_index": "chunk_index"},
@@ -226,6 +238,13 @@ SORTABLE_FIELDS: dict[str, dict[str, str]] = {
     "SearchDemandEvent": {**_CREATED_ONLY, "occurred_at": "occurred_at",
                           "demand_source": "demand_source", "actor_type": "actor_type",
                           "result_count": "result_count", "geo_country": "geo_country"},
+    # --- Phase 16/19 additions (47-section master prompt)
+    "AIEscalationPolicy": {**_TIMESTAMPS, "name": "name", "enabled": "enabled",
+                           "max_escalations": "max_escalations",
+                           "allow_paid_escalation": "allow_paid_escalation",
+                           "max_cost_per_job": "max_cost_per_job"},
+    "SynthesisReviewProtocol": {**_TIMESTAMPS, "method": "method", "title": "title",
+                                "knowledge_object_id": "knowledge_object_id"},
 }
 
 

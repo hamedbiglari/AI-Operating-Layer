@@ -7,12 +7,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     APP_ENV=production \
     APP_DEBUG=false \
-    AIOL_SOURCE_STORE=/var/lib/aiol/sources
+    AIOL_SOURCE_STORE=/var/lib/aiol/sources \
+    DOCUMENT_OCR_LANGUAGES=eng+fas
 
 WORKDIR /app
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential libpq-dev curl \
+    && apt-get install -y --no-install-recommends build-essential libpq-dev curl tesseract-ocr tesseract-ocr-eng tesseract-ocr-fas \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .

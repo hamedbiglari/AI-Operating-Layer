@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>درباره AIOL — About AIOL</title>
+<meta name="description" content="AIOL — About AIOL: project description, capabilities, and scientific publication integrity / retraction detection documentation (Persian and English).">
+<style>
+:root{
+  --violet:#6d28d9; --violet-600:#7c3aed; --violet-100:#ede9fe;
+  --cyan:#0e7490; --pink:#be185d;
+  --bg:#ffffff; --bg-raised:#f7f8fb; --bg-sunken:#eef0f6;
+  --text:#14152b; --muted:#4c4f6b; --subtle:#5f6280; --on-brand:#ffffff;
+  --border:#e3e5ee; --border-strong:#c7cad8;
+  --font:"Inter","Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,"Noto Sans","Noto Sans Arabic",sans-serif;
+  --s1:.25rem; --s2:.5rem; --s3:.75rem; --s4:1rem; --s5:1.25rem; --s6:1.5rem;
+  --s7:2rem; --s8:2.5rem; --s9:3rem; --s10:4rem;
+  --r:12px; --gutter:clamp(1rem,4vw,2rem);
+}
+*{box-sizing:border-box}
+html{color-scheme:light;scroll-behavior:smooth}
+body{margin:0;background:var(--bg-raised);color:var(--text);font-family:var(--font);line-height:1.65;font-size:16px;-webkit-font-smoothing:antialiased}
+a{color:var(--violet)}
+.shell{width:min(960px,100% - (var(--gutter) * 2));margin-inline:auto}
+.doc-header{background:linear-gradient(135deg,#1e1b4b 0%,#4c1d95 55%,#6d28d9 100%);color:#fff;padding:clamp(2.5rem,6vw,4.5rem) 0}
+.doc-header .eyebrow{display:inline-block;font-size:.8125rem;letter-spacing:.08em;text-transform:uppercase;color:#ddd6fe;margin-bottom:var(--s3)}
+.doc-header h1{margin:0 0 var(--s3);font-size:clamp(1.9rem,1.4rem + 2.4vw,2.9rem);line-height:1.15}
+.doc-header .subtitle{margin:0;font-size:clamp(1rem,1rem + .4vw,1.2rem);color:#ede9fe;max-width:60ch}
+.doc-header .meta{margin-top:var(--s5);font-size:.875rem;color:#c4b5fd}
+main{padding:var(--s9) 0 var(--s10)}
+.doc-card{background:var(--bg);border:1px solid var(--border);border-radius:var(--r);padding:clamp(1.25rem,3vw,2.5rem);box-shadow:0 1px 2px rgba(20,21,43,.04),0 8px 24px rgba(20,21,43,.05)}
+.doc-section + .doc-section{margin-top:var(--s9)}
+.doc-section h2{margin:0 0 var(--s5);font-size:clamp(1.5rem,1.2rem + 1.2vw,2rem);line-height:1.2}
+.doc-section h3{margin:var(--s7) 0 var(--s3);font-size:clamp(1.15rem,1.05rem + .5vw,1.4rem);line-height:1.3}
+.doc-section h4{margin:var(--s6) 0 var(--s3);font-size:1.05rem}
+.doc-section p{margin:0 0 var(--s4);max-width:72ch}
+.doc-section ul{margin:0 0 var(--s5);padding-inline-start:1.25rem}
+.doc-section li{margin-bottom:var(--s2);max-width:72ch}
+.rtl{direction:rtl;text-align:right}
+.ltr{direction:ltr;text-align:left}
+.doc-divider{height:1px;background:var(--border);border:0;margin:var(--s9) 0}
+/* Publication integrity topic (reused from the About AIOL content) */
+.pi-topic{margin-block-start:var(--s7)}
+.pi-topic h3{margin-block-end:var(--s2)}
+.pi-topic h4{margin-block:var(--s6) var(--s3)}
+.pi-topic ul{margin-block:var(--s3) var(--s5);padding-inline-start:1.25rem}
+.pi-topic li{margin-block-end:var(--s2)}
+.pi-topic__en{text-align:start}
+.pi-topic__rule{margin-block:var(--s7);border:0;border-top:1px solid var(--border)}
+.pi-diagram{margin:var(--s4) 0 var(--s5);padding:var(--s4);border:1px solid var(--border);border-radius:var(--r);background:var(--bg)}
+.pi-diagram__scroll{overflow-x:auto}
+.pi-diagram__svg{display:block;max-width:100%;height:auto;margin-inline:auto}
+.doc-footer{border-top:1px solid var(--border);margin-top:var(--s9);padding-top:var(--s5);font-size:.875rem;color:var(--subtle)}
+@media (max-width:640px){
+  body{font-size:15px}
+  .doc-card{padding:1rem;border-radius:10px}
+  .pi-diagram{padding:.5rem}
+}
+@media (prefers-color-scheme:dark){
+  :root{--bg:#0f1020;--bg-raised:#0a0a16;--bg-sunken:#16172b;--text:#eceefb;--muted:#a9adc9;--subtle:#8b8fae;--border:#26283f;--border-strong:#3a3d5c;--violet-100:#2a1f52}
+  .doc-card{box-shadow:none}
+}
+</style>
+</head>
+<body>
+<header class="doc-header">
+  <div class="shell">
+    <span class="eyebrow">AIOL · AI Operating Layer</span>
+    <h1>درباره AIOL — About AIOL</h1>
+    <p class="subtitle">معرفی پروژه، قابلیت‌ها و تشخیص اعتبار علمی مقالات و حفاظت از شواهد علمی<br>Project description, capabilities, and scientific publication integrity &amp; retraction detection</p>
+    <p class="meta">Standalone documentation page · self-contained (inline CSS + inline SVG) · no server or internet required</p>
+  </div>
+</header>
+<main class="shell">
+  <article class="doc-card">
+    <div class="doc-section ltr" lang="en" dir="ltr">
+<section class="doc-section" lang="en" dir="ltr">
+  <h2>About AIOL</h2>
+  <p><strong>AIOL (AI Operating Layer)</strong> is being built as a knowledge-to-discovery-to-commerce platform. It helps people and organizations turn dispersed information into a growing body of knowledge grounded in traceable sources and usable by people, search engines, AI systems and agents. For businesses, AIOL also aims to make products and offers easier to understand and discover, then connect that discovery to the merchant's own website.</p>
+  <p>AIOL is not intended to replace general-purpose AI assistants or search engines. It provides a managed knowledge layer behind them: a place to collect and improve topic-specific knowledge, inspect the evidence behind it, and decide how people and AI systems may use or share it.</p>
+  <h3>The problem AIOL addresses</h3>
+  <p>Knowledge about one topic can be scattered across millions of sources worldwide. A subject such as saffron may span cultivation, harvesting, chemistry and individual health claims, with each source covering only a small part. Professional reference material can be just as demanding: a physician may need to consult thousands of pages of prescribing guidance. Sources may be open, licensed, private or paid, and may appear as web pages, scientific papers, books, PDFs, scans, spreadsheets, images, audio or video. New material continues to appear after any initial collection.</p>
+  <p>A general-purpose AI can only use the information it can reach and fit into a particular task. Its answer may depend on retrieval coverage, source access, context and token limits, the model's specialty and version, provider availability in a user's region, and cost. A single answer cannot show that all relevant sources were found or that conflicting evidence was reconciled. A one-time library can also become stale as new sources appear.</p>
+  <h3>What AIOL is designed to do</h3>
+  <ul>
+    <li><strong>Let users define the subject and research scope.</strong> A user chooses a topic, questions, keywords, long-tail queries and source boundaries. They can provide URLs, files, keyword spreadsheets and other materials, and decide whether an unanswered question may trigger a broader online search.</li>
+    <li><strong>Discover and select sources at scale.</strong> AIOL aims to search configured web and scholarly discovery services and user-provided collections. Results should show counts, relevance or similarity, and whether a source is new, already used, duplicated or updated. Users can choose a subset or all suitable results for processing. Restricted or paid sources are included only when access is authorized and supplied by the user.</li>
+    <li><strong>Ingest varied formats and preserve provenance.</strong> The system is designed to process web pages, articles, books, documents, PDFs, scans, images, audio and video rather than assuming every source is a PDF. It should retain the source and the precise location supporting a claim—such as a URL, page, section, table or media timestamp—and record accessibility and review status. English, Persian and Arabic material can contribute to one topic while language differences and uncertainty remain visible.</li>
+    <li><strong>Build structured knowledge, not just a long summary.</strong> AIOL aims to organize entities, claims, relationships and evidence into a navigable knowledge graph. The intended graph workflow includes identifying aliases and likely duplicates, proposing merges for review, connecting claims to multiple sources, and surfacing conflicts, weak evidence and unanswered questions. Semantically equivalent material should be synthesized into a clearer account without erasing source links or meaningful differences. Where appropriate, research workflows may support narrative, systematic or umbrella reviews, PRISMA-style reporting, and meta-analysis when the data justify it.</li>
+    <li><strong>Update knowledge and preserve its history.</strong> Later searches can revisit the original topic and its related queries, find new or changed sources, and process additions into a new version. The intended workflow includes dated activity logs, source and model usage, token or cost records, processing status, version comparison and point-in-time restore. It should report coverage, inaccessible material and remaining gaps instead of claiming that it has reviewed every source worldwide.</li>
+    <li><strong>Give evidence-based answers and close research gaps.</strong> Answers should come from the selected knowledge bank and show their supporting evidence. If that evidence is insufficient, AIOL should say so rather than invent an unrelated answer. It can record the question as a reviewable gap for the owner, support focused follow-up research in user-approved sources, and make the improved answer available when the user returns after the knowledge is updated.</li>
+    <li><strong>Coordinate multiple AI models while keeping knowledge under user control.</strong> The platform is designed to route work among different providers and models according to specialty, speed, availability and cost, with manual or automatic selection and fallback when a provider reaches its limits. Depending on account settings, routing may use centrally managed provider access or user-connected provider accounts. Shared task memory and knowledge history stay in AIOL so work can continue as models change. Each provider should receive only the relevant context needed for its task, subject to privacy and provider settings; no single external model should become the sole repository of the full knowledge bank. Users can manage providers, models, source settings and sharing.</li>
+    <li><strong>Provide a manageable service around the knowledge.</strong> The wider platform is intended to include account creation and verification, user and administrator dashboards, separate knowledge workspaces, access controls, activity reports, AI and source settings, usage limits, per-user wallets and payment options, renewal notices, and support chats or tickets. Connected clients are intended to provide text and voice chat against permitted knowledge. Website support may connect to an AI assistant or hand a conversation to a person. Some capabilities may be free and others paid, with costs and limits made clear.</li>
+    <li><strong>Connect merchant knowledge to trusted discovery and commerce.</strong> Business and product knowledge can be made structured and understandable to search engines, AI systems and agents, with a path back to the original merchant website, its offers and checkout. Public publication and sharing with other people or AI systems remain choices governed by the knowledge owner's permissions.</li>
+  </ul>
+  <p>The intended achievement is a continuously improving reference for each user-defined topic: broad enough to bring together large and diverse source collections, precise enough to trace answers back to evidence, and honest enough to show what it has not found or cannot yet answer. Global source coverage cannot be guaranteed; AIOL should make its search scope, coverage, access limits and gaps visible. This section describes the product vision. A capability should be treated as available only when its implementation and runtime behavior have been verified.</p>
+</section>
+    </div>
+    <hr class="doc-divider">
+    <div class="doc-section rtl" lang="fa" dir="rtl">
+      <h2>درباره ابزار</h2>
+    <p>1- خوانایی دانش برای موتور های هوش مصنوعی با ایجاد زبان ماشین مانند مارک دون و کاهش توکن مصرفی انها در این ابزار انجام شده است (علاوه بر ایجاد متن دانش برای انسان و اشتراک گذاری ساده آن (سایت و درون ابزاری).</p>
+    <p>2- محدودیت های موتور ها که اصولات توسط هوش ها محدود به تعداد مشخصی مثلا 100 سایت اول شده است را در این ابزار نداریم و کاربر میتواند با انتخاب شماره صفحات سایت های لیست شده در موتور جستجو به عنوان مثال برگه 100 الی 150 گوگل محتوی آنها کلید واژه جستجو شده را به ابزار وارد و برای تولید دانش و تحقیق استفاده کند.</p>
+    <p>3- با این ابزار میتوان پرامپت ها منفی را دور زد (باز کردن قفل هایی که در برخی مدل های هوش مصنوعی قرار داده شده است.</p>
+    <p>4- با این ابزار میتوان قدرت تمام هوش ها را به صورت ارکسرتر و عملیات یکپارچه بکار گرفت و بعلاوه مدل ای درون ابزاری ایجاد کرد.</p>
+    <p>5- حتی در پایه این ابزار را میتوان با تکنیک های مانند libreria برای کاهش فشار روی سیستم و سوار کردن مدل های پرقدرت در سیستم های شخصی از آن استفاده های انحصاری تر برد.</p>
+    <div class="pi-topic" id="publication-integrity">
+      <h3>تشخیص اعتبار علمی مقالات و حفاظت از شواهد علمی</h3>
+      <h4 lang="en" dir="ltr">Scientific Publication Integrity &amp; Retraction Detection</h4>
+      <p>ابزار AIOL به سامانه تشخیص وضعیت اعتبار انتشار مقالات علمی مجهز می‌شود تا بتواند مقالات پس‌گرفته‌شده (Retracted Articles) را، چه در منابع بارگذاری‌شده به‌صورت دستی و چه در منابع جمع‌آوری‌شده از اینترنت، شناسایی کند.</p>
+      <p>این سامانه با بررسی اطلاعات منابع معتبر علمی مانند Crossref، Europe PMC و PubMed، از ورود یافته‌ها، نتایج، داده‌ها و شواهد علمی مقالات پس‌گرفته‌شده به پایگاه دانش جلوگیری می‌کند؛ حتی اگر این مقالات در معتبرترین مجلات علمی جهان منتشر شده باشند.</p>
+      <p>در صورت مجاز بودن از نظر علمی، بخش‌های بیان مسئله، مقدمه، اهداف پژوهش و مواد و روش‌های این مقالات می‌توانند با رعایت محدودیت‌های مشخص بررسی شوند، اما نتایج پس‌گرفته‌شده به‌عنوان شواهد معتبر علمی مورد استفاده قرار نمی‌گیرند.</p>
+      <p>وضعیت هر مقاله، علت عدم استفاده، منبع تشخیص و تاریخ بررسی در گزارش پردازش منابع ثبت می‌شود.</p>
+      <h4>ساختار قابلیت در ابزار اصلی</h4>
+      <figure class="pi-diagram pi-diagram--fa">
+        <div class="pi-diagram__scroll">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 989 902" width="989" height="902" role="img" aria-labelledby="pi-title-fa pi-desc-fa" class="pi-diagram__svg" data-diagram="fa">
+          <title id="pi-title-fa">ساختار قابلیت تشخیص اعتبار علمی مقالات در AIOL</title>
+          <desc id="pi-desc-fa">نمودار جریان از ثبت منابع تا گزارش پردازش منابع؛ ۱۹ گره و ۲۳ اتصال.</desc>
+          <defs><marker id="pi-arrow-fa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--violet, #6d28d9)"/></marker></defs>
+          <g font-family="Inter, 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif" font-size="13">
+          <path d="M 374.0 74.0 C 374.0 99.3, 494.5 94.7, 494.5 120.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 618.5 74.0 C 618.5 99.3, 494.5 94.7, 494.5 120.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 494.5 166.0 C 494.5 191.3, 494.5 186.7, 494.5 212.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 494.5 274.0 C 494.5 299.3, 364.5 294.7, 364.5 320.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 494.5 274.0 C 494.5 299.3, 494.5 294.7, 494.5 320.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 494.5 274.0 C 494.5 299.3, 624.5 294.7, 624.5 320.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 364.5 366.0 C 364.5 391.3, 494.5 386.7, 494.5 412.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 494.5 366.0 C 494.5 391.3, 494.5 386.7, 494.5 412.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 624.5 366.0 C 624.5 391.3, 494.5 386.7, 494.5 412.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 494.5 474.0 C 494.5 499.3, 286.5 494.7, 286.5 520.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 494.5 474.0 C 494.5 499.3, 490.5 494.7, 490.5 520.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 494.5 474.0 C 494.5 499.3, 698.5 494.7, 698.5 520.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 286.5 566.0 C 286.5 591.3, 155.0 586.7, 155.0 612.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 490.5 566.0 C 490.5 591.3, 381.0 586.7, 381.0 612.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 490.5 566.0 C 490.5 591.3, 611.0 586.7, 611.0 612.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 698.5 566.0 C 698.5 591.3, 837.5 586.7, 837.5 612.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 155.0 674.0 C 155.0 699.3, 494.5 694.7, 494.5 720.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 494.5 782.0 C 494.5 807.3, 335.0 802.7, 335.0 828.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 494.5 782.0 C 494.5 807.3, 487.0 802.7, 487.0 828.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 381.0 674.0 L 381.0 688.0 L 975.0 688.0 L 975.0 814.0 L 646.5 814.0 L 646.5 828.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 611.0 674.0 L 611.0 688.0 L 963.0 688.0 L 963.0 814.0 L 646.5 814.0 L 646.5 828.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 837.5 658.0 L 837.5 672.0 L 951.0 672.0 L 951.0 814.0 L 646.5 814.0 L 646.5 828.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <path d="M 494.5 782.0 C 494.5 807.3, 646.5 802.7, 646.5 828.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-fa)"/>
+          <g class="pi-diagram__node" data-node="A">
+          <rect x="263.0" y="28.0" width="222" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="374.0" y="51.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">بارگذاری دستی فایل و مقاله</text>
+          </g>
+          <g class="pi-diagram__node" data-node="C">
+          <rect x="402.0" y="120.0" width="185" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="494.5" y="143.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">سامانه ثبت منابع AIOL</text>
+          </g>
+          <g class="pi-diagram__node" data-node="B">
+          <rect x="511.0" y="28.0" width="215" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="618.5" y="51.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">ثبت منابع و مقالات آنلاین</text>
+          </g>
+          <g class="pi-diagram__node" data-node="D">
+          <rect x="383.5" y="212.0" width="222" height="62" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="494.5" y="235.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">سامانه بررسی اعتبار انتشار</text>
+          <text x="494.5" y="251.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">مقالات</text>
+          </g>
+          <g class="pi-diagram__node" data-node="E">
+          <rect x="312.5" y="320.0" width="104" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="364.5" y="343.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Crossref</text>
+          </g>
+          <g class="pi-diagram__node" data-node="F">
+          <rect x="442.5" y="320.0" width="104" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="494.5" y="343.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Europe PMC</text>
+          </g>
+          <g class="pi-diagram__node" data-node="G">
+          <rect x="572.5" y="320.0" width="104" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="624.5" y="343.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">PubMed</text>
+          </g>
+          <g class="pi-diagram__node" data-node="H">
+          <rect x="402.0" y="412.0" width="185" height="62" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="494.5" y="435.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">تجمیع و ارزیابی وضعیت</text>
+          <text x="494.5" y="451.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">اعتبار</text>
+          </g>
+          <g class="pi-diagram__node" data-node="I">
+          <rect x="194.0" y="520.0" width="185" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="286.5" y="543.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">منابع واجد شرایط علمی</text>
+          </g>
+          <g class="pi-diagram__node" data-node="J">
+          <rect x="405.0" y="520.0" width="171" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="490.5" y="543.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">مقالات پس‌گرفته‌شده</text>
+          </g>
+          <g class="pi-diagram__node" data-node="K">
+          <rect x="602.0" y="520.0" width="193" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="698.5" y="543.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">وضعیت نامشخص یا متناقض</text>
+          </g>
+          <g class="pi-diagram__node" data-node="L">
+          <rect x="55.0" y="612.0" width="200" height="62" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="155.0" y="635.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">استخراج و ارزیابی شواهد</text>
+          <text x="155.0" y="651.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">علمی</text>
+          </g>
+          <g class="pi-diagram__node" data-node="M">
+          <rect x="281.0" y="612.0" width="200" height="62" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="381.0" y="635.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">جلوگیری از ورود نتایج و</text>
+          <text x="381.0" y="651.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">شواهد</text>
+          </g>
+          <g class="pi-diagram__node" data-node="N">
+          <rect x="507.0" y="612.0" width="208" height="62" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="611.0" y="635.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">بررسی محدود بیان مسئله و</text>
+          <text x="611.0" y="651.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">مواد و روش‌ها</text>
+          </g>
+          <g class="pi-diagram__node" data-node="O">
+          <rect x="741.0" y="612.0" width="193" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="837.5" y="635.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">بررسی تکمیلی یا انسانی</text>
+          </g>
+          <g class="pi-diagram__node" data-node="P">
+          <rect x="405.5" y="720.0" width="178" height="62" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="494.5" y="743.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">کارخانه تولید دانش و</text>
+          <text x="494.5" y="759.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">مقالات علمی AIOL</text>
+          </g>
+          <g class="pi-diagram__node" data-node="Q">
+          <rect x="261.0" y="828.0" width="148" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="335.0" y="851.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">پایگاه جامع دانش</text>
+          </g>
+          <g class="pi-diagram__node" data-node="R">
+          <rect x="435.0" y="828.0" width="104" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="487.0" y="851.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">گراف دانش</text>
+          </g>
+          <g class="pi-diagram__node" data-node="S">
+          <rect x="565.0" y="828.0" width="163" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+          <text x="646.5" y="851.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">گزارش پردازش منابع</text>
+          </g>
+          </g></svg>
+        </div>
+      </figure>
+      <h4>قابلیت‌های اصلی</h4>
+      <ul>
+        <li>تشخیص مقالات پس‌گرفته‌شده در منابع دستی و آنلاین.</li>
+        <li>بررسی وضعیت اعتبار انتشار با استفاده از منابع علمی معتبر.</li>
+        <li>جلوگیری از ورود نتایج و شواهد مقالات Retracted به دانش تولیدشده.</li>
+        <li>بررسی محدود بخش‌های مجاز بیان مسئله و مواد و روش‌ها.</li>
+        <li>ثبت علت رد یا عدم استفاده از هر منبع.</li>
+        <li>تشخیص وضعیت‌های نامشخص و متناقض.</li>
+        <li>بررسی مجدد اعتبار مقالات هنگام به‌روزرسانی دانش.</li>
+        <li>شناسایی تأثیر مقالاتی که پس از تولید دانش، پس گرفته می‌شوند.</li>
+        <li>حفاظت از اعتبار ارجاعات، مرورهای علمی، فراتحلیل‌ها و گراف دانش.</li>
+        <li>ثبت تاریخچه بررسی اعتبار منابع و امکان ممیزی علمی.</li>
+      </ul>
+      <p><strong>وضعیت توسعه:</strong> زیرساخت اولیه، مدل‌های داده، رابط‌های بررسی اعتبار و آزمون‌های واحد ایجاد شده‌اند. اتصال کامل به زنجیره تولید دانش و اعتبارسنجی عملیاتی نهایی در حال توسعه است.</p>
+
+      <hr class="pi-topic__rule">
+
+      <div class="pi-topic__en" lang="en" dir="ltr">
+        <h3>Scientific Publication Integrity &amp; Retraction Detection</h3>
+        <p>AIOL incorporates a scientific publication integrity subsystem designed to identify retracted scientific articles across both manually uploaded documents and online research sources.</p>
+        <p>By consulting authoritative scientific metadata providers, including Crossref, Europe PMC, and PubMed, AIOL is designed to prevent retracted findings, results, data, and scientific evidence from entering its knowledge base, regardless of the reputation or scientific standing of the publishing journal.</p>
+        <p>Where scientifically appropriate, restricted examination of problem statements, introductions, research objectives, and materials and methods may be permitted. Retracted findings must not be treated as valid scientific evidence.</p>
+        <p>Publication status, exclusion reasons, verification sources, and verification timestamps are recorded in source-processing reports.</p>
+        <h4>Scientific Publication Integrity Architecture</h4>
+        <figure class="pi-diagram pi-diagram--en">
+          <div class="pi-diagram__scroll">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 950" width="1040" height="950" role="img" aria-labelledby="pi-title-en pi-desc-en" class="pi-diagram__svg" data-diagram="en">
+            <title id="pi-title-en">Scientific Publication Integrity Architecture in AIOL</title>
+            <desc id="pi-desc-en">Flowchart from source registration to source-processing report; 19 nodes and 23 edges.</desc>
+            <defs><marker id="pi-arrow-en" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--violet, #6d28d9)"/></marker></defs>
+            <g font-family="Inter, 'Noto Sans Arabic', 'Segoe UI', Arial, sans-serif" font-size="13">
+            <path d="M 403.0 90.0 C 403.0 115.3, 520.0 110.7, 520.0 136.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 633.0 90.0 C 633.0 115.3, 520.0 110.7, 520.0 136.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 520.0 182.0 C 520.0 207.3, 520.0 202.7, 520.0 228.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 520.0 290.0 C 520.0 315.3, 390.0 310.7, 390.0 336.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 520.0 290.0 C 520.0 315.3, 520.0 310.7, 520.0 336.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 520.0 290.0 C 520.0 315.3, 650.0 310.7, 650.0 336.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 390.0 382.0 C 390.0 407.3, 520.0 402.7, 520.0 428.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 520.0 382.0 C 520.0 407.3, 520.0 402.7, 520.0 428.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 650.0 382.0 C 650.0 407.3, 520.0 402.7, 520.0 428.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 520.0 490.0 C 520.0 515.3, 301.0 510.7, 301.0 536.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 520.0 490.0 C 520.0 515.3, 509.0 510.7, 509.0 536.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 520.0 490.0 C 520.0 515.3, 728.0 510.7, 728.0 536.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 301.0 598.0 C 301.0 623.3, 162.5 618.7, 162.5 644.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 509.0 582.0 C 509.0 616.1, 407.0 609.9, 407.0 644.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 509.0 582.0 C 509.0 616.1, 640.5 609.9, 640.5 644.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 728.0 598.0 C 728.0 623.3, 874.0 618.7, 874.0 644.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 162.5 706.0 C 162.5 731.3, 520.0 726.7, 520.0 752.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 520.0 814.0 C 520.0 839.3, 319.5 834.7, 319.5 860.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 520.0 814.0 C 520.0 839.3, 516.0 834.7, 516.0 860.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 407.0 706.0 L 407.0 720.0 L 1026.0 720.0 L 1026.0 846.0 L 716.5 846.0 L 716.5 860.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 640.5 706.0 L 640.5 720.0 L 1014.0 720.0 L 1014.0 846.0 L 716.5 846.0 L 716.5 860.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 874.0 706.0 L 874.0 720.0 L 1002.0 720.0 L 1002.0 846.0 L 716.5 846.0 L 716.5 860.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <path d="M 520.0 814.0 C 520.0 839.3, 716.5 834.7, 716.5 860.0" fill="none" stroke="var(--violet, #6d28d9)" stroke-width="1.4" stroke-opacity="0.75" marker-end="url(#pi-arrow-en)"/>
+            <g class="pi-diagram__node" data-node="A">
+            <rect x="303.0" y="28.0" width="200" height="62" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="403.0" y="51.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Manual File and Article</text>
+            <text x="403.0" y="67.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Upload</text>
+            </g>
+            <g class="pi-diagram__node" data-node="C">
+            <rect x="416.0" y="136.0" width="208" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="520.0" y="159.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">AIOL Source Registration</text>
+            </g>
+            <g class="pi-diagram__node" data-node="B">
+            <rect x="529.0" y="28.0" width="208" height="62" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="633.0" y="51.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Online Scientific Source</text>
+            <text x="633.0" y="67.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Registration</text>
+            </g>
+            <g class="pi-diagram__node" data-node="D">
+            <rect x="423.5" y="228.0" width="193" height="62" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="520.0" y="251.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Scientific Publication</text>
+            <text x="520.0" y="267.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Integrity Verification</text>
+            </g>
+            <g class="pi-diagram__node" data-node="E">
+            <rect x="338.0" y="336.0" width="104" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="390.0" y="359.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Crossref</text>
+            </g>
+            <g class="pi-diagram__node" data-node="F">
+            <rect x="468.0" y="336.0" width="104" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="520.0" y="359.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Europe PMC</text>
+            </g>
+            <g class="pi-diagram__node" data-node="G">
+            <rect x="598.0" y="336.0" width="104" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="650.0" y="359.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">PubMed</text>
+            </g>
+            <g class="pi-diagram__node" data-node="H">
+            <rect x="423.5" y="428.0" width="193" height="62" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="520.0" y="451.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Conservative Integrity</text>
+            <text x="520.0" y="467.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Assessment</text>
+            </g>
+            <g class="pi-diagram__node" data-node="I">
+            <rect x="215.5" y="536.0" width="171" height="62" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="301.0" y="559.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Eligible Scientific</text>
+            <text x="301.0" y="575.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Sources</text>
+            </g>
+            <g class="pi-diagram__node" data-node="J">
+            <rect x="412.5" y="536.0" width="193" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="509.0" y="559.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Retracted Publications</text>
+            </g>
+            <g class="pi-diagram__node" data-node="K">
+            <rect x="631.5" y="536.0" width="193" height="62" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="728.0" y="559.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Unknown or Conflicting</text>
+            <text x="728.0" y="575.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Status</text>
+            </g>
+            <g class="pi-diagram__node" data-node="L">
+            <rect x="55.0" y="644.0" width="215" height="62" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="162.5" y="667.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Scientific Evidence</text>
+            <text x="162.5" y="683.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Extraction and Assessment</text>
+            </g>
+            <g class="pi-diagram__node" data-node="M">
+            <rect x="296.0" y="644.0" width="222" height="62" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="407.0" y="667.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Exclude Retracted Findings</text>
+            <text x="407.0" y="683.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">and Evidence</text>
+            </g>
+            <g class="pi-diagram__node" data-node="N">
+            <rect x="544.0" y="644.0" width="193" height="62" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="640.5" y="667.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Restricted Context and</text>
+            <text x="640.5" y="683.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Methodology Review</text>
+            </g>
+            <g class="pi-diagram__node" data-node="O">
+            <rect x="763.0" y="644.0" width="222" height="62" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="874.0" y="667.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Additional Verification or</text>
+            <text x="874.0" y="683.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Human Review</text>
+            </g>
+            <g class="pi-diagram__node" data-node="P">
+            <rect x="412.5" y="752.0" width="215" height="62" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="520.0" y="775.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">AIOL Scientific Knowledge</text>
+            <text x="520.0" y="791.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Factory</text>
+            </g>
+            <g class="pi-diagram__node" data-node="Q">
+            <rect x="219.5" y="860.0" width="200" height="62" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="319.5" y="883.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Comprehensive Knowledge</text>
+            <text x="319.5" y="899.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Base</text>
+            </g>
+            <g class="pi-diagram__node" data-node="R">
+            <rect x="445.5" y="860.0" width="141" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="516.0" y="883.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Knowledge Graph</text>
+            </g>
+            <g class="pi-diagram__node" data-node="S">
+            <rect x="612.5" y="860.0" width="208" height="46" rx="9" fill="var(--bg, #ffffff)" stroke="var(--border-strong, #c7cad8)" stroke-width="1.2"/>
+            <text x="716.5" y="883.0" text-anchor="middle" dominant-baseline="central" fill="var(--text, #14152b)">Source Processing Report</text>
+            </g>
+            </g></svg>
+          </div>
+        </figure>
+        <h4>Core Capabilities</h4>
+        <ul>
+          <li>Retraction detection across manually uploaded and online scientific sources.</li>
+          <li>Publication integrity verification through authoritative scientific metadata providers.</li>
+          <li>Exclusion of retracted findings from valid scientific evidence.</li>
+          <li>Restricted examination of eligible contextual and methodological sections.</li>
+          <li>Transparent reporting of source exclusion reasons.</li>
+          <li>Detection of uncertain and conflicting publication statuses.</li>
+          <li>Publication integrity reassessment during knowledge refresh.</li>
+          <li>Identification of knowledge affected by subsequent article retractions.</li>
+          <li>Protection of scientific citations, systematic reviews, meta-analyses, and knowledge graphs.</li>
+          <li>Traceable publication integrity records and scientific auditability.</li>
+        </ul>
+        <p><strong>Development status:</strong> Initial infrastructure, data models, publication integrity provider adapters, and unit tests have been implemented. Full knowledge-pipeline integration and operational validation remain in progress.</p>
+      </div>
+    </div>
+    </div>
+    <hr class="doc-divider">
+    <p class="doc-footer" lang="en" dir="ltr">This standalone page is an independent visual documentation artifact. It is not connected to the public AIOL website navigation, routing, sitemap, or deployment configuration.</p>
+  </article>
+</main>
+</body>
+</html>

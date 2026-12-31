@@ -63,13 +63,17 @@ def test_the_meter_uses_the_same_monthly_spend_the_router_enforces_and_nudges_at
 def test_wallet_share_counts_consumed_and_held_credit(client, db_session, register_org):
     org = register_org()
     oid = uuid.UUID(org["organization"]["id"])
-    w = billing_service.wallet(db_session, oid)
+    w = billing_service.wallet(db_session, oid, user_id=uuid.UUID(org["user"]["id"]))
     billing_service._entry(db_session, w, "credit_granted", 10000, f"t-{uuid.uuid4().hex}")            # 100.00 credited
     billing_service._entry(db_session, w, "ai_usage_charge", -7000, f"t-{uuid.uuid4().hex}")  # 70.00 used
     db_session.commit()
     body = client.get("/api/v1/billing/usage", headers=org["headers"]).json()
     q = next(x for x in body["quotas"] if x["key"] == "wallet")
     assert q["used"] == 70.0 and q["limit"] == 100.0 and q["percent"] == 0.7 and q["state"] == "ok"
+    assert body["financials"]["central_credit_charged_cents"] == 7000
+    assert body["financials"]["central_credit_held_cents"] == 0
+    other = register_org()
+    assert client.get("/api/v1/billing/usage", headers=other["headers"]).json()["financials"]["central_credit_charged_cents"] == 0
     assert "30.00" in q["detail"]
 
 
@@ -88,6 +92,7 @@ def test_viewers_see_the_share_but_not_the_ai_account_amounts(client, db_session
     q = next(x for x in body["quotas"] if x["key"] == f"ai_account:{a['id']}")
     assert q["used"] is None and q["limit"] is None and q["percent"] == 0.5
     assert body["tokens"]["estimated_cost"] is None
+    assert body["financials"]["provider_costs_by_currency"] == []
 
 
 def test_usage_is_tenant_scoped(client, db_session, register_org, monkeypatch):
@@ -100,7 +105,7 @@ def test_usage_is_tenant_scoped(client, db_session, register_org, monkeypatch):
 def test_moving_credit_on_and_off_hold_is_not_counted_as_new_credit(client, db_session, register_org):
     org = register_org()
     oid = uuid.UUID(org["organization"]["id"])
-    w = billing_service.wallet(db_session, oid)
+    w = billing_service.wallet(db_session, oid, user_id=uuid.UUID(org["user"]["id"]))
     billing_service._entry(db_session, w, "credit_granted", 5000, f"t-{uuid.uuid4().hex}")
     billing_service._entry(db_session, w, "reservation", -2000, f"t-{uuid.uuid4().hex}")
     billing_service._entry(db_session, w, "release", 2000, f"t-{uuid.uuid4().hex}")

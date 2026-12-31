@@ -3,11 +3,13 @@ import uuid
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import exc, text
 
 from app.integrations.research import scholarly
 from app.services import federated_research_service as fsvc
+from app.services import research_planning_service
 from tests.test_federated_research import _handler, _ko
 
 QS = "/api/v1/research/query-sets"
@@ -77,6 +79,21 @@ def test_a_completion_task_tracks_what_is_still_missing(client: TestClient, regi
     assert t.status_code == 201, t.text
     task = t.json()
     assert task["status"] == "open" and task["closed_at"] is None
+    invalid = client.patch(f"{CT}/{task['id']}", headers=org["headers"], json={"status": "invented"})
+    assert invalid.status_code == 422
+    with pytest.raises(HTTPException, match="status must be one of") as invalid_transition:
+        research_planning_service.update_task(
+            db_session, organization_id=uuid.UUID(org["organization"]["id"]), task_id=uuid.UUID(task["id"]),
+            status="invented", satisfied_by_evidence_id=None, outcome_note=None,
+            actor_user_id=uuid.UUID(org["user"]["id"]),
+        )
+    assert invalid_transition.value.status_code == 422
+    other = register_org()
+    _, foreign = _ko_and_evidence(client, other)
+    foreign_evidence = client.patch(f"{CT}/{task['id']}", headers=org["headers"],
+                                    json={"status": "satisfied", "satisfied_by_evidence_id": foreign["id"]})
+    assert foreign_evidence.status_code == 404
+    assert foreign_evidence.json()["error"]["message"] == "Evidence not found."
     # it cannot be satisfied by nothing
     assert client.patch(f"{CT}/{task['id']}", headers=org["headers"], json={"status": "satisfied"}).status_code == 422
     # nor by unreviewed evidence

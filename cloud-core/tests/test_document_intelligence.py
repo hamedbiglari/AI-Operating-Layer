@@ -523,6 +523,16 @@ def test_dedup_key_includes_converter_version(client: TestClient, register_org, 
     org = register_org()
     _upload_and_run(client, org["headers"], "simple.pdf", _source(client, org["headers"]), db_session)
     org_id = _uuid.UUID(org["organization"]["id"])
+    owner_id = _uuid.UUID(org["user"]["id"])
+
+    other_user = client.post(
+        "/api/v1/users",
+        json={"email": "other-conversion-user@example.dev", "name": "Other user",
+              "password": "supersecret123", "role": "editor"},
+        headers=org["headers"],
+    )
+    assert other_user.status_code == 201, other_user.text
+    other_user_id = _uuid.UUID(other_user.json()["id"])
 
     from app.models.document_artifact import DocumentConversion
     from sqlalchemy import select as _select
@@ -533,10 +543,14 @@ def test_dedup_key_includes_converter_version(client: TestClient, register_org, 
     assert row is not None
 
     assert find_reusable_conversion(
-        db_session, organization_id=org_id, source_hash=row.source_hash,
+        db_session, organization_id=org_id, user_id=owner_id, source_hash=row.source_hash,
         converter_name=row.converter_name, converter_version=row.converter_version,
     ) is not None
     assert find_reusable_conversion(
-        db_session, organization_id=org_id, source_hash=row.source_hash,
+        db_session, organization_id=org_id, user_id=owner_id, source_hash=row.source_hash,
         converter_name=row.converter_name, converter_version="99.99.99-future",
     ) is None, "a different converter version must NOT reuse the old artifact"
+    assert find_reusable_conversion(
+        db_session, organization_id=org_id, user_id=other_user_id, source_hash=row.source_hash,
+        converter_name=row.converter_name, converter_version=row.converter_version,
+    ) is None, "identical content must not expose another user's conversion"

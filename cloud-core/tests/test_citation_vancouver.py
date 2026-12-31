@@ -62,6 +62,21 @@ def _sentence(client, org, pub, text_, claim=None, kind="factual"):
     return r.json()
 
 
+def test_publication_sections_keep_order_and_hide_foreign_publications(client, register_org):
+    org, foreign = register_org(), register_org()
+    publication = _publication(client, org, _topic(client, org))
+    sections = f"{P}/{publication['id']}/sections"
+    assert client.post(sections, headers=foreign["headers"],
+                       json={"title": "Foreign", "section_key": "foreign"}).status_code == 404
+    for position, title, section_key in ((0, "Evidence", "evidence"), (1, "Limitations", "limitations")):
+        response = client.post(sections, headers=org["headers"],
+                               json={"title": title, "section_key": section_key})
+        assert response.status_code == 201, response.text
+        data = response.json()
+        assert uuid.UUID(data["id"])
+        assert (data["position"], data["title"], data["section_key"]) == (position, title, section_key)
+
+
 # ---------------------------------------------------------------- §81 tests 1–10: numbering
 def test_1_first_source_is_number_one(client: TestClient, register_org, db_session) -> None:
     org = register_org()

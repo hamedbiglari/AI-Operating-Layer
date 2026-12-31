@@ -25,11 +25,11 @@ test('sign-in keeps the access token in memory and the refresh secret only in th
   const { bridge, session, f } = setup((req) => (CODE_REQUEST(req) ? { body: { challenge: 'ch-1' } }
     : req.url.endsWith('/auth/native/session') ? { body: TOKENS(1) } : { body: ME }));
   await session.requestCode('a@b.dev');
-  await session.signIn({ email: 'a@b.dev', code: '12345678' });
+  await session.signIn({ email: 'a@b.dev', code: '123456' });
   assert.equal(session.state, 'signed_in');
   assert.equal(session.token(), 'a1');
   assert.equal(await bridge.vaultGet('aiol.refresh'), 'sid.secret1');
-  assert.deepEqual(f.calls[1].body, { grant: 'login_code', email: 'a@b.dev', challenge: 'ch-1', code: '12345678',
+  assert.deepEqual(f.calls[1].body, { grant: 'login_code', email: 'a@b.dev', challenge: 'ch-1', code: '123456',
                                       accept_terms: false, terms_version: null, client_platform: 'web' });
   assert.ok(!f.calls[1].url.includes('secret'), 'no secret in a URL');
 });
@@ -40,11 +40,11 @@ test('the code is sent with the challenge of the latest request, which is never 
     : req.url.endsWith('/auth/native/session') ? { body: TOKENS(1) } : { body: ME }));
   await session.requestCode('a@b.dev');
   await session.requestCode('a@b.dev');                       // "send again": the newer challenge replaces the first
-  await session.signIn({ email: 'a@b.dev', code: '12345678' });
+  await session.signIn({ email: 'a@b.dev', code: '123456' });
   assert.equal(f.calls[2].body.challenge, 'ch-2');
   assert.deepEqual([...bridge.vault.values()].filter((v) => String(v).startsWith('ch-')), []);   // vault: the refresh secret only
   await session.signOut();
-  await session.signIn({ email: 'a@b.dev', code: '12345678' }).catch(() => {});
+  await session.signIn({ email: 'a@b.dev', code: '123456' }).catch(() => {});
   assert.equal(f.calls.filter((c) => c.url.endsWith('/auth/native/session')).at(-1).body.challenge, null);
 });
 
@@ -180,4 +180,18 @@ test('the sign-in checkbox is sent as consent with the published terms version',
   await session.signIn({ email: 'a@b.dev', password: 'pw', acceptTerms: true, termsVersion: '2026-11-01' });
   assert.deepEqual(f.calls[0].body, { grant: 'password', email: 'a@b.dev', password: 'pw', accept_terms: true,
                                       terms_version: '2026-11-01', client_platform: 'web' });
+});
+
+test('native sign-up uses the eight-digit registration contract and stores only the refresh secret in the vault', async () => {
+  const { bridge, session, f } = setup((req) => (req.url.endsWith('/native/signup/session/verify')
+    ? { body: TOKENS(7) } : { body: ME }));
+  await session.requestSignup({ email: 'new@b.dev', organizationName: 'New Org', ownerName: 'New Owner' });
+  assert.deepEqual(f.calls[0].body, { owner_email: 'new@b.dev', organization_name: 'New Org', owner_name: 'New Owner' });
+  await session.verifySignup({ email: 'new@b.dev', code: '12345678', acceptTerms: true, termsVersion: '2026-11-01' });
+  assert.deepEqual(f.calls[1].body, { owner_email: 'new@b.dev', code: '12345678', accept_terms: true,
+    terms_version: '2026-11-01', client_platform: 'web' });
+  assert.equal(session.state, 'signed_in');
+  assert.equal(session.user.email, 'a@b.dev');
+  assert.equal(await bridge.vaultGet('aiol.refresh'), 'sid.secret7');
+  assert.ok(!JSON.stringify([...bridge.vault.values()]).includes('12345678'), 'verification code is never stored in the vault');
 });

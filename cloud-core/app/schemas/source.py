@@ -41,6 +41,11 @@ class SourceRead(BaseModel):
     access_blocked_reason: str | None = None
     archived_at: datetime | None = None
     archive_reason: str | None = None
+    # Section 20: publication integrity outcome recorded at registration (never silently skipped).
+    publication_integrity_status: str = "verification_pending"
+    scientific_evidence_eligible: bool = False
+    restricted_contextual_use: bool = False
+    restricted_methodological_use: bool = False
     created_at: datetime
     updated_at: datetime
 

@@ -13,6 +13,7 @@ from app.models.enums import (
     EvidenceDirectness,
     EvidenceRelation,
     EvidenceStatus,
+    EvidenceStrength,
     KnowledgeObjectStatus,
 )
 
@@ -42,6 +43,16 @@ class ClaimWithLinks(BaseModel):
     links: list[ProvenanceLink]
 
 
+class ProvenanceUrlProvenance(BaseModel):
+    requested_url: str | None = None
+    normalized_url: str | None = None
+    final_url: str | None = None
+    redirect_chain: list[str] | None = None
+    status_code: int | None = None
+    content_type: str | None = None
+    retrieved_bytes: int | None = None
+
+
 class ProvenanceEvidence(BaseModel):
     id: uuid.UUID
     status: EvidenceStatus
@@ -52,12 +63,21 @@ class ProvenanceEvidence(BaseModel):
     source_id: uuid.UUID
     document_id: uuid.UUID | None
     chunk_id: uuid.UUID | None
-    page_number: int | None
+    document_element_id: uuid.UUID | None = None
+    page_number: int | None = None
+    location: dict | None = None
+    study_type: str | None = None
+    evidence_strength: EvidenceStrength
+    extraction_confidence: float | None = None
+    human_reviewed: bool
+    source_generated: bool
+    url_provenance: ProvenanceUrlProvenance | None = None
 
 
 class ProvenanceSource(BaseModel):
     id: uuid.UUID
     title: str
+    url: str | None = None
     doi: str | None
     full_text_accessed: bool
 

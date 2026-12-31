@@ -1,6 +1,6 @@
 # Real-key end-to-end test
 
-`visual-harness/e2e/real-keys.js` drives the harness against a **live** AI Core that makes **real** provider
+`ui-test-harness/e2e/real-keys.js` drives the harness against a **live** AI Core that makes **real** provider
 calls. It is not in CI and nothing runs it automatically: every run spends money on the provider account
 whose key you give it. Run it by hand when you want proof that the whole chain works with a real model.
 
@@ -106,7 +106,7 @@ export AIOL_TOPIC_ID=<an id from the list>
 export PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core   # as for the other harness suites
 export PW_EXE=/path/to/chromium                                # optional
 export AIOL_MODEL=claude-haiku-5-5                             # optional; the cheapest model is the default
-node visual-harness/e2e/real-keys.js
+node ui-test-harness/e2e/real-keys.js
 ```
 
 | Variable | Default | Meaning |
@@ -114,7 +114,7 @@ node visual-harness/e2e/real-keys.js
 | `AIOL_BASE` | `http://127.0.0.1:8000` | AI Core origin (without `/api/v1`) |
 | `AIOL_MODEL` | `claude-haiku-5-5` | provider model id for the account step |
 | `AIOL_RUN_TIMEOUT_S` | `600` | how long to wait for the command to finish |
-| `HARNESS_PORT` | `5175` | port the script serves `visual-harness/` on (must match `CORS_ALLOWED_ORIGINS`) |
+| `HARNESS_PORT` | `5175` | port the script serves `ui-test-harness/` on (must match `CORS_ALLOWED_ORIGINS`) |
 
 Exit codes: `0` all checks passed, `1` a check failed (each failure is printed with what was seen), `2` the run
 could not start or crashed (a missing variable, AI Core unreachable). The key is never printed: anything

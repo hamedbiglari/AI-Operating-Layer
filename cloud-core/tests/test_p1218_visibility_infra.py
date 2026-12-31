@@ -55,8 +55,17 @@ def _execute(db_session, run_id: str) -> dict:
     """Runs the REAL service body — the Celery task is a thin wrapper over
     exactly this (ADR-073)."""
     from app.services import visibility_run_service
+    from sqlalchemy import select
+    from app.models.user import User
+    from app.models.visibility_project import VisibilityRun
 
-    return visibility_run_service.execute_run(db_session, run_id=uuid_module.UUID(run_id))
+    run = db_session.get(VisibilityRun, uuid_module.UUID(run_id))
+    actor_user_id = db_session.execute(select(User.id).where(
+        User.organization_id == run.organization_id, User.role == "owner",
+    )).scalar_one()
+    return visibility_run_service.execute_run(
+        db_session, run_id=uuid_module.UUID(run_id), actor_user_id=actor_user_id,
+    )
 
 
 # --- project ---------------------------------------------------------------

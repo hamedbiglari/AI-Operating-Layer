@@ -74,11 +74,88 @@ async function boot() {
   let renewTimer = null;
   const online = () => navigator.onLine !== false;
 
+  function showPreview() {
+    // A fully local, read-only sample so reviewers can inspect the signed-in shell without an API account.
+    const allItems = [
+      { id: 'preview-graph', title: 'Evidence graph: trace a claim to its source' },
+      { id: 'preview-workspace', title: 'What belongs in a research graph?' },
+    ];
+    const sampleThreads = {
+      'preview-graph': { loadedAll: true, messages: [
+        { role: 'user', text: 'How can I trace a claim back to its source?' },
+        { role: 'assistant', answer_state: 'ANSWERED_FROM_KNOWLEDGE',
+          text: 'A traceable claim links the statement to its source passage and keeps the evidence location attached. This lets a reviewer check where the claim came from.',
+          citations: [{ ordinal: 1, claim_text: 'Claims should retain a reference to their source evidence.', page_number: 12 }] },
+      ] },
+      'preview-workspace': { loadedAll: true, messages: [
+        { role: 'user', text: 'What belongs in a research graph?' },
+        { role: 'assistant', answer_state: 'PARTIAL_ANSWER',
+          text: 'A useful graph connects sources, evidence passages, claims, entities and typed relationships. Each connection should preserve its provenance.',
+          limitation: 'Sample preview content. It is not a response from the AIOL service.',
+          citations: [{ ordinal: 1, claim_text: 'The graph keeps evidence and provenance connected.', page_number: 4 }] },
+      ] },
+    };
+    const store = {
+      items: [...allItems], query: '', hasMore: false, listener: null,
+      on(fn) { this.listener = fn; },
+      async loadList({ query = '' } = {}) {
+        this.query = query;
+        const q = query.trim().toLowerCase();
+        this.items = allItems.filter((item) => item.title.toLowerCase().includes(q));
+        this.listener?.();
+      },
+      thread(id) { return sampleThreads[id] ?? { loadedAll: true, messages: [] }; },
+      async loadThread() {},
+      draft() { return ''; },
+      setDraft() {},
+      async rename(id, title) {
+        const item = allItems.find((row) => row.id === id);
+        if (item) item.title = title;
+        await this.loadList({ query: this.query });
+      },
+      async archive(id) { return this.remove(id); },
+      async remove(id) {
+        const index = allItems.findIndex((row) => row.id === id);
+        if (index >= 0) allItems.splice(index, 1);
+        await this.loadList({ query: this.query });
+      },
+    };
+    const demoSession = {
+      user: { name: 'AIOL Preview', email: 'preview@example.invalid', role: 'preview' },
+      organization: { name: 'Sample workspace' },
+    };
+    const previewCtx = {
+      t, i18n, http: { get: async () => ({ items: [] }) }, store, session: demoSession, device: null, appInfo,
+      toast, copy, openLink, online: () => false, apiBase: 'Preview mode', bridge,
+      clientConfig: { links: {}, upgrade: { state: 'not_configured' }, releases: [], terms: null },
+      preferences: { language: 'en', theme: 'light' },
+      onConversationCreated: () => shell?.renderHistory(),
+      onAnswered: () => {},
+      openUpload: () => toast(t('preview.readonly')),
+      openSavedKnowledge: () => toast(t('preview.readonly')),
+      openSettings: () => toast(t('preview.readonly')),
+      openUsage: () => toast(t('preview.readonly')),
+      openApps: () => toast(t('preview.readonly')),
+      openUpgrade: () => toast(t('preview.readonly')),
+      signOut: () => showSignIn(null),
+    };
+    let shell;
+    previewCtx.onEmpty = (empty) => { if (shell) shell.root.dataset.empty = String(empty); };
+    const chat = createChatView(previewCtx);
+    previewCtx.chat = chat;
+    shell = createShell(previewCtx);
+    clear(app).append(shell.root);
+    chat.open(null);
+    chat.setEnabled(false);
+    shell.setBanner(t('preview.banner'), 'warning');
+    shell.renderHistory();
+  }
+
   function showSignIn(message) {
     clearInterval(renewTimer);
     store.reset();
-    clear(app).append(signInView({ t, session, links: clientConfig.links, openLink, onSignedIn: showApp,
-                                   terms: clientConfig.terms }));
+    clear(app).append(signInView({ t, session, links: clientConfig.links, openLink, recoveryUrl: config.apiBaseUrl + '/auth/password-reset', onSignedIn: showApp,
+                                   terms: clientConfig.terms, onPreview: showPreview }));
     if (message) toast(message);
   }
 
@@ -111,6 +188,7 @@ async function boot() {
       try {
         const cfg = await http.get('/chat/config');
         ctx.chatConfig = cfg;
+        chat.setScopeNotice(cfg.response_scope_notice || cfg.response_scope_notice_fa || '');
         if (!cfg.enabled) { shell.setBanner(t('chat.disabled')); chat.setEnabled(false); return; }
         shell.setBanner(online() ? '' : t('common.offline'));
         chat.setEnabled(true);
@@ -118,6 +196,7 @@ async function boot() {
           ? t('chat.limit', { used: cfg.messages_used_today, limit: cfg.messages_per_user_per_day }) : '');
       } catch (err) { if (err.kind !== 'session_expired') shell.setBanner(err.message); }
     }
+    ctx.refreshChatConfig = refreshLimit;
 
     chat.open(null);
     await Promise.all([store.loadList().catch((e) => toast(e.message)), refreshLimit()]);
@@ -138,6 +217,7 @@ async function boot() {
   });
 
   clear(app).append(h('p', { class: 'signin muted', role: 'status', text: t('signin.restoring') }));
+  if (new URLSearchParams(location.search).get('preview') === '1') { showPreview(); return; }
   let restored = false;
   try { restored = await session.restore(); } catch { restored = false; }
   if (restored) await showApp(); else showSignIn();

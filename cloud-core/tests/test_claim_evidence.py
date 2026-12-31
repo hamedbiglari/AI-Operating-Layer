@@ -125,6 +125,84 @@ def test_strong_support_plus_strong_contradiction_yields_conflicting(client: Tes
     assert refreshed["evidence_strength"] == "conflicting"
 
 
+def test_verified_conflict_creates_one_synchronized_knowledge_gap(client: TestClient, register_org) -> None:
+    org = register_org()
+    headers = org["headers"]
+    claim = _setup_claim(client, headers)
+
+    support = _create_evidence(client, headers, strength="high", summary="Supports the claim.")
+    client.post("/api/v1/claim-evidence", headers=headers, json={
+        "claim_id": claim["id"], "evidence_id": support["id"], "relation": "supports",
+    })
+    contradiction = _create_evidence(client, headers, strength="high", summary="Contradicts the claim.")
+    client.post("/api/v1/claim-evidence", headers=headers, json={
+        "claim_id": claim["id"], "evidence_id": contradiction["id"], "relation": "contradicts",
+    })
+
+    premature = client.post(f"/api/v1/evidence-conflicts/detect/{claim['id']}", headers=headers)
+    assert premature.status_code == 201, premature.text
+    assert premature.json()["created"] == 0  # linked but not verified by a person
+
+    _verify_evidence(client, headers, support["id"])
+    _verify_evidence(client, headers, contradiction["id"])
+    conflicts = client.get("/api/v1/evidence-conflicts", headers=headers,
+                           params={"claim_id": claim["id"]})
+    assert conflicts.status_code == 200, conflicts.text
+    assert conflicts.json()["total"] == 1
+    conflict = conflicts.json()["items"][0]
+    assert conflict["status"] == "unreviewed"
+    direct_conflict = client.get(f"/api/v1/evidence-conflicts/{conflict['id']}", headers=headers)
+    assert direct_conflict.status_code == 200, direct_conflict.text
+    assert direct_conflict.json()["id"] == conflict["id"]
+    other_org = register_org()
+    hidden_conflict = client.get(f"/api/v1/evidence-conflicts/{conflict['id']}", headers=other_org["headers"])
+    assert hidden_conflict.status_code == 404
+
+    gaps = client.get("/api/v1/knowledge-gaps", headers=headers,
+                      params={"knowledge_object_id": claim["knowledge_object_id"]})
+    linked_gaps = [gap for gap in gaps.json()["items"]
+                   if gap["source_evidence_conflict_id"] == conflict["id"]]
+    assert len(linked_gaps) == 1
+    gap = linked_gaps[0]
+    assert gap["gap_type"] == "conflict_gap"
+    assert gap["status"] == "open"
+    assert gap["recommended_action"] == "compare_evidence"
+    assert gap["priority"] == "high"
+
+    blocked = client.patch(f"/api/v1/knowledge-gaps/{gap['id']}", headers=headers,
+                           json={"status": "resolved"})
+    assert blocked.status_code == 409
+    blocked_action = client.patch(f"/api/v1/knowledge-gaps/{gap['id']}", headers=headers,
+                                  json={"recommended_action": "wait_for_new_evidence"})
+    assert blocked_action.status_code == 409
+
+    reviewed = client.post(f"/api/v1/evidence-conflicts/{conflict['id']}/review", headers=headers,
+                           json={"status": "under_review"})
+    assert reviewed.status_code == 200, reviewed.text
+    in_progress = client.get(f"/api/v1/knowledge-gaps/{gap['id']}", headers=headers).json()
+    assert in_progress["status"] == "in_progress"
+    assert in_progress["recommended_action"] == "resolve_conflict"
+
+    resolved = client.post(f"/api/v1/evidence-conflicts/{conflict['id']}/review", headers=headers,
+                           json={"status": "resolved", "note": "Compared the two reviewed studies."})
+    assert resolved.status_code == 200, resolved.text
+    final_gap = client.get(f"/api/v1/knowledge-gaps/{gap['id']}", headers=headers).json()
+    assert final_gap["status"] == "resolved"
+
+    unresolvable = client.post(f"/api/v1/evidence-conflicts/{conflict['id']}/review", headers=headers,
+                               json={"status": "unresolvable", "note": "The available studies cannot settle this question."})
+    assert unresolvable.status_code == 200, unresolvable.text
+    waiting_gap = client.get(f"/api/v1/knowledge-gaps/{gap['id']}", headers=headers).json()
+    assert waiting_gap["status"] == "in_progress"
+    assert waiting_gap["recommended_action"] == "wait_for_new_evidence"
+
+    repeated = client.post(f"/api/v1/evidence-conflicts/detect/{claim['id']}", headers=headers)
+    assert repeated.status_code == 201 and repeated.json()["created"] == 0
+    gaps_after = client.get("/api/v1/knowledge-gaps", headers=headers,
+                            params={"knowledge_object_id": claim["knowledge_object_id"]}).json()["items"]
+    assert len([item for item in gaps_after if item["source_evidence_conflict_id"] == conflict["id"]]) == 1
+
+
 def test_approved_claim_auto_downgrades_to_disputed_on_new_conflict(client: TestClient, register_org) -> None:
     """The safety guardrail: an APPROVED claim must not stay APPROVED
     once verified evidence contradicts it just as strongly as the

@@ -33,6 +33,7 @@ that references a retired key still resolves. Revocation is terminal.
 import uuid
 from datetime import datetime
 
+import sqlalchemy as sa
 from sqlalchemy import (
     TIMESTAMP,
     Enum as SAEnum,
@@ -54,6 +55,10 @@ class Installation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         # A parent-side composite unique so children can carry a
         # composite FK back to (id, organization_id) - see ADR-037.
         UniqueConstraint("id", "organization_id", name="uq_installations_id_organization_id"),
+        sa.ForeignKeyConstraint(
+            ["site_id", "organization_id"], ["sites.id", "sites.organization_id"],
+            name="fk_installations_site_organization", ondelete="SET NULL",
+        ),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -67,7 +72,6 @@ class Installation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # must not silently destroy the integration's audit history.
     site_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("sites.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
@@ -101,6 +105,10 @@ class InstallationCredential(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "installation_credentials"
     __table_args__ = (
         UniqueConstraint("key_id", name="uq_installation_credentials_key_id"),
+        sa.ForeignKeyConstraint(
+            ["installation_id", "organization_id"], ["installations.id", "installations.organization_id"],
+            name="fk_installation_credentials_installation_organization", ondelete="CASCADE",
+        ),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -111,7 +119,6 @@ class InstallationCredential(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     installation_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("installations.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )

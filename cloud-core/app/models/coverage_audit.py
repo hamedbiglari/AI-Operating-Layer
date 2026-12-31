@@ -18,6 +18,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
+import sqlalchemy as sa
 from sqlalchemy import JSON, TIMESTAMP, CheckConstraint, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -47,6 +48,7 @@ class CoverageAudit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint("audit_version >= 1", name="audit_version_positive"),
         UniqueConstraint("organization_id", "scope", "knowledge_object_id", "category_id", "audit_version",
                          name="uq_coverage_audit_version"),
+        sa.Index("ix_coverage_audits_latest", "organization_id", "scope", "status", "audit_version"),
     )
     organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     scope: Mapped[str] = mapped_column(String(20), nullable=False)

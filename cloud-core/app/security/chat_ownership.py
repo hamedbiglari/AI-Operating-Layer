@@ -11,6 +11,7 @@ from app.models.ai_center import AIJob, AIWorkingMemory
 from app.models.ai_execution import AIExecution
 from app.models.conversation import ConversationResearchRequest
 from app.models.knowledge_gap import KnowledgeGap
+from app.models.knowledge_object import KnowledgeObject
 from app.models.research_project import ResearchProject
 from app.models.research_federation import ResearchQuestion
 from app.models.research_planning import EvidenceCompletionTask
@@ -99,15 +100,28 @@ def no_other_chat_owner_clause(
 
 
 def readable_knowledge_gap_clause(user_id: UUID) -> ColumnElement[bool]:
-    """Keep unlinked organizational gaps shared and linked chat gaps owner-only."""
-    return and_(or_(KnowledgeGap.privacy_state == "shared",
-                    and_(KnowledgeGap.privacy_state == "private", KnowledgeGap.owner_user_id == user_id)),
-                no_other_chat_owner_clause(
-        organization_column=KnowledgeGap.organization_id,
-        related_column=KnowledgeGap.id,
-        link_column=ConversationResearchRequest.knowledge_gap_id,
-        user_id=user_id,
-    ))
+    """Keep explicitly shared organization gaps readable; conflict gaps stay with their knowledge owner."""
+    conflict_gap_owned = or_(
+        KnowledgeGap.source_evidence_conflict_id.is_(None),
+        exists(select(1).where(
+            KnowledgeObject.id == KnowledgeGap.knowledge_object_id,
+            KnowledgeObject.organization_id == KnowledgeGap.organization_id,
+            KnowledgeObject.owner_user_id == user_id,
+        )),
+    )
+    return and_(
+        or_(
+            KnowledgeGap.privacy_state == "shared",
+            and_(KnowledgeGap.privacy_state == "private", KnowledgeGap.owner_user_id == user_id),
+        ),
+        conflict_gap_owned,
+        no_other_chat_owner_clause(
+            organization_column=KnowledgeGap.organization_id,
+            related_column=KnowledgeGap.id,
+            link_column=ConversationResearchRequest.knowledge_gap_id,
+            user_id=user_id,
+        ),
+    )
 
 
 def readable_research_project_clause(user_id: UUID) -> ColumnElement[bool]:

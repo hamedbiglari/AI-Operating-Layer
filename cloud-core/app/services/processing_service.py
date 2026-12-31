@@ -60,8 +60,8 @@ def _get_stage_rows(db: Session, *, job_id: UUID) -> dict[str, SyncJobStage]:
     return {row.stage_key.value: row for row in rows}
 
 
-def get_processing(db: Session, *, document_id: UUID, organization_id: UUID) -> dict:
-    document = get_document_or_404(db, document_id=document_id, organization_id=organization_id)
+def get_processing(db: Session, *, document_id: UUID, organization_id: UUID, user_id: UUID) -> dict:
+    document = get_document_or_404(db, document_id=document_id, organization_id=organization_id, user_id=user_id)
     # One query: the current conversion's figures and the three counts.
     chunks = (select(func.count()).select_from(DocumentChunk)
               .where(DocumentChunk.organization_id == organization_id, DocumentChunk.document_id == document_id)
