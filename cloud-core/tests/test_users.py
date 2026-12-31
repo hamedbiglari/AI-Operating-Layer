@@ -202,8 +202,13 @@ def test_email_change_needs_the_code_sent_to_the_new_address(client: TestClient,
     r = client.post(REQ, json={"new_email": "Viewer.New@Example.dev"}, headers=h)
     assert r.status_code == 202, r.text
     assert r.json()["sent_to"] == "viewer.new@example.dev"
-    assert len(outbox) == 1 and outbox[0]["to"] == "viewer.new@example.dev"
-    code = _code(outbox)
+    # Registration may also enqueue a welcome message. Check the specific
+    # verification email without depending on unrelated delivery ordering.
+    verification = [mail for mail in outbox
+                    if mail["to"] == "viewer.new@example.dev"
+                    and "confirm your new email" in mail["subject"].lower()]
+    assert len(verification) == 1
+    code = _code(verification)
     # Nothing has changed yet.
     assert client.get("/api/v1/auth/me", headers=h).json()["user"]["email"] == "viewer-self@example.dev"
     # A wrong code is refused and changes nothing.
@@ -215,7 +220,9 @@ def test_email_change_needs_the_code_sent_to_the_new_address(client: TestClient,
     assert r.status_code == 200, r.text
     assert r.json()["email"] == "viewer.new@example.dev"
     assert client.get("/api/v1/auth/me", headers=h).json()["user"]["email"] == "viewer.new@example.dev"
-    assert outbox[-1]["to"] == "viewer-self@example.dev" and "changed" in outbox[-1]["subject"]
+    notifications = [mail for mail in outbox if mail["to"] == "viewer-self@example.dev"
+                     and "changed" in mail["subject"].lower()]
+    assert len(notifications) == 1
     # The code is single-use; signing in uses the new address.
     assert client.post(VER, json={"code": code}, headers=h).status_code == 404
     assert client.post("/api/v1/auth/login", data={"username": "viewer.new@example.dev", "password": "supersecret123"}).status_code == 200
