@@ -1,0 +1,67 @@
+.site-download-menu {
+  position: relative;
+  color: var(--text);
+}
+
+.site-download-menu summary {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  padding: .55rem .65rem;
+  border-radius: .4rem;
+  list-style: none;
+  font-size: .875rem;
+  cursor: pointer;
+}
+
+.site-download-menu summary::-webkit-details-marker { display: none; }
+.site-download-menu summary:hover,
+.site-download-menu[open] summary { background: var(--bg-raised); }
+.site-download-menu summary:focus-visible,
+.site-download-menu a:focus-visible { outline: 2px solid #a6f0f3; outline-offset: 2px; }
+
+.site-download-menu__links {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-start: 0;
+  z-index: 2;
+  min-width: 11rem;
+  padding: .35rem;
+  color: #f5f5fa;
+  background: #151523;
+  border: 1px solid #37364b;
+  border-radius: .55rem;
+  box-shadow: 0 16px 40px #0007;
+}
+
+.site-download-menu .site-download-menu__links a {
+  display: block;
+  height: auto;
+  padding: .5rem .65rem;
+  border-radius: .3rem;
+  color: inherit;
+  font: inherit;
+  font-size: .875rem;
+  text-decoration: none;
+}
+
+.site-download-menu .site-download-menu__links a::before,
+.site-download-menu .site-download-menu__links a::after { display: none; }
+.site-download-menu .site-download-menu__links a:hover,
+.site-download-menu .site-download-menu__links a:focus-visible { background: #282842; }
+
+.site-download-menu--mobile summary { font-size: 1rem; }
+.site-download-menu--mobile .site-download-menu__links {
+  position: static;
+  box-shadow: none;
+}
+
+#downloads { scroll-margin-top: 5rem; }
+
+.site-downloads-in-view .pwa-card { visibility: hidden; }
+.download-group { position: relative; }
+.download-group > .site-download-menu__links { display: none; }
+.download-group:hover > .site-download-menu__links,
+.download-group:focus-within > .site-download-menu__links { display: grid; }
+.download-group .site-download-menu__links a { display: block; height: auto; padding: .55rem .8rem; color: #fff; }
+.nav__panel .download-group .site-download-menu__links { display: grid; position: static; box-shadow: none; }

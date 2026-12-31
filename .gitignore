@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+.venv/
+.devdb/
+cloud-core/.coverage
+cloud-core/coverage.xml
+.impeccable/
+ui-test-harness/screenshots/
+/release-artifacts/windows/
+/release-artifacts/android/
+/release-artifacts/linux/
+/release-artifacts/verification/*.zip
+/release-artifacts/verification/*.log
