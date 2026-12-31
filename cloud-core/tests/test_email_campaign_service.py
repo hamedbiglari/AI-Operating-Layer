@@ -99,6 +99,14 @@ def test_manual_and_login_campaigns_enforce_account_and_template_state(db_sessio
     user = db_session.get(User, uuid.UUID(account["user"]["id"]))
     monkeypatch.setattr(campaigns.settings, "PUBLIC_BASE_URL", "https://aiol.example")
     monkeypatch.setattr(campaigns.settings, "DASHBOARD_URL", "https://dashboard.example")
+    # An upgraded installation can intentionally retain a disabled or customized welcome template.
+    # Check the persisted state before exercising the default template inside the rollback fixture.
+    saved = db_session.scalar(select(EmailCampaign).where(EmailCampaign.campaign_key == "welcome"))
+    if saved is not None and not saved.enabled:
+        with pytest.raises(HTTPException) as retained:
+            campaigns.enqueue_manual_campaign(db_session, user=user, key="welcome", language="fa")
+        assert retained.value.status_code == 409
+    campaigns.save_campaign(db_session, key="welcome", values=dict(campaigns._DEFAULTS["welcome"]), actor=user)
     welcome = campaigns.enqueue_manual_campaign(db_session, user=user, key="welcome", language="fa")
     assert welcome.kind == "transactional" and welcome.language == "fa"
     assert "dashboard.example" in welcome.text_body and "سلام" in welcome.text_body
@@ -220,6 +228,20 @@ def test_support_notification_routing_idempotency_and_deletion_scrubbing(db_sess
     assert campaigns.scrub_support_ticket_notifications(db_session, ticket, message_id=from_email.id) == 0
 
 
+@pytest.fixture
+def reserve_existing_outbox(db_engine):
+    """A separate worker owns mail from earlier committed tests during these queue-wide assertions."""
+    with db_engine.connect() as connection:
+        connection.execute(select(EmailOutbox.id).where(
+            EmailOutbox.status.in_(("pending", "sending"))
+        ).with_for_update(skip_locked=True)).all()
+        try:
+            yield
+        finally:
+            connection.rollback()
+
+
+@pytest.mark.usefixtures("reserve_existing_outbox")
 def test_outbox_preserves_pending_until_configured_then_suppresses_and_retries_safely(
     db_session, register_org, monkeypatch,
 ):
@@ -268,6 +290,7 @@ def test_outbox_preserves_pending_until_configured_then_suppresses_and_retries_s
     assert delivered[0]["to"] == active.email and delivered[0]["body"] == "success"
 
 
+@pytest.mark.usefixtures("reserve_existing_outbox")
 def test_outbox_suppresses_deleted_support_threads_and_delivery_exceptions(db_session, register_org, monkeypatch):
     account = register_org()
     db_session.execute(delete(EmailOutbox).where(
