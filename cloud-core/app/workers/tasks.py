@@ -225,7 +225,7 @@ def execute_workspace_command(command_id: str, version: int) -> dict:
 def run_chat_research_request(request_id: str, organization_id: str) -> dict:
     """§13.6 steps 5-9 (ADR-130): carry out an approved chat research request. The request row, not
     this task, is the record of what happened — a worker that dies leaves the request `running` and
-    the next approval is unaffected."""
+    the recovery sweep records the interruption."""
     from uuid import UUID
 
     from app.services import chat_research_service
@@ -237,6 +237,21 @@ def run_chat_research_request(request_id: str, organization_id: str) -> dict:
         return {"state": req.state, "sources_added": req.sources_added} if req else {"skipped": True}
     finally:
         db.close()
+
+
+@celery_app.task(name="chat.recover_research_requests")
+def recover_chat_research_requests() -> dict[str, int]:
+    from app.services import chat_research_service
+
+    with SessionLocal() as db:
+        pending = chat_research_service.recover_requests(db)
+    failed = 0
+    for request_id, tenant in pending:
+        try:
+            run_chat_research_request.delay(str(request_id), str(tenant))
+        except Exception:
+            failed += 1  # The next sweep retries after the dispatch cooldown.
+    return {"dispatched": len(pending) - failed, "enqueue_failed": failed}
 
 
 @celery_app.task(name="chat.purge_expired_conversations")

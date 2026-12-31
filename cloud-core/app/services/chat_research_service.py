@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from sqlalchemy import select
@@ -144,18 +144,29 @@ def run(db: Session, *, req: ConversationResearchRequest, actor: User | None = N
         existing = db.execute(
             select(Conversation.id).where(
                 Conversation.id == conversation_id,
+                Conversation.user_id == req.user_id,
                 Conversation.organization_id == organization_id,
             ).with_for_update()
         ).scalar_one_or_none()
         if existing is None:
             raise _ConversationDeleted
+        state = db.scalar(select(ConversationResearchRequest.state).where(
+            ConversationResearchRequest.id == request_id,
+            ConversationResearchRequest.organization_id == organization_id,
+        ).with_for_update())
+        if state not in ("approved", "running"):
+            raise _RequestStopped
         settings = chat_service.get_settings(db, organization_id)
         if (settings is None or settings.online_research == "disabled"
+                or (req.authorization_basis == "preauthorized" and settings.online_research != "preauthorized")
                 or not chat_service.online_search_enabled(db, req.user_id)):
             raise _OnlineResearchRevoked
 
     try:
         return _run_active(db, req, actor_user_id, provider, check_write_allowed)
+    except _RequestStopped:
+        db.rollback()
+        return None
     except _ConversationDeleted:
         db.rollback()
         logger.info("chat research %s stopped because its conversation was deleted", request_id)
@@ -224,7 +235,7 @@ def _run_active(db: Session, req: ConversationResearchRequest, actor_user_id: UU
         task = research_task_service.execute_research_task(
             db, task_id=task.id, organization_id=req.organization_id,
             actor_user_id=actor_user_id, provider=provider, check_write_allowed=check_write_allowed)
-    except _ConversationDeleted:
+    except (_ConversationDeleted, _RequestStopped):
         raise
     except Exception as exc:                       # noqa: BLE001 - the reason is reported, not swallowed
         logger.warning("chat research %s could not be executed (%s)", req.id, type(exc).__name__)
@@ -301,6 +312,39 @@ def _run_active(db: Session, req: ConversationResearchRequest, actor_user_id: UU
     db.commit()
     db.refresh(req)
     return req
+
+
+class _RequestStopped(Exception):
+    pass
+
+
+def recover_requests(db: Session) -> list[tuple[UUID, UUID]]:
+    """Retry lost dispatches. Never replay a running request with uncertain provider effects."""
+    now = _now()
+    request = ConversationResearchRequest
+    rows = db.scalars(select(request).join(Conversation, (
+        (Conversation.id == request.conversation_id)
+        & (Conversation.organization_id == request.organization_id)
+        & (Conversation.user_id == request.user_id)
+    )).where(
+        request.authorization_basis.in_(("user_approved", "preauthorized")),
+        ((request.state == "approved") & (request.updated_at < now - timedelta(minutes=5)))
+        | ((request.state == "running") & (request.updated_at < now - timedelta(hours=2))),
+    ).order_by(request.updated_at, request.id).limit(50).with_for_update(skip_locked=True)
+      .execution_options(populate_existing=True)).all()
+    pending = []
+    for row in rows:
+        if row.state == "approved" and row.research_project_id is None:
+            row.updated_at = now
+            pending.append((row.id, row.organization_id))
+        else:
+            row.state = "failed"
+            row.error = "Research interrupted. Check existing results before starting another search."
+            record_audit_log(db, organization_id=row.organization_id, user_id=row.user_id,
+                             action="chat.research_failed", resource_type="conversation_research_request",
+                             resource_id=row.id, new_value={"state": "failed", "reason": "interrupted"})
+    db.commit()
+    return pending
 
 
 def run_by_id(db: Session, *, request_id: UUID, organization_id: UUID,

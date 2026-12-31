@@ -468,3 +468,35 @@ def test_rejecting_starts_nothing(client, org, db_session, monkeypatch):
     assert response.status_code == 200 and response.json()["state"] == "rejected"
     assert not started
 
+
+
+def test_recovery_only_requeues_stale_approved_work(db_session, org):
+    from datetime import timedelta
+
+    approved = _request(db_session, org)
+    running = _request(db_session, org, state="running")
+    running.authorization_basis = "user_approved"
+    pending = _request(db_session, org, state="pending_approval")
+    fresh = _request(db_session, org)
+    for row in (approved, running, pending):
+        row.updated_at = chat_research_service._now() - timedelta(hours=3)
+    db_session.commit()
+    recovered = chat_research_service.recover_requests(db_session)
+    assert (approved.id, approved.organization_id) in recovered
+    assert not {fresh.id, pending.id, running.id}.intersection(key for key, tenant in recovered)
+    assert running.state == "failed" and running.error
+    assert pending.state == "pending_approval"
+    assert (approved.id, approved.organization_id) not in chat_research_service.recover_requests(db_session)
+
+
+def test_old_preauthorization_cannot_run_after_switch_to_ask(db_session, org):
+    settings = _enable(db_session, org)
+    settings.online_research = "ask_every_time"
+    req = _request(db_session, org)
+    req.authorization_basis = "preauthorized"
+    db_session.commit()
+    provider = Provider(ResearchOutcomeStatus.RESULT_FOUND)
+    result = chat_research_service.run_by_id(
+        db_session, request_id=req.id, organization_id=req.organization_id, provider=provider)
+    assert result.state == "cancelled"
+    assert provider.calls == []

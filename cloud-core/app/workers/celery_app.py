@@ -38,6 +38,10 @@ celery_app.conf.update(
             "schedule": float(settings.AI_EXECUTION_RECLAIM_INTERVAL_SECONDS),
         },
         # ADR-131: dead workers and reset provider limits.
+        "chat-recover-research": {
+            "task": "chat.recover_research_requests",
+            "schedule": 300.0,
+        },
         "ai-center-recover-jobs": {
             "task": "ai_center.recover_jobs",
             "schedule": float(settings.AI_JOB_RECOVERY_INTERVAL_SECONDS),
