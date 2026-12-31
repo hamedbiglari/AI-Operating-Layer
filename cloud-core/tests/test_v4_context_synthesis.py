@@ -255,6 +255,12 @@ def test_full_run_map_reduce_audit_everything_accounted_for(client, db_session, 
     ko, _ = _topic_with_claims(client, h, db_session, n=8, contested=1)
     run = _run(db_session, org, ko, pol)
     assert run.status == "queued" and run.plan["packs"] >= 2
+    from datetime import timedelta
+    assert run.id not in svc.recover_queued_runs(db_session)
+    run.updated_at = svc._now() - timedelta(minutes=10)
+    db_session.commit()
+    assert run.id in svc.recover_queued_runs(db_session)
+    assert run.id not in svc.recover_queued_runs(db_session)
     echo = Echo()
     run = svc.advance(db_session, run, adapters=_adapters(db_session, a, echo))
     assert run.status == "completed", run.audit
@@ -342,6 +348,15 @@ def test_runs_are_tenant_scoped(client, db_session, org, funded_register_org):
     h = org["headers"]
     ko, _ = _topic_with_claims(client, h, db_session, n=2)
     plan = client.post(f"{S}/plan", headers=h, json={"knowledge_object_id": ko["id"], "task": "summarise"}).json()
+    email = f"peer-{uuid.uuid4().hex[:8]}@example.org"
+    peer = client.post("/api/v1/users", headers=h, json={
+        "email": email, "name": "Peer", "role": "admin", "password": "peer-password-123"})
+    assert peer.status_code in (200, 201), peer.text
+    token = client.post("/api/v1/auth/login", data={"username": email, "password": "peer-password-123"}).json()["access_token"]
+    same_org = {"Authorization": f"Bearer {token}"}
+    assert client.get(f"{S}/runs/{plan['id']}", headers=same_org).status_code == 404
+    assert client.get(f"{S}/runs", headers=same_org).json()["total"] == 0
+    assert client.post(f"{S}/plan", headers=same_org, json={"knowledge_object_id": ko["id"], "task": "test"}).status_code == 404
     other = funded_register_org()["headers"]
     assert client.get(f"{S}/runs/{plan['id']}", headers=other).status_code == 404
     assert client.get(f"{S}/runs", headers=other).json()["total"] == 0
@@ -403,3 +418,14 @@ def test_the_instructions_contain_no_citable_marker():
     assert ca.MARKER_RE.findall(ca.SYSTEM_RULES) == []
     p = ca.pack(_units(2), budget_tokens=2000)[0]
     assert sorted({int(k) for k in ca.MARKER_RE.findall(ca.pack_prompt("t", p, total_packs=1))}) == [1, 2]
+
+
+def test_synthesis_rejects_wrong_stage_before_provider_call(client, db_session, org):
+    h = org["headers"]
+    policy, account = _policy(client, h)
+    topic, _ = _topic_with_claims(client, h, db_session, n=2)
+    run = _run(db_session, org, topic, policy)
+    run.current_stage = "reduce1"
+    db_session.commit()
+    result = svc.advance(db_session, run, adapters=_adapters(db_session, account, Echo()))
+    assert result.status == "failed" and "checkpoint" in result.failure_reason

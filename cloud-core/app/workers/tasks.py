@@ -206,6 +206,21 @@ def advance_synthesis_run(run_id: str) -> dict:
         db.close()
 
 
+@celery_app.task(name="synthesis.recover_queued")
+def recover_queued_synthesis() -> dict[str, int]:
+    from app.services import synthesis_service
+
+    with SessionLocal() as db:
+        ids = synthesis_service.recover_queued_runs(db)
+    failed = 0
+    for run_id in ids:
+        try:
+            advance_synthesis_run.delay(str(run_id))
+        except Exception:
+            failed += 1
+    return {"dispatched": len(ids) - failed, "enqueue_failed": failed}
+
+
 @celery_app.task(name="workspace.execute_command")
 def execute_workspace_command(command_id: str, version: int) -> dict:
     """v4 (ADR-125): execute one version of a workspace command. The command row, not this task, is the

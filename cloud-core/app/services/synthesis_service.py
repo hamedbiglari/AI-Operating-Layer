@@ -239,11 +239,13 @@ def create_run(db: Session, *, organization_id: UUID, user_id: UUID | None, know
                claim_ids: list[UUID] | None = None, directness: str | None = None, terms: list[str] | None = None,
                allow_partial: bool = False, plan_only: bool = False) -> SynthesisRun:
     topic = db.execute(select(KnowledgeObject).where(KnowledgeObject.id == knowledge_object_id,
-                                                     KnowledgeObject.organization_id == organization_id)).scalar_one_or_none()
-    if topic is None:
+                                                     KnowledgeObject.organization_id == organization_id,
+                                                     KnowledgeObject.owner_user_id == user_id)).scalar_one_or_none()
+    if user_id is None or topic is None:
         raise HTTPException(404, "Knowledge object not found.")
     units, scope = collect_units(db, organization_id=organization_id, knowledge_object_id=topic.id,
-                                 section_key=section_key, claim_ids=claim_ids, directness=directness, terms=terms)
+                                 section_key=section_key, claim_ids=claim_ids, directness=directness, terms=terms,
+                                 source_owner_user_id=user_id)
     ca.score(units, query=" ".join([task, *(terms or [])]), section_key=section_key)
     resolved_policy = None if plan_only and policy_id is None else resolve_policy(db, organization_id, policy_id)
     prices, model = _price_for_policy(db, organization_id, resolved_policy)
@@ -377,17 +379,19 @@ def advance(db: Session, run: SynthesisRun, *, adapters: dict | None = None, pri
     run.status = "running"
     db.commit()
     budgets = ca.Budgets(**run.budgets)
-    level = 0
+    level = len(run.ai_job_keys or []) - 1
     while True:
         if _has_excluded_input(db, run):
             run.status, run.failure_reason = "failed", INTEGRITY_CHANGED
             run.finished_at = _now()
             db.commit()
             return run
-        key = run.ai_job_keys[-1]
+        stage = "map" if level == 0 else f"reduce{level}"
+        key = run.ai_job_keys[-1] if run.ai_job_keys else None
         job = db.execute(select(AIJob).where(AIJob.organization_id == run.organization_id,
-                                             AIJob.job_key == key)).scalar_one()
-        if not _matches_run_job(run, job) or not key.startswith(_job_key(run, "")):
+                                             AIJob.job_key == key)).scalar_one_or_none()
+        if (job is None or stage != run.current_stage or key != _job_key(run, stage)
+                or not _matches_run_job(run, job)):
             run.status, run.failure_reason = "failed", "Synthesis checkpoint does not match its job."
             run.finished_at = _now()
             db.commit()
@@ -570,3 +574,26 @@ def unit_out(u: SynthesisUnit) -> dict:
             "scores": u.scores, "contested": u.contested, "status": u.status,
             "merged_into_key": u.merged_into_key, "omission_reason": u.omission_reason,
             "status_reason": u.status_reason, "evidence_ids": u.evidence_ids, "source_ids": u.source_ids}
+
+
+def recover_queued_runs(db: Session) -> list[UUID]:
+    """Reserve a dispatch window for queued runs whose initial enqueue may have been lost."""
+    from datetime import timedelta
+
+    now = _now()
+    runs = db.scalars(select(SynthesisRun).join(
+        KnowledgeObject, KnowledgeObject.id == SynthesisRun.knowledge_object_id
+    ).where(
+        SynthesisRun.organization_id == KnowledgeObject.organization_id,
+        SynthesisRun.created_by_user_id == KnowledgeObject.owner_user_id,
+        SynthesisRun.status == "queued",
+        SynthesisRun.updated_at < now - timedelta(minutes=5),
+    ).order_by(SynthesisRun.updated_at, SynthesisRun.id).limit(50)
+      .with_for_update(of=SynthesisRun, skip_locked=True).execution_options(populate_existing=True)).all()
+    ids = []
+    for run in runs:
+        run.updated_at = now
+        if run.ai_job_keys:
+            ids.append(run.id)
+    db.commit()
+    return ids

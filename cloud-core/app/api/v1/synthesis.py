@@ -24,6 +24,7 @@ from app.ai.context_assembly import Budgets
 from app.db.session import get_db
 from app.models.ai_center import AIJob
 from app.models.enums import ADMIN_ROLES, KNOWLEDGE_EDITOR_ROLES
+from app.models.knowledge_object import KnowledgeObject
 from app.models.synthesis import (
     SCREENING_DECISIONS,
     SCREENING_STAGES,
@@ -63,9 +64,14 @@ class RunRequest(BaseModel):
     allow_partial: bool = False
 
 
-def _get(db: Session, org: UUID, run_id: UUID) -> SynthesisRun:
-    run = db.execute(select(SynthesisRun).where(SynthesisRun.id == run_id,
-                                                SynthesisRun.organization_id == org)).scalar_one_or_none()
+def _runs(user: User):
+    return select(SynthesisRun).join(KnowledgeObject, KnowledgeObject.id == SynthesisRun.knowledge_object_id).where(
+        SynthesisRun.organization_id == user.organization_id, SynthesisRun.created_by_user_id == user.id,
+        KnowledgeObject.organization_id == user.organization_id, KnowledgeObject.owner_user_id == user.id)
+
+
+def _get(db: Session, user: User, run_id: UUID) -> SynthesisRun:
+    run = db.scalar(_runs(user).where(SynthesisRun.id == run_id))
     if run is None:
         raise HTTPException(404, "Synthesis run not found.")
     return run
@@ -107,7 +113,7 @@ def create(body: RunRequest, user: User = Editor, db: Session = Depends(get_db))
 @router.get("/runs", response_model=Page[dict])
 def history(knowledge_object_id: UUID | None = None, status_: str | None = None, p: PaginationParams = Depends(),
             sort: SortParams = Depends(), user: User = Reader, db: Session = Depends(get_db)):
-    stmt = select(SynthesisRun).where(SynthesisRun.organization_id == user.organization_id)
+    stmt = _runs(user)
     if knowledge_object_id:
         stmt = stmt.where(SynthesisRun.knowledge_object_id == knowledge_object_id)
     if status_:
@@ -120,13 +126,13 @@ def history(knowledge_object_id: UUID | None = None, status_: str | None = None,
 
 @router.get("/runs/{run_id}")
 def get_run(run_id: UUID, user: User = Reader, db: Session = Depends(get_db)) -> dict:
-    return svc.run_out(_get(db, user.organization_id, run_id))
+    return svc.run_out(_get(db, user, run_id))
 
 
 @router.get("/runs/{run_id}/units", response_model=Page[dict])
 def units(run_id: UUID, unit_status: str | None = None, p: PaginationParams = Depends(), user: User = Reader,
           db: Session = Depends(get_db)):
-    run = _get(db, user.organization_id, run_id)
+    run = _get(db, user, run_id)
     stmt = select(SynthesisUnit).where(SynthesisUnit.run_id == run.id)
     if unit_status:
         stmt = stmt.where(SynthesisUnit.status == unit_status)
@@ -137,13 +143,15 @@ def units(run_id: UUID, unit_status: str | None = None, p: PaginationParams = De
 
 @router.post("/runs/{run_id}/resume", status_code=status.HTTP_202_ACCEPTED)
 def resume(run_id: UUID, user: User = Editor, db: Session = Depends(get_db)) -> dict:
-    run = _get(db, user.organization_id, run_id)
+    run = _get(db, user, run_id)
     if not run.ai_job_keys:
         raise HTTPException(409, "This run never started (blocked before any model call); create a new run.")
     if run.status not in ("blocked", "queued", "running"):
         raise HTTPException(409, f"A {run.status} run cannot be resumed.")
     job = db.execute(select(AIJob).where(AIJob.organization_id == run.organization_id,
-                                         AIJob.job_key == run.ai_job_keys[-1])).scalar_one()
+                                         AIJob.job_key == run.ai_job_keys[-1])).scalar_one_or_none()
+    if job is None or not svc._matches_run_job(run, job) or job.job_key != svc._job_key(run, run.current_stage):
+        raise HTTPException(409, "Synthesis job mismatch.")
     if job.status in ("blocked", "paused"):
         job.status = "queued"
     run.status, run.failure_reason = "queued", None
@@ -155,12 +163,14 @@ def resume(run_id: UUID, user: User = Editor, db: Session = Depends(get_db)) -> 
 
 @router.post("/runs/{run_id}/cancel")
 def cancel(run_id: UUID, user: User = Editor, db: Session = Depends(get_db)) -> dict:
-    run = _get(db, user.organization_id, run_id)
+    run = _get(db, user, run_id)
     if run.status in ("completed", "completed_with_gaps", "failed", "cancelled"):
         raise HTTPException(409, f"A {run.status} run cannot be cancelled.")
     for key in run.ai_job_keys:
         job = db.execute(select(AIJob).where(AIJob.organization_id == run.organization_id,
                                              AIJob.job_key == key)).scalar_one_or_none()
+        if job is not None and (not svc._matches_run_job(run, job) or not key.startswith(svc._job_key(run, ""))):
+            raise HTTPException(409, "Synthesis job mismatch.")
         if job is not None and job.status not in ("completed", "completed_with_failures", "cancelled"):
             ai_job_service.request_control(db, job, "cancel")
     run.status = "cancelled"
@@ -173,7 +183,7 @@ def publish(run_id: UUID, title: str | None = None, security_reviewed: bool = Fa
             db: Session = Depends(get_db)) -> dict:
     """`security_reviewed=true` confirms that a person read the items flagged by the prompt-injection checks
     (ADR-126). Only an owner or admin can give that confirmation; it is recorded in the audit log."""
-    run = _get(db, user.organization_id, run_id)
+    run = _get(db, user, run_id)
     reviewer = None
     if security_reviewed:
         if user.role not in ADMIN_ROLES:
