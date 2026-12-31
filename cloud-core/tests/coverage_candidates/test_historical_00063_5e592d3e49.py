@@ -114,7 +114,7 @@ def test_invalid_schedule_identifier_is_a_permanent_authorization_failure(db_ses
     job.payload = {**job.payload, "refresh_schedule_id": "invalid-schedule-id"}
     db_session.commit()
 
-    result = ingestion_job_service.run_ingestion_job(db_session, job_id=job.id)
+    result = ingestion_job_service.run_ingestion_job(db_session, job_id=job.id, organization_id=job.organization_id)
 
     db_session.refresh(job)
     reason = "Scheduled source processing authorization is no longer active."
@@ -210,12 +210,12 @@ def test_url_rejection_persists_failure_and_refresh_check_when_applicable(
     message = "Fetch rejected: " + "detail " * 80
     calls = []
 
-    def reject_fetch(url, *, etag, last_modified, force_unconditional):
+    def reject_fetch(db, *, url, etag, last_modified, force_unconditional, **kwargs):
         calls.append((url, etag, last_modified, force_unconditional))
         raise url_source.UrlRejected(message, state=state, status_code=http_status, retryable=retryable)
 
-    monkeypatch.setattr(url_source, "fetch_url", reject_fetch)
-    result = ingestion_job_service.run_ingestion_job(db_session, job_id=job.id)
+    monkeypatch.setattr("app.services.url_ingestion_service.fetch_and_ingest_url", reject_fetch)
+    result = ingestion_job_service.run_ingestion_job(db_session, job_id=job.id, organization_id=job.organization_id)
 
     db_session.refresh(job)
     error = f"UrlRejected: {message}"
@@ -247,7 +247,7 @@ def test_completed_job_is_not_claimed_again(db_session, url_job, fetch_calls):
     job.completed_at = completed_at
     db_session.commit()
 
-    result = ingestion_job_service.run_ingestion_job(db_session, job_id=job.id)
+    result = ingestion_job_service.run_ingestion_job(db_session, job_id=job.id, organization_id=job.organization_id)
 
     db_session.refresh(job)
     assert result == {"status": "skipped", "reason": "job already terminal or missing"}

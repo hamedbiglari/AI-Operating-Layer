@@ -60,7 +60,7 @@ def test_connection_reports_unreadable_success_body_as_partial(body):
 
 def test_connection_reports_empty_model_list_as_authenticated():
     def handler(request):
-        return httpx.Response(200, json={})
+        return httpx.Response(200, json={"data": []})
 
     assert adapter_for(handler).test_connection() == (
         "PASS", 200, "Authenticated; 0 models listed"

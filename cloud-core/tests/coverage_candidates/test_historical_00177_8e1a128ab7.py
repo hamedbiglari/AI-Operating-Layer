@@ -68,6 +68,14 @@ def test_create_queues_map_job_and_dispatches_run(client, db_session, synthesis_
         },
     )
 
+    source = _post_created(client, headers, "/api/v1/sources",
+                           {"source_type": "scientific_paper", "title": "Composition study"})
+    evidence = _post_created(client, headers, "/api/v1/evidence",
+                             {"source_id": source["id"], "evidence_strength": "low",
+                              "summary": "The study reports mannitol."})
+    _post_created(client, headers, "/api/v1/claim-evidence",
+                  {"claim_id": claim["id"], "evidence_id": evidence["id"], "relation": "supports"})
+
     response = client.post(
         "/api/v1/synthesis/runs", headers=headers,
         json={

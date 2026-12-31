@@ -330,7 +330,7 @@ def test_poisoned_evidence_is_withheld_fenced_and_publication_needs_an_admin_rev
                                                   "role": "editor"})
     tok = client.post("/api/v1/auth/login", data={"username": editor_email, "password": "supersecret123"}).json()
     eh = {"Authorization": f"Bearer {tok['access_token']}"}
-    assert client.post(f"/api/v1/synthesis/runs/{run.id}/publish?security_reviewed=true", headers=eh).status_code == 403
+    assert client.post(f"/api/v1/synthesis/runs/{run.id}/publish?security_reviewed=true", headers=eh).status_code == 404
 
     r = client.post(f"/api/v1/synthesis/runs/{run.id}/publish?security_reviewed=true", headers=h)
     assert r.status_code == 201, r.text

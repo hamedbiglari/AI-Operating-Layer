@@ -309,7 +309,7 @@ def test_evidence_row_persists_draft_and_merges_provenance_without_overwriting_b
     code, facts = check(db_session, *citation, confidence=evidence.confidence)
     assert code is None
     assert facts['basis'] == 'full_text'
-    row, created = reconciliation._evidence_row(db_session, source.organization_id, evidence, facts, uuid4())
+    row, created, _before = reconciliation._evidence_row(db_session, source.organization_id, evidence, facts, uuid4())
     assert created is True
     row_id = row.id
     db_session.refresh(row)
@@ -325,7 +325,7 @@ def test_evidence_row_persists_draft_and_merges_provenance_without_overwriting_b
     code, refreshed_facts = check(db_session, *citation, confidence=evidence.confidence)
     assert code is None
     assert refreshed_facts['basis'] == 'abstract'
-    reused, created = reconciliation._evidence_row(
+    reused, created, _before = reconciliation._evidence_row(
         db_session, source.organization_id, evidence, refreshed_facts, uuid4(),
     )
     assert created is False

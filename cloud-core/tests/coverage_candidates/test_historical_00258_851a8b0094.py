@@ -131,7 +131,7 @@ def test_evidence_row_persists_draft_and_merges_provenance_without_overwriting_b
     evidence = KTPEvidence(source_id=source.id, quote=QUOTE, confidence=1.0)
     record_id = uuid4()
 
-    row, created = _evidence_row(
+    row, created, _before = _evidence_row(
         db_session,
         source.organization_id,
         evidence,
@@ -150,7 +150,7 @@ def test_evidence_row_persists_draft_and_merges_provenance_without_overwriting_b
     assert row.location == {"quote_start": 4}
     assert str(record_id) in row.extraction_note
 
-    merged, created_again = _evidence_row(
+    merged, created_again, _before = _evidence_row(
         db_session,
         source.organization_id,
         evidence,

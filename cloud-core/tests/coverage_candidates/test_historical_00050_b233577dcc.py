@@ -92,7 +92,7 @@ def test_pending_conversion_rejects_invalid_input_before_storage(
     elif condition == 'missing-document':
         document_id = uuid4()
         error = ValueError
-        message = f'document {document_id} not found for this organization'
+        message = f'conversion {conversion.id} not found for this organization'
     elif condition == 'ownerless':
         source.owner_user_id = None
         error = PermissionError

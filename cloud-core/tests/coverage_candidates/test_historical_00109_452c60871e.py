@@ -38,7 +38,7 @@ def test_evidence_row_persists_draft_and_merges_provenance_without_overwriting_b
         confidence=1.0,
     )
     record_id = uuid4()
-    row, created = _evidence_row(
+    row, created, _before = _evidence_row(
         db_session,
         organization_id,
         citation,
@@ -58,7 +58,7 @@ def test_evidence_row_persists_draft_and_merges_provenance_without_overwriting_b
     assert row.extraction_confidence == Decimal("0.990")
     assert row.extraction_note == f"knowledge transfer package {record_id}; quote verified in full_text"
 
-    merged, created = _evidence_row(
+    merged, created, _before = _evidence_row(
         db_session,
         organization_id,
         citation,
@@ -89,14 +89,14 @@ def test_evidence_row_reuses_unlocated_row_and_backfills_provenance(db_session, 
         source_id=evidence_source.id,
         quote="Mannitol was present in the tested samples.",
     )
-    row, created = _evidence_row(db_session, organization_id, citation, {"basis": "metadata"}, uuid4())
+    row, created, _before = _evidence_row(db_session, organization_id, citation, {"basis": "metadata"}, uuid4())
     assert created is True
     db_session.refresh(row)
     evidence_id = row.id
     assert row.location is None
     assert row.basis is None
 
-    replayed, created = _evidence_row(
+    replayed, created, _before = _evidence_row(
         db_session, organization_id, citation, {"basis": "metadata", "location": {}}, uuid4()
     )
     assert created is False
@@ -107,7 +107,7 @@ def test_evidence_row_reuses_unlocated_row_and_backfills_provenance(db_session, 
     assert replayed.basis is None
 
     location = {"section": "Abstract", "text_span": {"start": 0, "end": len(citation.quote)}}
-    backfilled, created = _evidence_row(
+    backfilled, created, _before = _evidence_row(
         db_session, organization_id, citation, {"basis": "abstract", "location": location}, uuid4()
     )
     assert created is False

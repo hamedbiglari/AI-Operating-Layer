@@ -280,7 +280,7 @@ def test_job_list_combines_filters_before_counting_and_paginating(db_session, ca
         row.created_at = base_time + timedelta(days=index)
     db_session.commit()
 
-    filters = dict(organization_id=organization_id, status=SyncJobStatus.QUEUED,
+    filters = dict(organization_id=organization_id, user_id=uuid4(), status=SyncJobStatus.QUEUED,
                    job_type=SyncJobType.COMMERCE_OFFER_SYNC, limit=1)
     for offset, expected in enumerate(([newer.id], [older.id], [])):
         rows, total = list_jobs(db_session, offset=offset, **filters)
@@ -288,7 +288,7 @@ def test_job_list_combines_filters_before_counting_and_paginating(db_session, ca
         assert [row.id for row in rows] == expected
 
     rows, total = list_jobs(
-        db_session, organization_id=organization_id, status=None, job_type=None, limit=10, offset=0,
+        db_session, organization_id=organization_id, user_id=uuid4(), status=None, job_type=None, limit=10, offset=0,
     )
     assert total == 4
     assert [row.id for row in rows] == [wrong_type.id, wrong_status.id, newer.id, older.id]

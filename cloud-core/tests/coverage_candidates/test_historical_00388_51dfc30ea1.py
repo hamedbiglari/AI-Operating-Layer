@@ -85,7 +85,7 @@ def test_run_returns_none_when_revoked_request_has_disappeared(db_session, org):
     assert db_session.get(ConversationResearchRequest, request_id) is None
 
 
-def test_run_returns_existing_non_actionable_request_after_revocation(db_session, org):
+def test_run_preserves_completed_request_after_revocation(db_session, org):
     org_id, user_id, conversation_id, message_id = _seed_conversation_with_revoked_research(
         db_session, org
     )
@@ -116,7 +116,7 @@ def test_run_returns_existing_non_actionable_request_after_revocation(db_session
 
     result = chat_research_service.run(db_session, req=req)
 
-    assert result is not None
-    assert result.id == current_id
-    assert result.state == "completed"
-    assert result.decided_at.replace(tzinfo=None) == decided_at.replace(tzinfo=None)
+    assert result is None
+    db_session.refresh(current)
+    assert current.state == "completed"
+    assert current.decided_at.replace(tzinfo=None) == decided_at.replace(tzinfo=None)
