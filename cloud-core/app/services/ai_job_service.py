@@ -293,12 +293,23 @@ def _lease_until() -> datetime:
     return _now() + timedelta(seconds=settings.AI_JOB_LEASE_SECONDS)
 
 
+def _lease_expired(now: datetime):
+    # Pre-lease workers have no deadline. Give them one full lease period after their last write.
+    return or_(AIJob.lease_expires_at < now,
+               AIJob.lease_expires_at.is_(None) & (AIJob.updated_at < now - timedelta(seconds=settings.AI_JOB_LEASE_SECONDS)))
+
+
+def _lease_lost(db: Session, job: AIJob) -> dict:
+    db.rollback()
+    return {"status": job.status, "stop_reason": "LEASE_LOST", **_counts(db, job)}
+
+
 def _claim_lease(db: Session, job: AIJob, owner: str) -> bool:
     """Atomic: succeeds only if no other worker holds a live lease on this job (ADR-131)."""
     got = db.execute(update(AIJob).where(
         AIJob.id == job.id,
         AIJob.chat_deleted_at.is_(None),
-        or_(AIJob.lease_owner.is_(None), AIJob.lease_expires_at < _now(), AIJob.lease_owner == owner),
+        or_((AIJob.status != "running") & AIJob.lease_owner.is_(None), _lease_expired(_now()), AIJob.lease_owner == owner),
     ).values(lease_owner=owner, lease_expires_at=_lease_until()).returning(AIJob.id)
         .execution_options(synchronize_session=False)).first()
     db.commit()
@@ -344,6 +355,8 @@ def run_job(db: Session, job: AIJob, *, adapters: dict | None = None, pricing=No
             mark_linked_update_processing(db, organization_id=job.organization_id, job_id=job.id)
         result = _run_leased(db, job, owner, adapters=adapters, pricing=pricing,
                              restrict_to_accounts=restrict_to_accounts)
+        if result.get("stop_reason") == "LEASE_LOST":
+            return result
         if job.output_contract == "ktp_v1":
             state = getattr(job.status, "value", job.status)
             if state in ("paused", "blocked", "failed"):
@@ -357,6 +370,9 @@ def run_job(db: Session, job: AIJob, *, adapters: dict | None = None, pricing=No
             if job.chat_deleted_at is not None:
                 _release_lease(db, job, owner)
                 return _deleted_conversation_result(db, job)
+        db.refresh(job, with_for_update=True)
+        if job.lease_owner != owner:
+            return _lease_lost(db, job)
         # A code error is not a provider limit: retrying it automatically would loop, so a person decides.
         db.execute(update(AIJob).where(AIJob.id == job.id, AIJob.lease_owner == owner).values(
             status="blocked", stop_reason="WORKER_ERROR", resume_after=None).execution_options(synchronize_session=False))
@@ -381,11 +397,11 @@ def _deleted_conversation_result(db: Session, job: AIJob) -> dict:
 
 def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, pricing,  # noqa: ANN001
                 restrict_to_accounts: set | None) -> dict:
-    linked_chat = job.chat_conversation_id is not None
-    if linked_chat:
-        db.refresh(job, with_for_update=True)
-        if job.chat_deleted_at is not None:
-            return _deleted_conversation_result(db, job)
+    db.refresh(job, with_for_update=True)
+    if job.chat_deleted_at is not None:
+        return _deleted_conversation_result(db, job)
+    if job.lease_owner != owner:
+        return _lease_lost(db, job)
     org = job.organization_id
     policy = db.get(AIRoutingPolicy, job.policy_id)
     ckpt = memory.latest(db, organization_id=org, job_key=job.job_key, kind="processing_checkpoint")
@@ -441,9 +457,11 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
 
     decision = route(trigger)
     while True:
-        db.refresh(job, with_for_update=linked_chat)
+        db.refresh(job, with_for_update=True)
         if job.chat_deleted_at is not None:
             return _deleted_conversation_result(db, job)
+        if job.lease_owner != owner:
+            return _lease_lost(db, job)
         job.lease_expires_at = _lease_until()   # renewed before every item; the owner is unchanged
         if job.status in ("pause_requested", "cancel_requested"):
             job.status = "paused" if job.status == "pause_requested" else "cancelled"
@@ -529,10 +547,12 @@ def _run_leased(db: Session, job: AIJob, owner: str, *, adapters: dict | None, p
                           ModelRequest(prompt=item.prompt, max_output_tokens=job.max_output_tokens, system=system),
                           adapter=adapter, pricing=pricing or ConfiguredPricing(), previous=prev, attempt_reason=reason,
                           provider_account_id=c.account.id)
-        if linked_chat:
-            db.refresh(job, with_for_update=True)
-            if job.chat_deleted_at is not None:
-                return _deleted_conversation_result(db, job)
+        # Invocation commits its own accounting. Fence job output separately after the network call.
+        db.refresh(job, with_for_update=True)
+        if job.chat_deleted_at is not None:
+            return _deleted_conversation_result(db, job)
+        if job.lease_owner != owner:
+            return _lease_lost(db, job)
         ex = out.execution
         execution_tokens = ex.total_tokens
         if execution_tokens is None and ex.input_tokens is not None and ex.output_tokens is not None:
@@ -658,13 +678,14 @@ def recover_jobs(db: Session) -> dict:
     Every transition is written to the job's memory, so the history says why it moved."""
     now = _now()
     requeue: list[UUID] = []
-    stale = db.execute(select(AIJob).where(AIJob.status == "running", AIJob.lease_expires_at < now)
+    stale = db.execute(select(AIJob).where(AIJob.status == "running", AIJob.chat_deleted_at.is_(None), _lease_expired(now))
                        .with_for_update(skip_locked=True)).scalars().all()
     for job in stale:
         memory.write(db, organization_id=job.organization_id, job_key=job.job_key, kind="job_state",
                      created_by="system:recovery", commit=False,
                      content={"status": "queued", "reason": "worker lease expired", "previous_lease_owner": job.lease_owner,
-                              "lease_expired_at": job.lease_expires_at.isoformat(), "at": now.isoformat()})
+                              "lease_expired_at": job.lease_expires_at.isoformat() if job.lease_expires_at else None,
+                              "at": now.isoformat()})
         job.status, job.lease_owner, job.lease_expires_at = "queued", None, None
         job.retry_count = (job.retry_count or 0) + 1
         requeue.append(job.id)
