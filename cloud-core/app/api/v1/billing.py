@@ -115,7 +115,8 @@ def _page(db, stmt, model, p, sort, default):  # noqa: ANN001, ANN202
 @router.get("/usage")
 def usage(user: User = Reader, db: Session = Depends(get_db)) -> dict:
     """Credit, AI-account quotas, the visibility budget and this month's tokens, each measured against the
-    limit that enforces it (ADR-127). Money amounts on AI accounts are shown to owners and admins only."""
+    limit that enforces it (ADR-127). Charges are monthly and holds are current for the caller.
+    Money amounts on AI accounts are shown to owners and admins only."""
     from app.models.user_preferences import UserPreferences
 
     pref = db.execute(select(UserPreferences).where(UserPreferences.organization_id == user.organization_id,

@@ -22,3 +22,9 @@ def test_restore_directly_owned_rejects_row_from_another_organization():
 
     row["organization_id"] = organization_id
     assert backup._restore_directly_owned(table, row, user_id, organization_id) is True
+
+
+def test_security_and_promotion_records_are_never_portable():
+    for name in ("password_reset_requests", "promotional_budgets", "promotional_postings"):
+        assert name in backup._EXCLUDED_TABLES
+        assert backup._restore_table_excluded(name, Table(name, MetaData(), Column("user_id", String)))

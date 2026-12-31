@@ -22,7 +22,8 @@ from app.models.user import User
 
 _EXCLUDED_TABLES = {
     "auth_sessions", "login_codes", "login_code_throttles", "signup_codes",
-    "platform_admins",
+    "platform_admins", "password_reset_requests",
+    "promotional_budgets", "promotional_postings",
 }
 _EXCLUDED_EXACT_FIELDS = {
     "password_hash", "access_token_hash", "refresh_token_hash", "challenge_hash",

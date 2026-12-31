@@ -70,6 +70,10 @@ def test_wallet_share_counts_consumed_and_held_credit(client, db_session, regist
     body = client.get("/api/v1/billing/usage", headers=org["headers"]).json()
     q = next(x for x in body["quotas"] if x["key"] == "wallet")
     assert q["used"] == 70.0 and q["limit"] == 100.0 and q["percent"] == 0.7 and q["state"] == "ok"
+    assert body["financials"]["central_credit_charged_cents"] == 7000
+    assert body["financials"]["central_credit_held_cents"] == 0
+    other = register_org()
+    assert client.get("/api/v1/billing/usage", headers=other["headers"]).json()["financials"]["central_credit_charged_cents"] == 0
     assert "30.00" in q["detail"]
 
 
@@ -88,6 +92,7 @@ def test_viewers_see_the_share_but_not_the_ai_account_amounts(client, db_session
     q = next(x for x in body["quotas"] if x["key"] == f"ai_account:{a['id']}")
     assert q["used"] is None and q["limit"] is None and q["percent"] == 0.5
     assert body["tokens"]["estimated_cost"] is None
+    assert body["financials"]["provider_costs_by_currency"] == []
 
 
 def test_usage_is_tenant_scoped(client, db_session, register_org, monkeypatch):

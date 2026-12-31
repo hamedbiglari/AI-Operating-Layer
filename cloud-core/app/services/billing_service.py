@@ -355,18 +355,36 @@ def usage_summary(db: Session, organization_id: UUID, *, user_id: UUID, show_cos
                          limit=vb.period_limit if vb else None, unit=vb.currency if vb else "USD", resets_at=resets,
                          at_limit="A test that would cross the monthly budget is not run; it is recorded as "
                                   "budget-blocked instead."))
-    tok = db.execute(select(func.count(), func.count(AIExecution.input_tokens), func.sum(AIExecution.input_tokens),
-                            func.sum(AIExecution.output_tokens), func.count(AIExecution.estimated_provider_cost),
-                            func.sum(AIExecution.estimated_provider_cost)).where(
-        AIExecution.organization_id == organization_id, AIExecution.user_id == user_id,
-        AIExecution.started_at >= month_start)).one()
-    n, n_tok, tin, tout, n_cost, cost = tok
+    recorded = func.coalesce(AIExecution.actual_provider_cost, AIExecution.estimated_provider_cost)
+    currency = func.upper(AIExecution.currency)
+    groups = db.execute(select(
+        currency, func.count(), func.count(AIExecution.input_tokens), func.sum(AIExecution.input_tokens),
+        func.sum(AIExecution.output_tokens), func.count(AIExecution.estimated_provider_cost),
+        func.sum(AIExecution.estimated_provider_cost), func.count(recorded), func.sum(recorded)
+    ).where(AIExecution.organization_id == organization_id, AIExecution.user_id == user_id,
+            AIExecution.started_at >= month_start).group_by(currency).order_by(currency)).all()
+    n, n_tok, tin, tout, n_cost = (sum(row[i] or 0 for row in groups) for i in range(1, 6))
+    estimates = [row[6] for row in groups if row[5]]
+    # The legacy scalar is only meaningful for a single currency.
+    cost = float(estimates[0]) if show_costs and len(estimates) == 1 else None
+    charged = db.scalar(select(func.sum(WalletLedgerEntry.amount_cents)).where(
+        WalletLedgerEntry.wallet_id == w.id, WalletLedgerEntry.entry_type == "ai_usage_charge",
+        WalletLedgerEntry.created_at >= month_start))
+    financials = {
+        "period_start": month_start.isoformat(), "currency": w.currency,
+        "provider_costs_by_currency": [{"currency": row[0], "amount": float(row[8])}
+                                       for row in groups if row[7]] if show_costs else [],
+        "requests_without_provider_cost": n - sum(row[7] for row in groups),
+        "central_credit_charged_cents": -int(charged or 0),
+        "central_credit_held_cents": bal["reserved_cents"],
+        "payment_provider": provider_status(),
+    }
     tokens = {"period_start": month_start.isoformat(), "resets_at": resets.isoformat(), "requests": n,
               "input_tokens": int(tin) if n_tok else None, "output_tokens": int(tout) if n_tok else None,
               "requests_without_token_report": n - n_tok,
-              "estimated_cost": (float(cost) if n_cost else None) if show_costs else None,
+              "estimated_cost": cost,
               "requests_without_cost": n - n_cost}
     worst = max((q for q in quotas if q["percent"] is not None), key=lambda q: q["percent"], default=None)
     nudge = worst if worst and worst["percent"] >= threshold else None
     return {"as_of": now.isoformat(), "threshold": threshold, "wallet": bal, "quotas": quotas,
-            "tokens": tokens, "nudge": nudge}
+            "tokens": tokens, "financials": financials, "nudge": nudge}
