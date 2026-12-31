@@ -239,8 +239,11 @@ def delete_account(account_id: UUID, user: User = Admin, db: Session = Depends(g
 
 
 @router.post("/accounts/{account_id}/test")
-def test_account(account_id: UUID, user: User = Admin, db: Session = Depends(get_db)) -> dict:
-    return svc.test_connection(db, svc.get_or_404(db, AIProviderAccount, account_id, user.organization_id))
+def test_account(account_id: UUID, user: User = Admin, db: Session = Depends(get_db),
+                 selected_models: list[str] | None = Query(default=None, max_length=50)) -> dict:
+    if any(not name.strip() or len(name) > 160 for name in selected_models or []):
+        raise HTTPException(422, "Invalid model ID.")
+    return svc.test_connection(db, svc.get_or_404(db, AIProviderAccount, account_id, user.organization_id), selected_models)
 
 
 class HealthOut(_Out):

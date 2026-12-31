@@ -170,3 +170,29 @@ def test_gapgpt_rejects_http_provider_configuration(client, funded_register_org)
         "name": "GapGPT", "adapter_key": "gapgpt", "api_base_url": "http://api.gapgpt.app/v1",
     })
     assert response.status_code == 422
+
+
+def test_read_only_catalog_check_preserves_health_and_requires_tenant(client, funded_register_org, db_session, monkeypatch):
+    h = funded_register_org()["headers"]
+    provider = _provider(client, h, "Anthropic", "anthropic")
+    account = _account(client, h, provider["id"])
+    url = f"{B}/accounts/{account['id']}/test?selected_models=wanted"
+    calls = []
+
+    def handle(request):
+        assert request.method == "GET" and request.url.path.endswith("/models")
+        calls.append(request.url.params.get("after_id"))
+        if len(calls) == 1:
+            return httpx.Response(200, json={"data": [{"id": "x"}], "has_more": True, "last_id": "x"})
+        return httpx.Response(200, json={"data": [{"id": "wanted"}], "has_more": False})
+
+    stub = AnthropicAdapter(transport=httpx.MockTransport(handle), api_key=KEY)
+    monkeypatch.setattr(ai_center_service, "adapter_for", lambda db, account: (stub, None))
+    assert client.post(url, headers=funded_register_org()["headers"]).status_code == 404
+    row = _account_row(db_session, account["id"])
+    before = row.health_status, row.credential_last_tested_at
+    result = client.post(url, headers=h)
+    assert result.status_code == 200 and result.json()["model_compatibility"] == "verified"
+    assert calls == [None, "x"] and KEY not in result.text
+    db_session.refresh(row)
+    assert (row.health_status, row.credential_last_tested_at) == before

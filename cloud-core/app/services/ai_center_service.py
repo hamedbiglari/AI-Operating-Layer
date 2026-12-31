@@ -149,10 +149,17 @@ def record_health(db: Session, account: AIProviderAccount, *, health: str, sourc
     db.commit()
 
 
-def test_connection(db: Session, account: AIProviderAccount) -> dict:
+def test_connection(db: Session, account: AIProviderAccount, selected_models: list[str] | None = None) -> dict:
     adapter, reason = adapter_for(db, account)
     if adapter is None:
         return {"result": "BLOCKED_EXTERNAL_DEPENDENCY", "message": reason, "http_status": None}
+    if selected_models:
+        check = getattr(adapter, "check_connection", None)
+        if check is None:
+            return {"result": "BLOCKED_EXTERNAL_DEPENDENCY", "http_status": None,
+                    "message": "Catalog checks unavailable for this adapter", "model_compatibility": "unverified"}
+        # Optional compatibility queries are read-only and never change account routing or health.
+        return check(selected_models)
     result, http_status, message = adapter.test_connection()
     health = {"PASS": "healthy", "PARTIAL": "degraded"}.get(result)
     if health is None and http_status in (401, 403):
