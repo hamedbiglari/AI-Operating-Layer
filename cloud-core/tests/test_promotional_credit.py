@@ -58,6 +58,11 @@ def test_permissions_limits_accounting_and_replay(client, db_session, register_o
     assert done.status_code == 200, done.text
     path = PREFIX + "/postings/" + done.json()["posting_id"]
     assert client.get(path, headers=outsider["headers"]).status_code == 403
+    missing_path = f"{PREFIX}/postings/{uuid4()}"
+    assert client.get(missing_path, headers=outsider["headers"]).status_code == 403
+    missing = client.get(missing_path, headers=operator["headers"])
+    assert missing.status_code == 404
+    assert missing.json() == {"detail": "Promotional posting not found."}
     journal = client.get(path, headers=operator["headers"]).json()["entries"]
     assert journal[0] == {"account": "platform_promotional_wallet", "amount_cents": -70}
     assert journal[1] == {"account": "recipient_promotional_wallet", "amount_cents": 70,
