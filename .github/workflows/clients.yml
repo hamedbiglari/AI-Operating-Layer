@@ -92,12 +92,21 @@ jobs:
           # AI Core (the step above, on this runner, not in a container) sends sign-in codes to the e2e's own SMTP
           # catcher on 127.0.0.1:2525; the emailed-code sign-in fails if no message arrives.
           E2E_SMTP_PORT: '2525'
+          BROWSER_JS_COVERAGE: ${{ runner.temp }}/browser-js-coverage.json
         run: cd apps/shared && node e2e/run.mjs
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: e2e-screenshots
           path: apps/shared/e2e/out/
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: javascript-chromium-coverage
+          path: ${{ runner.temp }}/browser-js-coverage.json
+          if-no-files-found: error
           retention-days: 7
 
   shell-tests:
@@ -120,10 +129,10 @@ jobs:
       - name: Install the coverage toolchain
         run: |
           rustup component add llvm-tools-preview
-          cargo install cargo-llvm-cov --locked --version 0.6.24
+          cargo install cargo-llvm-cov --locked --version 0.9.4
       - name: Measure native shell tests
         working-directory: apps/shared/src-tauri
-        run: cargo llvm-cov --locked --json --output-path "${{ runner.temp }}/rust-coverage.json"
+        run: cargo llvm-cov --no-cfg-coverage --locked --json --output-path "${{ runner.temp }}/rust-coverage.json"
       - name: Upload native shell coverage
         uses: actions/upload-artifact@v7
         with:

@@ -7,7 +7,7 @@
 // APP_ENV=development and CORS_ALLOWED_ORIGINS including the client origin. Accounts are created through the
 // development-only /auth/register-organization route.
 import { createRequire } from 'node:module';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 
 // Same convention as ui-test-harness/e2e: PLAYWRIGHT_CORE points at a playwright-core install (CI), otherwise the
 // globally installed `playwright` is used.
@@ -26,6 +26,24 @@ const API = process.env.AIOL_API ?? 'http://127.0.0.1:8010/api/v1';
 const PORT = Number(process.env.PORT || 5174);
 const results = [];
 let failed = 0;
+
+const coverageOutput = process.env.BROWSER_JS_COVERAGE;
+const activeCoverage = new Map();
+const browserCoverage = {};
+
+async function startCoverage(page, scenario) {
+  if (!coverageOutput) return;
+  await page.coverage.startJSCoverage({ resetOnNavigation: false });
+  activeCoverage.set(page, scenario);
+}
+
+async function stopCoverage(page) {
+  const scenario = activeCoverage.get(page);
+  if (!scenario) return;
+  activeCoverage.delete(page);
+  browserCoverage[scenario] = await page.coverage.stopJSCoverage();
+}
+
 
 function check(name, ok, detail = '') {
   results.push({ name, ok, detail });
@@ -86,6 +104,7 @@ try {
   const owner = await makeOrg('owner');
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await ctx.newPage();
+  await startCoverage(page, 'desktop');
   const consoleErrors = [];
   page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
   const requests = [];
@@ -298,6 +317,7 @@ try {
   // Phone-sized viewport: drawer navigation, composer reachable
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const p2 = await phone.newPage();
+  await startCoverage(p2, 'mobile-viewport');
   await p2.goto(url);
   await p2.locator('#si-email').waitFor();
   await signIn(p2, owner);
@@ -316,6 +336,7 @@ try {
   const menuBox = await p2.locator('#account-menu').boundingBox();
   check('phone: the account menu stays within the viewport', menuBox.x >= 0 && menuBox.x + menuBox.width <= 390 && menuBox.y >= 0, JSON.stringify(menuBox));
   await p2.screenshot({ path: 'e2e/out/phone-menu.png' });
+  await stopCoverage(p2);
   await phone.close();
 
   // Sign in with an emailed code through the real UI: AI Core emails it, the catcher receives it, the code and the
@@ -325,6 +346,7 @@ try {
   else {
     const codeCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const cp = await codeCtx.newPage();
+    await startCoverage(cp, 'emailed-code-sign-in');
     const bodies = [];
     cp.on('request', (r) => { if (r.url().endsWith('/auth/native/session')) bodies.push(r.postDataJSON()); });
     await cp.goto(url);
@@ -348,14 +370,27 @@ try {
       const kept = await cp.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
       check('emailed-code sign-in: the challenge is not kept in storage', !kept.includes(bodies[0]?.challenge ?? '\u0000'));
     }
+    await stopCoverage(cp);
     await codeCtx.close();
   }
 
   check('no console errors during the run', consoleErrors.length === 0, consoleErrors.slice(0, 3).join(' | '));
+  await stopCoverage(page);
   await ctx.close();
 } catch (err) {
   check('run completed', false, err.stack);
 } finally {
+  if (coverageOutput) {
+    try {
+      for (const page of activeCoverage.keys()) await stopCoverage(page);
+      if (!Object.values(browserCoverage).some((entries) => entries.length > 0)) {
+        throw new Error('Chromium did not report script coverage.');
+      }
+      writeFileSync(coverageOutput, JSON.stringify(browserCoverage));
+    } catch (err) {
+      check('save Chromium JavaScript coverage', false, String(err));
+    }
+  }
   await browser.close();
   server.close();
   catcher?.close();
