@@ -396,18 +396,18 @@ def list_models(p: PaginationParams = Depends(), sort: SortParams = Depends(), p
         try:
             clause = registry.category_clause(category)
         except ValueError as exc:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
         if clause is not None:
             q = q.where(clause)
     if capability_filter:
         try:
             q = q.where(registry.capability_filter_clause(capability_filter))
         except ValueError as exc:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     total = db.execute(select(func.count()).select_from(q.subquery())).scalar_one()
     if sort_by:
         if sort_by not in registry.REGISTRY_SORT_KEYS:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
                                 f"Unknown sort_by; expected one of {list(registry.REGISTRY_SORT_KEYS)}")
         q = registry.order_by_registry_sort(q, sort_by, sort_dir)
     else:
@@ -519,7 +519,7 @@ def select_model_for_task(body: SelectionSelectIn, user: User = Depends(get_curr
     except LookupError:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Model not found") from None
     except ValueError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
 
 
 
@@ -639,7 +639,7 @@ def evaluate_escalation(body: EscalationEvaluateIn, user: User = Depends(get_cur
             job_key=body.job_key, job_cost_so_far=body.job_cost_so_far,
             attempted_models=set(body.attempted_models or ()))
     except ValueError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     if body.apply and result["should_escalate"]:
         ev = escalation_service.record(db, organization_id=user.organization_id, policy=pol, result=result,
                                        job_key=body.job_key, previous_model=body.previous_model,
@@ -895,7 +895,7 @@ def preview(policy_id: UUID, stage: str | None = None, capability: str | None = 
                     db, organization_id=user.organization_id, policy=esc_pol, trigger=escalation_trigger,
                     previous_model=previous_model)
             except ValueError as exc:
-                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     return out
 
 
