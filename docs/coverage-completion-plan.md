@@ -19,3 +19,13 @@ Status: OPEN — not ready for merge. Baseline evidence: commit 44c2652, backend
 8. Acceptance: full inventory reconciled; 100% of applicable measured production statements/lines/functions/branches/regions per language; zero failures, unexpected skips and warnings; no threshold reduction, suppression, artificial execution, weakened assertions or coverage exclusions to manufacture success. Report infrastructure warnings separately and resolve actionable causes. No merge while any required metric is unknown or below target. Add permanent strict hosted gates, verify fresh full CI, refresh Graphify and obtain owner approval before merge.
 
 GitHub-hosted CI is authoritative. Do not restart retired local Coverage Controller or depend on local Docker. Preserve existing provider settings and project data. This plan does not claim implementation or acceptance.
+
+## Resume checkpoint at 25dda0b
+
+The clean isolated coverage checkout was fast-forwarded from 44c2652 to 25dda0b. The current branch adds internal-link validation before persistence and behavioral tests for ingestion, publication identifiers and reference consistency.
+
+- [Backend CI](https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/53161918322): deployment stack passed. Backend test and branch jobs were still running at the initial check.
+- [Client CI](https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/53161918398): shared UI unit tests, live Chromium, Rust tests and combined JavaScript coverage passed. Combined JavaScript and Linux Rust coverage artifacts were available. Package and platform jobs require a terminal check.
+- [WordPress CI](https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/53161918370): test and Xdebug jobs passed. An Xdebug artifact is available. Full denominators and real WordPress/WooCommerce integration still require evidence.
+
+The inventory script emits a row for every tracked path in the checkout. Its language values are candidate classifications and each row remains pending review. Reconcile those paths against executable entry points and hosted evidence before using the inventory to enforce a gate. Null classifications require review too, particularly configuration, generated wrappers and extensionless files.

@@ -134,6 +134,8 @@ jobs:
         env:
           AIOL_JS_COVERAGE_DIR: ${{ runner.temp }}/js-coverage
         run: node scripts/coverage-js/report.mjs "$RUNNER_TEMP/js-chromium/browser-js-coverage.json"
+      - name: Inventory tracked files for coverage review
+        run: python3 scripts/coverage-js/tracked_inventory.py "${{ runner.temp }}/js-coverage/tracked-inventory.json"
       - name: Inventory inline JavaScript
         run: python3 scripts/coverage-js/inline_inventory.py "${{ runner.temp }}/js-coverage/inline-inventory.json"
       - uses: actions/upload-artifact@v7
@@ -143,6 +145,7 @@ jobs:
             ${{ runner.temp }}/js-coverage/coverage-final.json
             ${{ runner.temp }}/js-coverage/inventory.json
             ${{ runner.temp }}/js-coverage/inline-inventory.json
+            ${{ runner.temp }}/js-coverage/tracked-inventory.json
           if-no-files-found: error
           retention-days: 7
 
