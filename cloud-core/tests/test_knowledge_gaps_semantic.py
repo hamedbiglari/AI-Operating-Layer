@@ -311,8 +311,12 @@ def test_internal_link_validation_leaves_existing_proposal_intact(client, regist
     path = f"/api/v1/knowledge-links/{saved['id']}"
     invalid_edits = [
         ({"surface_term": "  "}, "A surface term cannot be empty"),
-        ({"surface_term": "Changed term", "target_knowledge_object_id": source_id},
+        ({"surface_term": "Changed term", "matched_alias": "Changed alias",
+          "target_knowledge_object_id": source_id},
          "A knowledge page cannot link to itself"),
+        ({"surface_term": "Changed term", "matched_alias": "Changed alias",
+          "target_knowledge_object_id": "00000000-0000-0000-0000-000000000001"},
+         "Target knowledge page does not exist in this organization"),
     ]
     for payload, detail in invalid_edits:
         response = client.patch(path, headers=headers, json=payload)
