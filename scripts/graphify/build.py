@@ -309,7 +309,7 @@ def build(root, output, commit):
         surprising_connections(graph, communities),
         detection,
         {"input": 0, "output": 0},
-        str(root),
+        ".",
         suggested_questions=suggest_questions(graph, communities, labels),
         built_at_commit=commit,
     )

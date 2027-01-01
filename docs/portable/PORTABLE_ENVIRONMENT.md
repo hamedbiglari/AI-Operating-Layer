@@ -4,6 +4,8 @@ This document describes how to move the AIOL development environment to another
 authorized Windows computer and how to create, verify and restore versioned backups.
 It complements the agent-tooling kit in `scripts/setup/` (manifest, lock, installer).
 
+To register one shared application graph and project context for coding clients, follow the [Graphify setup and repair commands](GRAPHIFY.md).
+
 ## What the portable environment preserves
 
 - Source code and required Git history (repository or `git bundle`).

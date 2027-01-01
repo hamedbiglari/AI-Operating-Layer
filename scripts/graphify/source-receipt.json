@@ -1,25 +1,28 @@
 {
-    "source_commit":  "b654a30d7fe3181532d748af01c5df0597ab6161",
-    "source_tree":  "3a2570412c8f310c7b744de0c97294a15bffefe4",
-    "method":  "Graphify 0.9.82 with structural source, documentation, route and dependency extraction on Linux",
-    "tracked_source_paths_verified":  1935,
-    "source_provenance_sha256":  "2d17d56161987c0f8fd16e70ae5cba5c9c6e07c95dcf241523a0735ddab903e9",
-    "nodes":  21942,
-    "edges":  74288,
-    "communities":  793,
-    "duplicate_ids":  0,
-    "unresolved_edge_endpoints":  0,
-    "offline_chromium":  {
-                             "rendered":  true,
-                             "selected_search_result":  true
-                         },
-    "artifact_sha256":  {
-                            "graph.json":  "cea877fe40f1ea615b883b56a86e4b8016d0b0f911095ffa2dcc38f3533fb4cc",
-                            "graph.html":  "23f2e6d898559eb23462f424f92d0823f58e008e6e7f9f9f4cb97962b9331493",
-                            "SOURCE.json":  "c9df81fe715ee6d8b7fca313b4f378d44a8e922557fe17aeb73b19704bc2c58a",
-                            "GRAPH_REPORT.md":  "3c569a607259a61bb54d73e34ddcf21883b35e02e7b0882c43d67ba08366ac53",
-                            "corpus.json":  "1cfad71f3a18cf30eae38e31d626b415f70038508e046d714ff1c8b572d77ebd",
-                            "manifest.json":  "3a2e09a2d6a8f2346a2bef2acde535f0005a5f5c17e059d05f818670e23777ec"
-                        },
-    "distribution":  "Generate locally from the pinned source or obtain a versioned release artifact when published."
+  "artifact_sha256": {
+    "GRAPH_REPORT.md": "cb46745b365251154ecd6217d3dead3a58104ec475be87cd5c759faacd6a5b2b",
+    "SOURCE.json": "5b4599a552024fdec2f772e8857147675895ee180ad1d4764b0b0b987987fa6a",
+    "corpus.json": "4c393113a44c08c9263465d05be71061eae90593e39f02ac7938a3f9d23d7860",
+    "graph.html": "ace5b1502e21a47006e8761c3e6a94399ed4f2a41d7aed16540ccc0c8838a308",
+    "graph.json": "5ccadf5601503624991ac4f712983c21e374e13fab0cd479b0f5b34fe5932575"
+  },
+  "communities": 768,
+  "duplicate_ids": 0,
+  "edges": 72006,
+  "nodes": 19627,
+  "schema": 1,
+  "source_commit": "71305f1faa503c22e0b9d9ca0ff37af5546411de",
+  "source_paths": 1656,
+  "source_paths_sha256": "e6846728184df8bb63ea4e835d1c7539d536300a344c091f19b49b1759aa99f1",
+  "source_scope": [
+    "apps",
+    "cloud-core",
+    "frontend",
+    "website",
+    "wordpress-plugin",
+    "docker-compose.yml"
+  ],
+  "source_tree": "3671740d4fcce712777420597816b3584974dfed",
+  "tool": "Graphify 0.9.82",
+  "unresolved_edge_endpoints": 0
 }

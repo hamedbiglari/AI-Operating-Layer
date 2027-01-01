@@ -1,7 +1,7 @@
 ﻿{
     "schema_version":  1,
-    "kit_version":  "0.2.1",
-    "captured_utc":  "2026-12-30T03:39:36.2371405Z",
+    "kit_version":  "0.2.2",
+    "captured_utc":  "2027-01-01T05:37:38.5743131Z",
     "tools":  [
                   {
                       "key":  "git",

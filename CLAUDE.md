@@ -17,7 +17,7 @@
 - Never commit secrets or unrelated files.
 
 ## Multi-agent handoff (Claude -> Codex -> Claude)
-- Source of truth: docs/ai-context/AIOL_MEMORY.md. Do NOT create a second handoff/memory file; respect its drift-anchor validation and update protocol. Track technical debt in docs/ai-context/DEBT_REGISTER.md.
+- Read `docs/ai-context/PROJECT_CURSOR.md` first from the checkout registered as `AIOL_CONTEXT_ROOT`, or from the project checkout when unset. Use that same checkout for `AIOL_MEMORY.md`, `DEBT_REGISTER.md`, and `ACTIVE_TASK.md` in `docs/ai-context/`, and for `docs/DECISIONS.md`. Follow the shared Graphify instructions in `AGENTS.md`. Respect the memory drift-anchor and keep Claude branch work in its designated worktree.
 - Before work: verify exact repo root, branch=Claude, upstream and clean/known worktree; inspect only relevant git diff/history and memory sections. Do not infer that other agents' branches have been integrated.
 - At each completed task: run focused verification; stage only reviewed task-related paths; never use indiscriminate `git add .`; commit with descriptive scope and push to origin/Claude. If verification or push fails, report BLOCKED and preserve local state.
 - Before transferring ownership: update the existing memory's current-work/next-step section with base SHA, completed work, changed paths, verified tests, blockers and next action; update debt register only if debt changed. Keep concise; respect the memory's non-docs commit anchor rule. Commit/push the docs update on Claude.
