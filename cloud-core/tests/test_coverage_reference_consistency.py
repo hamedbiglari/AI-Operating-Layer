@@ -107,3 +107,47 @@ def test_consistency_audit_rejects_missing_topic():
     assert exc.value.detail == "Knowledge object not found"
     db.scalars.assert_not_called()
     db.execute.assert_not_called()
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_claim_audit_without_evidence_identifiers(linked):
+    from app.services.knowledge_consistency_service import _content_citations
+
+    claim_id = uuid4()
+    db = Mock()
+    db.scalars.return_value.all.return_value = [claim_id]
+    db.execute.return_value.all.return_value = [(claim_id, None)] if linked else []
+    result = _content_citations(db, uuid4(), uuid4())
+    assert result["claims"] == 1
+    assert result["claims_with_evidence"] == int(linked)
+    assert result["claims_without_evidence"] == ([] if linked else [str(claim_id)])
+    assert result["evidence_linked"] == 0
+    assert result["orphan_evidence_links"] == 0
+    assert result["orphan_evidence_sources"] == 0
+    assert db.scalars.call_count == 1
+    db.flush.assert_not_called()
+    db.commit.assert_not_called()
+
+
+def test_claim_audit_reports_orphan_evidence_and_sources():
+    from app.services.knowledge_consistency_service import _content_citations
+
+    claim_id, missing_claim, evidence_id, missing_evidence, missing_source = (
+        uuid4() for _ in range(5)
+    )
+    db = Mock()
+    db.scalars.side_effect = [
+        Mock(**{"all.return_value": rows})
+        for rows in ([claim_id, missing_claim], [evidence_id], [missing_source], [])
+    ]
+    db.execute.return_value.all.return_value = [
+        (claim_id, evidence_id), (claim_id, missing_evidence),
+    ]
+    assert _content_citations(db, uuid4(), uuid4()) == {
+        "claims": 2, "claims_with_evidence": 1,
+        "claims_without_evidence": [str(missing_claim)],
+        "evidence_linked": 2, "orphan_evidence_links": 1,
+        "orphan_evidence_sources": 1, "consistent": False,
+    }
+    db.commit.assert_not_called()
+    db.flush.assert_not_called()
