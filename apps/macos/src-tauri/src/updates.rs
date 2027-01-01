@@ -102,6 +102,23 @@ mod tests {
     }
 
     #[test]
+    fn an_available_update_reports_version_and_release_notes() {
+        let status = UpdateStatus {
+            state: "available",
+            version: Some("1.2.3".into()),
+            notes: Some("Fixes startup after an interrupted update".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(status).unwrap(),
+            serde_json::json!({
+                "state": "available",
+                "version": "1.2.3",
+                "notes": "Fixes startup after an interrupted update"
+            })
+        );
+    }
+
+    #[test]
     fn a_build_without_a_public_key_has_no_updater() {
         if PUBKEY.is_none() {
             assert_eq!(serde_json::to_string(&UpdateStatus { state: "unavailable", version: None, notes: None }).unwrap(),

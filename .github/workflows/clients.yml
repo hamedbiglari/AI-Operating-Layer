@@ -6,9 +6,9 @@ name: Client suite CI
 
 on:
   push:
-    paths: [ 'apps/**', 'frontend/**', '.github/workflows/clients.yml' ]
+    paths: [ 'apps/**', 'frontend/**', 'scripts/coverage-js/**', '.github/workflows/clients.yml' ]
   pull_request:
-    paths: [ 'apps/**', 'frontend/**', '.github/workflows/clients.yml' ]
+    paths: [ 'apps/**', 'frontend/**', 'scripts/coverage-js/**', '.github/workflows/clients.yml' ]
   workflow_dispatch:
 
 permissions:
@@ -24,9 +24,9 @@ jobs:
         with:
           node-version: '22'
       - name: Design system copies match frontend/
-        run: |
-          node apps/shared/scripts/sync-design-system.mjs --check
-          node apps/shared/scripts/export-platforms.mjs --check
+        run: node apps/shared/scripts/sync-design-system.mjs --check
+      - name: Platform exports match authoritative sources
+        run: node apps/shared/scripts/export-platforms.mjs --check
       - name: Install shared dependencies
         run: npm ci --no-audit --no-fund
         working-directory: apps/shared

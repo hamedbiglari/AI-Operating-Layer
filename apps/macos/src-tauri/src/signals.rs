@@ -69,11 +69,18 @@ mod tests {
         }
     }
 
+    #[cfg(not(target_os = "windows"))]
     #[test]
     fn non_windows_hosts_send_nothing() {
-        if !cfg!(target_os = "windows") {
-            assert_eq!(platform_signals(), Signals::default());
-            assert_eq!(serde_json::to_string(&platform_signals()).unwrap(), "{}");
-        }
+        assert_eq!(platform_signals(), Signals::default());
+        assert_eq!(serde_json::to_string(&platform_signals()).unwrap(), "{}");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_reports_a_normalised_installation_guid() {
+        let signals = platform_signals();
+        let guid = signals.machine_guid.as_deref().expect("Windows installation GUID is unavailable");
+        assert!(normalise(guid).as_deref() == Some(guid));
     }
 }
