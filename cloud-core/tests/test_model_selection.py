@@ -242,3 +242,31 @@ def test_compare_is_tenant_scoped(client, org, funded_register_org):
     r2 = client.post(f"{B}/model-selection/compare", headers=h,
                      json={"description": "Write a scientific review with citations"})
     assert any(e["model_id"] == mine["id"] for e in r2.json()["models"])
+
+
+
+@pytest.mark.parametrize(
+    ("description", "task_type", "complexity", "accuracy", "evidence"),
+    [
+        ("Investigate regional harvest practices", "deep_research", "high", "high", "deep_research"),
+        ("Calculate statistics for the harvest dataset", "data_analysis", "medium", "medium", "data_analysis"),
+        ("Translate the harvest notes", "translation", "low", "medium", "translation"),
+    ],
+)
+def test_analyze_distinguishes_task_intent_from_domain(description, task_type, complexity, accuracy, evidence):
+    requirements = sel.analyze_task(description)
+
+    assert requirements.task_type == task_type
+    assert requirements.complexity == complexity
+    assert requirements.scientific_accuracy == accuracy
+    assert requirements.evidence[evidence]
+    assert ("citations" in requirements.output_requirements) == (task_type == "deep_research")
+
+
+def test_analyze_combined_media_and_table_requirements():
+    requirements = sel.analyze_task("Generate audio and create video using the source video, with a table")
+
+    assert requirements.task_type == "media_generation"
+    assert requirements.input_modalities == ["text", "audio", "video"]
+    assert requirements.output_modalities == ["text", "audio", "video"]
+    assert requirements.output_requirements == ["structured_output", "table"]
