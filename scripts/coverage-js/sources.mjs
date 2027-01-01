@@ -5,8 +5,11 @@ import { resolve } from 'node:path';
 import instrument from 'istanbul-lib-instrument';
 
 export const repo = fileURLToPath(new URL('../../', import.meta.url));
-export const sourceInventory = execFileSync('git', ['ls-files', '-z', '--', '*.js', '*.mjs'], { cwd: repo, encoding: 'utf8' })
+export const sourceInventory = execFileSync('git', ['ls-files', '-z', '--', '*.js', '*.mjs', '*.cjs', '*.ts', '*.tsx', '*.mts', '*.cts'], { cwd: repo, encoding: 'utf8' })
   .split('\0').filter(Boolean).map((path) => {
+    if (path === 'docs/project-closure/e2e/dashboard_wiring_browser_check.js') {
+      return { path, scope: 'test-or-coverage-tooling' };
+    }
     if (/^apps\/(android|ios|macos|windows)\//.test(path)) {
       return { path, scope: 'generated-platform-export' };
     }

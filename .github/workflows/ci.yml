@@ -142,6 +142,34 @@ jobs:
           pytest -q --durations=20 --cov=app --cov-report=term-missing --cov-report=xml \
             --cov-report=json --junitxml=pytest-results.xml "${coverage_args[@]}" 2>&1 | tee pytest-results.log
 
+      - name: Verify migration history and round trip in a fresh database
+        if: matrix.coverage == 'branch'
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: aiol
+          PGPASSWORD: aiol_dev_password
+          PGDATABASE: pr31_migration_cycle
+          DATABASE_URL: postgresql+psycopg://aiol:aiol_dev_password@127.0.0.1:5432/pr31_migration_cycle
+          COVERAGE_FILE: ${{ runner.temp }}/.coverage-migrations
+        run: |
+          set -euo pipefail
+          python scripts/audit_migration_graph.py
+          createdb "$PGDATABASE"
+          cd cloud-core
+          AIOL_MIGRATION_REPORT_DIR="$RUNNER_TEMP" bash scripts/verify_migration_cycle.sh
+          diff -u "$RUNNER_TEMP/schema-before.sql" "$RUNNER_TEMP/schema-after.sql"
+          python -m coverage combine
+          python -m coverage json -o migration-coverage.json
+
+      - name: Reconcile Python paths and branch counters
+        if: always() && matrix.coverage == 'branch' && hashFiles('cloud-core/coverage.json') != ''
+        run: |
+          reports=()
+          if [[ -f cloud-core/migration-coverage.json ]]; then
+            reports+=(--migrations cloud-core/migration-coverage.json)
+          fi
+          python scripts/coverage/python_scope.py cloud-core/coverage.json cloud-core/python-scope.json "${reports[@]}"
+
       - name: Upload coverage report
         uses: actions/upload-artifact@v7
         if: always()
@@ -150,6 +178,8 @@ jobs:
           path: |
             cloud-core/coverage.xml
             cloud-core/coverage.json
+            cloud-core/migration-coverage.json
+            cloud-core/python-scope.json
             cloud-core/pytest-results.xml
             cloud-core/pytest-results.log
           retention-days: 7
