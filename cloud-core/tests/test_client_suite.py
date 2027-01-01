@@ -175,7 +175,11 @@ def test_native_signup_rejections_do_not_create_sessions_or_consent(
     rejected = client.post(path, json=payload)
 
     assert rejected.status_code == status, rejected.text
-    assert rejected.json() == {"detail": detail}
+    code = {410: "HTTP_ERROR", 429: "RATE_LIMITED", 409: "CONFLICT"}[status]
+    assert rejected.json() == {
+        "error": {"code": code, "message": detail},
+        "request_id": rejected.headers["x-request-id"],
+    }
     assert "set-cookie" not in rejected.headers
     assert set(db_session.scalars(select(User.id).where(User.email == email))) == existing_users
     assert set(db_session.scalars(select(AuthSession.id))) == existing_sessions

@@ -62,7 +62,10 @@ def test_permissions_limits_accounting_and_replay(client, db_session, register_o
     assert client.get(missing_path, headers=outsider["headers"]).status_code == 403
     missing = client.get(missing_path, headers=operator["headers"])
     assert missing.status_code == 404
-    assert missing.json() == {"detail": "Promotional posting not found."}
+    assert missing.json() == {
+        "error": {"code": "NOT_FOUND", "message": "Promotional posting not found."},
+        "request_id": missing.headers["x-request-id"],
+    }
     journal = client.get(path, headers=operator["headers"]).json()["entries"]
     assert journal[0] == {"account": "platform_promotional_wallet", "amount_cents": -70}
     assert journal[1] == {"account": "recipient_promotional_wallet", "amount_cents": 70,
