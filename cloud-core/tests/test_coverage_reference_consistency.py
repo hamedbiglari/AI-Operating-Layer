@@ -1,0 +1,78 @@
+"""Unit tests for reference auditing, with database results isolated."""
+from types import SimpleNamespace
+from unittest.mock import Mock
+from uuid import uuid4
+
+import pytest
+
+from app.services.knowledge_consistency_service import _reference_lists
+
+
+@pytest.mark.parametrize("case", [
+    "valid", "dangling", "uncited", "missing_source", "wrong_counts",
+    "unavailable_evidence", "empty_publication",
+])
+def test_reference_audit_reports_specific_inconsistencies(case):
+    source_id = uuid4()
+    sentence_id = uuid4()
+    publication = SimpleNamespace(
+        id=uuid4(), publication_version=2, reference_count=1, sentence_count=1,
+    )
+    references = [SimpleNamespace(reference_number=1, source_id=source_id)]
+    sentence = SimpleNamespace(
+        id=sentence_id, citation_numbers=[1], resolved=True,
+        kind="factual", evidence_unavailable=False,
+    )
+    sentences = [sentence]
+    sentence_sources = [SimpleNamespace(source_id=source_id)]
+    missing_source = uuid4()
+    if case == "dangling":
+        sentence.citation_numbers = [2]
+    elif case == "uncited":
+        sentence.citation_numbers = []
+    elif case == "missing_source":
+        sentence_sources = [SimpleNamespace(source_id=missing_source)]
+    elif case == "wrong_counts":
+        publication.reference_count = 2
+        publication.sentence_count = 2
+    elif case == "unavailable_evidence":
+        sentence.citation_numbers = None
+        sentence.evidence_unavailable = True
+    elif case == "empty_publication":
+        references = []
+        sentences = []
+        sentence_sources = []
+        publication.reference_count = 0
+        publication.sentence_count = 0
+
+    db = Mock()
+    db.scalar.return_value = publication
+    db.scalars.side_effect = [
+        Mock(**{"all.return_value": rows})
+        for rows in (references, sentences, sentence_sources)
+    ]
+    result = _reference_lists(db, uuid4(), uuid4())
+
+    assert result["available"] is True
+    assert result["publication_id"] == str(publication.id)
+    assert result["publication_version"] == 2
+    assert result["reference_rows"] == len(references)
+    assert result["consistent"] is (case in {
+        "valid", "unavailable_evidence", "empty_publication",
+    })
+    assert result["dangling_citations"] == (
+        [{"sentence_id": str(sentence_id), "number": 2}]
+        if case == "dangling" else []
+    )
+    assert result["uncited_required_sentences"] == (
+        [str(sentence_id)] if case == "uncited" else []
+    )
+    assert result["sentence_sources_without_reference"] == (
+        [str(missing_source)] if case == "missing_source" else []
+    )
+    assert result["reference_count_matches"] is (case != "wrong_counts")
+    assert result["sentence_count_matches"] is (case != "wrong_counts")
+    assert db.scalars.call_count == (2 if case == "empty_publication" else 3)
+    db.add.assert_not_called()
+    db.commit.assert_not_called()
+    db.flush.assert_not_called()
