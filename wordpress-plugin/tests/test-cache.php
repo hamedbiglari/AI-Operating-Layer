@@ -81,4 +81,19 @@ T::is($GLOBALS['cache_options'], [], 'Flushing can recover from a malformed inde
 T::is($GLOBALS['cache_transients'], ['other_plugin_product' => ['name' => 'Other product']],
     'Malformed metadata cannot broaden deletion');
 
+// Uninstall must still see keys written after deactivation.
+function plugin_dir_path(string $file): string
+{
+    return dirname($file) . '/';
+}
+
+define('WP_UNINSTALL_PLUGIN', 'ai-operating-layer/ai-operating-layer.php');
+$cache->set('late', 'private');
+$GLOBALS['cache_options']['aiol_core_token'] = 'aiol_test_example';
+require __DIR__ . '/../uninstall.php';
+T::is($cache->get('late'), false, 'Uninstall invalidates all indexed data');
+T::is($GLOBALS['cache_options'], [], 'Uninstall clears the index and credentials');
+T::is($GLOBALS['cache_transients'], ['other_plugin_product' => ['name' => 'Other product']],
+    'Uninstall preserves unrelated cache data');
+
 exit(T::report('Cache'));

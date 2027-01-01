@@ -28,7 +28,6 @@ delete_option('aiol_log');
 delete_option('aiol_actor_log');
 delete_option('aiol_deferred_offer_sync');
 delete_option('aiol_settings');
-delete_option('aiol_cache_keys');
 
 // Legacy AI Access Toolkit leftovers: absorbing the plugin means a site
 // upgrading from it is not left with orphaned rows.
@@ -36,4 +35,5 @@ delete_option('aat_settings');
 delete_option('aat_bot_visit_log');
 delete_transient('aat_llms_txt_cache');
 
+// flush_all needs the key index and removes it after invalidating the transients.
 AIOL_Cache::flush_all();

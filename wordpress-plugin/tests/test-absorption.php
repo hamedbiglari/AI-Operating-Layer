@@ -51,7 +51,7 @@ $plugin_root = dirname(__DIR__);
 $php_files = [];
 $rii = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($plugin_root));
 foreach ($rii as $file) {
-    if ($file->isFile() && $file->getExtension() === 'php' && strpos($file->getPathname(), '/tests/') === false) {
+    if ($file->isFile() && $file->getExtension() === 'php' && strpos($file->getPathname(), __DIR__ . DIRECTORY_SEPARATOR) !== 0) {
         $php_files[] = $file->getPathname();
     }
 }
