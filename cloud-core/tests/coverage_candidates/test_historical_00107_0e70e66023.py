@@ -35,7 +35,7 @@ def clock(monkeypatch):
     monkeypatch.setattr(campaigns.settings, 'PUBLIC_BASE_URL', 'https://app.example.test/')
     monkeypatch.setattr(campaigns.settings, 'DASHBOARD_URL', None)
     monkeypatch.setattr(campaigns.settings, 'SUPPORT_EMAIL', 'support@example.test')
-    monkeypatch.setattr(campaigns.settings, 'SECRET_KEY', 'example-test-only-signing-key')
+    monkeypatch.setattr(campaigns.settings, 'SECRET_KEY', 'example-test-only-signing-key-not-for-production')
     monkeypatch.setattr(campaigns.settings, 'WALLET_CURRENCY', 'USD')
     return now
 
