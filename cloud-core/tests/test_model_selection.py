@@ -183,14 +183,36 @@ def test_compare_reports_evidence_class_and_unverified_price(client, org):
     assert entries[bench["id"]]["pricing"]["verified_at"].startswith("2026-12-01")
 
 
+@pytest.mark.parametrize(
+    "url, expected",
+    [
+        ("http://localhost:11434", True),
+        ("http://127.0.0.1:11434", True),
+        ("http://0.0.0.0:11434", True),
+        ("http://[::1]:11434", True),
+        ("https://example.invalid/provider/localhost", False),
+        ("https://localhost.example.invalid/v1", False),
+        ("http://[::1", False),
+        (None, False),
+    ],
+)
+def test_private_model_selection_requires_an_actual_local_endpoint(url, expected):
+    provider = AIProvider(api_base_url=url)
+    assert sel._is_local_provider(provider) is expected
+
+
 def test_compare_privacy_restricts_to_local_endpoint(client, org, db_session):
     h = org["headers"]
     remote_p = _provider(client, h, name="Remote")
     local_p = _provider(client, h, name="Local")
     remote_m = _model(client, h, remote_p["id"], capabilities=["scientific_research"])
     local_m = _model(client, h, local_p["id"], capabilities=["scientific_research"])
-    row = db_session.execute(select(AIProvider).where(AIProvider.id == uuid.UUID(local_p["id"]))).scalar_one()
-    row.api_base_url = "http://localhost:11434"
+    endpoints = {
+        uuid.UUID(local_p["id"]): "http://localhost:11434",
+        uuid.UUID(remote_p["id"]): "https://example.invalid/provider/localhost",
+    }
+    for provider in db_session.scalars(select(AIProvider).where(AIProvider.id.in_(endpoints))):
+        provider.api_base_url = endpoints[provider.id]
     db_session.flush()
     r = client.post(f"{B}/model-selection/compare", headers=h,
                     json={"description": "Analyze this confidential internal document"})
@@ -242,3 +264,97 @@ def test_compare_is_tenant_scoped(client, org, funded_register_org):
     r2 = client.post(f"{B}/model-selection/compare", headers=h,
                      json={"description": "Write a scientific review with citations"})
     assert any(e["model_id"] == mine["id"] for e in r2.json()["models"])
+
+
+
+@pytest.mark.parametrize(
+    ("description", "task_type", "complexity", "accuracy", "evidence"),
+    [
+        ("Investigate regional harvest practices", "deep_research", "high", "high", "deep_research"),
+        ("Calculate statistics for the harvest dataset", "data_analysis", "medium", "medium", "data_analysis"),
+        ("Translate the harvest notes", "translation", "low", "medium", "translation"),
+    ],
+)
+def test_analyze_distinguishes_task_intent_from_domain(description, task_type, complexity, accuracy, evidence):
+    requirements = sel.analyze_task(description)
+
+    assert requirements.task_type == task_type
+    assert requirements.complexity == complexity
+    assert requirements.scientific_accuracy == accuracy
+    assert requirements.evidence[evidence]
+    assert ("citations" in requirements.output_requirements) == (task_type == "deep_research")
+
+
+def test_analyze_combined_media_and_table_requirements():
+    requirements = sel.analyze_task("Generate audio and create video using the source video, with a table")
+
+    assert requirements.task_type == "media_generation"
+    assert requirements.input_modalities == ["text", "audio", "video"]
+    assert requirements.output_modalities == ["text", "audio", "video"]
+    assert requirements.output_requirements == ["structured_output", "table"]
+
+
+@pytest.mark.parametrize(("context", "score"), [
+    (None, None), (31_999, 0.2), (32_000, 0.6), (sel.registry.LONG_CONTEXT_MIN_TOKENS, 1.0),
+])
+def test_deep_research_context_boundaries(context, score):
+    from app.models.ai_center import AIModel
+
+    task = sel.analyze_task("Investigate regional harvest practices")
+    dimension = sel._score_dimension("context", AIModel(context_window=context), task,
+                                     health=None, max_price=None, max_perf=None, local=False)
+    assert dimension["score"] == score
+    assert dimension["basis"] == ("unknown" if context is None else "verified_model_data")
+
+
+@pytest.mark.parametrize(("availability", "health", "score"), [
+    ("available", "healthy", 1.0),
+    ("available", "unknown", 0.6),
+    ("limited", "healthy", 0.5),
+    ("limited", "degraded", 0.4),
+    ("available", "auth_failed", 0.1),
+    ("unavailable", "healthy", 0.0),
+])
+def test_availability_score_reflects_weaker_signal(availability, health, score):
+    from app.models.ai_center import AIModel
+
+    dimension = sel._score_dimension(
+        "availability", AIModel(availability=availability), sel.analyze_task("Translate this letter"),
+        health=health, max_price=None, max_perf=None, local=False,
+    )
+    assert dimension["score"] == score
+    assert dimension["basis"] == "verified_model_data"
+
+
+def test_media_scoring_keeps_unknown_support_distinct_from_partial_support():
+    from app.models.ai_center import AIModel
+
+    task = sel.analyze_task("Generate audio and create video using the source video, with a table")
+    model = AIModel(modalities=["text", "audio", "video"])
+
+    def score(key):
+        return sel._score_dimension(key, model, task, health=None, max_price=None, max_perf=None, local=False)
+
+    assert score("modality")["score"] is None
+    assert score("structured_output")["score"] is None
+    model.output_modalities = ["text", "audio"]
+    model.supports_structured_output = False
+    assert score("modality")["score"] == 0.75
+    assert score("structured_output")["score"] == 0
+    model.output_modalities.append("video")
+    model.supports_structured_output = True
+    assert score("modality")["score"] == 1
+    assert score("structured_output")["score"] == 1
+
+
+def test_selection_with_only_ineligible_models_returns_no_choice(client, org):
+    headers = org["headers"]
+    provider = _provider(client, headers)
+    unavailable = _model(client, headers, provider["id"], capabilities=["chat"], availability="unavailable")
+    response = client.post(f"{B}/model-selection/select", headers=headers,
+                           json={"description": "Chat with me", "mode": "auto"})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["chosen_model_id"] is None and result["chosen_model_name"] is None
+    match = next(item for item in result["comparison"]["models"] if item["model_id"] == unavailable["id"])
+    assert match["eligible"] is False

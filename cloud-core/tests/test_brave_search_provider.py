@@ -129,3 +129,81 @@ def test_search_handles_non_object_payload_and_missing_optional_metadata(monkeyp
         brave.BraveSearchProvider("secret").search(
             query="q", country="US", search_lang="en", count=1, offset=0,
         )
+
+
+def test_suggest_uses_fixed_endpoint_and_normalizes_ranked_queries(monkeypatch):
+    captured = {}
+
+    def get(url, **kwargs):
+        captured.update(url=url, **kwargs)
+        return _Response(payload={"results": [
+            None, {"query": "  alpha    beta "}, {"query": "  "},
+            {"query": 7}, {"query": "q" * 650},
+        ]})
+
+    monkeypatch.setattr(brave.httpx, "get", get)
+    provider = brave.BraveSearchProvider(" test-key ", timeout_seconds=2.0)
+
+    assert provider.suggest(query="seed", country="de", search_lang="de-DE", count=5) == [
+        "alpha beta", "q" * 600,
+    ]
+    assert captured == {
+        "url": brave.SUGGEST_ENDPOINT,
+        "headers": {"X-Subscription-Token": "test-key", "Accept": "application/json"},
+        "params": {"q": "seed", "count": 5, "lang": "de", "country": "DE"},
+        "timeout": httpx.Timeout(2.0, connect=5.0),
+        "follow_redirects": False,
+    }
+    assert provider.suggest(query="seed", country="all", search_lang="", count=5)
+    assert captured["params"] == {"q": "seed", "count": 5, "lang": "en"}
+
+
+@pytest.mark.parametrize(
+    "query,count,message",
+    [
+        ("seed", 0, "count must be between"),
+        ("seed", brave.MAX_SUGGESTION_COUNT + 1, "count must be between"),
+        ("", 1, "query must contain"),
+        ("x" * (brave.MAX_SUGGESTION_QUERY_LENGTH + 1), 1, "query must contain"),
+    ],
+)
+def test_suggest_validates_inputs_before_http(monkeypatch, query, count, message):
+    def unexpected_get(*args, **kwargs):
+        pytest.fail("invalid suggestion parameters reached HTTP")
+
+    monkeypatch.setattr(brave.httpx, "get", unexpected_get)
+    with pytest.raises(ValueError, match=message):
+        brave.BraveSearchProvider("test-key").suggest(
+            query=query, country="all", search_lang="en", count=count,
+        )
+
+
+@pytest.mark.parametrize(
+    "failure,kind,retry_after",
+    [
+        (httpx.ReadTimeout("slow"), "timeout", None),
+        (httpx.ConnectError("disconnected"), "suggest_unavailable", None),
+        (_Response(401), "auth_failed", None),
+        (_Response(403), "suggest_unavailable", None),
+        (_Response(429, headers={"Retry-After": "13"}), "rate_limited", 13),
+        (_Response(429, headers={"Retry-After": "later"}), "rate_limited", None),
+        (_Response(503), "unavailable", None),
+        (_Response(404), "suggest_unavailable", None),
+        (_Response(json_error=True), "provider_error", None),
+        (_Response(payload={"results": "invalid"}), "provider_error", None),
+    ],
+)
+def test_suggest_preserves_failure_category_and_retry_hint(monkeypatch, failure, kind, retry_after):
+    def get(*args, **kwargs):
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    monkeypatch.setattr(brave.httpx, "get", get)
+    with pytest.raises(brave.BraveSearchError) as caught:
+        brave.BraveSearchProvider("test-key").suggest(
+            query="seed", country="all", search_lang="en", count=1,
+        )
+    assert caught.value.kind == kind
+    assert caught.value.retry_after == retry_after
+    assert "test-key" not in str(caught.value)

@@ -219,3 +219,89 @@ def test_escalation_is_tenant_scoped(client, org, funded_register_org):
     assert client.post(f"{E}/escalation/evaluate", headers=other["headers"],
                        json={"policy_id": esc["id"], "trigger": "validation_failed"}).status_code == 404
     assert client.get(f"{E}/escalation-policies", headers=other["headers"]).json()["total"] == 0
+
+
+
+def test_escalation_falls_back_only_to_eligible_models_within_budget(client, org):
+    headers = org["headers"]
+    provider = mk_provider(client, headers)
+    account = mk_account(client, headers, provider["id"], "A")
+    _model(client, headers, provider["id"], "rejected-option", approval_status="rejected")
+    _model(client, headers, provider["id"], "unavailable-option", availability="unavailable")
+    _model(client, headers, provider["id"], "unpriced-option")
+    _model(client, headers, provider["id"], "free-option", input_price_per_million="0",
+           price_verified_at="2026-12-01T00:00:00Z", price_currency="USD")
+
+    trigger = "validation_failed"
+    policy = _esc_policy(client, headers, [
+        {"trigger": trigger, "model": name}
+        for name in ("rejected-option", "unavailable-option", "unpriced-option", "free-option")
+    ], max_cost_per_job="1.00")
+    request = {"policy_id": policy["id"], "trigger": trigger, "job_key": "budgeted-job"}
+    expected = [
+        "model 'rejected-option' is rejected by the administrator",
+        "model 'unavailable-option' is unavailable",
+        "paid escalation is not authorized by the policy (target price state: unknown); "
+        "never silently switch to an unauthorized paid model",
+    ]
+
+    below_cap = client.post(f"{E}/escalation/evaluate", headers=headers,
+                            json={**request, "job_cost_so_far": "0.99"})
+    assert below_cap.status_code == 200, below_cap.text
+    offered = below_cap.json()
+    assert offered["should_escalate"] is True
+    assert offered["selected_model"] == "free-option"
+    assert offered["selected_account_id"] == account["id"]
+    assert offered["paid_state"] == "free"
+    assert [entry["reason"] for entry in offered["skipped"]] == expected
+
+    at_cap = client.post(f"{E}/escalation/evaluate", headers=headers,
+                         json={**request, "job_cost_so_far": "1.00", "apply": True})
+    assert at_cap.status_code == 200, at_cap.text
+    refused = at_cap.json()
+    assert refused["should_escalate"] is False
+    assert [entry["reason"] for entry in refused["skipped"]] == [*expected, "escalation cost cap reached"]
+    events = client.get(f"{E}/escalation/events", headers=headers, params={"job_key": "budgeted-job"})
+    assert events.status_code == 200, events.text
+    assert events.json() == []
+
+
+def test_escalation_respects_credential_health_and_background_permissions(client, org, db_session):
+    from app.models.ai_center import AIEscalationPolicy
+    from app.services import ai_escalation_service as escalation
+
+    headers = org["headers"]
+    organization_id = uuid.UUID(org["organization"]["id"])
+    provider = mk_provider(client, headers)
+    account = acct(db_session, mk_account(client, headers, provider["id"], "restricted"))
+    _model(client, headers, provider["id"], "candidate", input_price_per_million="0",
+           price_verified_at="2026-12-01T00:00:00Z", price_currency="USD")
+    trigger = "validation_failed"
+    rule = {"trigger": trigger, "account_id": str(account.id), "model": "candidate", "reason": None}
+    policy = db_session.get(AIEscalationPolicy, uuid.UUID(_esc_policy(client, headers, [rule])["id"]))
+
+    def evaluate(**options):
+        return escalation.evaluate(db_session, organization_id=organization_id, policy=policy,
+                                   trigger=trigger, **options)
+
+    def denied(reason, **options):
+        decision = evaluate(**options)
+        assert decision["should_escalate"] is False
+        assert decision["skipped"] == [{"rule": rule, "reason": reason}]
+
+    assert evaluate()["selected_account_id"] == str(account.id)
+    denied("account is not allowed by the tenant's background policy", forbidden={account.id})
+    denied("model 'candidate' was already attempted for this job", attempted_models={"candidate"})
+    account.enabled = False
+    denied("account disabled")
+    account.enabled = True
+    account.health_status = "auth_failed"
+    denied("account health is auth_failed")
+    account.credential_ciphertext = None
+    denied("no credential stored")
+    policy.enabled = False
+    decision = evaluate()
+    assert not decision["should_escalate"]
+    assert decision["reason"] == "escalation policy is disabled"
+    with pytest.raises(ValueError, match="unknown escalation trigger"):
+        escalation.evaluate(db_session, organization_id=organization_id, policy=policy, trigger="invalid")

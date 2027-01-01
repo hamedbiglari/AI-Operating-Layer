@@ -53,11 +53,25 @@ def test_permissions_limits_accounting_and_replay(client, db_session, register_o
     assert [entry["account"] for entry in entries] == ["authorized_promotional_budget", "platform_promotional_wallet"]
     assert [entry["amount_cents"] for entry in entries] == [-100, 100]
     assert send("/funding", operator, body).json()["posting_id"] == funded.json()["posting_id"]
+    for change in ({"amount_cents": 101}, {"reason": "A different campaign"}):
+        conflict = send("/funding", operator, {**body, **change})
+        assert conflict.status_code == 409
+        assert conflict.json()["error"] == {
+            "code": "CONFLICT", "message": "Idempotency key already used for a different posting.",
+        }
     assert send("/grants", grantor, {**grant, "organization_id": outsider["organization"]["id"]}).status_code == 404
     done = send("/grants", grantor, grant)
     assert done.status_code == 200, done.text
     path = PREFIX + "/postings/" + done.json()["posting_id"]
     assert client.get(path, headers=outsider["headers"]).status_code == 403
+    missing_path = f"{PREFIX}/postings/{uuid4()}"
+    assert client.get(missing_path, headers=outsider["headers"]).status_code == 403
+    missing = client.get(missing_path, headers=operator["headers"])
+    assert missing.status_code == 404
+    assert missing.json() == {
+        "error": {"code": "NOT_FOUND", "message": "Promotional posting not found."},
+        "request_id": missing.headers["x-request-id"],
+    }
     journal = client.get(path, headers=operator["headers"]).json()["entries"]
     assert journal[0] == {"account": "platform_promotional_wallet", "amount_cents": -70}
     assert journal[1] == {"account": "recipient_promotional_wallet", "amount_cents": 70,

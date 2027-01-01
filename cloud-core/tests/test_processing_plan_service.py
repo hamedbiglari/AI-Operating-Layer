@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import uuid
+
+import pytest
 from datetime import datetime, timedelta, timezone
 
 from app.models.processing_plan import ProcessingPlanStatus, ProcessingTaskStatus as T
@@ -221,3 +223,96 @@ def test_recovery_marks_exhausted_task_failed(db_session, register_org):
     result = svc.recover_plan(db_session, plan, now=future)
     assert result["failed"] == ["a"]
     assert task.status == T.FAILED.value
+
+
+def test_plan_transition_guards_rollback_and_review_failure(db_session, register_org):
+    org, actor = _ids(register_org())
+    plan = svc.create_plan(db_session, organization_id=org, actor_user_id=actor)
+    assert "tasks" not in svc.serialize_plan(plan)
+    assert svc.serialize_plan(plan, [])["tasks"] == []
+    assert svc.refresh_plan_status(db_session, plan, commit=False).execution_status == ProcessingPlanStatus.DRAFT.value
+    with pytest.raises(ValueError, match="running plan"):
+        svc.pause_plan(db_session, plan)
+    with pytest.raises(ValueError, match="paused plan"):
+        svc.resume_plan(db_session, plan)
+    task = svc.add_task(db_session, plan=plan, task_key="verify", stage="verify")
+    svc.approve_plan(db_session, plan, actor_user_id=actor, commit=False)
+    svc.start_plan(db_session, plan, commit=False)
+    svc.pause_plan(db_session, plan, commit=False)
+    svc.resume_plan(db_session, plan, commit=False)
+    svc.approve_plan(db_session, plan, actor_user_id=actor, note="reviewed again", commit=False)
+    assert plan.execution_status == ProcessingPlanStatus.RUNNING.value
+    assert len(plan.user_approvals) == 2
+    with pytest.raises(ValueError, match="not running"):
+        svc.heartbeat_task(db_session, task)
+    svc.start_task(db_session, task, lease_owner="worker-a", commit=False)
+    with pytest.raises(ValueError, match="not pending"):
+        svc.start_task(db_session, task, lease_owner="worker-b")
+    svc.heartbeat_task(db_session, task, lease_seconds=120, commit=False)
+    assert task.lease_expires_at == task.heartbeat_at + timedelta(seconds=120)
+    [snapshot] = svc.serialize_plan(plan, [task])["tasks"]
+    assert snapshot["lease_owner"] == "worker-a" and snapshot["attempts"] == 1
+    assert snapshot["heartbeat_at"] == task.heartbeat_at.isoformat()
+    assert snapshot["finished_at"] is None
+    assert svc.refresh_plan_status(db_session, plan, commit=False).execution_status == ProcessingPlanStatus.RUNNING.value
+    db_session.rollback()
+    assert task.status == T.PENDING.value and task.attempts == 0
+    assert plan.execution_status == ProcessingPlanStatus.DRAFT.value and not plan.user_approvals
+
+    svc.approve_plan(db_session, plan, actor_user_id=actor)
+    svc.start_plan(db_session, plan)
+    svc.start_task(db_session, task)
+    svc.request_review(db_session, task, commit=False)
+    assert task.error is None and task.status == T.NEEDS_REVIEW.value
+    svc.resolve_review(db_session, task, approve=False, commit=False)
+    with pytest.raises(ValueError, match="not awaiting review"):
+        svc.resolve_review(db_session, task, approve=True)
+    svc.refresh_plan_status(db_session, plan, commit=False)
+    db_session.commit()
+    db_session.refresh(plan)
+    assert plan.execution_status == ProcessingPlanStatus.FAILED.value
+    assert task.status == T.FAILED.value and task.finished_at is not None
+
+
+def test_waiting_conditions_recovery_and_partial_cancel_preserve_completed_work(db_session, register_org):
+    org, actor = _ids(register_org())
+    plan = svc.create_plan(db_session, organization_id=org, actor_user_id=actor)
+    gate = svc.add_task(db_session, plan=plan, task_key="gate", stage="check")
+    waiting = svc.add_task(db_session, plan=plan, task_key="later", stage="check", condition={"task": "absent"})
+    work = svc.add_task(db_session, plan=plan, task_key="work", stage="run", condition={"task": "gate"},
+                        max_attempts=2)
+    svc.approve_plan(db_session, plan, actor_user_id=actor)
+    svc.start_plan(db_session, plan)
+    assert svc.ready_tasks(db_session, plan) == [gate]
+    svc.start_task(db_session, gate)
+    assert svc.ready_tasks(db_session, plan) == []
+    svc.complete_task(db_session, gate, result={"ok": True}, checkpoint_ref="batch", commit=False)
+    assert svc.ready_tasks(db_session, plan) == [work]
+    svc.start_task(db_session, work, lease_owner="expired", lease_seconds=10, commit=False)
+    assert svc.recover_plan(db_session, plan, now=work.lease_expires_at, commit=False) == {
+        "reclaimed": ["work"], "failed": [],
+    }
+    assert work.lease_owner is None and work.status == T.PENDING.value
+    assert gate.status == T.SUCCEEDED.value and waiting.status == T.PENDING.value
+    svc.start_task(db_session, work, commit=False)
+    svc.complete_task(db_session, work, checkpoint_ref="batch", commit=False)
+    svc.cancel_plan(db_session, plan, commit=False)
+    svc.refresh_plan_status(db_session, plan, commit=False)
+    db_session.commit()
+    db_session.refresh(plan)
+    assert plan.execution_status == ProcessingPlanStatus.CANCELLED.value
+    assert plan.checkpoint_refs == ["batch"]
+    assert waiting.status == T.CANCELLED.value and waiting.finished_at is not None
+    assert gate.status == work.status == T.SUCCEEDED.value
+    assert gate.result == {"ok": True} and work.attempts == 2
+
+
+def test_failed_attempt_rolls_back_with_its_transaction(db_session, register_org):
+    org, actor = _ids(register_org())
+    plan = svc.create_plan(db_session, organization_id=org, actor_user_id=actor)
+    task = svc.add_task(db_session, plan=plan, task_key="retry", stage="run", max_attempts=2)
+    svc.start_task(db_session, task)
+    svc.fail_task(db_session, task, error="transient", commit=False)
+    assert task.status == T.PENDING.value and task.error == "transient"
+    db_session.rollback()
+    assert task.status == T.RUNNING.value and task.error is None and task.attempts == 1

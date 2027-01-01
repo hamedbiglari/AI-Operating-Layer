@@ -276,3 +276,121 @@ def test_format_terminal_reports_stage_and_unknown_eta():
     })
     assert "50.00%" in line and "stage=extract" in line and "ETA=unknown" in line
     assert "openai/gpt-x" in line and "checkpoint=cp-1" in line
+
+def test_snapshot_counts_archived_selected_sources_only_in_the_plan_tenant(
+    client, db_session, register_org,
+):
+    account = register_org()
+    other = register_org()
+    org_id, user_id = _ids(account)
+    active_id = _source(client, account, title="Active in tenant")
+    archived_id = _source(client, account, title="Archived in tenant")
+    foreign_id = _source(client, other, title="Foreign source")
+    archived = db_session.get(Source, archived_id)
+    archived.archived_at = telemetry._now()
+    db_session.flush()
+    plan = plan_svc.create_plan(
+        db_session, organization_id=org_id, actor_user_id=user_id,
+        selected_source_ids=[str(active_id), str(archived_id), str(foreign_id)],
+    )
+
+    snapshot = telemetry.compute_snapshot(db_session, organization_id=org_id, plan=plan)
+
+    assert snapshot["organization_id"] == str(org_id)
+    assert snapshot["plan_id"] == str(plan.id)
+    assert snapshot["total_registered_sources"] == 1
+    assert snapshot["selected_sources"] == 2
+    assert snapshot["sources_excluded_from_evidence"] == 2
+
+
+def test_running_stage_takes_priority_and_preserves_plan_checkpoint(db_session, register_org):
+    org_id, user_id = _ids(register_org())
+    plan = plan_svc.create_plan(db_session, organization_id=org_id, actor_user_id=user_id)
+    plan.checkpoint_refs = ["earlier", "resumable"]
+    plan_svc.add_task(db_session, plan=plan, task_key="pending", stage="extract")
+    running = plan_svc.add_task(db_session, plan=plan, task_key="independent", stage="normalize")
+    plan_svc.start_task(db_session, running)
+
+    snapshot = telemetry.compute_snapshot(db_session, organization_id=org_id, plan=plan)
+
+    assert snapshot["running_tasks"] == 1
+    assert snapshot["pending_tasks"] == 1
+    assert snapshot["current_stage"] == "normalize"
+    assert snapshot["last_successful_checkpoint"] == "resumable"
+    assert snapshot["completed_tasks"] == 0
+
+
+def test_slow_plan_preserves_eta_after_display_rate_rounds_to_zero(db_session, register_org):
+    org_id, user_id = _ids(register_org())
+    plan = plan_svc.create_plan(db_session, organization_id=org_id, actor_user_id=user_id)
+    first = plan_svc.add_task(db_session, plan=plan, task_key="t1", stage="extract")
+    plan_svc.add_task(db_session, plan=plan, task_key="t2", stage="normalize")
+    plan_svc.start_task(db_session, first)
+    plan_svc.complete_task(db_session, first)
+    elapsed = timedelta(days=30)
+    snap = telemetry.compute_snapshot(db_session, organization_id=org_id, plan=plan,
+                                      now=plan.created_at + elapsed)
+    assert snap["percent_complete"] == 50.0
+    assert snap["eta_known"] is True
+    assert snap["eta_seconds"] == elapsed.total_seconds()
+
+
+def test_reconnect_after_last_event_returns_final_snapshot_and_end(client, db_session, register_org):
+    account = register_org()
+    org_id, user_id = _ids(account)
+    plan = plan_svc.create_plan(db_session, organization_id=org_id, actor_user_id=user_id)
+    task = plan_svc.add_task(db_session, plan=plan, task_key="t1", stage="extract")
+    event, _ = telemetry.record_snapshot_if_changed(db_session, organization_id=org_id, plan=plan)
+    plan_svc.cancel_plan(db_session, plan)
+    plan_svc.refresh_plan_status(db_session, plan)
+    assert task.status == plan.execution_status == "cancelled"
+    events = _sse(client, f"{BASE}/plans/{plan.id}/events?after_sequence={event.sequence}", account["headers"])
+    assert [name for name, _ in events] == ["progress", "end"]
+    assert events[0][1]["plan_status"] == "cancelled"
+    assert events[0][1]["pending_tasks"] == 0
+    assert events[1][1] == {"status": "cancelled"}
+
+
+def test_organization_snapshot_deduplication_is_independent_of_plan_events(db_session, register_org):
+    org_id, user_id = _ids(register_org())
+    plan = plan_svc.create_plan(db_session, organization_id=org_id, actor_user_id=user_id)
+    first, _ = telemetry.record_snapshot_if_changed(db_session, organization_id=org_id)
+    scoped, _ = telemetry.record_snapshot_if_changed(db_session, organization_id=org_id, plan=plan)
+    repeat, _ = telemetry.record_snapshot_if_changed(db_session, organization_id=org_id)
+    assert first.plan_id is None
+    assert scoped.plan_id == plan.id and scoped.sequence > first.sequence
+    assert repeat is None
+
+
+def test_task_lease_recovery_and_plan_serialization(db_session, register_org):
+    org_id, user_id = _ids(register_org())
+    plan = plan_svc.create_plan(db_session, organization_id=org_id, actor_user_id=user_id)
+    task = plan_svc.add_task(db_session, plan=plan, task_key="extract", stage="extract", max_attempts=2)
+    with pytest.raises(ValueError, match="not running"):
+        plan_svc.heartbeat_task(db_session, task)
+    with pytest.raises(ValueError, match="not awaiting review"):
+        plan_svc.resolve_review(db_session, task, approve=True)
+    with pytest.raises(ValueError, match="Only a running plan"):
+        plan_svc.pause_plan(db_session, plan)
+    with pytest.raises(ValueError, match="Only a paused plan"):
+        plan_svc.resume_plan(db_session, plan)
+    assert "tasks" not in plan_svc.serialize_plan(plan)
+    plan_svc.start_task(db_session, task, lease_owner="worker-a", lease_seconds=90)
+    with pytest.raises(ValueError, match="not pending"):
+        plan_svc.start_task(db_session, task)
+    expiry = task.lease_expires_at
+    active = plan_svc.recover_plan(db_session, plan, now=expiry - timedelta(microseconds=1))
+    assert active == {"reclaimed": [], "failed": []}
+    serialized = plan_svc.serialize_plan(plan, [task])["tasks"][0]
+    assert serialized["lease_owner"] == "worker-a"
+    assert serialized["lease_expires_at"] == expiry.isoformat()
+    assert serialized["finished_at"] is None
+    recovered = plan_svc.recover_plan(db_session, plan, now=expiry)
+    assert recovered == {"reclaimed": ["extract"], "failed": []}
+    assert task.lease_owner is None and task.attempts == 1
+    plan_svc.start_task(db_session, task, lease_owner="worker-b")
+    exhausted = plan_svc.recover_plan(db_session, plan, now=task.lease_expires_at)
+    assert exhausted == {"reclaimed": [], "failed": ["extract"]}
+    plan_svc.refresh_plan_status(db_session, plan)
+    assert plan.execution_status == "failed"
+    assert plan_svc.ready_tasks(db_session, plan) == []

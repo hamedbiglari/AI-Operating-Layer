@@ -183,6 +183,12 @@ def test_scheduled_reactivation_enforces_cutoff_and_opt_out(db_session, register
     db_session.flush()
     campaigns.save_campaign(db_session, key="inactive_90d",
                             values={"coupon_code": "REACTIVATE90", "inactivity_days": 90}, actor=eligible)
+    # Recheck at the queue boundary even when a caller passes stale candidates.
+    for rejected in (recent, never):
+        with pytest.raises(HTTPException) as exc:
+            campaigns._render_campaign(db_session, rejected, "inactive_90d", "en")
+        assert exc.value.status_code == 409
+        assert exc.value.detail == "The user has not been inactive for the campaign period."
     assert campaigns.schedule_due_lifecycle_emails(db_session)["inactive_90d"] == 1
     [message] = db_session.scalars(select(EmailOutbox).where(EmailOutbox.campaign_key == "inactive_90d")).all()
     assert message.user_id == eligible.id and message.triggered_login_at == eligible.last_login_at
@@ -312,3 +318,30 @@ def test_outbox_suppresses_deleted_support_threads_and_delivery_exceptions(db_se
     db_session.refresh(row)
     assert missing_thread.status == "suppressed" and missing_thread.recipient == "deleted@redacted.invalid"
     assert row.status == "pending" and row.last_error == "SMTP is not configured"
+
+
+@pytest.mark.parametrize(("language", "subject", "body", "detail"), [
+    ("ar", "Update", "Hello", "Unsupported email language."),
+    ("en", " ", "Hello", "A non-empty, single-line subject and message are required."),
+    ("fa", "Update", " \t", "A non-empty, single-line subject and message are required."),
+    ("en", "Update\rBcc: hidden@example.org", "Hello", "A non-empty, single-line subject and message are required."),
+    ("en", "Update\nBcc: hidden@example.org", "Hello", "A non-empty, single-line subject and message are required."),
+])
+def test_direct_message_validation_before_queueing(language, subject, body, detail):
+    from sqlalchemy.orm import Session
+
+    with Session() as session:
+        with pytest.raises(HTTPException) as exc:
+            campaigns.enqueue_admin_message(
+                session, user=User(id=uuid.uuid4()), request_id=uuid.uuid4(),
+                subject=subject, body=body, language=language,
+            )
+        assert exc.value.status_code == 422 and exc.value.detail == detail
+        assert not session.new
+
+
+def test_missing_login_account_cannot_generate_welcome_mail(db_session):
+    absent = User(id=uuid.uuid4())
+    campaigns.record_successful_login(db_session, absent)
+    assert absent.last_login_at is None
+    assert db_session.scalar(select(EmailOutbox.id).where(EmailOutbox.user_id == absent.id)) is None

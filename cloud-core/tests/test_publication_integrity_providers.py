@@ -8,7 +8,9 @@ from datetime import date
 import httpx
 import pytest
 
+from app.core.config import settings
 from app.models.publication_integrity import PublicationIntegrityStatus as S
+from app.services.publication_integrity_service import default_providers
 from app.integrations.publication_integrity.base import ProviderOutcome, VerificationQuery
 from app.integrations.publication_integrity.crossref import classify_crossref_work, CrossrefProvider
 from app.integrations.publication_integrity.europe_pmc import EuropePmcProvider, classify_europepmc_record
@@ -261,3 +263,29 @@ def test_crossref_provider_without_doi_is_unavailable_not_not_retracted():
     assert out.available is False
     assert out.status is S.STATUS_UNKNOWN
     assert out.notes == "no_doi"
+
+
+def test_default_verification_requires_opt_in_and_does_not_clear_a_source_on_transport_failure(monkeypatch):
+    requests = []
+
+    def unavailable(url, **kwargs):
+        request = httpx.Request("GET", url, params=kwargs.get("params"))
+        requests.append(request)
+        raise httpx.ConnectError("provider offline", request=request)
+
+    monkeypatch.setattr(httpx, "get", unavailable)
+    monkeypatch.setattr(settings, "PUBLICATION_INTEGRITY_EXTERNAL_VERIFICATION", False)
+    assert default_providers() == []
+    assert requests == []
+
+    monkeypatch.setattr(settings, "PUBLICATION_INTEGRITY_EXTERNAL_VERIFICATION", True)
+    query = VerificationQuery(doi="10.1000/example", pmid="123456")
+    outcome = aggregate([provider.verify(query) for provider in default_providers()])
+
+    assert len({request.url.host for request in requests}) == len(requests) == 3
+    assert outcome.available is False
+    assert outcome.status is S.VERIFICATION_FAILED
+    assert outcome.notes == "no_provider_available"
+    assert set(outcome.supporting_evidence) == {"crossref", "europe_pmc", "pubmed"}
+    assert all(entry["notes"] == "provider_unavailable: ConnectError"
+               for entry in outcome.supporting_evidence.values())

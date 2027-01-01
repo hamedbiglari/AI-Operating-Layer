@@ -76,3 +76,63 @@ test('backoff is bounded and jittered; request ids match the server pattern', ()
   assert.match(id, /^[A-Za-z0-9_-]{8,64}$/);
   assert.notEqual(id, newRequestId());
 });
+
+
+test('multipart upload retries once with the refreshed bearer token and lets fetch set the boundary', async () => {
+  const form = new FormData();
+  form.set('label', 'Saffron');
+  let token = 'original';
+  let refreshes = 0;
+  const calls = [];
+  const http = new Http({
+    baseUrl: 'https://a.test/',
+    token: () => token,
+    refresh: async () => { refreshes++; token = 'renewed'; return true; },
+    fetch: async (url, init) => {
+      calls.push({ url, init });
+      return calls.length === 1
+        ? new Response('{}', { status: 401 })
+        : Response.json({ upload_id: 'u1' }, { status: 201 });
+    },
+  });
+
+  assert.deepEqual(await http.upload('/sources', form), { upload_id: 'u1' });
+  assert.equal(refreshes, 1);
+  assert.deepEqual(calls.map(({ init }) => init.headers.Authorization), ['Bearer original', 'Bearer renewed']);
+  for (const { url, init } of calls) {
+    assert.equal(url, 'https://a.test/sources');
+    assert.equal(init.method, 'POST');
+    assert.equal(init.body, form);
+    assert.equal(init.headers['Content-Type'], undefined);
+    assert.equal(init.credentials, 'omit');
+    assert.equal(init.redirect, 'error');
+  }
+});
+
+test('multipart upload refuses missing credentials and reports cancellation without replay', async () => {
+  const form = new FormData();
+  let called = 0;
+  const unsigned = new Http({
+    baseUrl: 'https://a.test',
+    token: () => null,
+    fetch: async () => { called++; },
+  });
+  await assert.rejects(unsigned.upload('/sources', form), { kind: ErrorKind.UNAUTHORIZED });
+  assert.equal(called, 0);
+
+  const abort = new AbortController();
+  let forwardedSignal;
+  const signed = new Http({
+    baseUrl: 'https://a.test',
+    token: () => 'token',
+    fetch: async (_url, { signal }) => {
+      called++;
+      abort.abort();
+      forwardedSignal = signal;
+      throw signal.reason;
+    },
+  });
+  await assert.rejects(signed.upload('/sources', form, { signal: abort.signal }), { kind: ErrorKind.ABORTED });
+  assert.equal(called, 1);
+  assert.equal(forwardedSignal.reason, 'user');
+});

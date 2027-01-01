@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select
@@ -19,7 +20,9 @@ from app.core.config import settings
 from app.models.auth_session import AuthSession
 from app.models.conversation import Conversation, ConversationMessage
 from app.models.legal_acceptance import LegalAcceptance
-from app.services import email_delivery
+from app.models.signup_code import SignupCode
+from app.models.user import User
+from app.services import email_delivery, signup_code_service
 
 N = "/api/v1/auth/native/session"
 TERMS = {"accept_terms": True, "terms_version": settings.CLIENT_TERMS_VERSION, "client_platform": "windows"}
@@ -131,6 +134,58 @@ def test_native_signup_keeps_eight_digit_contract_and_opens_secure_session(clien
     assert client.post("/api/v1/auth/native/signup/session/verify", json={
         "owner_email": email, "code": code, **TERMS, "client_platform": "android",
     }).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "condition, status, detail",
+    [
+        ("expired", 410, "That code has expired. Request a new one."),
+        ("exhausted", 429, "Too many wrong codes. Request a new one."),
+        ("registered", 409, "That email address is already registered."),
+    ],
+)
+def test_native_signup_rejections_do_not_create_sessions_or_consent(
+    client, outbox, db_session, register_org, condition, status, detail,
+):
+    email = f"native-signup-{uuid.uuid4().hex[:12]}@example.dev"
+    requested = client.post("/api/v1/auth/signup/request", json={
+        "organization_name": "Native acceptance workspace", "owner_email": email, "owner_name": "Test Owner",
+    })
+    assert requested.status_code == 202
+    code = _signup_code(outbox)
+    path = "/api/v1/auth/native/signup/session/verify"
+    payload = {"owner_email": email, "code": code, **TERMS}
+    signup = db_session.scalars(select(SignupCode).where(SignupCode.email == email)).one()
+
+    if condition == "expired":
+        signup.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        db_session.flush()
+    elif condition == "exhausted":
+        wrong_code = f"{(int(code) + 1) % 100_000_000:08d}"
+        for _ in range(signup_code_service.MAX_ATTEMPTS):
+            attempt = client.post(path, json={**payload, "code": wrong_code})
+            assert attempt.status_code == 401
+    else:
+        register_org(email=email)
+
+    existing_users = set(db_session.scalars(select(User.id).where(User.email == email)))
+    existing_sessions = set(db_session.scalars(select(AuthSession.id)))
+    existing_consents = set(db_session.scalars(select(LegalAcceptance.id)))
+
+    rejected = client.post(path, json=payload)
+
+    assert rejected.status_code == status, rejected.text
+    code = {410: "HTTP_ERROR", 429: "RATE_LIMITED", 409: "CONFLICT"}[status]
+    assert rejected.json() == {
+        "error": {"code": code, "message": detail},
+        "request_id": rejected.headers["x-request-id"],
+    }
+    assert "set-cookie" not in rejected.headers
+    assert set(db_session.scalars(select(User.id).where(User.email == email))) == existing_users
+    assert set(db_session.scalars(select(AuthSession.id))) == existing_sessions
+    assert set(db_session.scalars(select(LegalAcceptance.id))) == existing_consents
+    db_session.refresh(signup)
+    assert (signup.consumed_at is not None) == (condition == "registered")
 
 
 def test_a_grant_without_its_secret_is_refused(client, register_org):

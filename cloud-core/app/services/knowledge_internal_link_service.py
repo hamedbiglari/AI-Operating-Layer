@@ -331,18 +331,21 @@ def edit_link(
     surface_term: str | None = None, matched_alias: str | None = None,
     target_knowledge_object_id: UUID | None = None, proposed_page_name: str | None = None,
 ) -> KnowledgeInternalLink:
-    if surface_term is not None:
-        if not surface_term.strip():
-            raise HTTPException(status_code=422, detail="A surface term cannot be empty")
-        link.surface_term = surface_term.strip()[:300]
-    if matched_alias is not None:
-        link.matched_alias = matched_alias
+    # Validate the entire edit before mutating the ORM object. A rejected
+    # request must not leave dirty fields that a later flush could persist.
+    if surface_term is not None and not surface_term.strip():
+        raise HTTPException(status_code=422, detail="A surface term cannot be empty")
     if target_knowledge_object_id is not None:
         if target_knowledge_object_id == link.source_knowledge_object_id:
             raise HTTPException(status_code=422, detail="A knowledge page cannot link to itself")
         _assert_target_in_tenant(
             db, organization_id=link.organization_id, target_id=target_knowledge_object_id,
         )
+    if surface_term is not None:
+        link.surface_term = surface_term.strip()[:300]
+    if matched_alias is not None:
+        link.matched_alias = matched_alias
+    if target_knowledge_object_id is not None:
         link.target_knowledge_object_id = target_knowledge_object_id
         link.proposed_new_page = False
         link.proposed_page_name = None

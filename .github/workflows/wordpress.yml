@@ -25,3 +25,62 @@ jobs:
           if grep -q '^SKIP:' "$RUNNER_TEMP/plugin-tests.txt"; then
             echo "::error::a plugin test was skipped (canonical file not found)"; exit 1
           fi
+
+  plugin-coverage:
+    name: WordPress plugin coverage (Xdebug)
+    runs-on: ubuntu-24.04
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_DATABASE: aiol_wp_ci
+          MYSQL_USER: aiol_ci
+          MYSQL_PASSWORD: ci_disposable
+          MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Collect standalone and WordPress/WooCommerce coverage
+        env:
+          MYSQL_PASSWORD: ci_disposable
+          MYSQL_SERVICE: ${{ job.services.mysql.id }}
+        shell: bash
+        run: |
+          set -o pipefail
+          coverage_dir="$RUNNER_TEMP/aiol-php-coverage"
+          mkdir -p "$coverage_dir"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/wp-cli.phar" \
+            https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar
+          echo "ce34ddd838f7351d6759068d09793f26755463b4a4610a5a5c0a97b68220d85c  $RUNNER_TEMP/wp-cli.phar" | sha256sum --check
+          network="$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$MYSQL_SERVICE")"
+          git ls-files '*.php' > "$coverage_dir/tracked-php-files.txt"
+          docker run --rm --network "$network" -e MYSQL_PASSWORD \
+            -v "$RUNNER_TEMP/wp-cli.phar:/tmp/wp-cli.phar:ro" -v "$GITHUB_WORKSPACE:/repo:ro" -v "$coverage_dir:/coverage" \
+            -w /repo/wordpress-plugin/tests \
+            -e XDEBUG_MODE=coverage -e AIOL_PHP_COVERAGE_DIR=/coverage \
+            php:8.3-cli bash -ec '
+              pecl install xdebug-3.4.7
+              docker-php-ext-enable xdebug
+              mkdir /tmp/standalone
+              echo auto_prepend_file=/repo/wordpress-plugin/tests/coverage-prepend.php > /tmp/standalone/coverage.ini
+              PHP_INI_SCAN_DIR=:/tmp/standalone bash run.sh
+              bash woocommerce-integration.sh
+            ' 2>&1 | tee "$coverage_dir/test-results.log"
+          if grep -q '^SKIP:' "$coverage_dir/test-results.log"; then
+            echo "::error::A required standalone PHP test was skipped"
+            exit 1
+          fi
+          compgen -G "$coverage_dir/*.json" > /dev/null
+      - name: Merge Xdebug counters and report unloaded sources
+        if: always()
+        run: python3 scripts/coverage/php_summary.py "$RUNNER_TEMP/aiol-php-coverage"
+      - name: Upload PHP coverage
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: php-xdebug-coverage
+          path: ${{ runner.temp }}/aiol-php-coverage/
+          if-no-files-found: error
+          retention-days: 7

@@ -8,7 +8,12 @@ on:
 
 jobs:
   test:
+    name: ${{ matrix.coverage == 'statement' && 'test' || 'Backend branch coverage' }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        coverage: [statement, branch]
 
     services:
       postgres:
@@ -43,22 +48,27 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Check Persian letter order
+        if: matrix.coverage == 'statement'
         run: node ui-test-harness/check-persian.js
 
       - name: Check translation templates
+        if: matrix.coverage == 'statement'
         run: node ui-test-harness/i18n-coverage.js --require screen-knowledge,screen-sources,screen-detail,screen-processing,screen-provenance,screen-add,screen-matrix,screen-coverage,screen-knowledge-detail,screen-ai-executions,screen-memory,screen-chat-settings,screen-ai-catalog,screen-ai-center,screen-chat,screen-visibility,screen-visibility-detail,screen-access,screen-products,screen-device-intel,screen-login,screen-signup,screen-login-code,screen-site-blog,screen-site-sections,screen-site-subscribers,screen-settings,screen-admin-users,screen-admin-user-detail,screen-admin-overview,screen-admin-orgs
 
       - name: Check source characters
+        if: matrix.coverage == 'statement'
         run: |
           node ui-test-harness/check-source-chars.js
           node ui-test-harness/check-source-chars.js ui-test-harness/e2e
 
       - name: Install browser for harness checks
+        if: matrix.coverage == 'statement'
         run: |
           npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright-core@1.56.1
           node "$RUNNER_TEMP/pw/node_modules/playwright-core/cli.js" install --with-deps chromium
 
       - name: Harness browser checks
+        if: matrix.coverage == 'statement'
         env:
           PLAYWRIGHT_CORE: ${{ runner.temp }}/pw/node_modules/playwright-core
         run: |
@@ -120,16 +130,58 @@ jobs:
           AIOL_SOURCE_STORE: ${{ runner.temp }}/aiol-sources
           AIOL_EMIT_STAGE_EVENTS: "false"
           F1GATE_DATABASE_URL: postgresql+psycopg://aiol:aiol_dev_password@localhost:5432/f1gate_test
+          COVERAGE_MODE: ${{ matrix.coverage }}
         run: |
+          set -o pipefail
           cd cloud-core
-          pytest -q --durations=20 --cov=app --cov-report=term-missing --cov-report=xml --cov-fail-under=92
+          if [[ "$COVERAGE_MODE" == branch ]]; then
+            coverage_args=(--cov-branch)
+          else
+            coverage_args=(--cov-fail-under=92)
+          fi
+          pytest -q --durations=20 --cov=app --cov-report=term-missing --cov-report=xml \
+            --cov-report=json --junitxml=pytest-results.xml "${coverage_args[@]}" 2>&1 | tee pytest-results.log
+
+      - name: Verify migration history and round trip in a fresh database
+        if: matrix.coverage == 'branch'
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: aiol
+          PGPASSWORD: aiol_dev_password
+          PGDATABASE: pr31_migration_cycle
+          DATABASE_URL: postgresql+psycopg://aiol:aiol_dev_password@127.0.0.1:5432/pr31_migration_cycle
+          COVERAGE_FILE: ${{ runner.temp }}/.coverage-migrations
+        run: |
+          set -euo pipefail
+          python scripts/audit_migration_graph.py
+          createdb "$PGDATABASE"
+          cd cloud-core
+          AIOL_MIGRATION_REPORT_DIR="$RUNNER_TEMP" bash scripts/verify_migration_cycle.sh
+          diff -u "$RUNNER_TEMP/schema-before.sql" "$RUNNER_TEMP/schema-after.sql"
+          python -m coverage combine
+          python -m coverage json -o migration-coverage.json
+
+      - name: Reconcile Python paths and branch counters
+        if: always() && matrix.coverage == 'branch' && hashFiles('cloud-core/coverage.json') != ''
+        run: |
+          reports=()
+          if [[ -f cloud-core/migration-coverage.json ]]; then
+            reports+=(--migrations cloud-core/migration-coverage.json)
+          fi
+          python scripts/coverage/python_scope.py cloud-core/coverage.json cloud-core/python-scope.json "${reports[@]}"
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: coverage-report
-          path: cloud-core/coverage.xml
+          name: ${{ matrix.coverage == 'statement' && 'coverage-report' || 'branch-coverage-report' }}
+          path: |
+            cloud-core/coverage.xml
+            cloud-core/coverage.json
+            cloud-core/migration-coverage.json
+            cloud-core/python-scope.json
+            cloud-core/pytest-results.xml
+            cloud-core/pytest-results.log
           retention-days: 7
 
   compose:
