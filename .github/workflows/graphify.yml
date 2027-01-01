@@ -45,6 +45,17 @@ jobs:
           python scripts/graphify/smoke.py "$graph"
           echo "directory=$(dirname "$graph")" >> "$GITHUB_OUTPUT"
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - name: Package and verify the portable recovery kit
+        shell: bash
+        run: |
+          kit_root="$RUNNER_TEMP/aiol-recovery"
+          package=$(python scripts/graphify/recovery/recover.py pack --root "$kit_root")
+          python scripts/graphify/recovery/recover.py verify --root "$kit_root" --package "$package"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aiol-graphify-recovery
+          path: ${{ runner.temp }}/aiol-recovery/Recovery-Kit
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: aiol-graph-${{ steps.graph.outputs.revision }}

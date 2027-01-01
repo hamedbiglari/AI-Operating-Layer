@@ -4,6 +4,13 @@ Use one shared directory outside all project checkouts. Its `current.json` selec
 
 ## Install and register
 
+For a versioned Windows installation with selective client recovery, use the
+[English](../../scripts/graphify/recovery/README.md) or
+[Persian](../../scripts/graphify/recovery/README.fa.md) recovery guide. Once the
+dedicated runtime exists, pass its permanent root as `-GraphifyHome` to
+`setup-aiol-agents.ps1` to register it with the setup-kit baseline checks.
+Supply the graph and context roots separately if needed.
+
 From the repository root on Windows with Git and Python 3.13:
 
 ```powershell

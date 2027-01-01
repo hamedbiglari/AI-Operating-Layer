@@ -10,7 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(os.environ.get("AIOL_GRAPHIFY_REPO", Path(__file__).resolve().parents[2])).resolve()
 HERE = Path(__file__).resolve().parent
 ARTIFACTS = ("graph.json", "graph.html", "SOURCE.json", "GRAPH_REPORT.md", "corpus.json")
 SCOPE = ("apps", "cloud-core", "frontend", "website", "wordpress-plugin", "docker-compose.yml")

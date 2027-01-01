@@ -9,7 +9,8 @@ param(
     [string]$BundlePath,
     [string]$ExpectedBundleSha256,
     [string]$GraphRoot,
-    [string]$ContextRoot
+    [string]$ContextRoot,
+    [string]$GraphifyHome
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,6 +22,19 @@ $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
 $baseline = if (Test-Path -LiteralPath $lockPath) { Get-Content -LiteralPath $lockPath -Raw | ConvertFrom-Json } else { $null }
 if ($baseline -and $baseline.kit_version -ne $manifest.kit_version -and -not $CaptureBaseline -and ($VerifyBaseline -or $ExportSkillBundle -or $RestoreSkillBundle)) {
     throw "Setup lock kit version $($baseline.kit_version) does not match manifest $($manifest.kit_version). Install or update tools first, then run -CaptureBaseline before verification or bundle operations."
+}
+
+if ($GraphifyHome) {
+    $homePath = (Resolve-Path -LiteralPath $GraphifyHome).Path
+    $cli = Join-Path $homePath 'Runtime\Application\Scripts\graphify.exe'
+    if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) {
+        throw "Install the dedicated Graphify runtime with $($manifest.shared_graph.recovery) install --runtime first."
+    }
+    & $cli --version
+    if ($LASTEXITCODE -ne 0) { throw 'Dedicated Graphify runtime verification failed.' }
+    [Environment]::SetEnvironmentVariable($manifest.shared_graph.runtime_environment, $homePath, 'User')
+    Set-Item -LiteralPath "Env:$($manifest.shared_graph.runtime_environment)" -Value $homePath
+    if (-not ($GraphRoot -or $InstallTools -or $InstallSkills -or $InstallClaudeMem -or $CaptureBaseline -or $VerifyBaseline -or $ExportSkillBundle -or $RestoreSkillBundle)) { return }
 }
 
 if ($GraphRoot) {
@@ -48,6 +62,14 @@ function Write-Section([string]$Title) {
 }
 
 function Find-Command([string]$Name) {
+    if ($Name -eq 'graphify') {
+        $registered = [Environment]::GetEnvironmentVariable($manifest.shared_graph.runtime_environment)
+        if (-not $registered) { $registered = [Environment]::GetEnvironmentVariable($manifest.shared_graph.runtime_environment, 'User') }
+        if ($registered) {
+            $cli = Join-Path $registered 'Runtime\Application\Scripts\graphify.exe'
+            if (Test-Path -LiteralPath $cli -PathType Leaf) { return Get-Command $cli }
+        }
+    }
     return Get-Command $Name -ErrorAction SilentlyContinue
 }
 

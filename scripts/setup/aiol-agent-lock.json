@@ -1,7 +1,7 @@
 ﻿{
     "schema_version":  1,
-    "kit_version":  "0.2.2",
-    "captured_utc":  "2027-01-01T05:37:38.5743131Z",
+    "kit_version":  "0.2.3",
+    "captured_utc":  "2027-01-01T06:08:53.7089331Z",
     "tools":  [
                   {
                       "key":  "git",
@@ -92,10 +92,20 @@
                       "command":  "playwright-cli",
                       "status":  "found",
                       "version":  "0.1.22",
-                      "output":  "0.1.22\n╔════════════════════════════════════════════════════════════════════╗\n║ Update available for @playwright/cli: 0.1.22 → 0.1.27              ║\n║ Run `npm install -g @playwright/cli@latest` (global) or            ║\n║ `npm install --save-dev @playwright/cli@latest` (local) to update. ║\n╚════════════════════════════════════════════════════════════════════╝"
+                      "output":  "0.1.22"
                   }
               ],
     "skills":  [
+                   {
+                       "agent":  "claude-code",
+                       "name":  "aiol-shared-graphify",
+                       "files":  [
+                                     {
+                                         "path":  "SKILL.md",
+                                         "sha256":  "284052f5db81f6203e6d42d5cf74d6e87d7d90b46efef591bebcf1a34c07e2d5"
+                                     }
+                                 ]
+                   },
                    {
                        "agent":  "claude-code",
                        "name":  "design-taste-frontend",
@@ -613,6 +623,16 @@
                                      {
                                          "path":  "SKILL.md",
                                          "sha256":  "389b47342a5271f6e0be7ce34e1a047f2b11d834080a92915a87c09df7ebb45d"
+                                     }
+                                 ]
+                   },
+                   {
+                       "agent":  "codex-legacy",
+                       "name":  "aiol-shared-graphify",
+                       "files":  [
+                                     {
+                                         "path":  "SKILL.md",
+                                         "sha256":  "284052f5db81f6203e6d42d5cf74d6e87d7d90b46efef591bebcf1a34c07e2d5"
                                      }
                                  ]
                    },

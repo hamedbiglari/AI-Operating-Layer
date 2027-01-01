@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "kit_version": "0.2.2",
+  "kit_version": "0.2.3",
   "platform": "Windows 10/11, PowerShell 5.1+",
   "package_managers": {
     "winget": [
@@ -16,9 +16,7 @@
       { "package": "@openai/codex", "version_key": "codex", "purpose": "Codex CLI" },
       { "package": "@playwright/cli", "version_key": "playwright-cli", "purpose": "Playwright CLI" }
     ],
-    "uv_tools": [
-      { "package": "graphifyy", "version_key": "graphify", "purpose": "Graphify CLI" }
-    ]
+    "uv_tools": []
   },
   "version_checks": [
     { "key": "git", "command": "git", "args": ["--version"] },
@@ -58,9 +56,7 @@
     { "id": "agent-auto-router", "source_path": "agent-auto-router", "archive_path": "workspace/agent-auto-router", "restore_path": "agent-auto-router", "repository": "https://github.com/jinweechen/agent-auto-router.git", "exclude_directories": [".git", "node_modules", "__pycache__"], "expected_file": "skills/agent-auto-router/scripts/aar.ps1" }
   ],
   "skill_installers": [
-    { "name": "Playwright CLI skill", "command": "playwright-cli", "args": ["install", "--skills", "--global"] },
-    { "name": "Graphify skill for Codex", "command": "graphify", "args": ["install", "--platform", "codex"] },
-    { "name": "Graphify skill for Claude Code", "command": "graphify", "args": ["install", "--platform", "claude"] }
+    { "name": "Playwright CLI skill", "command": "playwright-cli", "args": ["install", "--skills", "--global"] }
   ],
   "optional_integrations": [
     { "id": "claude-mem", "state": "enabled-on-source-device", "required_for_source_baseline": true, "install": "Run setup-aiol-agents.ps1 -InstallClaudeMem; it installs, repairs, starts the worker, and requires doctor to report a healthy worker.", "notes": "Owner-reported on 2026-11-28: v17.0.2, worker healthy, seven Codex hooks registered; Codex hook approval is still checked in /hooks." },
@@ -84,7 +80,9 @@
     "environment": "AIOL_GRAPHIFY_ROOT",
     "context_environment": "AIOL_CONTEXT_ROOT",
     "context_files": ["AGENTS.md", "CLAUDE.md", "docs/ai-context/PROJECT_CURSOR.md", "docs/ai-context/AIOL_MEMORY.md", "docs/ai-context/DEBT_REGISTER.md", "docs/ai-context/ACTIVE_TASK.md", "docs/DECISIONS.md"],
-    "guide": "docs/portable/GRAPHIFY.md"
+    "guide": "docs/portable/GRAPHIFY.md",
+    "recovery": "scripts/graphify/recovery/recover.py",
+    "runtime_environment": "AIOL_GRAPHIFY_HOME"
   },
   "continuity": {
     "cursor": "docs/ai-context/PROJECT_CURSOR.md",
