@@ -293,7 +293,10 @@ def test_internal_link_validation_leaves_existing_proposal_intact(client, regist
     for overrides, detail in invalid_links:
         response = client.post("/api/v1/knowledge-links", headers=headers, json={**base, **overrides})
         assert response.status_code == 422, response.text
-        assert response.json()["detail"] == detail
+        body = response.json()
+        assert body["error"]["code"] == "VALIDATION_ERROR", body
+        assert body["error"]["message"] == detail, body
+        assert body["request_id"], body
 
     proposal = client.post("/api/v1/knowledge-links", headers=headers, json={
         **base, "proposed_page_name": "Crocin",
@@ -314,7 +317,10 @@ def test_internal_link_validation_leaves_existing_proposal_intact(client, regist
     for payload, detail in invalid_edits:
         response = client.patch(path, headers=headers, json=payload)
         assert response.status_code == 422, response.text
-        assert response.json()["detail"] == detail
+        body = response.json()
+        assert body["error"]["code"] == "VALIDATION_ERROR", body
+        assert body["error"]["message"] == detail, body
+        assert body["request_id"], body
 
     listed = client.get("/api/v1/knowledge-links", headers=headers,
                         params={"knowledge_object_id": source_id, "status": "suggested"})
