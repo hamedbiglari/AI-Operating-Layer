@@ -25,3 +25,38 @@ jobs:
           if grep -q '^SKIP:' "$RUNNER_TEMP/plugin-tests.txt"; then
             echo "::error::a plugin test was skipped (canonical file not found)"; exit 1
           fi
+
+  plugin-coverage:
+    name: WordPress plugin coverage (Xdebug)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Collect PHP coverage from the standalone suite
+        shell: bash
+        run: |
+          set -o pipefail
+          coverage_dir="$RUNNER_TEMP/aiol-php-coverage"
+          mkdir -p "$coverage_dir"
+          git ls-files '*.php' > "$coverage_dir/tracked-php-files.txt"
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" -v "$coverage_dir:/coverage" \
+            -w /repo/wordpress-plugin/tests \
+            -e XDEBUG_MODE=coverage -e AIOL_PHP_COVERAGE_DIR=/coverage \
+            php:8.3-cli bash -ec '
+              pecl install xdebug-3.4.7
+              docker-php-ext-enable xdebug
+              echo auto_prepend_file=/repo/wordpress-plugin/tests/coverage-prepend.php > "$PHP_INI_DIR/conf.d/coverage.ini"
+              exec bash run.sh
+            ' 2>&1 | tee "$coverage_dir/test-results.log"
+          if grep -q '^SKIP:' "$coverage_dir/test-results.log"; then
+            echo "::error::A required standalone PHP test was skipped"
+            exit 1
+          fi
+          compgen -G "$coverage_dir/*.json" > /dev/null
+      - name: Upload PHP coverage
+        uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: php-xdebug-coverage
+          path: ${{ runner.temp }}/aiol-php-coverage/
+          if-no-files-found: error
+          retention-days: 7
