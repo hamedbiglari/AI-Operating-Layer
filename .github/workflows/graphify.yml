@@ -18,8 +18,6 @@ jobs:
   graphify:
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    env:
-      AIOL_GRAPHIFY_ROOT: ${{ runner.temp }}/aiol-graph
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,6 +37,7 @@ jobs:
         id: graph
         shell: bash
         run: |
+          export AIOL_GRAPHIFY_ROOT="$RUNNER_TEMP/aiol-graph"
           revision=$(python -c 'import json; print(json.load(open("scripts/graphify/source-receipt.json"))["source_commit"])')
           python scripts/graphify/shared.py update --revision "$revision"
           python scripts/graphify/shared.py verify --revision "$revision"
