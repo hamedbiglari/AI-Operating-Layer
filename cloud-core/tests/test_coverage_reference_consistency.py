@@ -76,3 +76,34 @@ def test_reference_audit_reports_specific_inconsistencies(case):
     db.add.assert_not_called()
     db.commit.assert_not_called()
     db.flush.assert_not_called()
+
+
+def test_content_audit_without_claims_is_consistent():
+    from app.services.knowledge_consistency_service import _content_citations
+
+    db = Mock()
+    db.scalars.return_value.all.return_value = []
+    result = _content_citations(db, uuid4(), uuid4())
+    assert result == {
+        "claims": 0, "claims_with_evidence": 0,
+        "claims_without_evidence": [], "evidence_linked": 0,
+        "orphan_evidence_links": 0, "orphan_evidence_sources": 0,
+        "consistent": True,
+    }
+    db.execute.assert_not_called()
+
+
+def test_consistency_audit_rejects_missing_topic():
+    from fastapi import HTTPException
+    from app.services.knowledge_consistency_service import verify_knowledge_consistency
+
+    db = Mock()
+    db.scalar.return_value = None
+    with pytest.raises(HTTPException) as exc:
+        verify_knowledge_consistency(
+            db, organization_id=uuid4(), knowledge_object_id=uuid4(),
+        )
+    assert exc.value.status_code == 404
+    assert exc.value.detail == "Knowledge object not found"
+    db.scalars.assert_not_called()
+    db.execute.assert_not_called()
