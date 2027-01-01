@@ -276,3 +276,45 @@ def test_format_terminal_reports_stage_and_unknown_eta():
     })
     assert "50.00%" in line and "stage=extract" in line and "ETA=unknown" in line
     assert "openai/gpt-x" in line and "checkpoint=cp-1" in line
+
+def test_snapshot_counts_archived_selected_sources_only_in_the_plan_tenant(
+    client, db_session, register_org,
+):
+    account = register_org()
+    other = register_org()
+    org_id, user_id = _ids(account)
+    active_id = _source(client, account, title="Active in tenant")
+    archived_id = _source(client, account, title="Archived in tenant")
+    foreign_id = _source(client, other, title="Foreign source")
+    archived = db_session.get(Source, archived_id)
+    archived.archived_at = telemetry._now()
+    db_session.flush()
+    plan = plan_svc.create_plan(
+        db_session, organization_id=org_id, actor_user_id=user_id,
+        selected_source_ids=[str(active_id), str(archived_id), str(foreign_id)],
+    )
+
+    snapshot = telemetry.compute_snapshot(db_session, organization_id=org_id, plan=plan)
+
+    assert snapshot["organization_id"] == str(org_id)
+    assert snapshot["plan_id"] == str(plan.id)
+    assert snapshot["total_registered_sources"] == 1
+    assert snapshot["selected_sources"] == 2
+    assert snapshot["sources_excluded_from_evidence"] == 2
+
+
+def test_running_stage_takes_priority_and_preserves_plan_checkpoint(db_session, register_org):
+    org_id, user_id = _ids(register_org())
+    plan = plan_svc.create_plan(db_session, organization_id=org_id, actor_user_id=user_id)
+    plan.checkpoint_refs = ["earlier", "resumable"]
+    plan_svc.add_task(db_session, plan=plan, task_key="pending", stage="extract")
+    running = plan_svc.add_task(db_session, plan=plan, task_key="independent", stage="normalize")
+    plan_svc.start_task(db_session, running)
+
+    snapshot = telemetry.compute_snapshot(db_session, organization_id=org_id, plan=plan)
+
+    assert snapshot["running_tasks"] == 1
+    assert snapshot["pending_tasks"] == 1
+    assert snapshot["current_stage"] == "normalize"
+    assert snapshot["last_successful_checkpoint"] == "resumable"
+    assert snapshot["completed_tasks"] == 0
