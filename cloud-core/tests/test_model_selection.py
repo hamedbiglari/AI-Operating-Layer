@@ -292,3 +292,69 @@ def test_analyze_combined_media_and_table_requirements():
     assert requirements.input_modalities == ["text", "audio", "video"]
     assert requirements.output_modalities == ["text", "audio", "video"]
     assert requirements.output_requirements == ["structured_output", "table"]
+
+
+@pytest.mark.parametrize(("context", "score"), [
+    (None, None), (31_999, 0.2), (32_000, 0.6), (sel.registry.LONG_CONTEXT_MIN_TOKENS, 1.0),
+])
+def test_deep_research_context_boundaries(context, score):
+    from app.models.ai_center import AIModel
+
+    task = sel.analyze_task("Investigate regional harvest practices")
+    dimension = sel._score_dimension("context", AIModel(context_window=context), task,
+                                     health=None, max_price=None, max_perf=None, local=False)
+    assert dimension["score"] == score
+    assert dimension["basis"] == ("unknown" if context is None else "verified_model_data")
+
+
+@pytest.mark.parametrize(("availability", "health", "score"), [
+    ("available", "healthy", 1.0),
+    ("available", "unknown", 0.6),
+    ("limited", "healthy", 0.5),
+    ("limited", "degraded", 0.4),
+    ("available", "auth_failed", 0.1),
+    ("unavailable", "healthy", 0.0),
+])
+def test_availability_score_reflects_weaker_signal(availability, health, score):
+    from app.models.ai_center import AIModel
+
+    dimension = sel._score_dimension(
+        "availability", AIModel(availability=availability), sel.analyze_task("Translate this letter"),
+        health=health, max_price=None, max_perf=None, local=False,
+    )
+    assert dimension["score"] == score
+    assert dimension["basis"] == "verified_model_data"
+
+
+def test_media_scoring_keeps_unknown_support_distinct_from_partial_support():
+    from app.models.ai_center import AIModel
+
+    task = sel.analyze_task("Generate audio and create video using the source video, with a table")
+    model = AIModel(modalities=["text", "audio", "video"])
+
+    def score(key):
+        return sel._score_dimension(key, model, task, health=None, max_price=None, max_perf=None, local=False)
+
+    assert score("modality")["score"] is None
+    assert score("structured_output")["score"] is None
+    model.output_modalities = ["text", "audio"]
+    model.supports_structured_output = False
+    assert score("modality")["score"] == 0.75
+    assert score("structured_output")["score"] == 0
+    model.output_modalities.append("video")
+    model.supports_structured_output = True
+    assert score("modality")["score"] == 1
+    assert score("structured_output")["score"] == 1
+
+
+def test_selection_with_only_ineligible_models_returns_no_choice(client, org):
+    headers = org["headers"]
+    provider = _provider(client, headers)
+    unavailable = _model(client, headers, provider["id"], capabilities=["chat"], availability="unavailable")
+    response = client.post(f"{B}/model-selection/select", headers=headers,
+                           json={"description": "Chat with me", "mode": "auto"})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["chosen_model_id"] is None and result["chosen_model_name"] is None
+    match = next(item for item in result["comparison"]["models"] if item["model_id"] == unavailable["id"])
+    assert match["eligible"] is False

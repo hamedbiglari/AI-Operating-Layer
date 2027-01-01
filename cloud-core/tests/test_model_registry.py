@@ -180,3 +180,38 @@ def test_model_list_reports_provider_health(client, org):
     assert r.status_code == 201, r.text
     got = client.get(f"{B}/models?provider_id={p['id']}", headers=h).json()
     assert got["items"][0]["provider_health"] == "unknown"
+
+
+def test_registry_specialized_capabilities_and_categories(client, org):
+    headers = org["headers"]
+    provider = _provider(client, headers)["id"]
+    research = _model(client, headers, provider, capabilities=["deep_research", "scientific_research"])
+    creator = _model(client, headers, provider, capabilities=["knowledge_generation", "presentation"])
+    embeddings = _model(client, headers, provider, capabilities=["embeddings"])
+    for field, label, expected in (
+        ("category", "research", research),
+        ("capability_filter", "deep_research", research),
+        ("capability_filter", "scientific_research", research),
+        ("category", "presentation", creator),
+        ("capability_filter", "knowledge_generation", creator),
+        ("capability_filter", "embeddings", embeddings),
+    ):
+        response = client.get(f"{B}/models", headers=headers, params={"provider_id": provider, field: label})
+        assert response.status_code == 200, response.text
+        assert [row["id"] for row in response.json()["items"]] == [expected["id"]]
+
+
+def test_registry_orders_measured_scores_before_missing_values(client, org):
+    headers = org["headers"]
+    provider = _provider(client, headers)["id"]
+    a = _model(client, headers, provider, performance_score="3", performance_source="independent",
+               popularity_score="50", popularity_source="operator")
+    b = _model(client, headers, provider, performance_score="8", performance_source="independent",
+               popularity_score="10", popularity_source="operator")
+    unknown = _model(client, headers, provider)
+    for metric, first, second in (("performance", b, a), ("popularity", a, b)):
+        response = client.get(f"{B}/models", headers=headers, params={
+            "provider_id": provider, "sort_by": metric, "sort_dir": "desc",
+        })
+        assert response.status_code == 200, response.text
+        assert [row["id"] for row in response.json()["items"]] == [first["id"], second["id"], unknown["id"]]

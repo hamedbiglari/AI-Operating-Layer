@@ -250,7 +250,8 @@ def compute_snapshot(db: Session, *, organization_id: uuid.UUID, plan: Processin
     processing_speed = None
     if units_total and units_done and elapsed_seconds and elapsed_seconds > 0:
         processing_speed = round(units_done / elapsed_seconds, 6)
-        eta_seconds = round((units_total - units_done) / processing_speed, 3)
+        # A slow plan's display rate can round to zero even after progress.
+        eta_seconds = round((units_total - units_done) * elapsed_seconds / units_done, 3)
     estimated_completion_time = (
         _iso(now + timedelta(seconds=eta_seconds)) if eta_seconds is not None else None
     )

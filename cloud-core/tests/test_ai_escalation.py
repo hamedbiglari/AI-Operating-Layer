@@ -264,3 +264,44 @@ def test_escalation_falls_back_only_to_eligible_models_within_budget(client, org
     events = client.get(f"{E}/escalation/events", headers=headers, params={"job_key": "budgeted-job"})
     assert events.status_code == 200, events.text
     assert events.json() == []
+
+
+def test_escalation_respects_credential_health_and_background_permissions(client, org, db_session):
+    from app.models.ai_center import AIEscalationPolicy
+    from app.services import ai_escalation_service as escalation
+
+    headers = org["headers"]
+    organization_id = uuid.UUID(org["organization"]["id"])
+    provider = mk_provider(client, headers)
+    account = acct(db_session, mk_account(client, headers, provider["id"], "restricted"))
+    _model(client, headers, provider["id"], "candidate", input_price_per_million="0",
+           price_verified_at="2026-12-01T00:00:00Z", price_currency="USD")
+    trigger = "validation_failed"
+    rule = {"trigger": trigger, "account_id": str(account.id), "model": "candidate", "reason": None}
+    policy = db_session.get(AIEscalationPolicy, uuid.UUID(_esc_policy(client, headers, [rule])["id"]))
+
+    def evaluate(**options):
+        return escalation.evaluate(db_session, organization_id=organization_id, policy=policy,
+                                   trigger=trigger, **options)
+
+    def denied(reason, **options):
+        decision = evaluate(**options)
+        assert decision["should_escalate"] is False
+        assert decision["skipped"] == [{"rule": rule, "reason": reason}]
+
+    assert evaluate()["selected_account_id"] == str(account.id)
+    denied("account is not allowed by the tenant's background policy", forbidden={account.id})
+    denied("model 'candidate' was already attempted for this job", attempted_models={"candidate"})
+    account.enabled = False
+    denied("account disabled")
+    account.enabled = True
+    account.health_status = "auth_failed"
+    denied("account health is auth_failed")
+    account.credential_ciphertext = None
+    denied("no credential stored")
+    policy.enabled = False
+    decision = evaluate()
+    assert not decision["should_escalate"]
+    assert decision["reason"] == "escalation policy is disabled"
+    with pytest.raises(ValueError, match="unknown escalation trigger"):
+        escalation.evaluate(db_session, organization_id=organization_id, policy=policy, trigger="invalid")

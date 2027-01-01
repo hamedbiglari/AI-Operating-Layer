@@ -173,7 +173,10 @@ def test_public_recovery_url_policy(monkeypatch):
         assert not recovery.available(), url
 
     monkeypatch.setattr(recovery.settings, "APP_ENV", "development")
+    monkeypatch.setattr(recovery.settings, "PASSWORD_RESET_PUBLIC_URL", f"http://127.0.0.1{reset_path}")
     assert recovery.available()
+    monkeypatch.setattr(recovery.settings, "PASSWORD_RESET_PUBLIC_URL", f"http://accounts.example.test{reset_path}")
+    assert not recovery.available()
 
 
 def test_failed_replacement_delivery_preserves_previous_link(raw_client, db_engine, monkeypatch):
@@ -211,4 +214,72 @@ def test_failed_replacement_delivery_preserves_previous_link(raw_client, db_engi
         )).all()
         assert len(requests) == 1
         assert requests[0].consumed_at is None
+        version = db.get(User, user_id).auth_version
         assert recovery.confirm(db, token=token, new_password="replacement test password")
+    with Session(db_engine) as db:
+        assert db.get(User, user_id).auth_version == version + 1
+        assert not recovery.confirm(db, token=token, new_password="another test password")
+
+
+def test_recovery_confirmation_utf8_boundary_and_replay(client, db_session, register_org, monkeypatch):
+    from uuid import uuid4
+
+    from app.api.v1 import password_recovery
+
+    account = register_org()
+    user = db_session.get(User, UUID(account["user"]["id"]))
+    version = user.auth_version
+    scope = str(uuid4())
+    monkeypatch.setattr(password_recovery, "client_ip", lambda request: scope)
+    monkeypatch.setattr(recovery.settings, "PASSWORD_RESET_PUBLIC_URL",
+                        "https://accounts.example.test/api/v1/auth/password-reset")
+    monkeypatch.setattr(recovery.email_delivery, "is_configured", lambda: True)
+    messages = []
+    monkeypatch.setattr(recovery.email_delivery, "send", lambda **message: messages.append(message))
+    assert recovery.issue(db_session, user) == "sent"
+    token = messages[0]["body"].split("#token=", 1)[1].split()[0]
+    path = "/api/v1/auth/password-reset/confirm"
+    password = "\u00e9" * 36
+    payload = {"token": token, "new_password": password}
+    invalid = client.post(path, json={**payload, "new_password": password + "x"})
+    assert invalid.status_code == 422
+    assert invalid.json()["details"] == [{"loc": ["body", "new_password"], "type": "value_error"}]
+    assert token not in invalid.text
+    assert password not in invalid.text
+    assert user.auth_version == version
+    response = client.post(path, json=payload)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"status": "password_updated"}
+    assert user.auth_version == version + 1
+    assert len(messages) == 2
+    replay = client.post(path, json=payload)
+    assert replay.status_code == 400
+    assert replay.json()["error"]["message"] == "Recovery link is invalid, expired or already used"
+    assert user.auth_version == version + 1
+    assert len(messages) == 2
+
+
+def test_recovery_unavailable_and_confirmation_limits(client, db_session, register_org, monkeypatch):
+    from uuid import uuid4
+
+    from app.api.v1 import password_recovery
+
+    scope = str(uuid4())
+    monkeypatch.setattr(password_recovery, "client_ip", lambda request: scope)
+    monkeypatch.setattr(recovery.settings, "PASSWORD_RESET_PUBLIC_URL", "")
+    user = db_session.get(User, UUID(register_org()["user"]["id"]))
+    version = user.auth_version
+    path = "/api/v1/auth/password-reset"
+    response = client.post(path + "/request", json={"email": user.email})
+    assert response.status_code == 503
+    assert recovery.issue(db_session, user) == "unavailable"
+    for length in (39, 81):
+        assert not recovery.confirm(db_session, token="a" * length, new_password="replacement test password")
+    payload = {"token": "a" * 40, "new_password": "replacement test password"}
+    for _ in range(10):
+        assert client.post(path + "/confirm", json=payload).status_code == 400
+    limited = client.post(path + "/confirm", json=payload)
+    assert limited.status_code == 429
+    assert int(limited.headers["retry-after"]) > 0
+    assert user.auth_version == version
+    assert db_session.scalar(select(PasswordResetRequest).where(PasswordResetRequest.user_id == user.id)) is None
