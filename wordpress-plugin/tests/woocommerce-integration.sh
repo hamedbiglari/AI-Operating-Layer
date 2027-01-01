@@ -9,7 +9,7 @@ apt-get install -y --no-install-recommends unzip
 mkdir /tmp/aiol-site
 cd /tmp/aiol-site
 wp() {
-    php /tmp/wp-cli.phar --allow-root "$@"
+    php -d memory_limit=512M /tmp/wp-cli.phar --allow-root "$@"
 }
 wp core download
 wp config create --dbname=aiol_wp_ci --dbuser=aiol_ci --dbpass="$MYSQL_PASSWORD" --dbhost=mysql --skip-check
@@ -21,5 +21,5 @@ ln -s /repo/wordpress-plugin wp-content/plugins/ai-operating-layer
 wp plugin activate ai-operating-layer
 wp core version
 wp plugin list
-AIOL_DISPOSABLE_WP=1 php -d auto_prepend_file=/repo/wordpress-plugin/tests/coverage-prepend.php /tmp/wp-cli.phar --allow-root eval-file /repo/wordpress-plugin/tests/woocommerce-integration.php
+AIOL_DISPOSABLE_WP=1 php -d memory_limit=512M -d auto_prepend_file=/repo/wordpress-plugin/tests/coverage-prepend.php /tmp/wp-cli.phar --allow-root eval-file /repo/wordpress-plugin/tests/woocommerce-integration.php
 test -s "$(find "$AIOL_PHP_COVERAGE_DIR" -name 'wp-cli.phar-*.json' -print -quit)"

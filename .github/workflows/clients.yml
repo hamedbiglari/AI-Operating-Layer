@@ -6,9 +6,9 @@ name: Client suite CI
 
 on:
   push:
-    paths: [ 'apps/**', 'frontend/**', 'scripts/coverage-js/**', '.github/workflows/clients.yml' ]
+    paths: [ 'apps/**', 'frontend/**', 'website/**', 'wordpress-plugin/assets/**', 'scripts/coverage-js/**', '.github/workflows/clients.yml' ]
   pull_request:
-    paths: [ 'apps/**', 'frontend/**', 'scripts/coverage-js/**', '.github/workflows/clients.yml' ]
+    paths: [ 'apps/**', 'frontend/**', 'website/**', 'wordpress-plugin/assets/**', 'scripts/coverage-js/**', '.github/workflows/clients.yml' ]
   workflow_dispatch:
 
 permissions:
@@ -39,6 +39,7 @@ jobs:
         run: |
           mkdir -p "$AIOL_JS_COVERAGE_DIR"
           NODE_OPTIONS="--import=$GITHUB_WORKSPACE/scripts/coverage-js/hook.mjs" npm --prefix apps/shared test
+          node --import ./scripts/coverage-js/hook.mjs --test website/downloads/release-links.test.js
           node scripts/coverage-js/report.mjs
       - name: Upload JavaScript coverage
         uses: actions/upload-artifact@v7
@@ -130,14 +131,19 @@ jobs:
         with:
           name: javascript-chromium-coverage
           path: ${{ runner.temp }}/js-chromium
+      - name: Verify website and inline scripts in Chromium
+        env:
+          PLAYWRIGHT_CORE: ${{ runner.temp }}/pw/node_modules/playwright-core
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright-core@1.56.1
+          node "$RUNNER_TEMP/pw/node_modules/playwright-core/cli.js" install --with-deps chromium
+          node scripts/coverage-js/website.mjs "$RUNNER_TEMP/website-coverage.json"
       - name: Merge counters against the tracked source inventory
         env:
           AIOL_JS_COVERAGE_DIR: ${{ runner.temp }}/js-coverage
-        run: node scripts/coverage-js/report.mjs "$RUNNER_TEMP/js-chromium/browser-js-coverage.json"
+        run: node scripts/coverage-js/report.mjs "$RUNNER_TEMP/js-chromium/browser-js-coverage.json" "$RUNNER_TEMP/website-coverage.json"
       - name: Inventory tracked files for coverage review
         run: python3 scripts/coverage-js/tracked_inventory.py "${{ runner.temp }}/js-coverage/tracked-inventory.json"
-      - name: Inventory inline JavaScript
-        run: python3 scripts/coverage-js/inline_inventory.py "${{ runner.temp }}/js-coverage/inline-inventory.json"
       - uses: actions/upload-artifact@v7
         with:
           name: javascript-combined-coverage
@@ -177,10 +183,25 @@ jobs:
       - name: System libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
       - name: Install the coverage toolchain
+        shell: bash
+        working-directory: ${{ runner.temp }}
         run: |
+          set -euo pipefail
           rustup component add llvm-tools-preview
-          cargo install cargo-llvm-cov --locked --version 0.9.4
+          # The published 0.9.4 lockfile pins yanked serde 1.0.229 packages.
+          # Update only the tool's serde family, keeping the application locked.
+          curl --fail --location --retry 3 -o llvm-cov.crate \
+            https://static.crates.io/crates/cargo-llvm-cov/cargo-llvm-cov-0.9.4.crate
+          python -c "import hashlib, pathlib, sys; sys.exit(hashlib.sha256(pathlib.Path('llvm-cov.crate').read_bytes()).hexdigest() != '3b3c5d7dcee217b17526b88398dd92f95ff43929bc454eaaeccfced90f86f19f')"
+          tar -xzf llvm-cov.crate
+          cd cargo-llvm-cov-0.9.4
+          cargo update --package serde --precise 1.0.230
+          cargo install --locked --path .
+          cargo llvm-cov --version
       - name: Measure native shell tests
         shell: bash
         working-directory: apps/shared/src-tauri
