@@ -2,8 +2,8 @@
 
 ## Context and preservation
 - Load only task-relevant skills and governance; preserve owner decisions, ADRs, working-tree changes, and generated-file rules.
-- For current cross-agent progress, read `docs/ai-context/PROJECT_CURSOR.md` first; treat dated handoffs and phase snapshots as historical unless reverified.
-- Consult `docs/ai-context/AIOL_MEMORY.md`, `docs/ai-context/DEBT_REGISTER.md`, and `docs/DECISIONS.md` when relevant. Do not assume an absent document exists.
+- For shared context, use the checkout registered as `AIOL_CONTEXT_ROOT` when set. Check the current worktree separately for branch-specific changes. For current cross-agent progress, read `docs/ai-context/PROJECT_CURSOR.md` first; treat dated handoffs and phase snapshots as historical unless reverified.
+- Consult `docs/ai-context/AIOL_MEMORY.md`, `docs/ai-context/DEBT_REGISTER.md`, `docs/DECISIONS.md`, and `docs/ai-context/ACTIVE_TASK.md` when relevant. Do not assume an absent document exists.
 - Start from supplied candidates or exact symbols; expand only for an evidence gap, and reuse unchanged reads and searches.
 
 ## Command output hygiene
@@ -17,7 +17,7 @@
 - Poll jobs with waits of at most 60 seconds, capped output, and an explicit timeout or terminal condition; avoid busy loops and unchanged status dumps.
 
 ## Graphify usage
-- For complex repository tasks, use `aiol-context-navigator` (passes the unified graph automatically) or call `graphify` directly with `--graph graphify-repository-wide/graphify-out/graph.json`.
+- For complex repository tasks, resolve the shared graph with `python scripts/graphify/shared.py path`, then pass its result to the `--graph` option on each Graphify explain, path or query command. See [Graphify setup](docs/portable/GRAPHIFY.md).
 - Order: `graphify explain "<Symbol>"` → `graphify path "<A>" "<B>"` → `graphify query "<question>"` only when the first two don't answer.
 - Verify against source and tests. Graph presence is not currency. Never auto-rebuild. On failure, fall back to targeted `rg` with the byte cap above.
 

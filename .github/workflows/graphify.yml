@@ -1,0 +1,63 @@
+name: Shared Graphify
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/graphify/**'
+      - 'scripts/setup/**'
+      - 'docs/portable/**'
+      - 'AGENTS.md'
+      - 'CLAUDE.md'
+      - '.github/workflows/graphify.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  graphify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: scripts/graphify/requirements.txt
+      - name: Install and check dependencies
+        run: |
+          python -m pip install -r scripts/graphify/requirements.txt playwright==1.58.0
+          python -m pip check
+          python -m playwright install --with-deps chromium
+      - name: Build, verify and exercise the published graph
+        id: graph
+        shell: bash
+        run: |
+          export AIOL_GRAPHIFY_ROOT="$RUNNER_TEMP/aiol-graph"
+          revision=$(python -c 'import json; print(json.load(open("scripts/graphify/source-receipt.json"))["source_commit"])')
+          python scripts/graphify/shared.py update --revision "$revision"
+          python scripts/graphify/shared.py verify --revision "$revision"
+          graph=$(python scripts/graphify/shared.py path)
+          python scripts/graphify/smoke.py "$graph"
+          echo "directory=$(dirname "$graph")" >> "$GITHUB_OUTPUT"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - name: Package and verify the portable recovery kit
+        shell: bash
+        run: |
+          kit_root="$RUNNER_TEMP/aiol-recovery"
+          package=$(python scripts/graphify/recovery/recover.py pack --root "$kit_root")
+          python scripts/graphify/recovery/recover.py verify --root "$kit_root" --package "$package"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aiol-graphify-recovery
+          path: ${{ runner.temp }}/aiol-recovery/Recovery-Kit
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: aiol-graph-${{ steps.graph.outputs.revision }}
+          path: ${{ steps.graph.outputs.directory }}
+          if-no-files-found: error

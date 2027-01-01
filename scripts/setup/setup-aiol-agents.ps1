@@ -7,7 +7,10 @@ param(
     [switch]$ExportSkillBundle,
     [switch]$RestoreSkillBundle,
     [string]$BundlePath,
-    [string]$ExpectedBundleSha256
+    [string]$ExpectedBundleSha256,
+    [string]$GraphRoot,
+    [string]$ContextRoot,
+    [string]$GraphifyHome
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,11 +24,52 @@ if ($baseline -and $baseline.kit_version -ne $manifest.kit_version -and -not $Ca
     throw "Setup lock kit version $($baseline.kit_version) does not match manifest $($manifest.kit_version). Install or update tools first, then run -CaptureBaseline before verification or bundle operations."
 }
 
+if ($GraphifyHome) {
+    $homePath = (Resolve-Path -LiteralPath $GraphifyHome).Path
+    $cli = Join-Path $homePath 'Runtime\Application\Scripts\graphify.exe'
+    if (-not (Test-Path -LiteralPath $cli -PathType Leaf)) {
+        throw "Install the dedicated Graphify runtime with $($manifest.shared_graph.recovery) install --runtime first."
+    }
+    & $cli --version
+    if ($LASTEXITCODE -ne 0) { throw 'Dedicated Graphify runtime verification failed.' }
+    [Environment]::SetEnvironmentVariable($manifest.shared_graph.runtime_environment, $homePath, 'User')
+    Set-Item -LiteralPath "Env:$($manifest.shared_graph.runtime_environment)" -Value $homePath
+    if (-not ($GraphRoot -or $InstallTools -or $InstallSkills -or $InstallClaudeMem -or $CaptureBaseline -or $VerifyBaseline -or $ExportSkillBundle -or $RestoreSkillBundle)) { return }
+}
+
+if ($GraphRoot) {
+    $graphCommand = Join-Path (Join-Path $PSScriptRoot '..\..') ($manifest.shared_graph.command -replace '/', '\')
+    $resolvedRoot = (Resolve-Path -LiteralPath $GraphRoot).Path
+    & python $graphCommand --root $resolvedRoot path
+    if ($LASTEXITCODE -ne 0) { throw 'Publish or repair the shared graph before registering its location.' }
+    if (-not $ContextRoot) { $ContextRoot = Join-Path $PSScriptRoot '..\..' }
+    $resolvedContext = (Resolve-Path -LiteralPath $ContextRoot).Path
+    foreach ($file in $manifest.shared_graph.context_files) {
+        if (-not (Test-Path -LiteralPath (Join-Path $resolvedContext $file) -PathType Leaf)) {
+            throw "Missing project context file: $file"
+        }
+    }
+    [Environment]::SetEnvironmentVariable($manifest.shared_graph.context_environment, $resolvedContext, 'User')
+    Set-Item -LiteralPath "Env:$($manifest.shared_graph.context_environment)" -Value $resolvedContext
+    [Environment]::SetEnvironmentVariable($manifest.shared_graph.environment, $resolvedRoot, 'User')
+    Set-Item -LiteralPath "Env:$($manifest.shared_graph.environment)" -Value $resolvedRoot
+    Write-Host 'Shared graph registered. Start coding clients from a fresh process to pick up the environment.'
+    if (-not ($InstallTools -or $InstallSkills -or $InstallClaudeMem -or $CaptureBaseline -or $VerifyBaseline -or $ExportSkillBundle -or $RestoreSkillBundle)) { return }
+}
+
 function Write-Section([string]$Title) {
     Write-Host "`n=== $Title ===" -ForegroundColor Cyan
 }
 
 function Find-Command([string]$Name) {
+    if ($Name -eq 'graphify') {
+        $registered = [Environment]::GetEnvironmentVariable($manifest.shared_graph.runtime_environment)
+        if (-not $registered) { $registered = [Environment]::GetEnvironmentVariable($manifest.shared_graph.runtime_environment, 'User') }
+        if ($registered) {
+            $cli = Join-Path $registered 'Runtime\Application\Scripts\graphify.exe'
+            if (Test-Path -LiteralPath $cli -PathType Leaf) { return Get-Command $cli }
+        }
+    }
     return Get-Command $Name -ErrorAction SilentlyContinue
 }
 
@@ -119,7 +163,7 @@ function Get-CurrentInventory {
         $commandResult = Invoke-CapturedCommand $commandPath $cmdArgs
         $raw = [string]$commandResult.output
         if ($commandResult.exit_code -ne 0) {
-            $tools += [pscustomobject]@{ key=$check.key; command=$check.command; status='missing'; version=$null; output=$raw }
+            $tools += [pscustomobject]@{ key=$check.key; command=$check.command; status='missing'; version=$null; output=$null }
             continue
         }
         $version = $raw
@@ -458,7 +502,7 @@ if ($VerifyBaseline) {
     $differences = @()
     foreach ($expected in $baseline.tools) {
         $actual = $current.tools | Where-Object { $_.key -eq $expected.key } | Select-Object -First 1
-        if (-not $actual -or $actual.version -ne $expected.version -or $actual.status -ne 'found') {
+        if (-not $actual -or $actual.version -ne $expected.version -or $actual.status -ne $expected.status) {
             $got = if ($actual) { $actual.version } else { 'missing' }
             $differences += "tool $($expected.key): expected $($expected.version), found $got"
         }
@@ -476,7 +520,7 @@ if ($VerifyBaseline) {
                 $differences += "portable project asset source commit differs: $($expectedAsset.id)"
             }
         }
-    if ($differences.Count) { $differences | ForEach-Object { Write-Error $_ }; exit 1 }
+    if ($differences.Count) { throw ($differences -join [Environment]::NewLine) }
     Write-Host 'PASS: versions and installed skill file hashes match the captured baseline.'
 }
 

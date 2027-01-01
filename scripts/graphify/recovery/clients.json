@@ -1,0 +1,50 @@
+{
+  "environment": {
+    "AIOL_GRAPHIFY_HOME": "<permanent-root>",
+    "AIOL_GRAPHIFY_ROOT": "<permanent-root>\\Shared\\Application-Graph",
+    "AIOL_CONTEXT_ROOT": "<primary-AIOL-checkout>"
+  },
+  "codex": {
+    "skill": ".codex/skills/aiol-shared-graphify",
+    "mcp_toml_section": "mcp_servers.graphify",
+    "session_start": "client.ps1 -Client codex"
+  },
+  "claude": {
+    "skill": ".claude/skills/aiol-shared-graphify",
+    "mcp_json_key": "mcpServers.graphify",
+    "session_start": "client.ps1 -Client claude"
+  },
+  "deepseek": {
+    "session_start": "client.ps1 -Client deepseek -Executable <existing-client>",
+    "container": "Mount the graph and context read-only and set the matching in-container paths"
+  },
+  "gapgpt": {
+    "session_start": "client.ps1 -Client gapgpt -Executable <existing-launcher>",
+    "codex_wrapper": "Pass the AIOL checkout as WorkDir and retain the existing provider arguments"
+  },
+  "mcp": {
+    "command": "<permanent-root>\\Runtime\\Application\\Scripts\\python.exe",
+    "args": [
+      "<kit-version>\\scripts\\graphify\\recovery\\recover.py",
+      "mcp",
+      "--root",
+      "<permanent-root>",
+      "--repo",
+      "<primary-AIOL-checkout>"
+    ],
+    "transport": "stdio"
+  },
+  "hook": {
+    "command": "powershell.exe",
+    "args": [
+      "-NoProfile",
+      "-File",
+      "<kit-version>\\scripts\\graphify\\recovery\\client.ps1",
+      "-Root",
+      "<permanent-root>",
+      "-Mode",
+      "Check"
+    ],
+    "use": "Optional session-start availability check"
+  }
+}

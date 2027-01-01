@@ -3,6 +3,12 @@
 **Last updated:** 2026-12-29 (Asia/Tehran)
 **Purpose:** the short, current handoff for Codex and Claude. This file records the latest known work and must be updated at each meaningful handoff. It does not replace the historical memory, debt register, ADRs, or phase gates.
 
+## Shared Graphify
+
+- The application graph receipt identifies source commit `71305f1faa503c22e0b9d9ca0ff37af5546411de` and Git tree `3671740d4fcce712777420597816b3584974dfed`. The verified Windows graph contains 19,627 nodes and 72,006 edges. All 1,656 referenced source paths resolve in the declared application tree. Duplicate IDs and unresolved endpoints are both zero.
+- Configure coding clients with the same graph and primary checkout using the [portable Graphify guide](../portable/GRAPHIFY.md). Use the Graphify Actions workflow and its artifact receipt to verify the hosted build. Refresh explicitly from an approved Git revision when application source changes.
+- Legacy gateway releases and archived navigation state remain recovery assets. Verify local provider startup separately on each installation.
+
 ## Start every continuation here
 
 The strict continuation ledger is at [strict-checkpoint-ledger.json](../../release-artifacts/verification/strict-checkpoint-ledger.json). The launcher previously still selected `native-auth-ux-20261229`; its path now selects the hash-checked `native-login-design-20261229` candidate. The preview API, Web App and inbox returned HTTP 200. The packaged WebView2 sign-in passed forward and reverse traversal of five initial controls in a separate profile. Remaining interactive scenarios and independent cross-surface acceptance are open. The complete authoritative 46-section directive was not found in the checkpoint sources inspected.

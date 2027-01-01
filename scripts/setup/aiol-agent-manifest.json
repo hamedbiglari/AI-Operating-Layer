@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "kit_version": "0.2.1",
+  "kit_version": "0.2.3",
   "platform": "Windows 10/11, PowerShell 5.1+",
   "package_managers": {
     "winget": [
@@ -16,9 +16,7 @@
       { "package": "@openai/codex", "version_key": "codex", "purpose": "Codex CLI" },
       { "package": "@playwright/cli", "version_key": "playwright-cli", "purpose": "Playwright CLI" }
     ],
-    "uv_tools": [
-      { "package": "graphifyy", "version_key": "graphify", "purpose": "Graphify CLI" }
-    ]
+    "uv_tools": []
   },
   "version_checks": [
     { "key": "git", "command": "git", "args": ["--version"] },
@@ -58,16 +56,14 @@
     { "id": "agent-auto-router", "source_path": "agent-auto-router", "archive_path": "workspace/agent-auto-router", "restore_path": "agent-auto-router", "repository": "https://github.com/jinweechen/agent-auto-router.git", "exclude_directories": [".git", "node_modules", "__pycache__"], "expected_file": "skills/agent-auto-router/scripts/aar.ps1" }
   ],
   "skill_installers": [
-    { "name": "Playwright CLI skill", "command": "playwright-cli", "args": ["install", "--skills", "--global"] },
-    { "name": "Graphify skill for Codex", "command": "graphify", "args": ["install", "--platform", "codex"] },
-    { "name": "Graphify skill for Claude Code", "command": "graphify", "args": ["install", "--platform", "claude"] }
+    { "name": "Playwright CLI skill", "command": "playwright-cli", "args": ["install", "--skills", "--global"] }
   ],
   "optional_integrations": [
     { "id": "claude-mem", "state": "enabled-on-source-device", "required_for_source_baseline": true, "install": "Run setup-aiol-agents.ps1 -InstallClaudeMem; it installs, repairs, starts the worker, and requires doctor to report a healthy worker.", "notes": "Owner-reported on 2026-11-28: v17.0.2, worker healthy, seven Codex hooks registered; Codex hook approval is still checked in /hooks." },
     { "id": "superpowers-plugin", "state": "manual", "install": "Install through Codex /plugins and Claude's official plugin marketplace." },
     { "id": "composio-mcp", "state": "manual-auth", "install": "Reconnect through the official MCP/plugin UI; account authorization is not portable." },
     { "id": "agent-auto-router", "state": "portable-local-bundle", "path": "agent-auto-router/", "repository": "https://github.com/jinweechen/agent-auto-router.git", "notes": "This checkout contains local edits. The private bundle includes its working tree without its .git database and records the source commit plus tree hash; restore it into the AIOL repository root." },
-    { "id": "aiol-shared-graph-gateway", "state": "separate-repository", "repository": "AIOL-Graphify-Current", "notes": "Keep the shared gateway separate; publish via its update/verify/status commands, never directly into the live repository graphify-out." }
+    { "id": "aiol-shared-graph-gateway", "state": "historical-local", "notes": "Preserved for recovery. Use the versioned application graph for coding agents." }
   ],
   "configuration_inventory": [
     { "id": "project-agent-instructions", "file": "AGENTS.md", "state": "versioned-in-project", "portable": true },
@@ -78,6 +74,16 @@
     { "id": "codex-claude-mem-plugin", "file": "~/.codex/config.toml", "state": "owner-reported", "portable": false, "notes": "Owner-reported: claude-mem-local enabled; thedotmack marketplace plugin disabled to avoid duplicate loading. Recreate through reviewed plugin setup on the target device." },
     { "id": "composio-mcp-auth", "state": "reconnect-on-device", "portable": false, "notes": "Requires account authorization; never export tokens." }
   ],
+  "shared_graph": {
+    "command": "scripts/graphify/shared.py",
+    "setup": "scripts/setup/setup-aiol-agents.ps1 -GraphRoot <directory>",
+    "environment": "AIOL_GRAPHIFY_ROOT",
+    "context_environment": "AIOL_CONTEXT_ROOT",
+    "context_files": ["AGENTS.md", "CLAUDE.md", "docs/ai-context/PROJECT_CURSOR.md", "docs/ai-context/AIOL_MEMORY.md", "docs/ai-context/DEBT_REGISTER.md", "docs/ai-context/ACTIVE_TASK.md", "docs/DECISIONS.md"],
+    "guide": "docs/portable/GRAPHIFY.md",
+    "recovery": "scripts/graphify/recovery/recover.py",
+    "runtime_environment": "AIOL_GRAPHIFY_HOME"
+  },
   "continuity": {
     "cursor": "docs/ai-context/PROJECT_CURSOR.md",
     "long_term_memory": "docs/ai-context/AIOL_MEMORY.md",
