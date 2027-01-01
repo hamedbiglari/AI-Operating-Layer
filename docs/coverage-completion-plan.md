@@ -29,3 +29,16 @@ The clean isolated coverage checkout was fast-forwarded from 44c2652 to 25dda0b.
 - [WordPress CI](https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/53161918370): test and Xdebug jobs passed. An Xdebug artifact is available. Full denominators and real WordPress/WooCommerce integration still require evidence.
 
 The inventory script emits a row for every tracked path in the checkout. Its language values are candidate classifications and each row remains pending review. Reconcile those paths against executable entry points and hosted evidence before using the inventory to enforce a gate. Null classifications require review too, particularly configuration, generated wrappers and extensionless files.
+
+## Phase 2 resume after local checkout loss
+
+The local execution ledger ended at 389acb1 with an uncommitted password recovery batch. Both earlier temporary checkouts were absent, so work resumed in a fresh isolated clone at the verified branch head. The main project worktree had unrelated changes.
+
+- e36fcbe passed Backend and WordPress CI. Its PR client run failed and the macOS coverage retry was cancelled. The equivalent client push job passed. [PR client run](https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/53168588218)
+- 6eb9cf1 passed Backend and WordPress CI. Its PR client run failed. [Backend run](https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/53171430648)
+- 389acb1 passed client and WordPress CI, including Windows, Linux and macOS Rust coverage. Backend completed with 7,105 tests and five subtests passed and four failures caused by two tests expecting an obsolete error envelope. Branch artifact counters were 38,776 of 39,104 statements and 9,564 of 9,854 branches, with 198 excluded line entries. [Backend run](https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/53171736080) [Client run](https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/53171736048)
+- aceb1ff now checks the complete canonical envelope, including error code, message and request-ID header consistency. PostgreSQL rerun results are pending. [Backend run](https://github.com/hamedbiglari/AI-Operating-Layer/actions/runs/53188162172)
+- Password recovery now checks rejection of unusable public URLs and persistence of the earlier link after replacement delivery fails. Local syntax and diff checks passed. PostgreSQL runtime verification remains pending.
+- Reconciliation at 389acb1 found 1,275 tracked Python files, 410 measured paths and 865 paths outside the backend coverage artifact. The latter include 712 paths under tests, 123 under migrations, and two under app/models/_draft_billing_not_wired. The remaining paths include tools, setup and deployment surfaces. Review these paths and the excluded line entries before closing Python measurement scope.
+
+Docker Desktop's Linux engine pipe was unavailable and the Ubuntu WSL launch returned WSAEOPNOTSUPP. Database-dependent checks use the hosted disposable PostgreSQL service until local isolation can be verified.

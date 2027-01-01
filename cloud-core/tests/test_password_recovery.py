@@ -155,3 +155,60 @@ def test_concurrent_password_recovery_consumes_only_once(db_engine, monkeypatch)
     with Session(db_engine) as db:
         assert db.get(User, user_id).auth_version == version + 1
     assert len(deliveries) == 2
+
+
+def test_public_recovery_url_policy(monkeypatch):
+    monkeypatch.setattr(recovery.email_delivery, "is_configured", lambda: True)
+    monkeypatch.setattr(recovery.settings, "APP_ENV", "production")
+    reset_path = "/api/v1/auth/password-reset"
+    for url in (
+        f"https://[invalid{reset_path}",
+        f"https://user:pass@accounts.example.test{reset_path}",
+        f"https://accounts.example.test{reset_path}?source=email",
+        f"https://accounts.example.test{reset_path}#old",
+        "https://accounts.example.test/wrong-path",
+        f"http://127.0.0.1{reset_path}",
+    ):
+        monkeypatch.setattr(recovery.settings, "PASSWORD_RESET_PUBLIC_URL", url)
+        assert not recovery.available(), url
+
+    monkeypatch.setattr(recovery.settings, "APP_ENV", "development")
+    assert recovery.available()
+
+
+def test_failed_replacement_delivery_preserves_previous_link(raw_client, db_engine, monkeypatch):
+    from uuid import uuid4
+
+    from sqlalchemy.orm import Session
+
+    email = f"recovery-retry-{uuid4().hex}@example.dev"
+    registered = raw_client.post("/api/v1/auth/register-organization", json={
+        "organization_name": "Recovery retry " + email,
+        "owner_email": email,
+        "owner_name": "Owner",
+        "owner_password": "original test password",
+    })
+    assert registered.status_code == 201, registered.text
+    user_id = UUID(registered.json()["user"]["id"])
+    messages = []
+    monkeypatch.setattr(recovery.settings, "PASSWORD_RESET_PUBLIC_URL",
+                        "https://accounts.example.test/api/v1/auth/password-reset")
+    monkeypatch.setattr(recovery.email_delivery, "is_configured", lambda: True)
+    monkeypatch.setattr(recovery.email_delivery, "send", lambda **message: messages.append(message))
+    with Session(db_engine) as db:
+        assert recovery.issue(db, db.get(User, user_id)) == "sent"
+    token = messages[0]["body"].split("#token=", 1)[1].split()[0]
+
+    def fail_delivery(**message):
+        raise recovery.email_delivery.DeliveryFailed("temporary delivery failure")
+
+    monkeypatch.setattr(recovery.email_delivery, "send", fail_delivery)
+    with Session(db_engine) as db:
+        assert recovery.issue(db, db.get(User, user_id)) == "unavailable"
+    with Session(db_engine) as db:
+        requests = db.scalars(select(PasswordResetRequest).where(
+            PasswordResetRequest.user_id == user_id,
+        )).all()
+        assert len(requests) == 1
+        assert requests[0].consumed_at is None
+        assert recovery.confirm(db, token=token, new_password="replacement test password")
