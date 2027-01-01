@@ -219,3 +219,48 @@ def test_escalation_is_tenant_scoped(client, org, funded_register_org):
     assert client.post(f"{E}/escalation/evaluate", headers=other["headers"],
                        json={"policy_id": esc["id"], "trigger": "validation_failed"}).status_code == 404
     assert client.get(f"{E}/escalation-policies", headers=other["headers"]).json()["total"] == 0
+
+
+
+def test_escalation_falls_back_only_to_eligible_models_within_budget(client, org):
+    headers = org["headers"]
+    provider = mk_provider(client, headers)
+    account = mk_account(client, headers, provider["id"], "A")
+    _model(client, headers, provider["id"], "rejected-option", approval_status="rejected")
+    _model(client, headers, provider["id"], "unavailable-option", availability="unavailable")
+    _model(client, headers, provider["id"], "unpriced-option")
+    _model(client, headers, provider["id"], "free-option", input_price_per_million="0",
+           price_verified_at="2026-12-01T00:00:00Z", price_currency="USD")
+
+    trigger = "validation_failed"
+    policy = _esc_policy(client, headers, [
+        {"trigger": trigger, "model": name}
+        for name in ("rejected-option", "unavailable-option", "unpriced-option", "free-option")
+    ], max_cost_per_job="1.00")
+    request = {"policy_id": policy["id"], "trigger": trigger, "job_key": "budgeted-job"}
+    expected = [
+        "model 'rejected-option' is rejected by the administrator",
+        "model 'unavailable-option' is unavailable",
+        "paid escalation is not authorized by the policy (target price state: unknown); "
+        "never silently switch to an unauthorized paid model",
+    ]
+
+    below_cap = client.post(f"{E}/escalation/evaluate", headers=headers,
+                            json={**request, "job_cost_so_far": "0.99"})
+    assert below_cap.status_code == 200, below_cap.text
+    offered = below_cap.json()
+    assert offered["should_escalate"] is True
+    assert offered["selected_model"] == "free-option"
+    assert offered["selected_account_id"] == account["id"]
+    assert offered["paid_state"] == "free"
+    assert [entry["reason"] for entry in offered["skipped"]] == expected
+
+    at_cap = client.post(f"{E}/escalation/evaluate", headers=headers,
+                         json={**request, "job_cost_so_far": "1.00", "apply": True})
+    assert at_cap.status_code == 200, at_cap.text
+    refused = at_cap.json()
+    assert refused["should_escalate"] is False
+    assert [entry["reason"] for entry in refused["skipped"]] == [*expected, "escalation cost cap reached"]
+    events = client.get(f"{E}/escalation/events", headers=headers, params={"job_key": "budgeted-job"})
+    assert events.status_code == 200, events.text
+    assert events.json() == []
