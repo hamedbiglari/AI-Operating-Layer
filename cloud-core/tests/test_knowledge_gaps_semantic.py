@@ -272,3 +272,51 @@ def test_internal_links_never_create_external_citations(client, register_org, db
     link = suggested["items"][0]
     client.post(f"/api/v1/knowledge-links/{link['id']}/approve", headers=org["headers"])
     assert db_session.scalar(select(func.count()).select_from(PublicationReference)) == 0
+
+def test_internal_link_validation_leaves_existing_proposal_intact(client, register_org):
+    org = register_org()
+    headers = org["headers"]
+    source = client.post("/api/v1/knowledge", headers=headers, json={
+        "canonical_name": "Saffron", "object_type": "plant",
+    })
+    assert source.status_code == 201, source.text
+    source_id = source.json()["id"]
+    base = {"source_knowledge_object_id": source_id, "surface_term": "Crocin"}
+
+    invalid_links = [
+        ({"match_method": "unknown"}, "Unknown internal link match method"),
+        ({"status": "unknown"}, "Unknown internal link status"),
+        ({"surface_term": "   "}, "A surface term is required for an internal link"),
+        ({"status": "approved"}, "An approved internal link needs an existing target page"),
+        ({}, "A link without a target must propose a new page"),
+    ]
+    for overrides, detail in invalid_links:
+        response = client.post("/api/v1/knowledge-links", headers=headers, json={**base, **overrides})
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == detail
+
+    proposal = client.post("/api/v1/knowledge-links", headers=headers, json={
+        **base, "proposed_page_name": "Crocin",
+    })
+    assert proposal.status_code == 201, proposal.text
+    saved = proposal.json()
+    assert saved["proposed_new_page"] is True
+    assert saved["status"] == "suggested"
+    assert saved["target_knowledge_object_id"] is None
+    assert saved["reviewed_by_user_id"] is None
+
+    path = f"/api/v1/knowledge-links/{saved['id']}"
+    invalid_edits = [
+        ({"surface_term": "  "}, "A surface term cannot be empty"),
+        ({"surface_term": "Changed term", "target_knowledge_object_id": source_id},
+         "A knowledge page cannot link to itself"),
+    ]
+    for payload, detail in invalid_edits:
+        response = client.patch(path, headers=headers, json=payload)
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"] == detail
+
+    listed = client.get("/api/v1/knowledge-links", headers=headers,
+                        params={"knowledge_object_id": source_id, "status": "suggested"})
+    assert listed.status_code == 200, listed.text
+    assert listed.json() == {"items": [saved], "total": 1}
