@@ -31,14 +31,15 @@ jobs:
         run: npm ci --no-audit --no-fund
         working-directory: apps/shared
 
+      - name: Install JavaScript coverage dependencies
+        run: npm ci --prefix scripts/coverage-js --no-audit --no-fund
       - name: Unit tests and JavaScript coverage
+        env:
+          AIOL_JS_COVERAGE_DIR: ${{ runner.temp }}/js-coverage
         run: |
-          npx --yes c8@10.1.3 --all \
-            --src apps/shared/app --src website --src wordpress-plugin/assets --src frontend \
-            --include 'apps/shared/app/**/*.js' --include 'website/**/*.js' \
-            --include 'wordpress-plugin/assets/**/*.js' --include 'frontend/**/*.js' \
-            --reporter=json --reporter=text-summary --reports-dir "$RUNNER_TEMP/js-coverage" \
-            npm --prefix apps/shared test
+          mkdir -p "$AIOL_JS_COVERAGE_DIR"
+          NODE_OPTIONS="--import=$GITHUB_WORKSPACE/scripts/coverage-js/hook.mjs" npm --prefix apps/shared test
+          node scripts/coverage-js/report.mjs
       - name: Upload JavaScript coverage
         uses: actions/upload-artifact@v7
         if: always()
@@ -86,13 +87,15 @@ jobs:
         run: |
           npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright-core@1.56.1
           node "$RUNNER_TEMP/pw/node_modules/playwright-core/cli.js" install --with-deps chromium
+      - name: Install JavaScript coverage dependencies
+        run: npm ci --prefix scripts/coverage-js --no-audit --no-fund
       - name: End-to-end
         env:
           PLAYWRIGHT_CORE: ${{ runner.temp }}/pw/node_modules/playwright-core
           # AI Core (the step above, on this runner, not in a container) sends sign-in codes to the e2e's own SMTP
           # catcher on 127.0.0.1:2525; the emailed-code sign-in fails if no message arrives.
           E2E_SMTP_PORT: '2525'
-          BROWSER_JS_COVERAGE: ${{ runner.temp }}/browser-js-coverage.json
+          BROWSER_ISTANBUL_COVERAGE: ${{ runner.temp }}/browser-js-coverage.json
         run: cd apps/shared && node e2e/run.mjs
       - uses: actions/upload-artifact@v7
         if: always()
@@ -106,6 +109,37 @@ jobs:
         with:
           name: javascript-chromium-coverage
           path: ${{ runner.temp }}/browser-js-coverage.json
+          if-no-files-found: error
+          retention-days: 7
+
+  javascript-coverage:
+    name: Combined JavaScript line, statement, branch and function coverage
+    needs: [shared, e2e]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: npm ci --prefix scripts/coverage-js --no-audit --no-fund
+      - uses: actions/download-artifact@v8
+        with:
+          name: javascript-unit-coverage
+          path: ${{ runner.temp }}/js-coverage
+      - uses: actions/download-artifact@v8
+        with:
+          name: javascript-chromium-coverage
+          path: ${{ runner.temp }}/js-chromium
+      - name: Merge counters against the tracked source inventory
+        env:
+          AIOL_JS_COVERAGE_DIR: ${{ runner.temp }}/js-coverage
+        run: node scripts/coverage-js/report.mjs "$RUNNER_TEMP/js-chromium/browser-js-coverage.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: javascript-combined-coverage
+          path: |
+            ${{ runner.temp }}/js-coverage/coverage-final.json
+            ${{ runner.temp }}/js-coverage/inventory.json
           if-no-files-found: error
           retention-days: 7
 

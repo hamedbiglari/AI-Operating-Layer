@@ -27,13 +27,15 @@ const PORT = Number(process.env.PORT || 5174);
 const results = [];
 let failed = 0;
 
-const coverageOutput = process.env.BROWSER_JS_COVERAGE;
+const astCoverageOutput = process.env.BROWSER_ISTANBUL_COVERAGE;
+const coverageOutput = astCoverageOutput || process.env.BROWSER_JS_COVERAGE;
+const coverageTools = astCoverageOutput ? await import('../../../scripts/coverage-js/sources.mjs') : null;
 const activeCoverage = new Map();
 const browserCoverage = {};
 
 async function startCoverage(page, scenario) {
   if (!coverageOutput) return;
-  await page.coverage.startJSCoverage({ resetOnNavigation: false });
+  if (!astCoverageOutput) await page.coverage.startJSCoverage({ resetOnNavigation: false });
   activeCoverage.set(page, scenario);
 }
 
@@ -41,7 +43,9 @@ async function stopCoverage(page) {
   const scenario = activeCoverage.get(page);
   if (!scenario) return;
   activeCoverage.delete(page);
-  browserCoverage[scenario] = await page.coverage.stopJSCoverage();
+  browserCoverage[scenario] = astCoverageOutput
+    ? await page.evaluate(() => globalThis.__coverage__ ?? {})
+    : await page.coverage.stopJSCoverage();
 }
 
 
@@ -92,7 +96,9 @@ async function signIn(page, who) {
   await page.locator('#shell').waitFor({ timeout: 15000 });
 }
 
-const server = await start(PORT);
+const server = await start(PORT, {
+  transformScript: coverageTools ? (file) => coverageTools.instrumentFile(file).code : undefined,
+});
 // SEC-login-code-lockout: AI Core's real SMTP sender delivers sign-in codes to this local catcher (E2E_SMTP_PORT; AI Core
 // must run with SMTP_HOST=127.0.0.1, SMTP_PORT=<the same port>, SMTP_STARTTLS=false, SMTP_FROM=<sender>). Without it the code sign-in
 // below fails loudly rather than being skipped.
@@ -383,7 +389,7 @@ try {
   if (coverageOutput) {
     try {
       for (const page of activeCoverage.keys()) await stopCoverage(page);
-      if (!Object.values(browserCoverage).some((entries) => entries.length > 0)) {
+      if (!Object.values(browserCoverage).some((entries) => Object.keys(entries).length > 0)) {
         throw new Error('Chromium did not report script coverage.');
       }
       writeFileSync(coverageOutput, JSON.stringify(browserCoverage));
