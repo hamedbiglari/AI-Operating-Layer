@@ -1,6 +1,7 @@
 """Regression tests for ingestion and publication verification boundaries."""
 import pytest
 
+from app.ingestion.providers.vision import VisionInterpretationProvider
 from app.services.chunking import chunk_text
 from app.integrations.publication_integrity.base import VerificationQuery
 
@@ -36,3 +37,13 @@ def test_chunking_recognizes_persian_question_boundary():
     assert chunk_text("چرا؟ بله.", target_chars=4, overlap_chars=0) == [
         "چرا؟", "بله."
     ]
+
+
+def test_vision_reports_unavailable_and_refuses_to_return_an_interpretation():
+    provider = VisionInterpretationProvider()
+    availability = provider.availability()
+
+    assert availability.available is False
+    assert "text-only" in availability.reason
+    with pytest.raises(NotImplementedError, match="vision interpretation is not built"):
+        provider.interpret_figure(b"uninterpreted figure", caption="Example figure")

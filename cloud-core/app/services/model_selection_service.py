@@ -19,6 +19,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from sqlalchemy import select
@@ -280,8 +281,13 @@ def classify_evidence(source: str | None) -> str:
 # --------------------------------------------------------------------------- scoring
 def _is_local_provider(provider: AIProvider | None) -> bool:
     base = (provider.api_base_url or "") if provider else ""
-    low = base.lower()
-    return any(h in low for h in ("localhost", "127.0.0.1", "0.0.0.0", "::1"))
+    try:
+        endpoint = urlsplit(base)
+    except ValueError:
+        return False
+    return endpoint.scheme in {"http", "https"} and endpoint.hostname in {
+        "localhost", "127.0.0.1", "0.0.0.0", "::1",
+    }
 
 
 def _score_dimension(key: str, model: AIModel, req: TaskRequirements, *, health: str | None,

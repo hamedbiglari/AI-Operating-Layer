@@ -183,14 +183,36 @@ def test_compare_reports_evidence_class_and_unverified_price(client, org):
     assert entries[bench["id"]]["pricing"]["verified_at"].startswith("2026-12-01")
 
 
+@pytest.mark.parametrize(
+    "url, expected",
+    [
+        ("http://localhost:11434", True),
+        ("http://127.0.0.1:11434", True),
+        ("http://0.0.0.0:11434", True),
+        ("http://[::1]:11434", True),
+        ("https://example.invalid/provider/localhost", False),
+        ("https://localhost.example.invalid/v1", False),
+        ("http://[::1", False),
+        (None, False),
+    ],
+)
+def test_private_model_selection_requires_an_actual_local_endpoint(url, expected):
+    provider = AIProvider(api_base_url=url)
+    assert sel._is_local_provider(provider) is expected
+
+
 def test_compare_privacy_restricts_to_local_endpoint(client, org, db_session):
     h = org["headers"]
     remote_p = _provider(client, h, name="Remote")
     local_p = _provider(client, h, name="Local")
     remote_m = _model(client, h, remote_p["id"], capabilities=["scientific_research"])
     local_m = _model(client, h, local_p["id"], capabilities=["scientific_research"])
-    row = db_session.execute(select(AIProvider).where(AIProvider.id == uuid.UUID(local_p["id"]))).scalar_one()
-    row.api_base_url = "http://localhost:11434"
+    endpoints = {
+        uuid.UUID(local_p["id"]): "http://localhost:11434",
+        uuid.UUID(remote_p["id"]): "https://example.invalid/provider/localhost",
+    }
+    for provider in db_session.scalars(select(AIProvider).where(AIProvider.id.in_(endpoints))):
+        provider.api_base_url = endpoints[provider.id]
     db_session.flush()
     r = client.post(f"{B}/model-selection/compare", headers=h,
                     json={"description": "Analyze this confidential internal document"})
