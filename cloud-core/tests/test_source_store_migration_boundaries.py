@@ -132,3 +132,116 @@ def test_migration_recognizes_verified_owner_copy(
     assert legacy.read_bytes() == data
     migration_session.commit.assert_not_called()
     assert "copied=0 already_scoped=1 blocked=0 legacy_files_deleted=0" in capsys.readouterr().out
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_migration_cli_passes_mode_and_root_to_migration(monkeypatch, migration_root, apply):
+    import sys
+
+    args = ["migrate_user_source_store", "--root", str(migration_root)]
+    if apply:
+        args.append("--apply")
+    migrate = Mock(return_value=1)
+    monkeypatch.setattr(sys, "argv", args)
+    monkeypatch.setattr(batch, "migrate", migrate)
+
+    assert batch.main() == 1
+    migrate.assert_called_once_with(apply=apply, root=migration_root)
+
+
+def test_migration_module_entrypoint_propagates_exit_status(monkeypatch, capsys):
+    import runpy
+    import sys
+
+    monkeypatch.setattr(sys, "argv", [batch.__file__, "--help"])
+
+    with pytest.raises(SystemExit) as caught:
+        runpy.run_path(batch.__file__, run_name="__main__")
+
+    assert caught.value.code == 0
+    assert "--apply" in capsys.readouterr().out
+
+
+def test_migration_reports_legacy_read_failure(
+    migration_root, migration_row, migration_session, monkeypatch, capsys,
+):
+    conversion, source, owner, legacy, data = migration_row
+    migration_session.execute.return_value.all.return_value = [(conversion, source, owner)]
+
+    def refuse_read(path):
+        assert path == legacy.resolve()
+        raise PermissionError("source temporarily unreadable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", refuse_read)
+
+        assert batch.migrate(apply=True, root=migration_root) == 1
+
+    assert conversion.storage_path == str(legacy)
+    assert legacy.read_bytes() == data
+    migration_session.commit.assert_not_called()
+    assert f"conversion={conversion.id} reason=legacy_file_unreadable" in capsys.readouterr().out
+
+
+def test_migration_rolls_back_when_store_returns_an_unexpected_digest(
+    migration_root, migration_row, migration_session, monkeypatch, capsys,
+):
+    conversion, source, owner, legacy, data = migration_row
+    migration_session.execute.return_value.all.return_value = [(conversion, source, owner)]
+    store_put = Mock(return_value=SimpleNamespace(source_hash="unexpected digest"))
+    monkeypatch.setattr(OriginalSourceStore, "put", store_put)
+
+    assert batch.migrate(apply=True, root=migration_root) == 1
+
+    store_put.assert_called_once_with(
+        organization_id=source.organization_id,
+        owner_user_id=owner.id,
+        data=data,
+        filename=conversion.original_filename,
+    )
+    migration_session.commit.assert_not_called()
+    migration_session.rollback.assert_called_once_with()
+    assert conversion.storage_path == str(legacy)
+    assert legacy.read_bytes() == data
+    assert f"conversion={conversion.id} reason=migration_error_ValueError" in capsys.readouterr().out
+
+def test_migration_dry_run_then_applies_and_keeps_legacy_file(
+    migration_root, migration_row, migration_session, capsys,
+):
+    conversion, source, owner, legacy, data = migration_row
+    migration_session.execute.return_value.all.return_value = [(conversion, source, owner)]
+    owner_root = migration_root / str(source.organization_id) / f"user_{owner.id}"
+
+    assert batch.migrate(apply=False, root=migration_root) == 0
+    assert conversion.storage_path == str(legacy)
+    assert not owner_root.exists()
+    migration_session.commit.assert_not_called()
+    assert "would_copy=1 already_scoped=0 blocked=0" in capsys.readouterr().out
+
+    assert batch.migrate(apply=True, root=migration_root) == 0
+    copied_path = Path(conversion.storage_path)
+    assert copied_path.is_relative_to(owner_root)
+    assert copied_path.read_bytes() == legacy.read_bytes() == data
+    migration_session.commit.assert_called_once_with()
+    assert "copied=1 already_scoped=0 blocked=0 legacy_files_deleted=0" in capsys.readouterr().out
+
+
+def test_migration_does_not_treat_symbolic_path_as_verified_owner_copy(
+    migration_root, migration_row, migration_session, monkeypatch, capsys,
+):
+    conversion, source, owner, legacy, data = migration_row
+    owner_file = migration_root / str(source.organization_id) / f"user_{owner.id}" / "aa" / "document.pdf"
+    conversion.storage_path = str(owner_file)
+    original_is_symlink = Path.is_symlink
+
+    def is_symlink(path):
+        return path == owner_file or original_is_symlink(path)
+
+    monkeypatch.setattr(Path, "is_symlink", is_symlink)
+    migration_session.execute.return_value.all.return_value = [(conversion, source, owner)]
+
+    assert batch.migrate(apply=False, root=migration_root) == 1
+
+    assert conversion.storage_path == str(owner_file)
+    assert legacy.read_bytes() == data
+    migration_session.commit.assert_not_called()
+    assert f"conversion={conversion.id} reason=unrecognized_legacy_layout" in capsys.readouterr().out
