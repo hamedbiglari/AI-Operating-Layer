@@ -73,7 +73,7 @@ def test_register_rejects_unknown_platform_before_consuming_challenge(
             signals={"source": "pytest"},
         )
 
-    assert exc_info.value.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert exc_info.value.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
     assert "Unknown platform" in str(exc_info.value.detail)
     assert "malformed" in str(exc_info.value.detail)
 
